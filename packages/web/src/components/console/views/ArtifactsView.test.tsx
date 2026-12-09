@@ -4,11 +4,20 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ArtifactFolderDto, OrgArtifactDto, OrgArtifactPageDto, OrgArtifactShareDto } from '@/lib/artifact'
+import type {
+  ArtifactFolderDto,
+  OrgArtifactDto,
+  OrgArtifactFolderShareDto,
+  OrgArtifactPageDto,
+  OrgArtifactShareDto
+} from '@/lib/artifact'
 
 const api = vi.hoisted(() => ({
   listArtifacts: vi.fn(),
   listOrgArtifactShares: vi.fn(),
+  listOrgArtifactFolderShares: vi.fn(),
+  revokeArtifactFolderShare: vi.fn(),
+  resetArtifactFolderShare: vi.fn(),
   deleteArtifact: vi.fn(),
   updateArtifact: vi.fn(),
   revokeArtifactShare: vi.fn(),
@@ -190,6 +199,7 @@ const actionKeys = (items: Element[]) => items.map((el) => el.getAttribute('data
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset()
   api.listArtifactFolders.mockResolvedValue({ folders: [], nextCursor: null })
+  api.listOrgArtifactFolderShares.mockResolvedValue({ shares: [], nextCursor: null })
   nav.replace.mockReset()
   nav.push.mockReset()
   pg.open.mockReset().mockImplementation((agent: { id: string }) => `pg_${agent.id}_new`)
@@ -581,6 +591,58 @@ describe('ArtifactsView public links', () => {
       [...document.body.querySelectorAll('[role="dialog"] button')].find((el) => el.textContent === 'Reset link')
     )
     expect(api.resetArtifactShare).toHaveBeenCalledWith(id(1), 'share-1')
+  })
+
+  it('lists public folders beside the links, turning one off or resetting it without opening it', async () => {
+    env.role = 'owner'
+    const grace = { userId: 'user-2', displayName: 'Grace', email: null, platform: null }
+    const folderShare = (n: number, viewerCanView: boolean): OrgArtifactFolderShareDto => ({
+      id: `folder-share-${n}`,
+      folderId: id(n),
+      audience: 'public',
+      live: true,
+      displayTail: '…fol123',
+      enabledBy: grace,
+      createdBy: grace,
+      createdAt: '2026-11-25T10:00:00.000Z',
+      updatedAt: '2026-11-25T10:00:00.000Z',
+      revokedAt: null,
+      token: null,
+      linkPath: null,
+      link: null,
+      folder: { id: id(n), name: `Folder ${n}`, owner: null, viewerCanView }
+    })
+    api.listOrgArtifactShares.mockResolvedValue({ shares: [], nextCursor: null })
+    api.listOrgArtifactFolderShares.mockResolvedValue({
+      shares: [folderShare(1, false), folderShare(2, true)],
+      nextCursor: null
+    })
+    api.revokeArtifactFolderShare.mockResolvedValue(undefined)
+    api.resetArtifactFolderShare.mockResolvedValue(folderShare(1, false))
+    await renderView('tab=public')
+    const [hidden, visible] = [...container.querySelectorAll('[data-public-folder]')]
+    expect(hidden!.textContent).toContain('Folder 1')
+    expect(hidden!.querySelector('a')).toBeNull()
+    expect(visible!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts?folder=${id(2)}`)
+    expect(container.querySelector('[data-public-folders]')!.textContent).not.toContain('/share/')
+
+    const items = await openMenu(`[data-public-folder="${id(1)}"]`)
+    expect(actionKeys(items)).toEqual(['revoke', 'reset'])
+    await click(items[1])
+    expect(document.body.querySelector('[data-artifact-dialog="reset-folder"]')!.textContent).toContain('Folder 1')
+    await click(
+      [...document.body.querySelectorAll('[role="dialog"] button')].find((el) => el.textContent === 'Reset link')
+    )
+    expect(api.resetArtifactFolderShare).toHaveBeenCalledWith(id(1), 'folder-share-1')
+
+    const again = await openMenu(`[data-public-folder="${id(1)}"]`)
+    await click(again[0])
+    api.listOrgArtifactFolderShares.mockResolvedValue({ shares: [folderShare(2, true)], nextCursor: null })
+    await click(
+      [...document.body.querySelectorAll('[role="dialog"] button')].find((el) => el.textContent === 'Revoke link')
+    )
+    expect(api.revokeArtifactFolderShare).toHaveBeenCalledWith(id(1), 'folder-share-1')
+    expect(container.querySelectorAll('[data-public-folder]')).toHaveLength(1)
   })
 
   it('shows the empty public-links state', async () => {

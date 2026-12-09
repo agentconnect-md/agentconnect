@@ -203,6 +203,10 @@ import {
   UNSHARE_ARTIFACT_ARGS,
   deleteArtifact,
   DELETE_ARTIFACT_ARGS,
+  createArtifactFolder,
+  CREATE_ARTIFACT_FOLDER_ARGS,
+  listArtifactFolders,
+  LIST_ARTIFACT_FOLDERS_ARGS,
   type ArtifactToolDeps
 } from './ops/artifacts.js'
 
@@ -389,6 +393,8 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['shareArtifact', shareArtifact],
   ['unshareArtifact', unshareArtifact],
   ['deleteArtifact', deleteArtifact],
+  ['listArtifactFolders', listArtifactFolders],
+  ['createArtifactFolder', createArtifactFolder],
   ['readConversationHistory', readConversationHistory]
 ])
 
@@ -472,6 +478,8 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['shareArtifact', SHARE_ARTIFACT_ARGS],
   ['unshareArtifact', UNSHARE_ARTIFACT_ARGS],
   ['deleteArtifact', DELETE_ARTIFACT_ARGS],
+  ['listArtifactFolders', LIST_ARTIFACT_FOLDERS_ARGS],
+  ['createArtifactFolder', CREATE_ARTIFACT_FOLDER_ARGS],
   ['readConversationHistory', NOTES_HISTORY_ARGS],
   // The session's own conversation is read from trusted context alone — no arguments.
   ['getCurrentChannel', z.object({})],

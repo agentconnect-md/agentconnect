@@ -1,8 +1,12 @@
-// PgArtifactShareRepo — an artifact's links (artifacts.md §4, §8.3): one row per artifact, kind and revision, its token sealed beside its peppered hash.
+// PgArtifactShareRepo — links (artifacts.md §4, §8.3, §15): one row per artifact, kind and revision, or a folder's public address, its token sealed beside its peppered hash.
 import { randomUUID } from 'node:crypto'
-import type { ArtifactShare, Prisma } from '../../generated/prisma/client.js'
+import { Prisma, type ArtifactShare } from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import type {
+  ArtifactFolderRecord,
+  ArtifactFolderShareRecord,
+  ArtifactLinkByToken,
+  ArtifactLinkRecord,
   ArtifactRecord,
   ArtifactShareAudience,
   ArtifactSharePageQuery,
@@ -14,14 +18,12 @@ import type {
   ArtifactShareTurnOnResult
 } from '../ports.js'
 import { WITH_ACCESS, toArtifact } from './artifact.repo.js'
+import { WITH_FOLDER, toFolder } from './artifact-folder.repo.js'
 
-function toShare(row: ArtifactShare): ArtifactShareRecord {
+function toLink(row: ArtifactShare): ArtifactLinkRecord {
   return {
     id: row.id,
     orgId: row.orgId,
-    artifactId: row.artifactId,
-    kind: row.kind,
-    revisionNumber: row.revisionNumber,
     displayTail: row.displayTail,
     audience: row.audience,
     legacy: row.legacy,
@@ -34,6 +36,16 @@ function toShare(row: ArtifactShare): ArtifactShareRecord {
   }
 }
 
+function toShare(row: ArtifactShare): ArtifactShareRecord {
+  if (row.artifactId === null) throw new Error('a folder link read as an artifact link')
+  return { ...toLink(row), artifactId: row.artifactId, kind: row.kind, revisionNumber: row.revisionNumber }
+}
+
+function toFolderShare(row: ArtifactShare): ArtifactFolderShareRecord {
+  if (row.folderId === null) throw new Error('an artifact link read as a folder link')
+  return { ...toLink(row), folderId: row.folderId }
+}
+
 const targetWhere = (artifactId: string, target: ArtifactShareTarget): Prisma.ArtifactShareWhereInput => ({
   artifactId,
   legacy: false,
@@ -41,18 +53,110 @@ const targetWhere = (artifactId: string, target: ArtifactShareTarget): Prisma.Ar
   revisionNumber: target.kind === 'latest' ? null : target.revisionNumber
 })
 
+/** The object a link row belongs to, under a share lock, with its general access then; undefined when it is gone. */
+async function lockedTier(
+  tx: PrismaLike,
+  object: { artifactId: string } | { folderId: string },
+  orgId: string
+): Promise<{ generalAccess: string; latestRevision: number } | undefined> {
+  const rows =
+    'artifactId' in object
+      ? await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string }>>`
+          SELECT "latestRevision", "generalAccess"::text AS "generalAccess" FROM "artifact"
+          WHERE "id" = ${object.artifactId}::uuid AND "orgId" = ${orgId} FOR SHARE`
+      : await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string }>>`
+          SELECT 0 AS "latestRevision", "generalAccess"::text AS "generalAccess" FROM "artifact_folder"
+          WHERE "id" = ${object.folderId}::uuid AND "orgId" = ${orgId} FOR SHARE`
+  return rows[0]
+}
+
+type Settled =
+  { state: 'forbidden' | 'needs-token' | 'gone' } | { state: 'live'; row: ArtifactShare; turnedOn: boolean }
+
+/** The part of turning a link on that artifact links and folder addresses share, inside the caller's lock (§8.3). */
+async function settleTurnOn(
+  tx: PrismaLike,
+  where: Prisma.ArtifactShareWhereInput,
+  input: {
+    mayTurnOn: boolean
+    audience: ArtifactShareAudience
+    enabledByIdentity: string
+    fresh?: ArtifactShareToken
+    /** A live `org` link becomes `public`: general access chose Anyone with the link. */
+    switchToPublic: boolean
+    insert: (id: string, fresh: ArtifactShareToken, at: Date) => Promise<number>
+  }
+): Promise<Settled> {
+  const current = await tx.artifactShare.findFirst({ where })
+  if (current?.revokedAt === null) {
+    if (!input.switchToPublic || current.audience === 'public') return { state: 'live', row: current, turnedOn: false }
+    // An older client's `org` link becomes the public one, in the same lock as the check.
+    const switched = await tx.artifactShare.update({
+      where: { id: current.id },
+      data: { audience: 'public', enabledByIdentity: input.enabledByIdentity, updatedAt: new Date() }
+    })
+    return { state: 'live', row: switched, turnedOn: false }
+  }
+  if (!input.mayTurnOn) return { state: 'forbidden' }
+  const at = new Date()
+  if (current) {
+    // A concurrent turn-on that got there first wins, and its audience stands.
+    const [turned] = await tx.artifactShare.updateManyAndReturn({
+      where: { id: current.id, revokedAt: { not: null } },
+      data: { revokedAt: null, audience: input.audience, enabledByIdentity: input.enabledByIdentity, updatedAt: at }
+    })
+    if (turned) return { state: 'live', row: turned, turnedOn: true }
+    const now = await tx.artifactShare.findUnique({ where: { id: current.id } })
+    // Turned off again meanwhile: the caller starts over.
+    return now?.revokedAt === null ? { state: 'live', row: now, turnedOn: false } : { state: 'needs-token' }
+  }
+  if (!input.fresh) return { state: 'needs-token' }
+  const id = randomUUID()
+  // The unique indexes settle a concurrent creation without aborting this transaction.
+  const inserted = await input.insert(id, input.fresh, at)
+  const row = await tx.artifactShare.findFirst({ where })
+  if (!row) return { state: 'gone' }
+  if (row.revokedAt !== null) return { state: 'needs-token' }
+  return { state: 'live', row, turnedOn: inserted === 1 && row.id === id }
+}
+
+/** Give the row a new token under its lock, retiring the old one's hash; `legacy` for a legacy link, null when there is none. */
+async function resetRow(
+  tx: PrismaLike,
+  owner: Prisma.Sql,
+  orgId: string,
+  id: string,
+  token: ArtifactShareToken,
+  at: Date
+): Promise<ArtifactShare | 'legacy' | null> {
+  const locked = await tx.$queryRaw<Array<{ tokenHash: string; legacy: boolean }>>`
+    SELECT "tokenHash", "legacy" FROM "artifact_share"
+    WHERE "id" = ${id}::uuid AND "orgId" = ${orgId} AND ${owner} FOR UPDATE`
+  const current = locked[0]
+  if (!current) return null
+  if (current.legacy) return 'legacy'
+  await tx.artifactShareRetiredToken.create({ data: { tokenHash: current.tokenHash, shareId: id, retiredAt: at } })
+  return tx.artifactShare.update({
+    where: { id },
+    data: { tokenHash: token.tokenHash, sealedToken: token.sealedToken, displayTail: token.displayTail, updatedAt: at }
+  })
+}
+
+const pageWhere = (cursor: ArtifactSharePageQuery['cursor']): Prisma.ArtifactShareWhereInput =>
+  cursor
+    ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] }
+    : {}
+
 export class PgArtifactShareRepo implements ArtifactShareRepo {
   constructor(private readonly db: PrismaLike) {}
 
   async turnOn(input: ArtifactShareTurnOn): Promise<ArtifactShareTurnOnResult> {
     return withAmbientTx(this.db, async (tx) => {
       // The share lock waits out a retention sweep holding the row, so the revision read below sees its outcome.
-      const locked = await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string }>>`
-        SELECT "latestRevision", "generalAccess"::text AS "generalAccess" FROM "artifact"
-        WHERE "id" = ${input.artifactId}::uuid AND "orgId" = ${input.orgId} FOR SHARE`
-      const latestRevision = locked[0]?.latestRevision
+      const locked = await lockedTier(tx, { artifactId: input.artifactId }, input.orgId)
+      const latestRevision = locked?.latestRevision
       // A sharing change that chose the link acts only while general access still says so, so racing changes agree (§8.3).
-      const linkTier = locked[0]?.generalAccess === 'link'
+      const linkTier = locked?.generalAccess === 'link'
       const mayTurnOn = input.forLinkTier ? linkTier : input.mayTurnOn
       if (latestRevision === undefined || latestRevision === 0) return { state: 'gone' }
       if (input.target.kind === 'revision') {
@@ -61,51 +165,125 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
         })
         if (ready === 0) return { state: 'gone' }
       }
-      const where = { ...targetWhere(input.artifactId, input.target), orgId: input.orgId }
-      const current = await tx.artifactShare.findFirst({ where })
-      if (current?.revokedAt === null) {
-        if (!input.forLinkTier || !linkTier || current.audience === 'public') {
-          return { state: 'live', share: toShare(current), turnedOn: false }
-        }
-        // An older client's `org` link becomes the public one, in the same lock as the check.
-        const switched = await tx.artifactShare.update({
-          where: { id: current.id },
-          data: { audience: 'public', enabledByIdentity: input.enabledByIdentity, updatedAt: new Date() }
-        })
-        return { state: 'live', share: toShare(switched), turnedOn: false }
-      }
-      if (!mayTurnOn) return { state: 'forbidden' }
-      const at = new Date()
-      if (current) {
-        // A concurrent turn-on that got there first wins, and its audience stands.
-        const [turned] = await tx.artifactShare.updateManyAndReturn({
-          where: { id: current.id, revokedAt: { not: null } },
-          data: { revokedAt: null, audience: input.audience, enabledByIdentity: input.enabledByIdentity, updatedAt: at }
-        })
-        if (turned) return { state: 'live', share: toShare(turned), turnedOn: true }
-        const now = await tx.artifactShare.findUnique({ where: { id: current.id } })
-        // Turned off again meanwhile: the caller starts over.
-        return now?.revokedAt === null
-          ? { state: 'live', share: toShare(now), turnedOn: false }
-          : { state: 'needs-token' }
-      }
-      if (!input.fresh) return { state: 'needs-token' }
-      const id = randomUUID()
       const revisionNumber = input.target.kind === 'latest' ? null : input.target.revisionNumber
-      // The partial unique indexes settle a concurrent creation without aborting this transaction.
-      const inserted = await tx.$executeRaw`
-        INSERT INTO "artifact_share" ("id", "orgId", "artifactId", "kind", "revisionNumber", "tokenHash", "sealedToken",
-          "displayTail", "audience", "legacy", "createdByIdentity", "enabledByIdentity", "createdAt", "updatedAt")
-        VALUES (${id}::uuid, ${input.orgId}, ${input.artifactId}::uuid, ${input.target.kind}::"ArtifactShareKind",
-          ${revisionNumber}::int, ${input.fresh.tokenHash}, ${input.fresh.sealedToken}, ${input.fresh.displayTail},
-          ${input.audience}::"ArtifactShareAudience", false, ${input.enabledByIdentity}, ${input.enabledByIdentity},
-          ${at}, ${at})
-        ON CONFLICT DO NOTHING`
-      const row = await tx.artifactShare.findFirst({ where })
-      if (!row) return { state: 'gone' }
-      if (row.revokedAt !== null) return { state: 'needs-token' }
-      return { state: 'live', share: toShare(row), turnedOn: inserted === 1 && row.id === id }
+      const settled = await settleTurnOn(
+        tx,
+        { ...targetWhere(input.artifactId, input.target), orgId: input.orgId },
+        {
+          mayTurnOn,
+          audience: input.audience,
+          enabledByIdentity: input.enabledByIdentity,
+          ...(input.fresh ? { fresh: input.fresh } : {}),
+          switchToPublic: !!input.forLinkTier && linkTier,
+          insert: (id, fresh, at) => tx.$executeRaw`
+          INSERT INTO "artifact_share" ("id", "orgId", "artifactId", "kind", "revisionNumber", "tokenHash", "sealedToken",
+            "displayTail", "audience", "legacy", "createdByIdentity", "enabledByIdentity", "createdAt", "updatedAt")
+          VALUES (${id}::uuid, ${input.orgId}, ${input.artifactId}::uuid, ${input.target.kind}::"ArtifactShareKind",
+            ${revisionNumber}::int, ${fresh.tokenHash}, ${fresh.sealedToken}, ${fresh.displayTail},
+            ${input.audience}::"ArtifactShareAudience", false, ${input.enabledByIdentity}, ${input.enabledByIdentity},
+            ${at}, ${at})
+          ON CONFLICT DO NOTHING`
+        }
+      )
+      return settled.state === 'live'
+        ? { state: 'live', share: toShare(settled.row), turnedOn: settled.turnedOn }
+        : { state: settled.state }
     })
+  }
+
+  async turnOnFolder(input: {
+    orgId: string
+    folderId: string
+    enabledByIdentity: string
+    fresh?: ArtifactShareToken
+  }): Promise<
+    | { state: 'gone' | 'forbidden' | 'needs-token' }
+    | { state: 'live'; share: ArtifactFolderShareRecord; turnedOn: boolean }
+  > {
+    return withAmbientTx(this.db, async (tx) => {
+      // As an artifact's `latest` link chosen by general access: only while the folder still says Anyone with the link.
+      const locked = await lockedTier(tx, { folderId: input.folderId }, input.orgId)
+      if (!locked) return { state: 'gone' }
+      const settled = await settleTurnOn(
+        tx,
+        { folderId: input.folderId, orgId: input.orgId },
+        {
+          mayTurnOn: locked.generalAccess === 'link',
+          audience: 'public',
+          enabledByIdentity: input.enabledByIdentity,
+          ...(input.fresh ? { fresh: input.fresh } : {}),
+          switchToPublic: false,
+          insert: (id, fresh, at) => tx.$executeRaw`
+          INSERT INTO "artifact_share" ("id", "orgId", "folderId", "kind", "revisionNumber", "tokenHash", "sealedToken",
+            "displayTail", "audience", "legacy", "createdByIdentity", "enabledByIdentity", "createdAt", "updatedAt")
+          VALUES (${id}::uuid, ${input.orgId}, ${input.folderId}::uuid, 'latest'::"ArtifactShareKind", NULL,
+            ${fresh.tokenHash}, ${fresh.sealedToken}, ${fresh.displayTail}, 'public'::"ArtifactShareAudience", false,
+            ${input.enabledByIdentity}, ${input.enabledByIdentity}, ${at}, ${at})
+          ON CONFLICT DO NOTHING`
+        }
+      )
+      return settled.state === 'live'
+        ? { state: 'live', share: toFolderShare(settled.row), turnedOn: settled.turnedOn }
+        : { state: settled.state }
+    })
+  }
+
+  async findFolder(orgId: string, folderId: string): Promise<ArtifactFolderShareRecord | null> {
+    const row = await this.db.artifactShare.findFirst({ where: { orgId, folderId } })
+    return row ? toFolderShare(row) : null
+  }
+
+  async getFolder(orgId: string, folderId: string, id: string): Promise<ArtifactFolderShareRecord | null> {
+    const row = await this.db.artifactShare.findFirst({ where: { id, orgId, folderId } })
+    return row ? toFolderShare(row) : null
+  }
+
+  async revokeFolder(orgId: string, folderId: string, id: string, at: Date): Promise<ArtifactFolderShareRecord | null> {
+    await this.db.artifactShare.updateMany({
+      where: { id, orgId, folderId, revokedAt: null },
+      data: { revokedAt: at, updatedAt: at }
+    })
+    return this.getFolder(orgId, folderId, id)
+  }
+
+  async revokeFolderForTier(orgId: string, folderId: string, at: Date): Promise<number> {
+    return withAmbientTx(this.db, async (tx) => {
+      const tier = (await lockedTier(tx, { folderId }, orgId))?.generalAccess
+      if (tier === undefined || tier === 'link') return 0
+      const { count } = await tx.artifactShare.updateMany({
+        where: { orgId, folderId, revokedAt: null },
+        data: { revokedAt: at, updatedAt: at }
+      })
+      return count
+    })
+  }
+
+  async resetFolder(
+    orgId: string,
+    folderId: string,
+    id: string,
+    token: ArtifactShareToken,
+    at: Date
+  ): Promise<ArtifactFolderShareRecord | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      const row = await resetRow(tx, Prisma.sql`"folderId" = ${folderId}::uuid`, orgId, id, token, at)
+      return row && row !== 'legacy' ? toFolderShare(row) : null
+    })
+  }
+
+  async listActiveFoldersInOrg(
+    orgId: string,
+    page: ArtifactSharePageQuery
+  ): Promise<Array<{ share: ArtifactFolderShareRecord; folder: ArtifactFolderRecord }>> {
+    const rows = await this.db.artifactShare.findMany({
+      where: { orgId, folderId: { not: null }, revokedAt: null, ...pageWhere(page.cursor) },
+      include: { folder: { include: WITH_FOLDER } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: page.limit
+    })
+    return rows.flatMap(({ folder, ...share }) =>
+      folder ? [{ share: toFolderShare(share as ArtifactShare), folder: toFolder(folder) }] : []
+    )
   }
 
   async find(orgId: string, artifactId: string, target: ArtifactShareTarget): Promise<ArtifactShareRecord | null> {
@@ -164,10 +342,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
 
   async revokeLatestForTier(orgId: string, artifactId: string, at: Date): Promise<number> {
     return withAmbientTx(this.db, async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ generalAccess: string }>>`
-        SELECT "generalAccess"::text AS "generalAccess" FROM "artifact"
-        WHERE "id" = ${artifactId}::uuid AND "orgId" = ${orgId} FOR SHARE`
-      const tier = locked[0]?.generalAccess
+      const tier = (await lockedTier(tx, { artifactId }, orgId))?.generalAccess
       if (tier === undefined || tier === 'link') return 0
       const keep = tier === 'organization' ? { audience: { not: 'org' as const } } : {}
       const { count } = await tx.artifactShare.updateMany({
@@ -186,23 +361,8 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     at: Date
   ): Promise<ArtifactShareRecord | 'legacy' | null> {
     return withAmbientTx(this.db, async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ tokenHash: string; legacy: boolean }>>`
-        SELECT "tokenHash", "legacy" FROM "artifact_share"
-        WHERE "id" = ${id}::uuid AND "orgId" = ${orgId} AND "artifactId" = ${artifactId}::uuid FOR UPDATE`
-      const current = locked[0]
-      if (!current) return null
-      if (current.legacy) return 'legacy'
-      await tx.artifactShareRetiredToken.create({ data: { tokenHash: current.tokenHash, shareId: id, retiredAt: at } })
-      const row = await tx.artifactShare.update({
-        where: { id },
-        data: {
-          tokenHash: token.tokenHash,
-          sealedToken: token.sealedToken,
-          displayTail: token.displayTail,
-          updatedAt: at
-        }
-      })
-      return toShare(row)
+      const row = await resetRow(tx, Prisma.sql`"artifactId" = ${artifactId}::uuid`, orgId, id, token, at)
+      return row === null || row === 'legacy' ? row : toShare(row)
     })
   }
 
@@ -211,11 +371,12 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     artifactIds: readonly string[]
   ): Promise<Array<{ artifactId: string; audience: ArtifactShareAudience }>> {
     if (artifactIds.length === 0) return []
-    return this.db.artifactShare.findMany({
+    const rows = await this.db.artifactShare.findMany({
       where: { orgId, artifactId: { in: [...artifactIds] }, revokedAt: null },
       select: { artifactId: true, audience: true },
       distinct: ['artifactId', 'audience']
     })
+    return rows.flatMap((row) => (row.artifactId ? [{ artifactId: row.artifactId, audience: row.audience }] : []))
   }
 
   async listActiveInOrg(
@@ -223,31 +384,26 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     audience: ArtifactShareAudience,
     page: ArtifactSharePageQuery
   ): Promise<Array<{ share: ArtifactShareRecord; artifact: ArtifactRecord }>> {
-    const cursor = page.cursor
     const rows = await this.db.artifactShare.findMany({
-      where: {
-        orgId,
-        audience,
-        revokedAt: null,
-        ...(cursor
-          ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] }
-          : {})
-      },
+      where: { orgId, audience, artifactId: { not: null }, revokedAt: null, ...pageWhere(page.cursor) },
       include: { artifact: { include: WITH_ACCESS } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: page.limit
     })
-    return rows.map(({ artifact, ...share }) => ({ share: toShare(share), artifact: toArtifact(artifact) }))
+    return rows.flatMap(({ artifact, ...share }) =>
+      artifact ? [{ share: toShare(share as ArtifactShare), artifact: toArtifact(artifact) }] : []
+    )
   }
 
-  async findByTokenHash(tokenHash: string): Promise<{ share: ArtifactShareRecord; artifact: ArtifactRecord } | null> {
+  async findByTokenHash(tokenHash: string): Promise<ArtifactLinkByToken | null> {
     const row = await this.db.artifactShare.findUnique({
       where: { tokenHash },
-      include: { artifact: { include: WITH_ACCESS } }
+      include: { artifact: { include: WITH_ACCESS }, folder: { include: WITH_FOLDER } }
     })
     if (!row) return null
-    const { artifact, ...share } = row
-    return { share: toShare(share), artifact: toArtifact(artifact) }
+    const { artifact, folder, ...share } = row
+    if (artifact) return { object: 'artifact', share: toShare(share as ArtifactShare), artifact: toArtifact(artifact) }
+    return folder ? { object: 'folder', share: toFolderShare(share as ArtifactShare), folder: toFolder(folder) } : null
   }
 
   async isRetiredToken(tokenHash: string): Promise<boolean> {

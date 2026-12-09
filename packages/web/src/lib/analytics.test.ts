@@ -76,6 +76,12 @@ describe('share-link tokens', () => {
       $set_once: { $initial_current_url: 'https://console.example.test/share/[token]' }
     })
     expect(before_send(null)).toBeNull()
+    // A folder's public address keeps its kind, never its token (artifacts.md §15).
+    const folder = { event: '$pageview', properties: { $pathname: '/share/folders/abcDEF0123456789_-xyz?folder=x' } }
+    expect(before_send(folder)).toEqual({
+      event: '$pageview',
+      properties: { $pathname: '/share/folders/[token]?folder=x' }
+    })
   })
 })
 

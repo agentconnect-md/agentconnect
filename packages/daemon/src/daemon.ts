@@ -13188,7 +13188,8 @@ export class Daemon {
         { thread },
         this.cpClient?.supportsArtifactShares?.() === true,
         this.cpClient?.supportsArtifactDelete?.() === true,
-        this.cpClient?.supportsArtifactSharing?.() === true
+        this.cpClient?.supportsArtifactSharing?.() === true,
+        this.cpClient?.supportsArtifactFolders?.() === true
       )
     ]
     // §14.2 brokers: a host's tools ride with any repository the agent holds there, and the clamped lease still authorizes each call.
@@ -16168,6 +16169,7 @@ export class Daemon {
       baseServed: () => this.cpClient?.supportsArtifactBase?.() === true,
       forkServed: () => this.cpClient?.supportsArtifactFork?.() === true,
       sharingServed: () => this.cpClient?.supportsArtifactSharing?.() === true,
+      foldersServed: () => this.cpClient?.supportsArtifactFolders?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),
       begin: async (req) => {
         const begun = await client()
@@ -16196,6 +16198,8 @@ export class Daemon {
       generalAccess: (req) => client().setArtifactGeneralAccess(req, this.orgForAgent(req.agentId)),
       unshare: (req) => client().unshareArtifact(req, this.orgForAgent(req.agentId)),
       delete: (req) => client().deleteArtifact(req, this.orgForAgent(req.agentId)),
+      createFolder: (req) => client().createArtifactFolder(req, this.orgForAgent(req.agentId)),
+      listFolders: (req) => client().listArtifactFolders(req, this.orgForAgent(req.agentId)),
       network: () => this.transferNetwork(),
       maxFileBytes: () => Math.min(ARTIFACT_MAX_BYTES, this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES),
       normalizePath: async (ctx, path) => {

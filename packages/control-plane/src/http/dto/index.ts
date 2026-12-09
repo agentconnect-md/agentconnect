@@ -6041,6 +6041,78 @@ export const SharedArtifactDto = z.object({
     manifest: z.object({ entry: z.string(), files: z.array(ArtifactManifestFileDto) })
   })
 })
+// ── A folder's public address (artifacts.md §4.1, §15): one `public` link per folder, live while it is Anyone with the link ──
+export const ArtifactFolderShareParams = ArtifactFolderParams.extend({ shareId: z.string().uuid() })
+/** A folder's address as its managers see it; the same fields as an artifact's `latest` link, with its folder. */
+export const ArtifactFolderShareDto = ArtifactShareDto.omit({
+  artifactId: true,
+  kind: true,
+  revision: true,
+  legacy: true
+}).extend({
+  folderId: z.string(),
+  /** The console path that opens it, `/share/folders/<token>`; null with `token`. */
+  linkPath: z.string().nullable()
+})
+export const ArtifactFolderShareListDto = z.object({ shares: z.array(ArtifactFolderShareDto) })
+export const OrgArtifactFolderShareListQuery = OrgArtifactShareListQuery.omit({ audience: true })
+/** A moderated folder address: the address's fields and its folder's name and owner, never its content or address. */
+export const OrgArtifactFolderShareDto = ArtifactFolderShareDto.extend({
+  folder: z.object({
+    id: z.string(),
+    name: z.string(),
+    owner: ArtifactDto.shape.owner,
+    /** Whether the caller may open the folder in the console. */
+    viewerCanView: z.boolean()
+  })
+})
+export const OrgArtifactFolderSharePageDto = z.object({
+  shares: z.array(OrgArtifactFolderShareDto),
+  nextCursor: z.string().nullable()
+})
+/** A folder's share page read: the token, the folder below the shared one to open (absent: the shared one) and a page cursor. */
+export const SharedArtifactFolderBody = z
+  .object({
+    token: z.string().min(1).max(256),
+    folderId: z.string().uuid().optional(),
+    cursor: z.string().min(1).max(400).optional()
+  })
+  .strict()
+const SharedFolderRefDto = z.object({ id: z.string(), name: z.string() })
+/** What a folder's public address shows (§15): one folder under the shared one, its subfolders then its artifacts, no owner or list. */
+export const SharedArtifactFolderDto = z.object({
+  /** The shared folder, which the address opens. */
+  root: SharedFolderRefDto,
+  /** The folder read now: `root` or one in it. */
+  folder: SharedFolderRefDto,
+  /** From `root` down to `folder`, both included. */
+  path: z.array(SharedFolderRefDto),
+  organization: z.object({ name: z.string() }),
+  sharedAt: z.string(),
+  /** The folders in `folder` on this page, by name; they come before any artifact. */
+  folders: z.array(SharedFolderRefDto.extend({ updatedAt: z.string() })),
+  /** The artifacts in `folder` on this page, newest-updated first, each with its newest ready revision. */
+  artifacts: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      /** As `listArtifacts`' `kind`: what the console renders it as. */
+      kind: z.string(),
+      updatedAt: z.string(),
+      revision: z.object({ number: z.number().int(), entry: z.string(), entryMediaType: z.string() })
+    })
+  ),
+  /** Pass back as `cursor` for the rest of the folder; null on the last page. */
+  nextCursor: z.string().nullable()
+})
+/** One artifact in a public folder, by the folder's token. */
+export const SharedFolderArtifactBody = z
+  .object({ token: z.string().min(1).max(256), artifactId: z.string().uuid() })
+  .strict()
+export const SharedFolderArtifactFileBody = SharedArtifactFileBody.extend({ artifactId: z.string().uuid() }).strict()
+export const SharedFolderArtifactFilesBody = SharedArtifactFilesBody.extend({ artifactId: z.string().uuid() }).strict()
+/** `readSharedArtifact`'s body for an artifact in a public folder, with the folder it is directly in. */
+export const SharedFolderArtifactDto = SharedArtifactDto.extend({ folder: SharedFolderRefDto })
 /** Screenshot storage an organization used (computer-use.md §9): bytes written in the window and held now. */
 export const ComputerScreenshotUsageDto = z.object({
   from: z.string(),

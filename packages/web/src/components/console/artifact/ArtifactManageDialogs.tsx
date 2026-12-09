@@ -14,11 +14,18 @@ import {
   ApiError,
   deleteArtifact,
   getArtifact,
+  resetArtifactFolderShare,
   resetArtifactShare,
+  revokeArtifactFolderShare,
   revokeArtifactShare,
   updateArtifact
 } from '@/lib/api'
-import { artifactPath, type OrgArtifactDto, type OrgArtifactShareDto } from '@/lib/artifact'
+import {
+  artifactPath,
+  type OrgArtifactDto,
+  type OrgArtifactFolderShareDto,
+  type OrgArtifactShareDto
+} from '@/lib/artifact'
 import {
   ARTIFACT_TITLE_MAX,
   ARTIFACT_AUDIENCE_FIXED,
@@ -306,6 +313,100 @@ export function ResetPublicShareDialog({
       onClose={onClose}
     >
       <span data-artifact-dialog="reset">{t('public.resetBody', { title: share.artifact.title })}</span>
+    </ConfirmationDialog>
+  )
+}
+
+/** Turns a public folder's address off from the review page (§6.3, §15); the folder becomes Restricted. */
+export function RevokePublicFolderDialog({
+  share,
+  onDone,
+  onClose
+}: {
+  share: Pick<OrgArtifactFolderShareDto, 'id' | 'folder'>
+  onDone: () => void
+  onClose: () => void
+}) {
+  const t = useTranslations('Artifacts.manage')
+  const refusal = useRefusal()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const confirm = async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await revokeArtifactFolderShare(share.folder.id, share.id)
+      onDone()
+      onClose()
+    } catch (e) {
+      // Gone already: the list only needs reading again.
+      if (e instanceof ApiError && e.status === 404) {
+        onDone()
+        onClose()
+        return
+      }
+      setError(refusal(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <ConfirmationDialog
+      title={t('public.revokeFolderTitle')}
+      confirmLabel={t('public.revoke')}
+      busy={busy}
+      busyLabel={t('public.revoking')}
+      error={error}
+      destructive
+      onConfirm={() => void confirm()}
+      onClose={onClose}
+    >
+      <span data-artifact-dialog="revoke-folder">{t('public.revokeFolderBody', { name: share.folder.name })}</span>
+    </ConfirmationDialog>
+  )
+}
+
+/** A new address for a public folder (P7), without opening it. */
+export function ResetPublicFolderDialog({
+  share,
+  onDone,
+  onClose
+}: {
+  share: Pick<OrgArtifactFolderShareDto, 'id' | 'folder'>
+  onDone: () => void
+  onClose: () => void
+}) {
+  const t = useTranslations('Artifacts.manage')
+  const refusal = useRefusal()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const confirm = async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await resetArtifactFolderShare(share.folder.id, share.id)
+      onDone()
+      onClose()
+    } catch (e) {
+      setError(refusal(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <ConfirmationDialog
+      title={t('public.resetTitle')}
+      confirmLabel={t('public.reset')}
+      busy={busy}
+      busyLabel={t('public.resetting')}
+      error={error}
+      destructive
+      onConfirm={() => void confirm()}
+      onClose={onClose}
+    >
+      <span data-artifact-dialog="reset-folder">{t('public.resetFolderBody', { name: share.folder.name })}</span>
     </ConfirmationDialog>
   )
 }

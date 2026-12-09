@@ -5665,6 +5665,8 @@ model ArtifactFolder {
   children    ArtifactFolder[]     @relation("ArtifactFolderTree")
   artifacts   Artifact[]
   access      ArtifactAccess[]
+  // Its public address, live while its general access is Anyone with the link (§15).
+  link        ArtifactShare?
   // Every folder above it and itself, with the distance, so role reads and SQL lists need no recursion.
   ancestry    ArtifactFolderPath[] @relation("ArtifactFolderPathDescendant")
   descendants ArtifactFolderPath[] @relation("ArtifactFolderPathAncestor")
@@ -5796,7 +5798,9 @@ enum ArtifactShareKind {
 model ArtifactShare {
   id                String                @id @db.Uuid
   orgId             String
-  artifactId        String                @db.Uuid
+  // Exactly one of the two: an artifact's link, or a folder's public address (artifacts.md §4.1).
+  artifactId        String?               @db.Uuid
+  folderId          String?               @unique @db.Uuid
   kind              ArtifactShareKind
   // Set for a `revision` link, null for `latest`; a newer revision never moves it.
   revisionNumber    Int?
@@ -5816,7 +5820,8 @@ model ArtifactShare {
   updatedAt         DateTime              @default(now()) @db.Timestamptz(3)
   revokedAt         DateTime?             @db.Timestamptz(3)
 
-  artifact      Artifact                    @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  artifact      Artifact?                   @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  folder        ArtifactFolder?             @relation(fields: [folderId], references: [id], onDelete: Cascade)
   retiredTokens ArtifactShareRetiredToken[]
 
   @@index([artifactId, revisionNumber])

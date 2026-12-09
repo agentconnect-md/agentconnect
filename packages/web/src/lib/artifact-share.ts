@@ -4,6 +4,7 @@ import {
   ARTIFACTS_NOT_ENABLED,
   type ArtifactAccessEntry,
   type ArtifactDto,
+  type ArtifactFolderShareDto,
   type ArtifactFolderDto,
   type ArtifactFolderRef,
   type ArtifactGeneralAccessTier,
@@ -93,16 +94,11 @@ export function chatIdentityOf(text: string): string | null {
   return identity.length <= 512 && !identity.startsWith('user:') && CHAT_IDENTITY.test(identity) ? identity : null
 }
 
-/** The general access tiers offered; Anyone in the conversation only on an object created in one (§6.2), and `link` unless left out. */
-export function generalAccessTiers(
-  sharing: Pick<ArtifactSharing, 'conversation'> & { generalAccess?: Pick<ArtifactSharing['generalAccess'], 'tier'> },
-  opts: { link?: boolean } = {}
-): ArtifactGeneralAccessTier[] {
-  const tiers: ArtifactGeneralAccessTier[] = sharing.conversation
+/** The general access tiers offered, artifacts and folders alike; Anyone in the conversation only on an object created in one (§6.2). */
+export function generalAccessTiers(sharing: Pick<ArtifactSharing, 'conversation'>): ArtifactGeneralAccessTier[] {
+  return sharing.conversation
     ? ['restricted', 'conversation', 'organization', 'link']
     : ['restricted', 'organization', 'link']
-  // The tier in force is always offered, so the menu can name it.
-  return opts.link === false && sharing.generalAccess?.tier !== 'link' ? tiers.filter((tier) => tier !== 'link') : tiers
 }
 
 const TIER_RANK: Record<ArtifactGeneralAccessTier, number> = {
@@ -237,6 +233,18 @@ export function copyLinkAddress(
   if (tier !== 'link') return consoleAddress
   const latest = shares ? publicLatestShare(shares) : null
   return latest ? shareLink(latest, origin) : null
+}
+
+/** What Copy link copies for a folder: its public page under Anyone with the link, its console address otherwise (§15). */
+export function folderCopyLinkAddress(
+  tier: ArtifactGeneralAccessTier,
+  shares: readonly Pick<ArtifactFolderShareDto, 'live' | 'link' | 'linkPath'>[] | undefined,
+  consoleAddress: string,
+  origin: string
+): string | null {
+  if (tier !== 'link') return consoleAddress
+  const live = shares?.find((share) => share.live)
+  return live ? shareLink(live, origin) : null
 }
 
 /** The links listed apart: live revision links, a members `latest` link made before D31, and live legacy links. */

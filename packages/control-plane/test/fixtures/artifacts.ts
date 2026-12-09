@@ -5,12 +5,18 @@ import { SourceCacheObjectError, type SourceCacheObjectHead } from '@agentconnec
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon, seedSessionMeta } from './seed.js'
 import { createArtifactService, type ArtifactServiceDeps } from '../../src/artifacts/service.js'
-import { ArtifactShareCodec, ArtifactShareService, generalAccessFollowsLatestLink } from '../../src/artifacts/shares.js'
+import {
+  ArtifactShareCodec,
+  ArtifactShareService,
+  generalAccessFollowsFolderLink,
+  generalAccessFollowsLatestLink
+} from '../../src/artifacts/shares.js'
 import { systemClock } from '../../src/domain/clock.js'
 import { FileTransferConfigSchema } from '../../src/file-transfer/config.js'
 import { createFileTransfer } from '../../src/file-transfer/transfer.js'
 import {
   PgAgentRepo,
+  PgArtifactFolderRepo,
   PgArtifactRepo,
   PgArtifactShareRepo,
   PgOrgRepo,
@@ -104,8 +110,10 @@ export function harness(
       cipher: TEST_SEALING_CIPHER,
       clock: systemClock,
       webAppUrl: 'https://console.example.test',
-      latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma))
+      latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma)),
+      folderLinkChanged: generalAccessFollowsFolderLink(new PgArtifactFolderRepo(prisma))
     }),
+    folders: new PgArtifactFolderRepo(prisma),
     webAppUrl: 'https://console.example.test',
     uploadUrlSeconds: 900,
     now: () => clock.now,

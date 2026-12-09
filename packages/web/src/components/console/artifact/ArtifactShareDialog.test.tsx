@@ -25,7 +25,8 @@ const api = vi.hoisted(() => ({
   transfer: vi.fn(),
   getFolder: vi.fn(),
   setFolderAccess: vi.fn(),
-  setFolderGeneral: vi.fn()
+  setFolderGeneral: vi.fn(),
+  folderLinks: vi.fn()
 }))
 const who = vi.hoisted(() => ({ userId: 'u-ana' }))
 
@@ -42,7 +43,8 @@ vi.mock(import('@/lib/api'), async (importOriginal) => ({
   transferArtifactOwnership: api.transfer,
   getArtifactFolder: api.getFolder,
   setArtifactFolderAccess: api.setFolderAccess,
-  setArtifactFolderGeneralAccess: api.setFolderGeneral
+  setArtifactFolderGeneralAccess: api.setFolderGeneral,
+  listArtifactFolderShares: api.folderLinks
 }))
 vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({
@@ -215,6 +217,7 @@ beforeEach(() => {
   who.userId = 'u-ana'
   for (const fn of Object.values(api)) fn.mockReset()
   api.list.mockResolvedValue([])
+  api.folderLinks.mockResolvedValue([])
   onClose.mockReset()
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -634,7 +637,7 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     )
   })
 
-  it('shares a folder through the folder routes, with what its parent gives, and no link of its own yet', async () => {
+  it('shares a folder through the folder routes, with what its parent gives', async () => {
     api.getFolder.mockResolvedValue(
       folderOf({
         id: PARENT,
@@ -668,7 +671,7 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     await click(menu('tier'))
     expect(
       [...document.querySelectorAll<HTMLElement>('[data-share-choice]')].map((el) => el.dataset.shareChoice)
-    ).toEqual(['restricted', 'organization'])
+    ).toEqual(['restricted', 'organization', 'link'])
     await click(menu('tier'))
     await type('ben')
     await click(options()[0])
@@ -702,5 +705,61 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     expect(field()).toBeNull()
     expect(dialog().querySelector('[data-share-menu]')).toBeNull()
     expect(dialog().querySelector('[role="switch"]')).toBeNull()
+  })
+
+  it('makes a folder Anyone with the link after the public notice, then copies its public page', async () => {
+    // Only the owner shares (D42): Ana owns this folder.
+    const folder = folderOf({
+      owner: person('u-ana', 'Ana'),
+      viewerIsOwner: true,
+      role: 'owner',
+      sharing: sharingOf({ owner: person('u-ana', 'Ana'), entries: [] }),
+      permissions: {
+        addTo: true,
+        rename: true,
+        share: true,
+        move: true,
+        transferOwnership: true,
+        setEditorsCanShare: false,
+        delete: true
+      }
+    })
+    const address = {
+      id: 'folder-share-1',
+      folderId: FOLDER,
+      audience: 'public' as const,
+      live: true,
+      displayTail: '…tok123',
+      enabledBy: person('u-ana', 'Ana'),
+      createdBy: person('u-ana', 'Ana'),
+      createdAt: '2026-12-08T10:00:00.000Z',
+      updatedAt: '2026-12-08T10:00:00.000Z',
+      revokedAt: null,
+      token: 'tok',
+      linkPath: '/share/folders/tok',
+      link: 'https://console.example.test/share/folders/tok'
+    }
+    api.setFolderGeneral.mockResolvedValue({
+      ...folder,
+      sharing: { ...folder.sharing, generalAccess: { tier: 'link', role: 'viewer', listed: false } }
+    })
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <FolderShareDialog folder={folder} onClose={onClose} />
+        </SWRConfig>
+      )
+    })
+    await settle()
+    expect(api.folderLinks).toHaveBeenCalledWith(FOLDER)
+    await pick(menu('tier'), 'link')
+    expect(api.setFolderGeneral).not.toHaveBeenCalled()
+    expect(confirmBox()?.textContent).toContain('everything in this folder')
+    api.folderLinks.mockResolvedValue([address])
+    await click(button('Share with anyone', confirmBox()!))
+    expect(api.setFolderGeneral).toHaveBeenCalledWith(FOLDER, { tier: 'link', role: 'viewer', listed: false })
+    expect(api.setGeneral).not.toHaveBeenCalled()
+    await click(copyLink())
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(address.link)
   })
 })

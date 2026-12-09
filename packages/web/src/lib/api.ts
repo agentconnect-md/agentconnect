@@ -112,7 +112,11 @@ import type {
   OrgArtifactPageDto,
   OrgArtifactSharePageDto,
   SessionArtifactPageDto,
-  SharedArtifactDto
+  SharedArtifactDto,
+  ArtifactFolderShareDto,
+  OrgArtifactFolderSharePageDto,
+  SharedArtifactFolderDto,
+  SharedFolderArtifactDto
 } from '@/lib/artifact'
 
 /** A non-2xx CP response. `status` lets callers branch without parsing strings;
@@ -3721,6 +3725,38 @@ export function listOrgArtifactShares(
   return apiGet<OrgArtifactSharePageDto>(`${orgBase(opts.orgId)}/artifact-shares?${q.toString()}`)
 }
 
+/** Organization owners only: one page of the organization's public folders, newest first (artifacts.md §6.3, §15). */
+export function listOrgArtifactFolderShares(
+  opts: { cursor?: string; limit?: number; orgId?: string } = {}
+): Promise<OrgArtifactFolderSharePageDto> {
+  const q = new URLSearchParams()
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  if (opts.cursor) q.set('cursor', opts.cursor)
+  return apiGet<OrgArtifactFolderSharePageDto>(`${orgBase(opts.orgId)}/artifact-folder-shares?${q.toString()}`)
+}
+
+const folderShareBase = (folderId: string, shareId: string) =>
+  `${orgBase()}/artifact-folders/${encodeURIComponent(folderId)}/shares/${encodeURIComponent(shareId)}`
+
+/** A folder's public address, live or off; empty when it never had one. */
+export async function listArtifactFolderShares(folderId: string): Promise<ArtifactFolderShareDto[]> {
+  return (
+    await apiGet<{ shares: ArtifactFolderShareDto[] }>(
+      `${orgBase()}/artifact-folders/${encodeURIComponent(folderId)}/shares`
+    )
+  ).shares
+}
+
+/** Turns a folder's public address off, which leaves the folder Restricted. */
+export function revokeArtifactFolderShare(folderId: string, shareId: string): Promise<void> {
+  return apiDelete<void>(folderShareBase(folderId, shareId))
+}
+
+/** Gives a folder's public address a new token; the old one answers "revoked". */
+export function resetArtifactFolderShare(folderId: string, shareId: string): Promise<ArtifactFolderShareDto> {
+  return apiPost<ArtifactFolderShareDto>(`${folderShareBase(folderId, shareId)}/reset`, {})
+}
+
 /** A short-lived signed GET for one manifest file, signed as an `octet-stream` attachment so the console renders the bytes itself. */
 export function getArtifactFileUrl(artifactId: string, revision: number, path: string): Promise<ArtifactFileUrlDto> {
   const q = new URLSearchParams({ path })
@@ -3918,6 +3954,51 @@ export async function signSharedArtifactFileUrls(
   return (
     await sharePost<{ files: ArtifactFileUrlDto[] }>('/artifact-shares/files', {
       token,
+      paths,
+      ...(revision === undefined ? {} : { revision })
+    })
+  ).files
+}
+
+/** One page of a public folder, or of `folderId` in it (artifacts.md §15). */
+export function readSharedArtifactFolder(
+  token: string,
+  opts: { folderId?: string; cursor?: string } = {}
+): Promise<SharedArtifactFolderDto> {
+  return sharePost<SharedArtifactFolderDto>('/artifact-folder-shares/read', { token, ...opts })
+}
+
+/** An artifact in a public folder, by the folder's token. */
+export function readSharedFolderArtifact(token: string, artifactId: string): Promise<SharedFolderArtifactDto> {
+  return sharePost<SharedFolderArtifactDto>('/artifact-folder-shares/artifact', { token, artifactId })
+}
+
+/** `getSharedArtifactFileUrl` for an artifact in a public folder. */
+export function getSharedFolderArtifactFileUrl(
+  token: string,
+  artifactId: string,
+  path: string,
+  revision?: number
+): Promise<ArtifactFileUrlDto> {
+  return sharePost<ArtifactFileUrlDto>('/artifact-folder-shares/file', {
+    token,
+    artifactId,
+    path,
+    ...(revision === undefined ? {} : { revision })
+  })
+}
+
+/** `signSharedArtifactFileUrls` for an artifact in a public folder. */
+export async function signSharedFolderArtifactFileUrls(
+  token: string,
+  artifactId: string,
+  paths: readonly string[],
+  revision?: number
+): Promise<ArtifactFileUrlDto[]> {
+  return (
+    await sharePost<{ files: ArtifactFileUrlDto[] }>('/artifact-folder-shares/files', {
+      token,
+      artifactId,
       paths,
       ...(revision === undefined ? {} : { revision })
     })

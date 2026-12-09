@@ -12,6 +12,7 @@ import { ShareAvatar } from '@/components/console/VisibilityField'
 import {
   ApiError,
   getArtifactFolder,
+  listArtifactFolderShares,
   listArtifactShares,
   memberDisplayName,
   removeArtifactAccess,
@@ -41,6 +42,7 @@ import {
   ARTIFACT_TRANSFER_FORBIDDEN,
   ARTIFACT_TRANSFER_TARGET_INVALID,
   copyLinkAddress,
+  folderCopyLinkAddress,
   generalAccessHeldByFolder,
   generalAccessTiers,
   inheritedFrom,
@@ -182,9 +184,13 @@ function ShareDialogContent({
   const [manualCopy, setManualCopy] = useState(false)
   const { copied, copy } = useCopy(() => setManualCopy(true))
 
-  // A folder has no links of its own yet; its public page comes with Anyone with the link on folders.
+  // An artifact's links; a folder has one, the public address Anyone with the link turns on (§15).
   const sharesKey = isArtifact ? consoleKeys.artifactShares(activeOrg?.id, item.id) : null
   const list = useSWR(sharesKey, ([, , , id]) => listArtifactShares(id), { revalidateOnFocus: false })
+  const folderSharesKey = isArtifact ? null : consoleKeys.artifactFolderShares(activeOrg?.id, item.id)
+  const folderLinks = useSWR(folderSharesKey, ([, , , id]) => listArtifactFolderShares(id), {
+    revalidateOnFocus: false
+  })
   const cacheKey = isArtifact
     ? consoleKeys.artifact(activeOrg?.id, item.id)
     : consoleKeys.artifactFolder(activeOrg?.id, item.id)
@@ -239,7 +245,7 @@ function ShareDialogContent({
       }
       setCurrent(next)
       void mutate(cacheKey, next.value, { revalidate: false })
-      if (linksChange && isArtifact) void list.mutate()
+      if (linksChange) void (isArtifact ? list.mutate() : folderLinks.mutate())
     } catch (e) {
       setError({ where, message: refusal(e) })
       // An object gone meanwhile, or one the caller can no longer view, is read again.
@@ -586,8 +592,10 @@ function ShareDialogContent({
             >
               {goingPublic ? (
                 <PublicNotice>
-                  <span>{t('confirm.recall')}</span>
-                  <span data-artifact-share-latest-notice="">{t('confirm.latest')}</span>
+                  <span>{isArtifact ? t('confirm.recall') : t('confirm.recallFolder')}</span>
+                  <span data-artifact-share-latest-notice="">
+                    {isArtifact ? t('confirm.latest') : t('confirm.latestFolder')}
+                  </span>
                 </PublicNotice>
               ) : (
                 <div className={`flex flex-col gap-1 ${HINT}`}>
@@ -606,7 +614,8 @@ function ShareDialogContent({
   ).href
   const address = isArtifact
     ? copyLinkAddress(general.tier, list.data, consoleAddress, window.location.origin)
-    : consoleAddress
+    : folderCopyLinkAddress(general.tier, folderLinks.data, consoleAddress, window.location.origin)
+  const linksRead = isArtifact ? list.data || list.error : folderLinks.data || folderLinks.error
   const errorAt = (where: ErrorPlace) =>
     error?.where === where ? (
       <div role="alert" className={ERROR}>
@@ -678,7 +687,7 @@ function ShareDialogContent({
                   <ShareMenu
                     label={t('generalAccess')}
                     value={general.tier}
-                    choices={generalAccessTiers(sharing, { link: isArtifact }).map((tier) => ({
+                    choices={generalAccessTiers(sharing).map((tier) => ({
                       value: tier,
                       label: tierLabel(tier)
                     }))}
@@ -751,7 +760,7 @@ function ShareDialogContent({
             </div>
           ) : null}
           {manualCopy && address ? <ManualCopy link={address} /> : null}
-          {general.tier === 'link' && !address && (list.data || list.error) ? (
+          {general.tier === 'link' && !address && linksRead ? (
             <div role="alert" className={ERROR}>
               {t('linkUnavailable')}
             </div>

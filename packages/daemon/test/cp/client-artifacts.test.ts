@@ -7,6 +7,7 @@ import {
   ARTIFACT_FORK_FEATURE,
   ARTIFACT_SHARES_FEATURE,
   ARTIFACT_SHARING_FEATURE,
+  ARTIFACT_FOLDERS_FEATURE,
   ARTIFACTS_FEATURE,
   buildEnvelope
 } from '@agentconnect.md/protocol'
@@ -304,6 +305,30 @@ describe('CpClient artifact requests', () => {
     const ok = { artifactId: ARTIFACT, title: 'Report', deletedAt: '2026-11-27T10:00:00.000Z' }
     t.pushInbound(JSON.stringify(buildEnvelope('artifact/delete/ok', ok, { corr: sent.id, orgId: ORG })))
     await expect(deleted).resolves.toEqual(ok)
+    client.stop()
+  })
+
+  it('creates and lists folders only toward a CP that also advertises artifact-folders-v1', async () => {
+    const list = { agentId: AGENT, sessionId: 'webchat:s-1', parentId: 'root' as const }
+    const older = await ready([ARTIFACTS_FEATURE, ARTIFACT_SHARES_FEATURE, ARTIFACT_SHARING_FEATURE])
+    expect(older.client.supportsArtifactFolders()).toBe(false)
+    await expect(older.client.listArtifactFolders(list)).rejects.toThrow(/does not answer artifact\/folder\/list/)
+    await expect(
+      older.client.createArtifactFolder({ agentId: AGENT, sessionId: 'webchat:s-1', name: 'x' })
+    ).rejects.toThrow(/does not answer artifact\/folder\/create/)
+    expect(sentOf(older.t, 'artifact/folder/list')).toEqual([])
+    older.client.stop()
+
+    const { client, t } = await ready([ARTIFACTS_FEATURE, ARTIFACT_FOLDERS_FEATURE])
+    expect(client.supportsArtifactFolders()).toBe(true)
+    const listed = client.listArtifactFolders(list)
+    await tick()
+    const [sent] = sentOf(t, 'artifact/folder/list')
+    expect(sent.orgId).toBe(ORG)
+    t.pushInbound(
+      JSON.stringify(buildEnvelope('artifact/folder/list/ok', { folders: [] }, { corr: sent.id, orgId: ORG }))
+    )
+    await expect(listed).resolves.toEqual({ folders: [] })
     client.stop()
   })
 

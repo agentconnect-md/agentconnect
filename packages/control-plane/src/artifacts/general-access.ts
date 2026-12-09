@@ -1,25 +1,62 @@
-// Setting an artifact's or a folder's general access, an artifact's with its link coupling (artifacts.md §6.2, §8.3, §15), for the console routes and the agent's share tool.
+// Setting an artifact's or a folder's general access with its link coupling (artifacts.md §6.2, §8.3, §15), for the console routes and the agent's share tool.
 import { withGeneralAccess, type GeneralAccessChange } from '../authorization/artifact-roles.js'
 import type {
   ArtifactFolderRecord,
   ArtifactFolderRepo,
+  ArtifactFolderShareRecord,
+  ArtifactLinkRecord,
   ArtifactRecord,
   ArtifactRepo,
   ArtifactShareRecord
 } from '../persistence/ports.js'
 import type { ArtifactLink, ArtifactShareService } from './shares.js'
 
+/** Under Anyone with the link: the link that is its public address, and whether this request turned it on. */
+export interface PublicLink<S extends ArtifactLinkRecord> {
+  share: S
+  link: ArtifactLink
+  turnedOn: boolean
+}
+
 export type GeneralAccessResult =
   | { state: 'no-conversation' }
   | { state: 'gone' }
-  | {
-      state: 'set'
-      artifact: ArtifactRecord
-      /** Under Anyone with the link: the `latest` link that is its public address. */
-      publicLink?: { share: ArtifactShareRecord; link: ArtifactLink; turnedOn: boolean }
-    }
+  | { state: 'set'; artifact: ArtifactRecord; publicLink?: PublicLink<ArtifactShareRecord> }
 
-/** Sets general access as asked, then turns the `latest` link on as `public` for `link` or off otherwise; the caller checked Share. */
+export type FolderGeneralAccessResult =
+  | { state: 'no-conversation' | 'gone' }
+  | { state: 'set'; folder: ArtifactFolderRecord; publicLink?: PublicLink<ArtifactFolderShareRecord> }
+
+type Shared = Pick<ArtifactRecord, 'externalProvider' | 'externalScopeId' | 'generalAccess'>
+
+/** The coupling both objects share: general access first under the object's lock, then the link on for `link` or off otherwise (§8.3). */
+async function withLinkCoupling<O extends Shared, S extends ArtifactLinkRecord>(
+  object: O,
+  change: GeneralAccessChange,
+  ops: {
+    set: () => Promise<O | null>
+    on: () => Promise<{ state: 'gone' | 'forbidden' } | ({ state: 'live' } & PublicLink<S>)>
+    off: () => Promise<unknown>
+    reread: () => Promise<O | null>
+  }
+): Promise<{ state: 'no-conversation' | 'gone' } | { state: 'set'; object: O; publicLink?: PublicLink<S> }> {
+  if (lacksConversation(object, change)) return { state: 'no-conversation' }
+  if (!(await ops.set())) return { state: 'gone' }
+  let publicLink: PublicLink<S> | undefined
+  if (change.tier === 'link') {
+    // A later change that left the link meanwhile wins; this request then answers the object as it is.
+    const on = await ops.on()
+    if (on.state === 'gone') return { state: 'gone' }
+    if (on.state === 'live') publicLink = { share: on.share, link: on.link, turnedOn: on.turnedOn }
+  } else {
+    await ops.off()
+  }
+  const now = await ops.reread()
+  if (!now) return { state: 'gone' }
+  return { state: 'set', object: now, ...(publicLink && now.generalAccess === 'link' ? { publicLink } : {}) }
+}
+
+/** Sets an artifact's general access as asked, then turns the `latest` link on as `public` for `link` or off otherwise; the caller checked Share. */
 export async function setGeneralAccess(
   deps: {
     artifacts: Pick<ArtifactRepo, 'changeSharing' | 'get'>
@@ -30,22 +67,35 @@ export async function setGeneralAccess(
   change: GeneralAccessChange,
   byIdentity: string
 ): Promise<GeneralAccessResult> {
-  if (lacksConversation(artifact, change)) return { state: 'no-conversation' }
-  // General access first, then the link; each link change acts on general access as it stands under the lock (§8.3).
-  const changed = await deps.artifacts.changeSharing(orgId, artifact.id, (state) => withGeneralAccess(state, change))
-  if (!changed) return { state: 'gone' }
-  let publicLink: { share: ArtifactShareRecord; link: ArtifactLink; turnedOn: boolean } | undefined
-  if (change.tier === 'link') {
-    // A later change that left the link meanwhile wins; this request then answers the artifact as it is.
-    const on = await deps.shares.latestPublic(orgId, artifact.id, byIdentity)
-    if (on.state === 'gone') return { state: 'gone' }
-    if (on.state === 'live') publicLink = { share: on.share, link: on.link, turnedOn: on.turnedOn }
-  } else {
-    await deps.shares.turnOffLatest(orgId, artifact.id)
-  }
-  const now = await deps.artifacts.get(orgId, artifact.id)
-  if (!now) return { state: 'gone' }
-  return { state: 'set', artifact: now, ...(publicLink && now.generalAccess === 'link' ? { publicLink } : {}) }
+  const result = await withLinkCoupling(artifact, change, {
+    set: () => deps.artifacts.changeSharing(orgId, artifact.id, (state) => withGeneralAccess(state, change)),
+    on: () => deps.shares.latestPublic(orgId, artifact.id, byIdentity),
+    off: () => deps.shares.turnOffLatest(orgId, artifact.id),
+    reread: () => deps.artifacts.get(orgId, artifact.id)
+  })
+  if (result.state !== 'set') return result
+  return { state: 'set', artifact: result.object, ...(result.publicLink ? { publicLink: result.publicLink } : {}) }
+}
+
+/** A folder's general access as asked; Anyone with the link turns its public address on, leaving it turns it off (§15). */
+export async function setFolderGeneralAccess(
+  deps: {
+    folders: Pick<ArtifactFolderRepo, 'changeSharing' | 'get'>
+    shares: Pick<ArtifactShareService, 'folderPublic' | 'turnOffFolder'>
+  },
+  orgId: string,
+  folder: ArtifactFolderRecord,
+  change: GeneralAccessChange,
+  byIdentity: string
+): Promise<FolderGeneralAccessResult> {
+  const result = await withLinkCoupling(folder, change, {
+    set: () => deps.folders.changeSharing(orgId, folder.id, (state) => withGeneralAccess(state, change)),
+    on: () => deps.shares.folderPublic(orgId, folder.id, byIdentity),
+    off: () => deps.shares.turnOffFolder(orgId, folder.id),
+    reread: () => deps.folders.get(orgId, folder.id)
+  })
+  if (result.state !== 'set') return result
+  return { state: 'set', folder: result.object, ...(result.publicLink ? { publicLink: result.publicLink } : {}) }
 }
 
 /** Anyone in the conversation needs the conversation the object was created in (§6.2); a folder made in the console has none (§15). */
@@ -54,20 +104,4 @@ function lacksConversation(
   change: GeneralAccessChange
 ): boolean {
   return change.tier === 'conversation' && (object.externalProvider === null || object.externalScopeId === null)
-}
-
-export type FolderGeneralAccessResult =
-  { state: 'no-conversation' | 'link-unavailable' | 'gone' } | { state: 'set'; folder: ArtifactFolderRecord }
-
-/** A folder's general access as asked; Anyone with the link waits for the folder's public page (§14.1 phase 8). */
-export async function setFolderGeneralAccess(
-  folders: Pick<ArtifactFolderRepo, 'changeSharing'>,
-  orgId: string,
-  folder: ArtifactFolderRecord,
-  change: GeneralAccessChange
-): Promise<FolderGeneralAccessResult> {
-  if (change.tier === 'link') return { state: 'link-unavailable' }
-  if (lacksConversation(folder, change)) return { state: 'no-conversation' }
-  const changed = await folders.changeSharing(orgId, folder.id, (state) => withGeneralAccess(state, change))
-  return changed ? { state: 'set', folder: changed } : { state: 'gone' }
 }

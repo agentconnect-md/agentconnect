@@ -39,12 +39,13 @@ function readConfig(): { key?: string; host: string } {
   }
 }
 
-// A share link's token grants access to the artifact, so no address an event carries may name it (artifacts.md §8.3).
-const SHARE_TOKEN_RE = /\/share\/[^/?#\s"]+/g
+// A share link's token grants access to the artifact or folder, so no address an event carries may name it (artifacts.md §8.3, §15).
+const SHARE_TOKEN_RE = /\/share\/(folders\/)?[^/?#\s"]+/g
 
 /** Every string in a captured event with share tokens replaced. */
 export function redactShareTokens<T>(value: T): T {
-  if (typeof value === 'string') return value.replace(SHARE_TOKEN_RE, '/share/[token]') as T
+  if (typeof value === 'string')
+    return value.replace(SHARE_TOKEN_RE, (_match, folder?: string) => `/share/${folder ?? ''}[token]`) as T
   if (Array.isArray(value)) return value.map(redactShareTokens) as T
   if (value && typeof value === 'object')
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactShareTokens(item)])) as T

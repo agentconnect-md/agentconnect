@@ -312,6 +312,63 @@ export interface SharedArtifactDto {
   >
 }
 
+/** A folder's public address as its managers see it (artifacts.md §15): always `public`, live while it is Anyone with the link. */
+export interface ArtifactFolderShareDto {
+  id: string
+  folderId: string
+  audience: 'public'
+  live: boolean
+  displayTail: string
+  enabledBy: ArtifactSharePerson
+  createdBy: ArtifactSharePerson
+  createdAt: string
+  updatedAt: string
+  revokedAt: string | null
+  token: string | null
+  /** `/share/folders/<token>` on the console origin; null with `token`. */
+  linkPath: string | null
+  link: string | null
+}
+
+/** One public folder as organization owners moderate it, with its name and owner only (artifacts.md §6.3). */
+export interface OrgArtifactFolderShareDto extends ArtifactFolderShareDto {
+  folder: { id: string; name: string; owner: ArtifactDto['owner']; viewerCanView: boolean }
+}
+
+export interface OrgArtifactFolderSharePageDto {
+  shares: OrgArtifactFolderShareDto[]
+  nextCursor: string | null
+}
+
+export interface SharedFolderRef {
+  id: string
+  name: string
+}
+
+/** `POST /artifact-folder-shares/read`: one folder under a public folder, its subfolders and then its artifacts. */
+export interface SharedArtifactFolderDto {
+  root: SharedFolderRef
+  folder: SharedFolderRef
+  /** From the shared folder down to `folder`, both included. */
+  path: SharedFolderRef[]
+  organization: { name: string }
+  sharedAt: string
+  folders: Array<SharedFolderRef & { updatedAt: string }>
+  artifacts: Array<{
+    id: string
+    title: string
+    kind: string
+    updatedAt: string
+    revision: { number: number; entry: string; entryMediaType: string }
+  }>
+  nextCursor: string | null
+}
+
+/** `POST /artifact-folder-shares/artifact`: an artifact in a public folder, as a share link shows one. */
+export interface SharedFolderArtifactDto extends SharedArtifactDto {
+  folder: SharedFolderRef
+}
+
 export interface ArtifactMarker {
   artifactId: string
   revision: number

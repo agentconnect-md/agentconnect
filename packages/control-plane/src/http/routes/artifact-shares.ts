@@ -1,11 +1,18 @@
-// Share-link reads (artifacts.md §8.3), outside `/orgs/:orgId` because a `public` link admits people who are no member.
+// Share-link reads (artifacts.md §8.3, §15), outside `/orgs/:orgId` because a `public` link admits people who are no member.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { Tag } from '../plugins/openapi.js'
 import { refuseWithoutOrgSso } from '../org-scope.js'
-import type { ArtifactRevisionRecord, ArtifactShareRecord } from '../../persistence/ports.js'
+import type {
+  ArtifactFolderRecord,
+  ArtifactFolderShareRecord,
+  ArtifactRecord,
+  ArtifactRevisionRecord,
+  ArtifactShareRecord
+} from '../../persistence/ports.js'
 import { signFiles } from '../../artifacts/sign-files.js'
+import { artifactKind } from '../../artifacts/kind.js'
 import {
   ArtifactFileUrlDto,
   ArtifactFileUrlListDto,
@@ -13,8 +20,52 @@ import {
   SharedArtifactBody,
   SharedArtifactDto,
   SharedArtifactFileBody,
-  SharedArtifactFilesBody
+  SharedArtifactFilesBody,
+  SharedArtifactFolderBody,
+  SharedArtifactFolderDto,
+  SharedFolderArtifactBody,
+  SharedFolderArtifactDto,
+  SharedFolderArtifactFileBody,
+  SharedFolderArtifactFilesBody
 } from '../dto/index.js'
+
+/** Items one folder page holds: subfolders first, then artifacts. */
+const FOLDER_PAGE = 50
+
+/** A folder page's position: in its subfolders by name and id, or in its artifacts by update time and id (none: their start). */
+type FolderPageCursor =
+  { phase: 'folders'; name: string; id: string } | { phase: 'artifacts'; at?: { updatedAt: Date; id: string } }
+
+function encodeFolderPageCursor(cursor: FolderPageCursor): string {
+  const row =
+    cursor.phase === 'folders'
+      ? ['f', cursor.name, cursor.id]
+      : cursor.at
+        ? ['a', cursor.at.updatedAt.toISOString(), cursor.at.id]
+        : ['a']
+  return Buffer.from(JSON.stringify(row), 'utf8').toString('base64url')
+}
+
+function decodeFolderPageCursor(cursor: string): FolderPageCursor | null {
+  try {
+    const row = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown
+    if (!Array.isArray(row)) return null
+    const [phase, a, b] = row as unknown[]
+    const uuid = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)
+    if (phase === 'f' && typeof a === 'string' && uuid(b)) return { phase: 'folders', name: a, id: b }
+    if (phase === 'a' && row.length === 1) return { phase: 'artifacts' }
+    if (phase === 'a' && typeof a === 'string' && uuid(b) && !Number.isNaN(Date.parse(a))) {
+      return { phase: 'artifacts', at: { updatedAt: new Date(a), id: b } }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** Whether `folder` is the shared folder or one in it, as far as the chain a role reads goes (§15). */
+const inFolder = (rootId: string, folder: Pick<ArtifactFolderRecord, 'id' | 'folders'>) =>
+  folder.id === rootId || folder.folders.some((above) => above.id === rootId)
 
 const notEnabled = {
   error: 'Conflict',
@@ -106,6 +157,11 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         void reply.code(410).send(revoked)
         return null
       }
+      // A folder's address opens through its own routes.
+      if (resolved.object !== 'artifact') {
+        void reply.code(404).send(notFound)
+        return null
+      }
       const { share, artifact } = resolved
       if (share.revokedAt) {
         void reply.code(410).send(revoked)
@@ -122,6 +178,239 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       }
       return { share, title: artifact.title, notes: artifact.notesSource != null, revision }
     }
+
+    /** The live folder address a token names and its folder; null once it replied (§15). */
+    const openFolder = async (
+      reply: FastifyReply,
+      token: string
+    ): Promise<{ share: ArtifactFolderShareRecord; root: ArtifactFolderRecord } | null> => {
+      if (!deps.artifacts) {
+        void reply.code(409).send(notEnabled)
+        return null
+      }
+      const resolved = await deps.artifactShares.resolve(token)
+      if (!resolved || (resolved.state === 'found' && resolved.object !== 'folder')) {
+        void reply.code(404).send(notFound)
+        return null
+      }
+      // Off, replaced, or a folder no longer Anyone with the link: the address stops at once.
+      if (resolved.state === 'replaced' || resolved.share.revokedAt || resolved.folder.generalAccess !== 'link') {
+        void reply.code(410).send(revoked)
+        return null
+      }
+      return { share: resolved.share, root: resolved.folder }
+    }
+
+    /** An artifact under the shared folder with its newest ready revision; whatever its own general access, the folder's address opens it. */
+    const openFolderArtifact = async (
+      reply: FastifyReply,
+      token: string,
+      artifactId: string
+    ): Promise<{
+      share: ArtifactFolderShareRecord
+      artifact: ArtifactRecord
+      revision: ArtifactRevisionRecord
+    } | null> => {
+      const opened = await openFolder(reply, token)
+      if (!opened) return null
+      const artifact = await deps.repos.artifact.get(opened.share.orgId, artifactId)
+      const inside = artifact && artifact.latestRevision > 0 && artifact.folders.some((f) => f.id === opened.root.id)
+      const revision = inside
+        ? await deps.repos.artifact.getRevision(opened.share.orgId, artifact.id, artifact.latestRevision)
+        : null
+      if (!artifact || revision?.state !== 'ready') {
+        void reply.code(404).send(notFound)
+        return null
+      }
+      return { share: opened.share, artifact, revision }
+    }
+
+    r.post(
+      '/artifact-folder-shares/read',
+      {
+        config: { permission: 'read' },
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Open a shared folder',
+          description:
+            'What a folder’s public address shows (artifacts.md §15): the shared folder, or with `folderId` a folder anywhere in it, its path from the shared folder down, the organization’s display name, and one page of what it holds: its folders by name first, then its artifacts newest-updated first, each with its newest ready revision. Everything in the shared folder opens through its address, whatever its own general access, as in Google Drive; never the owner, the list, a session or a conversation. Needs no credentials; the token travels in the body. Pass `nextCursor` back as `cursor` with the same `folderId` for the rest. 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact’s link, or a folder that is not in the shared one; 410 `ARTIFACT_SHARE_REVOKED` once the address is off or the folder is no longer Anyone with the link, or for an address a reset replaced; 400 for a cursor this route did not issue; 409 `ARTIFACTS_NOT_ENABLED` on a deployment without artifacts. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+          operationId: 'readSharedArtifactFolder',
+          body: SharedArtifactFolderBody,
+          response: { 200: SharedArtifactFolderDto, 400: ErrorDto, ...READ_ROUTE_RESPONSES }
+        }
+      },
+      async (req, reply) => {
+        const opened = await openFolder(reply, req.body.token)
+        if (!opened) return reply
+        const { share, root } = opened
+        const orgId = share.orgId
+        const folder = req.body.folderId ? await deps.repos.artifactFolder.get(orgId, req.body.folderId) : root
+        if (!folder || !inFolder(root.id, folder)) return reply.code(404).send(notFound)
+        const cursor = req.body.cursor ? decodeFolderPageCursor(req.body.cursor) : undefined
+        if (cursor === null) {
+          return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: 'invalid cursor' })
+        }
+        const organization = await deps.repos.org.displayNameById(orgId)
+        if (organization === null) return reply.code(404).send(notFound)
+        let folders: ArtifactFolderRecord[] = []
+        let artifacts: ArtifactRecord[] = []
+        let next: FolderPageCursor | null = null
+        if (!cursor || cursor.phase === 'folders') {
+          const rows = await deps.repos.artifactFolder.listChildren(orgId, folder.id, {
+            limit: FOLDER_PAGE + 1,
+            ...(cursor ? { cursor: { name: cursor.name, id: cursor.id } } : {})
+          })
+          folders = rows.slice(0, FOLDER_PAGE)
+          const last = folders.at(-1)
+          if (rows.length > FOLDER_PAGE && last) next = { phase: 'folders', name: last.name, id: last.id }
+        }
+        if (next === null) {
+          const room = FOLDER_PAGE - folders.length
+          if (room === 0) next = { phase: 'artifacts' }
+          else {
+            const at = cursor?.phase === 'artifacts' ? cursor.at : undefined
+            const rows = await deps.repos.artifact.listInFolder(orgId, folder.id, {
+              limit: room + 1,
+              ...(at ? { cursor: at } : {})
+            })
+            artifacts = rows.slice(0, room)
+            const last = artifacts.at(-1)
+            if (rows.length > room && last)
+              next = { phase: 'artifacts', at: { updatedAt: last.updatedAt, id: last.id } }
+          }
+        }
+        const revisions = new Map(
+          (await deps.repos.artifact.latestRevisions(orgId, artifacts)).map((revision) => [
+            revision.artifactId,
+            revision
+          ])
+        )
+        const ref = (f: { id: string; name: string }) => ({ id: f.id, name: f.name })
+        const above = folder.folders.findIndex((f) => f.id === root.id)
+        const path =
+          folder.id === root.id ? [ref(root)] : [...folder.folders.slice(0, above + 1).reverse(), folder].map(ref)
+        return {
+          root: ref(root),
+          folder: ref(folder),
+          path,
+          organization: { name: organization },
+          sharedAt: share.createdAt.toISOString(),
+          folders: folders.map((f) => ({ ...ref(f), updatedAt: f.updatedAt.toISOString() })),
+          artifacts: artifacts.flatMap((artifact) => {
+            const revision = revisions.get(artifact.id)
+            if (!revision) return []
+            const entry = revision.manifest.files.find((f) => f.path === revision.manifest.entry)
+            const entryMediaType = entry?.mediaType ?? 'application/octet-stream'
+            return [
+              {
+                id: artifact.id,
+                title: artifact.title,
+                kind: artifactKind(entryMediaType, revision.manifest.entry),
+                updatedAt: artifact.updatedAt.toISOString(),
+                revision: { number: revision.number, entry: revision.manifest.entry, entryMediaType }
+              }
+            ]
+          }),
+          nextCursor: next ? encodeFolderPageCursor(next) : null
+        }
+      }
+    )
+
+    r.post(
+      '/artifact-folder-shares/artifact',
+      {
+        config: { permission: 'read' },
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Open an artifact in a shared folder',
+          description:
+            '`readSharedArtifact` for an artifact anywhere in a folder whose public address the token is (artifacts.md §15): its title, the organization’s display name and its newest ready revision with its manifest, plus the folder it is directly in. Admission and status codes are those of `readSharedArtifactFolder`; 404 `ARTIFACT_SHARE_NOT_FOUND` also for an artifact that is not in the shared folder.',
+          operationId: 'readSharedFolderArtifact',
+          body: SharedFolderArtifactBody,
+          response: { 200: SharedFolderArtifactDto, ...READ_ROUTE_RESPONSES }
+        }
+      },
+      async (req, reply) => {
+        const opened = await openFolderArtifact(reply, req.body.token, req.body.artifactId)
+        if (!opened) return reply
+        const { share, artifact, revision } = opened
+        const organization = await deps.repos.org.displayNameById(share.orgId)
+        const folder = artifact.folders[0]
+        if (organization === null || !folder) return reply.code(404).send(notFound)
+        const entry = revision.manifest.files.find((f) => f.path === revision.manifest.entry)
+        return {
+          artifactId: artifact.id,
+          title: artifact.title,
+          kind: 'latest' as const,
+          audience: 'public' as const,
+          organization: { name: organization },
+          sharedAt: share.createdAt.toISOString(),
+          notes: artifact.notesSource != null,
+          folder: { id: folder.id, name: folder.name },
+          revision: {
+            number: revision.number,
+            entry: revision.manifest.entry,
+            entryMediaType: entry?.mediaType ?? 'application/octet-stream',
+            fileCount: revision.fileCount,
+            totalBytes: revision.totalBytes,
+            createdAt: revision.createdAt.toISOString(),
+            manifest: revision.manifest
+          }
+        }
+      }
+    )
+
+    r.post(
+      '/artifact-folder-shares/file',
+      {
+        config: { permission: 'read' },
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get a signed download for a file in a shared folder',
+          description:
+            '`getSharedArtifactFileUrl` for an artifact in a shared folder, by the folder’s token: one file of the artifact’s newest ready revision. With `revision`, the revision the page read, 409 `ARTIFACT_SHARE_REVISION_CHANGED` once a newer one is ready. Admission and status codes are those of `readSharedFolderArtifact`; 404 `ARTIFACT_SHARE_NOT_FOUND` also when the path is not in the manifest.',
+          operationId: 'getSharedFolderArtifactFileUrl',
+          body: SharedFolderArtifactFileBody,
+          response: { 200: ArtifactFileUrlDto, ...READ_ROUTE_RESPONSES }
+        }
+      },
+      async (req, reply) => {
+        const opened = await openFolderArtifact(reply, req.body.token, req.body.artifactId)
+        if (!opened) return reply
+        if (req.body.revision !== undefined && req.body.revision !== opened.revision.number) {
+          return reply.code(409).send(revisionChanged)
+        }
+        const file = opened.revision.manifest.files.find((f) => f.path === req.body.path)
+        const get = file ? await deps.artifacts!.fileDownload(opened.revision, file.path) : null
+        if (!file || !get) return reply.code(404).send(notFound)
+        return { ...file, url: get.url, expiresAt: new Date(get.expiresAt).toISOString() }
+      }
+    )
+
+    r.post(
+      '/artifact-folder-shares/files',
+      {
+        config: { permission: 'read' },
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get signed downloads for several files in a shared folder',
+          description:
+            'The batch form of `getSharedFolderArtifactFileUrl`, signed as `signSharedArtifactFileUrls` signs: 1 to 200 distinct manifest paths in request order. 404 `ARTIFACT_SHARE_NOT_FOUND` for the whole request when any path is not in the manifest, and 400 for an empty, oversized or repeated path list.',
+          operationId: 'signSharedFolderArtifactFileUrls',
+          body: SharedFolderArtifactFilesBody,
+          response: { 200: ArtifactFileUrlListDto, 400: ErrorDto, ...READ_ROUTE_RESPONSES }
+        }
+      },
+      async (req, reply) => {
+        const opened = await openFolderArtifact(reply, req.body.token, req.body.artifactId)
+        if (!opened) return reply
+        if (req.body.revision !== undefined && req.body.revision !== opened.revision.number) {
+          return reply.code(409).send(revisionChanged)
+        }
+        const files = await signFiles(deps.artifacts!, opened.revision, req.body.paths)
+        return files ? { files } : reply.code(404).send(notFound)
+      }
+    )
 
     r.post(
       '/artifact-shares/read',

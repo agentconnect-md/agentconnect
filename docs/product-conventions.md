@@ -964,7 +964,10 @@ after a confirmation that says every revision and every share link go with it at
 good. Organization owners also get **Public
 links** after the places, listing every active public link with its artifact's title and owner, whether it
 is the latest link or a revision's, who last turned it on and when, and can revoke or reset the
-link or delete the artifact without being able to open it; it never shows an address. On a
+link or delete the artifact without being able to open it; it never shows an address. Below
+the links, **Public folders** lists every folder that is Anyone with the link, with its name,
+owner and who turned its link on and when; they can turn the folder's link off, which leaves it
+Restricted, or reset it, without being able to open the folder. On a
 phone the rows are cards and the actions open in a bottom sheet.
 
 **Folders** ([artifacts.md](designs/artifacts.md) §15) work as in Google Drive's My Drive. My
@@ -988,6 +991,17 @@ from) and moves only after **Move anyway**, while a move nobody loses access by 
 A refused move says which end is missing (the item, or edit on the destination), or that a
 folder cannot go inside itself or past 20 levels; there are no shortcuts.
 
+A folder that is Anyone with the link has a public page at `/share/folders/<token>`
+([artifacts.md](designs/artifacts.md) §15), needing no sign-in and never indexed. Under the
+same user-generated-content notice as an artifact's share page, it shows the folder's name, the
+organization and when it was shared, then its folders by name and its artifacts most recently
+updated first. Everything in the folder opens through its link, whatever its own general access,
+as in Google Drive: a folder in it opens with its path back to the shared folder, and an artifact
+opens in the share page's viewer with its newest revision and a way back to its folder, with
+Download and no Fork. It shows no owner, list, session or conversation. Turning the link off, or
+leaving Anyone with the link, stops the page at once; a reset gives it a new address and the old
+one stops.
+
 The **Share** dialog ([artifacts.md](designs/artifacts.md) §6.4) is the same from the viewer
 and an Artifacts page row. **Add people or groups** finds organization members (the organization
 and the conversation an artifact was made in are General access choices, not list rows); a
@@ -1010,8 +1024,10 @@ and anyone (with the public notice first), and links can be copied, turned off a
 (older ones only turned off). Someone who may not share sees who has access and Copy
 link, with no controls. On a phone the dialog is a bottom sheet.
 A folder has the same dialog, on the folder's routes, with a note that everything in it gets
-what it gives; Anyone with the link and fixed-revision links are not offered on a folder yet,
-and Copy link copies the folder's console address. On an item in a folder, the entries and the
+what it gives. Anyone with the link on a folder turns on its public page, first saying that
+everything in it, including what is put in it later, opens for anyone holding the link; Copy
+link then copies that page's address, and the folder's console address under every other tier.
+Fixed-revision links are not offered on a folder. On an item in a folder, the entries and the
 general access each folder above it gives (its list, its owner as an editor, and the widest
 general access) are shown greyed with "From <folder>"; an own entry the folder matches or
 exceeds shows as the folder's. Raising an inherited role adds the entry on the item; lowering
@@ -1204,6 +1220,19 @@ person the turn acts as can open, with their role on each.
   deletion, the session gets `deleteArtifact`. Its description says the deletion removes
   every revision, the files and every share link and cannot be undone. Only the owner or an
   organization owner may delete.
+- **Folders, for the person.** Toward a control plane that serves folders
+  (`artifact-folders-v1`), the session also gets `listArtifactFolders`, the folders the person
+  can open with their role on each, who can open it and its console link, and
+  `createArtifactFolder`, which makes one that is theirs, at their top level or in a folder they
+  can edit. A folder the agent makes in a channel is open to that conversation's members as
+  viewers, and one made elsewhere follows where it was made as a new artifact does; a folder
+  made in the console is Restricted. `publishArtifact` takes a `folderId` for a new artifact:
+  it goes in only when the person can edit the folder, stays theirs and gets what the folder
+  grants. When it cannot go in, because the person only views the folder, cannot see it or is
+  not a linked member, it is published at their top level anyway and the result says why, for
+  the agent to pass on; publishing never fails because of a folder. The result says when the
+  artifact is public through a folder it is in. Toward an older control plane neither tool is
+  offered and `publishArtifact` has no `folderId`.
 
 ## Self-authored channel roots
 

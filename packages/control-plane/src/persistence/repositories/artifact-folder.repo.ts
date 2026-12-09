@@ -211,17 +211,38 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
     return rows.map(toFolder)
   }
 
+  async listChildren(
+    orgId: string,
+    parentId: string,
+    page: { limit: number; cursor?: ArtifactFolderCursor }
+  ): Promise<ArtifactFolderRecord[]> {
+    const { cursor } = page
+    const rows = await this.db.artifactFolder.findMany({
+      where: {
+        orgId,
+        parentId,
+        ...(cursor ? { OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }] } : {})
+      },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: page.limit,
+      include: WITH_FOLDER
+    })
+    return rows.map(toFolder)
+  }
+
   async changeSharing(
     orgId: string,
     id: string,
-    change: (state: SharingState) => SharingState,
+    change: (state: SharingState, link: 'public' | null) => SharingState,
     byIdentity?: string
   ): Promise<ArtifactFolderRecord | null> {
     return withAmbientTx(this.db, async (tx) => {
       const row = await lockedFolder(tx, orgId, id)
       if (!row) return null
+      // The public address as it stands now, read under the lock, as an artifact's `latest` link is (§8.3).
+      const link = await tx.artifactShare.findFirst({ where: { folderId: id }, select: { revokedAt: true } })
       const current = sharingStateOf(toFolder(row))
-      const next = change(current)
+      const next = change(current, link && link.revokedAt === null ? 'public' : null)
       if (sameSharing(current, next)) return toFolder(row)
       await writeEntries(tx, orgId, row, next.entries, byIdentity ?? null, 'folderId')
       const updated = await tx.artifactFolder.update({

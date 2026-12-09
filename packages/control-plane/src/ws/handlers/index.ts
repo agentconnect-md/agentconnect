@@ -84,7 +84,9 @@ import {
   handleArtifactPublishComplete,
   handleArtifactShare,
   handleArtifactUnshare,
-  handleArtifactDelete
+  handleArtifactDelete,
+  handleArtifactFolderCreate,
+  handleArtifactFolderList
 } from './artifact.js'
 import { handleGithubReviewResult } from './github-review-result.js'
 import { handleGithubReviewDeclare } from './github-review-declare.js'
@@ -178,6 +180,8 @@ export class FrameRouter {
       'artifact/share': handleArtifactShare,
       'artifact/unshare': handleArtifactUnshare,
       'artifact/delete': handleArtifactDelete,
+      'artifact/folder/create': handleArtifactFolderCreate,
+      'artifact/folder/list': handleArtifactFolderList,
       'github/review-result': handleGithubReviewResult,
       'github/review-declare': handleGithubReviewDeclare,
       'codehost/note-result': handleCodeHostNoteResult,

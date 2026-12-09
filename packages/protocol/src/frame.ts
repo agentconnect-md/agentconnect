@@ -253,7 +253,11 @@ import {
   ArtifactUnshareOk,
   ArtifactUnshareReq,
   ArtifactDeleteOk,
-  ArtifactDeleteReq
+  ArtifactDeleteReq,
+  ArtifactFolderCreateOk,
+  ArtifactFolderCreateReq,
+  ArtifactFolderListOk,
+  ArtifactFolderListReq
 } from './frames/artifact.js'
 import { TaskListReq, TaskList } from './frames/task.js'
 import {
@@ -686,6 +690,11 @@ export const FRAME_SCHEMAS = {
   // artifacts.md §7.1, D13: behind `artifact-delete-v1`, with the turn initiator's authority.
   'artifact/delete': ArtifactDeleteReq,
   'artifact/delete/ok': ArtifactDeleteOk,
+  // artifacts.md §7.2, §15: behind `artifact-folders-v1`, as the turn's person.
+  'artifact/folder/create': ArtifactFolderCreateReq,
+  'artifact/folder/create/ok': ArtifactFolderCreateOk,
+  'artifact/folder/list': ArtifactFolderListReq,
+  'artifact/folder/list/ok': ArtifactFolderListOk,
   'workspace/gitstatus': WorkspaceGitStatusReq,
   'workspace/gitstatus/result': WorkspaceGitStatus,
   'workspace/gitdiff': WorkspaceGitDiffReq,
@@ -1119,6 +1128,10 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('artifact/unshare/ok', FRAME_SCHEMAS['artifact/unshare/ok']),
   frame('artifact/delete', FRAME_SCHEMAS['artifact/delete']),
   frame('artifact/delete/ok', FRAME_SCHEMAS['artifact/delete/ok']),
+  frame('artifact/folder/create', FRAME_SCHEMAS['artifact/folder/create']),
+  frame('artifact/folder/create/ok', FRAME_SCHEMAS['artifact/folder/create/ok']),
+  frame('artifact/folder/list', FRAME_SCHEMAS['artifact/folder/list']),
+  frame('artifact/folder/list/ok', FRAME_SCHEMAS['artifact/folder/list/ok']),
   frame('workspace/gitstatus', FRAME_SCHEMAS['workspace/gitstatus']),
   frame('workspace/gitstatus/result', FRAME_SCHEMAS['workspace/gitstatus/result']),
   frame('workspace/gitdiff', FRAME_SCHEMAS['workspace/gitdiff']),

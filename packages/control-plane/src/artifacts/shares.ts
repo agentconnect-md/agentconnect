@@ -5,6 +5,10 @@ import { OrgId } from '../domain/ids.js'
 import { orgScope, type SecretCipher } from '../secrets/cipher.js'
 import { sharingAfterLatestLink } from '../authorization/artifact-roles.js'
 import type {
+  ArtifactFolderRecord,
+  ArtifactFolderRepo,
+  ArtifactFolderShareRecord,
+  ArtifactLinkRecord,
   ArtifactRecord,
   ArtifactRepo,
   ArtifactShareAudience,
@@ -24,6 +28,8 @@ const TURN_ON_ATTEMPTS = 3
 
 /** The console page a share link opens; the web app serves it, and the token is the last segment. */
 export const ARTIFACT_SHARE_PAGE_PREFIX = '/share/'
+/** The console page a folder's public address opens (artifacts.md §15). */
+export const ARTIFACT_FOLDER_SHARE_PAGE_PREFIX = '/share/folders/'
 
 export function artifactShareLinkPath(token: string): string {
   return `${ARTIFACT_SHARE_PAGE_PREFIX}${token}`
@@ -60,9 +66,15 @@ export type ArtifactTurnOnResult =
   | { state: 'forbidden' }
   | { state: 'live'; share: ArtifactShareRecord; turnedOn: boolean; link: ArtifactLink }
 
-/** What a token names: a link with its artifact, or an address a reset replaced. */
+export type ArtifactFolderTurnOnResult =
+  | { state: 'gone' | 'forbidden' }
+  | { state: 'live'; share: ArtifactFolderShareRecord; turnedOn: boolean; link: ArtifactLink }
+
+/** What a token names: a link with its artifact or a folder's address with its folder, or an address a reset replaced. */
 export type ResolvedArtifactShare =
-  { state: 'found'; share: ArtifactShareRecord; artifact: ArtifactRecord } | { state: 'replaced' }
+  | { state: 'found'; object: 'artifact'; share: ArtifactShareRecord; artifact: ArtifactRecord }
+  | { state: 'found'; object: 'folder'; share: ArtifactFolderShareRecord; folder: ArtifactFolderRecord }
+  | { state: 'replaced' }
 
 export interface ArtifactShareServiceDeps {
   shares: ArtifactShareRepo
@@ -73,6 +85,8 @@ export interface ArtifactShareServiceDeps {
   webAppUrl?: string
   /** General access follows the `latest` link's audience, or null once it is off (artifacts.md §8.3). */
   latestLinkChanged?: (orgId: string, artifactId: string) => Promise<unknown>
+  /** A folder's general access follows its public address, as an artifact's follows its `latest` link (§15). */
+  folderLinkChanged?: (orgId: string, folderId: string) => Promise<unknown>
 }
 
 /** `latestLinkChanged` over the artifact repo: general access follows an older client's `latest` link. */
@@ -82,6 +96,14 @@ export function generalAccessFollowsLatestLink(
   // The link's state is read under the artifact's lock, so callbacks of racing requests converge on the last one.
   return (orgId, artifactId) =>
     artifacts.changeSharing(orgId, artifactId, (state, latestLink) => sharingAfterLatestLink(state, latestLink))
+}
+
+/** `folderLinkChanged` over the folder repo: turning a folder's address off leaves it Restricted, as `latest` does an artifact. */
+export function generalAccessFollowsFolderLink(
+  folders: Pick<ArtifactFolderRepo, 'changeSharing'>
+): NonNullable<ArtifactShareServiceDeps['folderLinkChanged']> {
+  return (orgId, folderId) =>
+    folders.changeSharing(orgId, folderId, (state, link) => sharingAfterLatestLink(state, link))
 }
 
 export class ArtifactShareService {
@@ -113,12 +135,66 @@ export class ArtifactShareService {
   }
 
   /** The link's address, for a caller who may copy it (§6.3); null for a legacy link, whose token was never stored. */
-  async linkOf(share: ArtifactShareRecord): Promise<ArtifactLink | null> {
+  async linkOf(share: ArtifactLinkRecord): Promise<ArtifactLink | null> {
     if (share.legacy || share.sealedToken === null) return null
     const token = await this.deps.cipher.open(share.sealedToken, orgScope(OrgId(share.orgId)))
-    const linkPath = artifactShareLinkPath(token)
+    const linkPath = `${'folderId' in share ? ARTIFACT_FOLDER_SHARE_PAGE_PREFIX : ARTIFACT_SHARE_PAGE_PREFIX}${token}`
     const base = this.deps.webAppUrl?.replace(/\/+$/, '')
     return { token, linkPath, ...(base ? { link: `${base}${linkPath}` } : {}) }
+  }
+
+  /** Anyone with the link was chosen on a folder: its public address turned on, at the address it had (§15). */
+  async folderPublic(orgId: string, folderId: string, enabledByIdentity: string): Promise<ArtifactFolderTurnOnResult> {
+    for (let attempt = 0; attempt < TURN_ON_ATTEMPTS; attempt += 1) {
+      const existing = await this.deps.shares.findFolder(orgId, folderId)
+      const fresh = existing ? undefined : await this.freshToken(orgId)
+      const result = await this.deps.shares.turnOnFolder({
+        orgId,
+        folderId,
+        enabledByIdentity,
+        ...(fresh ? { fresh } : {})
+      })
+      if (result.state === 'live') {
+        const link = await this.linkOf(result.share)
+        if (!link) throw new Error('a folder link has no sealed token')
+        return { state: 'live', share: result.share, turnedOn: result.turnedOn, link }
+      }
+      if (result.state !== 'needs-token') return { state: result.state }
+    }
+    throw new Error('folder link turn-on did not settle')
+  }
+
+  /** Turns the folder's address off after general access left Anyone with the link, so it is not moved again. */
+  turnOffFolder(orgId: string, folderId: string): Promise<number> {
+    return this.deps.shares.revokeFolderForTier(orgId, folderId, new Date(this.deps.clock.now()))
+  }
+
+  /** The folder's public address, live or off. */
+  folderLink(orgId: string, folderId: string): Promise<ArtifactFolderShareRecord | null> {
+    return this.deps.shares.findFolder(orgId, folderId)
+  }
+
+  getFolderLink(orgId: string, folderId: string, shareId: string): Promise<ArtifactFolderShareRecord | null> {
+    return this.deps.shares.getFolder(orgId, folderId, shareId)
+  }
+
+  /** Turns the folder's address off; general access follows, leaving it Restricted (§8.3, §15). */
+  async revokeFolder(orgId: string, folderId: string, shareId: string): Promise<ArtifactFolderShareRecord | null> {
+    const at = new Date(this.deps.clock.now())
+    const share = await this.deps.shares.revokeFolder(orgId, folderId, shareId, at)
+    if (share) await this.deps.folderLinkChanged?.(orgId, folderId)
+    return share
+  }
+
+  /** A new address for the folder, live or off as it was; the old one answers 410 (P7). */
+  async resetFolder(orgId: string, folderId: string, shareId: string): Promise<ArtifactFolderShareRecord | null> {
+    const fresh = await this.freshToken(orgId)
+    return this.deps.shares.resetFolder(orgId, folderId, shareId, fresh, new Date(this.deps.clock.now()))
+  }
+
+  /** Every live folder address in the organization with its folder, for the public-links review (§6.3). */
+  listActiveFoldersInOrg(orgId: string, page: ArtifactSharePageQuery) {
+    return this.deps.shares.listActiveFoldersInOrg(orgId, page)
   }
 
   listActive(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]> {
@@ -200,7 +276,7 @@ export class ArtifactShareService {
     const hash = this.deps.codec.hash(token)
     if (!hash) return null
     const found = await this.deps.shares.findByTokenHash(hash)
-    if (found) return { state: 'found', ...found }
+    if (found) return { ...found, state: 'found' }
     return (await this.deps.shares.isRetiredToken(hash)) ? { state: 'replaced' } : null
   }
 

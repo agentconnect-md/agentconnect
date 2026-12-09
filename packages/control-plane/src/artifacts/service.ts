@@ -7,6 +7,12 @@ import type {
   ArtifactDeleteReq,
   ArtifactFetchOk,
   ArtifactFetchReq,
+  ArtifactFolderCreateOk,
+  ArtifactFolderCreateReq,
+  ArtifactFolderListOk,
+  ArtifactFolderListReq,
+  ArtifactFolderPlacement,
+  ArtifactFolderSummary,
   ArtifactForkedFrom,
   ArtifactInitiator as WireInitiator,
   ArtifactListEntry,
@@ -27,6 +33,7 @@ import type {
   ErrorCode
 } from '@agentconnect.md/protocol'
 import {
+  ARTIFACT_FOLDER_LIST_PAGE_MAX,
   ARTIFACT_LIST_PAGE_MAX,
   ARTIFACT_LIST_SHARES_MAX,
   artifactRevisionLimitProblem,
@@ -48,7 +55,14 @@ import {
   type MigratedSharing
 } from '../authorization/artifact-roles.js'
 import { setGeneralAccess } from './general-access.js'
-import { artifactAccessSubjects, derivedAudience, sharingOf, type ArtifactAccessSubject } from './sharing.js'
+import {
+  artifactAccessSubjects,
+  derivedAudience,
+  sharingOf,
+  visibleFoldersAbove,
+  type ArtifactAccessSubject,
+  type SharedObjectRecord
+} from './sharing.js'
 import { canEdit } from '../authorization/policy.js'
 import { AgentId, CronId, HookId, OrgId, SessionId } from '../domain/ids.js'
 import {
@@ -75,6 +89,9 @@ import type {
   AgentRecord,
   AgentRepo,
   ArtifactDeletionRecord,
+  ArtifactFolderCursor,
+  ArtifactFolderRecord,
+  ArtifactFolderRepo,
   ArtifactManifest,
   ArtifactRecord,
   ArtifactRepo,
@@ -241,6 +258,8 @@ export interface ArtifactServiceDeps {
   chatIdentity?: (agentId: string, integrationId: string, memberId: string) => Promise<string | null>
   /** Share links; absent refuses `artifact/share|unshare` as not enabled and lists no shares. */
   shares?: ArtifactShareService
+  /** Folders; absent refuses `artifact/folder/*` as not enabled and publishes every artifact at the top level (§15). */
+  folders?: Pick<ArtifactFolderRepo, 'get' | 'create' | 'list'>
   /** Absent gives a member only their `user:` identity, no `external` access, and edit rights read here. */
   memberAccess?: ArtifactMemberAccess
   /** The organization's artifact total in bytes, null for none; absent sets no total (artifacts.md §10.2). */
@@ -275,6 +294,12 @@ export interface ArtifactService {
   unshare(orgId: string, req: ArtifactUnshareReq): Promise<ArtifactUnshareOk>
   /** `artifact/delete`: delete an artifact this agent produced, with the turn member's §6.3 authority (§7.3). */
   delete(orgId: string, req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
+  /** Whether `folderId` and `artifact/folder/*` are served: this service was given folders (§15). */
+  foldersServed(): boolean
+  /** `artifact/folder/create`: a folder for the turn's person, with the defaults of where it was created (§15). */
+  createFolder(orgId: string, req: ArtifactFolderCreateReq): Promise<ArtifactFolderCreateOk>
+  /** `artifact/folder/list`: a page of the folders the turn's person can view (§15). */
+  listFolders(orgId: string, req: ArtifactFolderListReq): Promise<ArtifactFolderListOk>
   /** Fork a ready revision into a new private artifact of `userId`, copying its objects inside the bucket (§11.7). */
   fork(req: ArtifactForkRequest): Promise<ArtifactForkResult>
   /** Delete the artifact's rows at once and then its objects (§10.1); the caller has checked §6.3. Null when it is gone. */
@@ -299,8 +324,8 @@ const canonicalManifest = (manifest: ArtifactManifest): string =>
     files: manifest.files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType])
   })
 
-/** Who can open the artifact now under the sharing model, for the agent to pass on (§7.2). */
-export function accessSummary(artifact: ArtifactRecord, ownerName: string | null = null): ArtifactAccessSummary {
+/** Who can open the artifact or folder now under the sharing model, for the agent to pass on (§7.2); public through a folder above too. */
+export function accessSummary(artifact: SharedObjectRecord, ownerName: string | null = null): ArtifactAccessSummary {
   const owner = artifact.ownerIdentity
   return {
     owner: owner === null ? 'none' : owner.startsWith('user:') ? 'member' : 'unlinked',
@@ -315,7 +340,7 @@ export function accessSummary(artifact: ArtifactRecord, ownerName: string | null
       ? { conversationProvider: artifact.externalProvider }
       : {}),
     entries: artifact.accessEntries.length,
-    public: artifact.generalAccess === 'link'
+    public: artifact.generalAccess === 'link' || artifact.folders.some((folder) => folder.generalAccess === 'link')
   }
 }
 
@@ -410,6 +435,22 @@ export function defaultSharing(session: SessionMetaRecord, person: Pick<TurnPers
         ? { ...restricted, generalAccess: 'conversation' }
         : restricted
   }
+}
+
+/** The folder list cursor: the last row's name and id, as the console's folder list pages. */
+function encodeFolderCursor(row: ArtifactFolderCursor): string {
+  return Buffer.from(JSON.stringify([row.name, row.id]), 'utf8').toString('base64url')
+}
+
+function decodeFolderCursor(cursor: string | undefined): ArtifactFolderCursor | undefined {
+  if (!cursor) return undefined
+  try {
+    const [name, id] = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as [unknown, unknown]
+    if (typeof name === 'string' && typeof id === 'string' && UUID_RE.test(id)) return { name, id }
+  } catch {
+    // Falls through to the refusal below.
+  }
+  throw new ArtifactRefusal('not-found', 'BAD_PAYLOAD', 'the folder list cursor is not one this control plane issued')
 }
 
 export function createArtifactService(deps: ArtifactServiceDeps): ArtifactService {
@@ -643,7 +684,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
   }
 
   /** The owner's display name for a refusal, so the agent can say whom to ask (§7.2). */
-  const ownerNameOf = async (artifact: ArtifactRecord): Promise<string | null> => {
+  const ownerNameOf = async (artifact: Pick<ArtifactRecord, 'orgId' | 'ownerIdentity'>): Promise<string | null> => {
     const owner = artifact.ownerIdentity
     if (!owner?.startsWith('user:')) return null
     const member = await deps.users.activeMember(artifact.orgId, owner.slice('user:'.length))
@@ -654,6 +695,105 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     if (!deps.shares)
       throw new ArtifactRefusal('not-enabled', 'SCOPE_DENIED', 'this deployment does not offer artifact share links')
     return deps.shares
+  }
+
+  const requireFolders = (): NonNullable<ArtifactServiceDeps['folders']> => {
+    if (!deps.folders)
+      throw new ArtifactRefusal('not-enabled', 'SCOPE_DENIED', 'this deployment does not offer artifact folders')
+    return deps.folders
+  }
+
+  /** The member as a viewer of every audience the organization's artifacts and folders name, for a list read in SQL (D37). */
+  const orgMemberViewer = async (orgId: string, person: TurnPerson): Promise<ArtifactViewer | null> => {
+    if (person.kind !== 'member' || !person.userId || !person.role) return null
+    const keys = await artifacts.audienceKeys(orgId)
+    return memberViewer(orgId, { userId: person.userId, role: person.role }, [
+      ...keys.externalScopeIds.map((externalScopeId) => ({
+        visibility: 'external' as const,
+        externalProvider: null,
+        externalScopeId
+      })),
+      ...keys.editorsAgentIds.map((agentId) => ({
+        visibility: 'editors' as const,
+        externalProvider: null,
+        externalScopeId: null,
+        agentId
+      }))
+    ])
+  }
+
+  /** A folder the person can view, with them as its viewer; anything else reads as absent. */
+  const viewableFolder = async (
+    orgId: string,
+    folderId: string,
+    person: TurnPerson
+  ): Promise<{ folder: ArtifactFolderRecord; viewer: ArtifactViewer } | null> => {
+    const folder = await requireFolders().get(orgId, folderId)
+    if (!folder || person.kind !== 'member' || !person.userId || !person.role) return null
+    const viewer = await memberViewer(
+      orgId,
+      { userId: person.userId, role: person.role },
+      artifactAccessSubjects(folder)
+    )
+    return artifactCan(ArtifactPermission.View, sharingOf(folder), viewer) ? { folder, viewer } : null
+  }
+
+  /** Whether a new artifact goes into `folderId`: the person needs edit on it, and a refusal leaves it at the top level (§15). */
+  const folderPlacement = async (
+    orgId: string,
+    folderId: string,
+    person: TurnPerson
+  ): Promise<{ folder: ArtifactFolderRecord } | Extract<ArtifactFolderPlacement, { placed: false }>> => {
+    const refused = (reason: string, message: string) => ({ placed: false as const, folderId, reason, message })
+    if (person.kind === 'notes') return refused('cannot-add', 'notes are never put in a folder')
+    if (person.kind !== 'member') {
+      const why = person.unlinked
+        ? 'the person who started this turn has not linked their chat account, so it cannot reach an existing folder'
+        : 'the person who started this turn is not a member of the organization, so it cannot reach an existing folder'
+      return refused('no-member-authority', why)
+    }
+    const found = await viewableFolder(orgId, folderId, person)
+    if (!found) return refused('not-found', 'no such folder that the person who started this turn can open')
+    if (!artifactCan(ArtifactPermission.AddTo, sharingOf(found.folder), found.viewer)) {
+      const owner = await ownerNameOf(found.folder)
+      return refused(
+        'cannot-add',
+        `the person who started this turn can only view the folder "${found.folder.name}"; to put things in it, ${owner ? `its owner ${owner}` : 'its owner'} has to give them edit access`
+      )
+    }
+    return found
+  }
+
+  /** The person as a viewer of a folder they just made; null for anyone but a member. */
+  const viewerOfFolder = async (folder: ArtifactFolderRecord, person: TurnPerson): Promise<ArtifactViewer | null> =>
+    person.kind === 'member' && person.userId && person.role
+      ? memberViewer(folder.orgId, { userId: person.userId, role: person.role }, artifactAccessSubjects(folder))
+      : null
+
+  /** The folder's console page, `/<org slug>/artifacts?folder=<id>` (§15). */
+  const folderLinkPathOf = async (folder: Pick<ArtifactFolderRecord, 'orgId' | 'id'>): Promise<string> => {
+    const slug = (await deps.orgs.slugById(folder.orgId)) ?? folder.orgId
+    return `/${encodeURIComponent(slug)}/artifacts?folder=${folder.id}`
+  }
+
+  /** A folder as the agent sees it; `viewer` is null for a person who is no member, who only ever sees what they just created. */
+  const folderSummary = async (
+    folder: ArtifactFolderRecord,
+    viewer: ArtifactViewer | null
+  ): Promise<ArtifactFolderSummary> => {
+    const above = viewer ? visibleFoldersAbove(folder, viewer) : []
+    const linkPath = await folderLinkPathOf(folder)
+    return {
+      folderId: folder.id,
+      name: folder.name,
+      ...(folder.parentId && above[0]?.id === folder.parentId ? { parentId: folder.parentId } : {}),
+      path: above.reverse().map((f) => f.name),
+      role: (viewer ? artifactRoleOf(sharingOf(folder), viewer) : null) ?? 'owner',
+      access: accessSummary(folder, await ownerNameOf(folder)),
+      linkPath,
+      ...absolute(linkPath),
+      updatedAt: folder.updatedAt.toISOString()
+    }
   }
   /** The source of a fork's revision 1, as the publish result reports it; undefined for anything else. */
   const forkedFromOf = async (
@@ -812,6 +952,13 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
 
       const limits = { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+      // A new artifact named a folder: it goes in only with the person's edit on it, else to the top level with why (§15).
+      let placement: Awaited<ReturnType<typeof folderPlacement>> | undefined
+      const place = async () => {
+        if (req.folderId !== undefined && req.artifactId === undefined && deps.folders) {
+          placement = await folderPlacement(orgId, req.folderId, person)
+        }
+      }
       // A new artifact belongs to the turn's person, with §6.2's defaults for where it was created (D32, D34, D36).
       const create = (title: string) => {
         // D41: a turn that cannot be tied to a person publishes nothing, a new artifact included.
@@ -828,7 +975,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             ownerIdentity: notes ? legacy.ownerIdentity : (person.identity ?? null),
             sharing: notes ? migratedSharing(legacy, null) : defaultSharing(session, person),
             title,
-            originSessionId: req.sessionId
+            originSessionId: req.sessionId,
+            ...(placement && 'folder' in placement ? { folderId: placement.folder.id } : {})
           },
           revision,
           limits
@@ -846,6 +994,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         } else if (req.artifactId === undefined) {
           if (req.title === undefined)
             throw new ArtifactRefusal('title-required', 'BAD_PAYLOAD', 'a new artifact needs a title')
+          await place()
           result = await create(req.title)
         } else {
           // Any agent the person uses may change what they may edit (D30); notes keep their own run (notes.md §5).
@@ -895,6 +1044,20 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         throw err
       }
 
+      // Where a new artifact that named a folder went; a replay or a folder deleted meanwhile reads off the row (§15).
+      const placed = result.artifact
+      const folderOutcome = (): { folder: ArtifactFolderPlacement } | Record<string, never> => {
+        if (req.folderId === undefined || req.artifactId !== undefined || !deps.folders || !placement) return {}
+        if (placed.folderId === req.folderId) {
+          const name = placed.folders[0]?.name ?? ('folder' in placement ? placement.folder.name : undefined)
+          return name ? { folder: { placed: true, folderId: req.folderId, name } } : {}
+        }
+        if (!('folder' in placement)) return { folder: placement }
+        const message = result?.replayed
+          ? 'this publication was first recorded outside that folder'
+          : 'the folder was deleted while publishing'
+        return { folder: { placed: false, folderId: req.folderId, reason: 'folder-gone', message } }
+      }
       // A replay is answered from what its key recorded, before any base comparison (§5.6).
       const fork = req.artifactId !== undefined && result.artifact.id !== req.artifactId
       if (result.replayed) {
@@ -914,13 +1077,15 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another base')
         }
         if (result.revision.state === 'ready') {
-          return { state: 'ready', ...(await published(result.artifact, result.revision.number)) }
+          return { state: 'ready', ...(await published(result.artifact, result.revision.number)), ...folderOutcome() }
         }
         // Fresh PUTs restart the cleanup clock; one completed meanwhile answers ready, one the reaper removed is gone.
         const { artifactId, number } = result.revision
         if (!(await artifacts.touchUploads(orgId, artifactId, number, new Date(now())))) {
           const settled = await artifacts.getRevision(orgId, artifactId, number)
-          if (settled?.state === 'ready') return { state: 'ready', ...(await published(result.artifact, number)) }
+          if (settled?.state === 'ready') {
+            return { state: 'ready', ...(await published(result.artifact, number)), ...folderOutcome() }
+          }
           throw notFound()
         }
       }
@@ -946,7 +1111,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           revision: number,
           uploads: uploads.map(({ path, url, headers }) => ({ path, url, headers })),
           expiresAt: Math.min(...uploads.map((u) => u.expiresAt)),
-          ...(fork ? await forkedFromOf(result.artifact, number) : {})
+          ...(fork ? await forkedFromOf(result.artifact, number) : {}),
+          ...folderOutcome()
         }
       } catch (err) {
         throw refusalOf(err)
@@ -1042,21 +1208,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (person.kind === 'notes') rows = await artifacts.listReachable(reachSessionOf(session), undefined, page)
       else if (person.kind === 'member' && person.userId && person.role) {
         // What the person can see, as their console list shows it (D37).
-        const keys = await artifacts.audienceKeys(orgId)
-        viewer = await memberViewer(orgId, { userId: person.userId, role: person.role }, [
-          ...keys.externalScopeIds.map((externalScopeId) => ({
-            visibility: 'external' as const,
-            externalProvider: null,
-            externalScopeId
-          })),
-          ...keys.editorsAgentIds.map((agentId) => ({
-            visibility: 'editors' as const,
-            externalProvider: null,
-            externalScopeId: null,
-            agentId
-          }))
-        ])
-        rows = await artifacts.listVisible(viewer, page)
+        viewer = await orgMemberViewer(orgId, person)
+        if (viewer) rows = await artifacts.listVisible(viewer, page)
       } else if (person.lookupFailed) throw noAuthority(person, 'list artifacts')
       const shown = rows.slice(0, ARTIFACT_LIST_PAGE_MAX)
       const entries = await mapLimited(shown, HEAD_CONCURRENCY, async (row): Promise<ArtifactListEntry | null> => {
@@ -1265,6 +1418,76 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const deleted = await deleteArtifact(orgId, artifact.id)
       if (!deleted) throw notFound()
       return { artifactId: artifact.id, title: artifact.title, deletedAt: deleted.deletedAt.toISOString() }
+    },
+
+    foldersServed: () => deps.folders !== undefined,
+
+    async createFolder(orgId, req) {
+      const folders = requireFolders()
+      const session = await agentSession(orgId, req.agentId, req.sessionId)
+      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      // As a new artifact: anyone with a person behind the turn, a not-yet-linked chat account included (§7.2, D41).
+      if (person.kind === 'notes' || person.kind === 'nobody') throw noAuthority(person, 'create folders')
+      let parentId: string | null = null
+      if (req.parentId !== undefined) {
+        if (person.kind !== 'member') throw noAuthority(person, 'create folders in an existing folder')
+        const parent = await viewableFolder(orgId, req.parentId, person)
+        if (!parent) throw notFound()
+        if (!artifactCan(ArtifactPermission.AddTo, sharingOf(parent.folder), parent.viewer)) {
+          const owner = await ownerNameOf(parent.folder)
+          throw new ArtifactRefusal(
+            'folder-add-forbidden',
+            'SCOPE_DENIED',
+            `the person who started this turn can only view the folder "${parent.folder.name}"; to create in it, ${owner ? `its owner ${owner}` : 'its owner'} has to give them edit access`
+          )
+        }
+        parentId = parent.folder.id
+      }
+      // §15: made in a channel, Anyone in the conversation · Viewer; elsewhere what §6.2 gives a new artifact there.
+      const sharing = defaultSharing(session, person)
+      const conversation = sharing.generalAccess === 'conversation'
+      const created = await folders.create({
+        orgId,
+        name: req.name,
+        ownerIdentity: person.identity ?? null,
+        parentId,
+        externalProvider: conversation ? session.externalProvider : null,
+        externalScopeId: conversation ? session.externalScopeId : null,
+        sharing
+      })
+      if (created === 'parent-gone') throw notFound()
+      if (created === 'too-deep') {
+        throw new ArtifactRefusal('folder-too-deep', 'CONFLICT', 'folders nest at most 20 levels deep')
+      }
+      return folderSummary(created, await viewerOfFolder(created, person))
+    },
+
+    async listFolders(orgId, req) {
+      const folders = requireFolders()
+      const session = await agentSession(orgId, req.agentId, req.sessionId)
+      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      const cursor = decodeFolderCursor(req.cursor)
+      if (person.lookupFailed) throw noAuthority(person, 'list folders')
+      // Only a member reaches what exists; anyone else sees no folder, as listArtifacts shows them nothing (§7.2).
+      const viewer = await orgMemberViewer(orgId, person)
+      if (!viewer) return { folders: [] }
+      let parentId: string | null | undefined
+      if (req.parentId === 'root') parentId = null
+      else if (req.parentId !== undefined) {
+        const parent = await viewableFolder(orgId, req.parentId, person)
+        if (!parent) throw notFound()
+        parentId = parent.folder.id
+      }
+      const rows = await folders.list(viewer, parentId === undefined ? {} : { parentId }, {
+        limit: ARTIFACT_FOLDER_LIST_PAGE_MAX + 1,
+        ...(cursor ? { cursor } : {})
+      })
+      const shown = rows.slice(0, ARTIFACT_FOLDER_LIST_PAGE_MAX)
+      const last = shown.at(-1)
+      return {
+        folders: await mapLimited(shown, HEAD_CONCURRENCY, (folder) => folderSummary(folder, viewer)),
+        ...(rows.length > ARTIFACT_FOLDER_LIST_PAGE_MAX && last ? { nextCursor: encodeFolderCursor(last) } : {})
+      }
     },
 
     async fork({ orgId, source, revision: number, agent, userId, idempotencyKey }) {

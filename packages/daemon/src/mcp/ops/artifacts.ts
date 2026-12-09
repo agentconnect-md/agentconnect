@@ -1,4 +1,4 @@
-// The artifact tools (artifacts.md §7): publish, fetch and list toward `artifacts-v1` (an update's base toward `artifact-base-v1`), share and unshare toward `artifact-shares-v1` (D27 links toward `artifact-links-v2`, general access toward `artifact-sharing-v1`), delete toward `artifact-delete-v1`.
+// The artifact tools (artifacts.md §7): publish, fetch and list toward `artifacts-v1` (an update's base toward `artifact-base-v1`), share and unshare toward `artifact-shares-v1` (D27 links toward `artifact-links-v2`, general access toward `artifact-sharing-v1`), delete toward `artifact-delete-v1`, folders toward `artifact-folders-v1`.
 import { createHash } from 'node:crypto'
 import { WireError } from '@agentconnect.md/connection'
 import {
@@ -14,6 +14,12 @@ import {
   type ArtifactDeleteReq,
   type ArtifactFetchOk,
   type ArtifactFetchReq,
+  type ArtifactFolderCreateOk,
+  type ArtifactFolderCreateReq,
+  type ArtifactFolderListOk,
+  type ArtifactFolderListReq,
+  type ArtifactFolderPlacement,
+  type ArtifactFolderSummary,
   type ArtifactForkedFrom,
   type ArtifactGeneralAccessOk,
   type ArtifactInitiator,
@@ -34,7 +40,7 @@ import {
   type TransferNetwork
 } from '@agentconnect.md/protocol'
 import { z } from 'zod'
-import { obj, type ToolDescriptor } from '../../tool-schema/descriptor.js'
+import { obj, type ObjectToolSchema, type ToolDescriptor } from '../../tool-schema/descriptor.js'
 import {
   isCheckCoordinate,
   isGettingToKnowCoordinate,
@@ -86,6 +92,8 @@ export interface ArtifactPort {
   forkServed(): boolean
   /** Whether it takes `generalAccess` on a share and reports `access` and `role` (artifacts.md §7.2). */
   sharingServed(): boolean
+  /** Whether it takes a publish's `folderId` and answers `artifact/folder/create|list` (artifacts.md §15). */
+  foldersServed(): boolean
   turn(ctx: SessionContext): Promise<ArtifactTurn | undefined>
   begin(req: ArtifactPublishBeginReq): Promise<ArtifactPublishBeginOk>
   complete(req: ArtifactPublishCompleteReq): Promise<ArtifactPublishCompleteOk>
@@ -96,6 +104,8 @@ export interface ArtifactPort {
   generalAccess(req: ArtifactShareReq): Promise<ArtifactGeneralAccessOk>
   unshare(req: ArtifactUnshareReq): Promise<ArtifactUnshareOk>
   delete(req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
+  createFolder(req: ArtifactFolderCreateReq): Promise<ArtifactFolderCreateOk>
+  listFolders(req: ArtifactFolderListReq): Promise<ArtifactFolderListOk>
   network(): TransferNetwork
   /** The largest file one transfer carries here, clamped to the revision limit. */
   maxFileBytes(): number
@@ -126,6 +136,12 @@ const ARTIFACT_ID = z
   .uuid('argument artifactId must be an artifact id from publishArtifact or listArtifacts')
   .transform((id) => id.toLowerCase())
 
+const FOLDER_ID = (name: string) =>
+  z
+    .string(`argument ${name} must be a string`)
+    .uuid(`argument ${name} must be a folder id from listArtifactFolders or createArtifactFolder`)
+    .transform((id) => id.toLowerCase())
+
 export const PUBLISH_ARTIFACT_ARGS = z.object({
   path: requiredString('path').max(1024, 'argument path must be at most 1024 characters'),
   title: z
@@ -146,7 +162,8 @@ export const PUBLISH_ARTIFACT_ARGS = z.object({
     .int('argument baseRevision must be a whole revision number')
     .positive('argument baseRevision must be 1 or more')
     .optional(),
-  replace: z.boolean('argument replace must be true or false').optional()
+  replace: z.boolean('argument replace must be true or false').optional(),
+  folderId: FOLDER_ID('folderId').optional()
 })
 
 export const FETCH_ARTIFACT_ARGS = z.object({
@@ -260,6 +277,78 @@ export const PUBLISH_ARTIFACT_TOOL: ToolDescriptor = {
       }
     },
     ['path']
+  )
+}
+
+/** publishArtifact toward a CP with `artifact-folders-v1`: a new artifact can go into a folder (artifacts.md §15). */
+export const PUBLISH_ARTIFACT_FOLDER_TOOL: ToolDescriptor = {
+  ...PUBLISH_ARTIFACT_TOOL,
+  description:
+    PUBLISH_ARTIFACT_TOOL.description +
+    ' A new artifact can go into a folder with `folderId` (from listArtifactFolders or createArtifactFolder) when ' +
+    'the person can edit that folder: it is still theirs, and everyone the folder is shared with can open it too. ' +
+    'When it cannot go in, it is published at their top level anyway and `folderNotice` says why; tell them.',
+  inputSchema: obj(
+    {
+      ...(PUBLISH_ARTIFACT_TOOL.inputSchema as ObjectToolSchema).properties,
+      folderId: {
+        type: 'string',
+        description:
+          'For a new artifact only: the folder to put it in, which the person who started this turn can edit. ' +
+          'Omit for their top level.'
+      }
+    },
+    ['path']
+  )
+}
+
+export const LIST_ARTIFACT_FOLDERS_ARGS = z.object({
+  parentId: z
+    .union([z.literal('root'), FOLDER_ID('parentId')], 'argument parentId must be a folder id or "root"')
+    .optional(),
+  cursor: z.string('argument cursor must be a string').min(1).max(512).optional()
+})
+
+export const CREATE_ARTIFACT_FOLDER_ARGS = z.object({
+  name: z
+    .string('argument name must be a string')
+    .trim()
+    .min(1, 'argument name must not be blank')
+    .max(ARTIFACT_TITLE_MAX, `argument name must be at most ${ARTIFACT_TITLE_MAX} characters`)
+    .refine((name) => !/[\u0000-\u001f\u007f]/.test(name), 'argument name must be one line of plain text'),
+  parentId: FOLDER_ID('parentId').optional()
+})
+
+export const LIST_ARTIFACT_FOLDERS_TOOL: ToolDescriptor = {
+  name: 'listArtifactFolders',
+  description:
+    'List the artifact folders the person who started this turn can open, by name, with their `role` on each ' +
+    '(owner, editor or viewer), whether you may publish into it for them (`canAddTo`), who can open it ' +
+    '(`whoCanOpen`, and `public` when anyone with its link can), the folders above it (`path`) and its console ' +
+    '`link`. Folders work as in Google Drive: what is in a folder gets what the folder is shared with. Omit ' +
+    '`parentId` for every folder they can open, pass "root" for those at their top level, or a folder id for the ' +
+    'folders in it. Pass the returned `nextCursor` for the next page.',
+  inputSchema: obj({
+    parentId: { type: 'string', description: 'A folder id for the folders directly in it, or "root".' },
+    cursor: { type: 'string', description: 'The previous page’s `nextCursor`.' }
+  })
+}
+
+export const CREATE_ARTIFACT_FOLDER_TOOL: ToolDescriptor = {
+  name: 'createArtifactFolder',
+  description:
+    'Create an artifact folder for the person who started this turn, to keep related artifacts together; it is ' +
+    'theirs. At their top level by default, or in `parentId`, a folder they can edit. A folder made in a channel ' +
+    'conversation can be opened by the members of that conversation, as viewers; one made anywhere else only by ' +
+    'them, until they share it from the console. Then publish into it with publishArtifact’s `folderId`. Create ' +
+    'one only when the person asks for a folder or to organize artifacts, and reuse an existing one from ' +
+    'listArtifactFolders where it fits.',
+  inputSchema: obj(
+    {
+      name: { type: 'string', maxLength: ARTIFACT_TITLE_MAX, description: 'The folder’s name, e.g. "Q3 launch".' },
+      parentId: { type: 'string', description: 'A folder to create it in, which the person can edit.' }
+    },
+    ['name']
   )
 }
 
@@ -432,6 +521,7 @@ export const ARTIFACT_TOOLS: ToolDescriptor[] = [PUBLISH_ARTIFACT_TOOL, FETCH_AR
 export const ARTIFACT_SHARE_TOOLS: ToolDescriptor[] = [SHARE_ARTIFACT_TOOL, UNSHARE_ARTIFACT_TOOL]
 export const ARTIFACT_SHARING_TOOLS: ToolDescriptor[] = [SHARE_ARTIFACT_ACCESS_TOOL, UNSHARE_ARTIFACT_TOOL]
 export const ARTIFACT_DELETE_TOOLS: ToolDescriptor[] = [DELETE_ARTIFACT_TOOL]
+export const ARTIFACT_FOLDER_TOOLS: ToolDescriptor[] = [LIST_ARTIFACT_FOLDERS_TOOL, CREATE_ARTIFACT_FOLDER_TOOL]
 
 const narrowed = (thread: string): boolean =>
   isCheckCoordinate(thread) || isResearchCoordinate(thread) || isGettingToKnowCoordinate(thread)
@@ -442,13 +532,17 @@ export function artifactToolsFor(
   at: { thread: string },
   sharesServed = false,
   deleteServed = false,
-  sharingServed = false
+  sharingServed = false,
+  foldersServed = false
 ): ToolDescriptor[] {
   if (!served || narrowed(at.thread)) return []
   return [
-    ...ARTIFACT_TOOLS,
+    ...(foldersServed
+      ? ARTIFACT_TOOLS.map((tool) => (tool === PUBLISH_ARTIFACT_TOOL ? PUBLISH_ARTIFACT_FOLDER_TOOL : tool))
+      : ARTIFACT_TOOLS),
     ...(sharesServed ? (sharingServed ? ARTIFACT_SHARING_TOOLS : ARTIFACT_SHARE_TOOLS) : []),
-    ...(deleteServed ? ARTIFACT_DELETE_TOOLS : [])
+    ...(deleteServed ? ARTIFACT_DELETE_TOOLS : []),
+    ...(foldersServed ? ARTIFACT_FOLDER_TOOLS : [])
   ]
 }
 
@@ -456,10 +550,17 @@ function portFor(
   ctx: SessionContext,
   deps: ArtifactToolDeps,
   name: string,
-  needs: 'shares' | 'delete' | undefined = undefined
+  needs: 'shares' | 'delete' | 'folders' | undefined = undefined
 ): ArtifactPort {
   const port = deps.artifacts
-  const extra = needs === 'shares' ? port?.sharesServed() : needs === 'delete' ? port?.deleteServed() : true
+  const extra =
+    needs === 'shares'
+      ? port?.sharesServed()
+      : needs === 'delete'
+        ? port?.deleteServed()
+        : needs === 'folders'
+          ? port?.foldersServed()
+          : true
   if (!port?.served() || !extra || narrowed(ctx.thread)) throw new Error(`${name} is not available in this session.`)
   return port
 }
@@ -642,6 +743,9 @@ const REFUSALS: Record<string, Refusal> = {
   'delete-forbidden': (name) =>
     `${name}: only the artifact’s owner or an organization owner may delete it, and the person who started this ` +
     'turn is neither. Nothing was deleted; the owner can delete it from the artifact in the console.',
+  'folder-add-forbidden': (name, err) =>
+    `${name}: ${err.message}; nothing was created. Create it at their top level instead, or ask the folder’s owner.`,
+  'folder-too-deep': (name) => `${name}: folders nest at most 20 levels deep; nothing was created.`,
   'share-legacy': (name) =>
     `${name}: this link was made before links could be shown again, so it cannot be reset; links made before then ` +
     'can only be turned off. Turn it off with unshareArtifact without `reset`; shareArtifact then gives the ' +
@@ -832,6 +936,16 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     throw new Error(
       'publishArtifact: a new artifact needs a `title`. To publish a new revision of one you published, pass its `artifactId`.'
     )
+  if (a.folderId && a.artifactId)
+    throw new Error(
+      'publishArtifact: `folderId` applies only to a new artifact; a new revision stays where the artifact is, and ' +
+        'people move artifacts between folders in the console. Leave out `folderId`; nothing was published.'
+    )
+  if (a.folderId && !port.foldersServed())
+    throw new Error(
+      'publishArtifact: folders are not available on this control plane; leave out `folderId` to publish at the ' +
+        'top level. Nothing was published.'
+    )
   // An older CP checks no base, so an update there publishes as it always did and nothing is sent (artifacts.md §5.6).
   const checked = port.baseServed()
   if (a.artifactId && checked && a.baseRevision === undefined && !replace)
@@ -882,6 +996,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
       ...(a.artifactId ? { artifactId: a.artifactId } : {}),
       ...(creating && a.title ? { title: a.title } : {}),
       ...(base === 'replace' ? { replace: true as const } : base !== undefined ? { baseRevision: base } : {}),
+      ...(a.folderId ? { folderId: a.folderId } : {}),
       manifest: built.manifest,
       // The key names the base, so a retry keeps it and another base is another publication (artifacts.md §5.6).
       idempotencyKey: artifactIdempotencyKey({
@@ -891,6 +1006,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
         ...(a.artifactId ? { artifactId: a.artifactId } : {}),
         ...(creating && a.title ? { title: a.title } : {}),
         ...(base !== undefined ? { base } : {}),
+        ...(a.folderId ? { folderId: a.folderId } : {}),
         manifest: built.manifest
       }),
       network: port.network(),
@@ -955,10 +1071,23 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
           shareLinksNotice: shareLinksNotice(published.links, published.revision)
         }
       : {}),
+    ...(a.folderId ? folderResult(a.folderId, begun.folder) : {}),
     entry: built.manifest.entry,
     files: built.files.length,
     bytes: built.files.reduce((sum, f) => sum + f.bytes, 0),
     ...(notices.length ? { notice: notices.join(' ') } : {})
+  }
+}
+
+/** Where a publish that named a folder went (artifacts.md §15): the folder, or the top level and why, for the agent to say. */
+function folderResult(folderId: string, placement: ArtifactFolderPlacement | undefined) {
+  if (placement?.placed) return { folder: { folderId: placement.folderId, name: placement.name } }
+  const why = placement && !placement.placed ? `: ${placement.message}` : ''
+  return {
+    folder: null,
+    folderNotice:
+      `It was published at the top level of the person’s artifacts, not in folder ${folderId}${why}. Tell them so; ` +
+      'whoever can edit the folder can move it there from the console.'
   }
 }
 
@@ -1310,4 +1439,73 @@ export const deleteArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, d
     notice:
       'The artifact, every revision and every share link are gone; its links no longer open. Copies already downloaded are not recalled.'
   }
+}
+
+/** The folder tools' refusals where their case says more than an artifact's. */
+const FOLDER_REFUSALS: Record<string, Refusal> = {
+  'not-found': (name) =>
+    `${name}: no such folder that the person who started this turn can open. listArtifactFolders shows the ones they can.`
+}
+
+/** A folder as the folder tools show it. */
+function folderView(folder: ArtifactFolderSummary) {
+  return {
+    folderId: folder.folderId,
+    name: folder.name,
+    ...(folder.parentId ? { parentId: folder.parentId } : {}),
+    path: folder.path,
+    role: folder.role,
+    canAddTo: folder.role !== 'viewer',
+    generalAccess: folder.access.generalAccess,
+    public: folder.access.public,
+    whoCanOpen: whoCanOpenFolder(folder.access),
+    link: folder.link ?? folder.linkPath,
+    updatedAt: folder.updatedAt
+  }
+}
+
+/** Who can open a folder and so what is in it, in words the agent can repeat (artifacts.md §15). */
+export function whoCanOpenFolder(access: ArtifactAccessSummary): string {
+  return `${whoCanOpenAccess(access)} The same people can open everything in the folder.`
+}
+
+export const listArtifactFolders: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => {
+  const a = parseArgs(LIST_ARTIFACT_FOLDERS_ARGS, args)
+  const port = portFor(ctx, deps, 'listArtifactFolders', 'folders')
+  const turn = await turnFor(ctx, port, 'listArtifactFolders')
+  const page = await cp(
+    'listArtifactFolders',
+    () =>
+      port.listFolders({
+        agentId: ctx.agentId,
+        sessionId: turn.sessionId,
+        ...(a.parentId ? { parentId: a.parentId } : {}),
+        ...(a.cursor ? { cursor: a.cursor } : {}),
+        ...(turn.initiator ? { initiator: turn.initiator } : {})
+      }),
+    FOLDER_REFUSALS
+  )
+  return {
+    folders: page.folders.map(folderView),
+    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {})
+  }
+}
+
+export const createArtifactFolder: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => {
+  const a = parseArgs(CREATE_ARTIFACT_FOLDER_ARGS, args)
+  const port = portFor(ctx, deps, 'createArtifactFolder', 'folders')
+  const turn = await turnFor(ctx, port, 'createArtifactFolder')
+  const created = await cp(
+    'createArtifactFolder',
+    () =>
+      port.createFolder({
+        agentId: ctx.agentId,
+        sessionId: turn.sessionId,
+        name: a.name,
+        ...(a.parentId ? { parentId: a.parentId } : {}),
+        ...(turn.initiator ? { initiator: turn.initiator } : {})
+      }),
+    FOLDER_REFUSALS
+  )
+  return folderView(created)
 }
