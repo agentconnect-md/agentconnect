@@ -1,4 +1,4 @@
-// Artifact links (artifacts.md §6.3, §7.1, §8.3, D27): management under the organization, reads outside it, against real Postgres.
+// Artifact links (artifacts.md §6.3, §7.1, §8.3, D27, D45): the `latest` link managed under the organization, read outside it, against real Postgres.
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { randomUUID } from 'node:crypto'
@@ -167,22 +167,29 @@ describe('artifact link management', () => {
   it('lets each role turn on, list, switch and turn off exactly as §6.3 says', async () => {
     const { h, dana, erin, privateArtifact, orgArtifact } = await fixtures()
     const as = (userId: string) => appAs(userId, h.service)
+    const own = new Map([
+      [privateArtifact.artifactId, { generalAccess: 'restricted' as const, generalAccessRole: 'viewer' as const }],
+      [orgArtifact.artifactId, { generalAccess: 'organization' as const, generalAccessRole: 'editor' as const }]
+    ])
+    // The latest link moves general access with it (§8.3), so each check starts from the artifact's own general access.
+    const keep = (artifactId: string) =>
+      prisma.artifact.update({ where: { id: artifactId }, data: own.get(artifactId)! })
     // Each check starts from an off link, so it exercises turning one on.
     const create = async (userId: string, artifactId: string, audience: 'public' | 'org') => {
       await allOff(artifactId)
-      return (await as(userId).inject({ method: 'POST', url: shares(artifactId), payload: { revision: 1, audience } }))
-        .statusCode
+      await keep(artifactId)
+      return (await as(userId).inject({ method: 'POST', url: shares(artifactId), payload: { audience } })).statusCode
     }
     const list = async (userId: string, artifactId: string) =>
       (await as(userId).inject({ method: 'GET', url: shares(artifactId) })).statusCode
-    const fresh = async (artifactId: string) =>
-      (
-        await as(dana.userId).inject({
-          method: 'POST',
-          url: shares(artifactId),
-          payload: { revision: 1, audience: 'org' }
-        })
-      ).json().id as string
+    const fresh = async (artifactId: string) => {
+      await keep(artifactId)
+      const { id } = (
+        await as(dana.userId).inject({ method: 'POST', url: shares(artifactId), payload: { audience: 'org' } })
+      ).json()
+      await keep(artifactId)
+      return id as string
+    }
     const patch = async (userId: string, artifactId: string, audience: 'public' | 'org') =>
       (
         await as(userId).inject({
@@ -224,11 +231,8 @@ describe('artifact link management', () => {
     expect(await patch(erin.userId, o, 'org')).toBe(403)
     expect(await revoke(erin.userId, o)).toBe(403)
     await allOff(o)
-    const forbidden = await as(erin.userId).inject({
-      method: 'POST',
-      url: shares(o),
-      payload: { revision: 1, audience: 'public' }
-    })
+    await keep(o)
+    const forbidden = await as(erin.userId).inject({ method: 'POST', url: shares(o), payload: { audience: 'public' } })
     expect(forbidden.json()).toMatchObject({ code: 'ARTIFACT_SHARE_FORBIDDEN' })
     // An organization owner is a member there too: no sharing, but they turn any link off as moderation (§6.3).
     expect(await create(DEFAULT_OWNER_ID, o, 'public')).toBe(403)
@@ -295,21 +299,11 @@ describe('artifact link management', () => {
     expect(row).toMatchObject({ createdByIdentity: `user:${dana.userId}`, enabledByIdentity: `user:${dana.userId}` })
     expect(await prisma.artifactShare.count({ where: { artifactId: orgArtifact.artifactId } })).toBe(1)
 
-    // A revision's own link is a second link, listed after the latest one, each with its address for a viewer.
-    const pinned = (
-      await app.inject({
-        method: 'POST',
-        url: shares(orgArtifact.artifactId),
-        payload: { revision: 1, audience: 'org' }
-      })
-    ).json()
-    expect(pinned).toMatchObject({ kind: 'revision', revision: 1, turnedOn: true })
-    expect(pinned.token).not.toBe(body.token)
+    // It is the artifact's only link, with its address for a viewer.
     const listed = await appAs(erin.userId, h.service).inject({ method: 'GET', url: shares(orgArtifact.artifactId) })
     expect(listed.statusCode).toBe(200)
     expect(listed.json().shares).toEqual([
-      expect.objectContaining({ id: body.id, kind: 'latest', token: body.token, linkPath: body.linkPath }),
-      expect.objectContaining({ id: pinned.id, kind: 'revision', revision: 1, token: pinned.token })
+      expect.objectContaining({ id: body.id, kind: 'latest', token: body.token, linkPath: body.linkPath })
     ])
   })
 
@@ -333,7 +327,7 @@ describe('artifact link management', () => {
     expect(own.displayTail).toBe(reset.json().displayTail)
   })
 
-  it('refuses a revision that is not ready or does not exist', async () => {
+  it('refuses a link fixed to one revision, ready, pending or missing alike (D45)', async () => {
     const { h, dana, orgArtifact, org } = await fixtures()
     await h.service.begin(DEFAULT_ORG_ID, org.agent, {
       agentId: org.agent.id,
@@ -345,19 +339,15 @@ describe('artifact link management', () => {
       network: 'cluster'
     })
     const app = appAs(dana.userId, h.service)
-    const pending = await app.inject({
-      method: 'POST',
-      url: shares(orgArtifact.artifactId),
-      payload: { revision: 2, audience: 'org' }
-    })
-    expect(pending.statusCode).toBe(409)
-    expect(pending.json()).toMatchObject({ code: 'ARTIFACT_REVISION_NOT_READY' })
-    const missing = await app.inject({
-      method: 'POST',
-      url: shares(orgArtifact.artifactId),
-      payload: { revision: 9, audience: 'org' }
-    })
-    expect(missing.statusCode).toBe(404)
+    for (const revision of [1, 2, 9]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: shares(orgArtifact.artifactId),
+        payload: { revision, audience: 'org' }
+      })
+      expect(res.statusCode).toBe(410)
+      expect(res.json()).toMatchObject({ code: 'ARTIFACT_REVISION_LINKS_REMOVED' })
+    }
     expect(await prisma.artifactShare.count({ where: { artifactId: orgArtifact.artifactId } })).toBe(0)
   })
 
@@ -402,11 +392,7 @@ describe('artifact link management', () => {
     const { h, dana, privateArtifact, orgArtifact } = await fixtures()
     const app = appAs(dana.userId, h.service)
     const { id } = (
-      await app.inject({
-        method: 'POST',
-        url: shares(orgArtifact.artifactId),
-        payload: { revision: 1, audience: 'org' }
-      })
+      await app.inject({ method: 'POST', url: shares(orgArtifact.artifactId), payload: { audience: 'org' } })
     ).json()
     const elsewhere = `${shares(privateArtifact.artifactId)}/${id}`
     expect((await app.inject({ method: 'PATCH', url: elsewhere, payload: { audience: 'public' } })).statusCode).toBe(
@@ -440,16 +426,15 @@ describe('artifact link management', () => {
     expect(await turnOff(dana.userId, randomUUID())).toBe(404)
   })
 
-  it('resets a link to a new address at once; the old one answers 410 and the link keeps its kind, revision and audience', async () => {
+  it('resets a link to a new address at once; the old one answers 410 and the link keeps its kind and audience', async () => {
     const { h, dana, erin, orgArtifact } = await fixtures()
     const o = orgArtifact.artifactId
+    await listEditor(o, erin.userId)
     const app = appAs(dana.userId, h.service)
     const anyone = oidcApp(h.service)
     const read = async (token: string) =>
       (await anyone.inject({ method: 'POST', url: READ, payload: { token } })).statusCode
-    const first = (
-      await app.inject({ method: 'POST', url: shares(o), payload: { revision: 1, audience: 'public' } })
-    ).json()
+    const first = (await app.inject({ method: 'POST', url: shares(o), payload: { audience: 'public' } })).json()
 
     const refused = await appAs(erin.userId, h.service).inject({
       method: 'POST',
@@ -461,7 +446,7 @@ describe('artifact link management', () => {
     const reset = await app.inject({ method: 'POST', url: `${shares(o)}/${first.id}/reset` })
     expect(reset.statusCode).toBe(200)
     const second = reset.json()
-    expect(second).toMatchObject({ id: first.id, kind: 'revision', revision: 1, audience: 'public', live: true })
+    expect(second).toMatchObject({ id: first.id, kind: 'latest', revision: null, audience: 'public', live: true })
     expect(second.token).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(second.token).not.toBe(first.token)
     expect(second.displayTail).toBe(`…${second.token.slice(-6)}`)
@@ -472,9 +457,9 @@ describe('artifact link management', () => {
     ).toBe(410)
     expect(await read(second.token)).toBe(200)
     // Sharing again returns the new address.
-    expect(
-      (await app.inject({ method: 'POST', url: shares(o), payload: { revision: 1, audience: 'org' } })).json().token
-    ).toBe(second.token)
+    expect((await app.inject({ method: 'POST', url: shares(o), payload: { audience: 'org' } })).json().token).toBe(
+      second.token
+    )
 
     // Resetting an off link replaces its address and leaves it off; turning it on brings the new one.
     await app.inject({ method: 'DELETE', url: `${shares(o)}/${first.id}` })
@@ -482,45 +467,28 @@ describe('artifact link management', () => {
     expect(third).toMatchObject({ live: false })
     expect(await read(second.token)).toBe(410)
     expect(await read(third.token)).toBe(410)
-    const back = (
-      await app.inject({ method: 'POST', url: shares(o), payload: { revision: 1, audience: 'org' } })
-    ).json()
+    const back = (await app.inject({ method: 'POST', url: shares(o), payload: { audience: 'org' } })).json()
     expect(back).toMatchObject({ id: first.id, token: third.token, turnedOn: true })
   })
 
-  it('keeps links made before D27 working: listed apart without an address, turned off but never on or reset', async () => {
+  it('answers 410 for a link fixed to one revision, one made before D27 included, and lists neither (D45)', async () => {
     const { h, dana, orgArtifact } = await fixtures()
     const o = orgArtifact.artifactId
     const legacy = await legacyLink(o, 'public', `user:${dana.userId}`)
     const app = appAs(dana.userId, h.service)
     const anyone = oidcApp(h.service)
     const read = await anyone.inject({ method: 'POST', url: READ, payload: { token: legacy.token } })
-    expect(read.statusCode).toBe(200)
-    expect(read.json()).toMatchObject({ kind: 'revision', revision: { number: 1 } })
-
-    // Sharing revision 1 gives a new link beside it; the legacy one is never reused.
-    const current = await app.inject({ method: 'POST', url: shares(o), payload: { revision: 1, audience: 'org' } })
-    expect(current.statusCode).toBe(201)
-    expect(current.json().id).not.toBe(legacy.id)
-    const listed = (await app.inject({ method: 'GET', url: shares(o) })).json().shares
-    expect(listed).toEqual([
-      expect.objectContaining({ id: current.json().id, legacy: false }),
-      expect.objectContaining({ id: legacy.id, legacy: true, live: true, token: null, linkPath: null, link: null })
-    ])
-
+    expect(read.statusCode).toBe(410)
+    expect(read.json()).toMatchObject({ code: 'ARTIFACT_SHARE_REVOKED' })
+    expect((await app.inject({ method: 'GET', url: shares(o) })).json().shares).toEqual([])
+    // It can still be turned off, never reset.
     const reset = await app.inject({ method: 'POST', url: `${shares(o)}/${legacy.id}/reset` })
-    expect(reset.statusCode).toBe(409)
     expect(reset.json()).toMatchObject({ code: 'ARTIFACT_SHARE_LEGACY' })
     expect((await app.inject({ method: 'DELETE', url: `${shares(o)}/${legacy.id}` })).statusCode).toBe(204)
-    expect((await anyone.inject({ method: 'POST', url: READ, payload: { token: legacy.token } })).statusCode).toBe(410)
-    // Off, it can do nothing more, so it leaves the list.
-    expect(
-      (await app.inject({ method: 'GET', url: shares(o) })).json().shares.map((s: { id: string }) => s.id)
-    ).toEqual([current.json().id])
   })
 
   it('settles concurrent turn-ons on one row and one address', async () => {
-    const { h, dana, erin, orgArtifact, org } = await fixtures()
+    const { h, dana, orgArtifact, org } = await fixtures()
     const o = orgArtifact.artifactId
     const results = await Promise.all(
       Array.from({ length: 8 }, (_, i) =>
@@ -535,27 +503,22 @@ describe('artifact link management', () => {
     expect(results.every((r) => r.statusCode === 200 || r.statusCode === 201)).toBe(true)
     expect(new Set(results.map((r) => r.json().token)).size).toBe(1)
 
+    await allOff(o)
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId: o, audience: 'org' as const }
     const initiator = { kind: 'console' as const, userId: dana.userId }
     const agentResults = await Promise.all(
-      Array.from({ length: 6 }, () =>
-        h.service.share(DEFAULT_ORG_ID, { ...base, kind: 'revision', revision: 1, initiator })
-      )
+      Array.from({ length: 6 }, () => h.service.share(DEFAULT_ORG_ID, { ...base, kind: 'latest', initiator }))
     )
     expect(agentResults.filter((r) => r.turnedOn)).toHaveLength(1)
     expect(new Set(agentResults.map((r) => r.linkPath)).size).toBe(1)
-    expect(await prisma.artifactShare.count({ where: { artifactId: o } })).toBe(2)
+    expect(await prisma.artifactShare.count({ where: { artifactId: o } })).toBe(1)
   })
 
   it('removes the links and their replaced addresses with their artifact', async () => {
     const { h, dana, orgArtifact } = await fixtures()
     const app = appAs(dana.userId, h.service)
     const { id, token } = (
-      await app.inject({
-        method: 'POST',
-        url: shares(orgArtifact.artifactId),
-        payload: { revision: 1, audience: 'public' }
-      })
+      await app.inject({ method: 'POST', url: shares(orgArtifact.artifactId), payload: { audience: 'public' } })
     ).json()
     const { token: replacement } = (
       await app.inject({ method: 'POST', url: `${shares(orgArtifact.artifactId)}/${id}/reset` })
@@ -578,7 +541,7 @@ describe('artifact share reads', () => {
       await appAs(dana.userId, h.service).inject({
         method: 'POST',
         url: shares(orgArtifact.artifactId),
-        payload: { revision: 1, audience: 'public' }
+        payload: { audience: 'public' }
       })
     ).json()
     const app = oidcApp(h.service)
@@ -601,7 +564,7 @@ describe('artifact share reads', () => {
       expect(body).toMatchObject({
         artifactId: orgArtifact.artifactId,
         title: 'Weekly report',
-        kind: 'revision',
+        kind: 'latest',
         audience: 'public',
         organization: { name: expect.any(String) },
         revision: {
@@ -664,7 +627,7 @@ describe('artifact share reads', () => {
       method: 'POST',
       url: shares(orgArtifact.artifactId),
       headers: await bearer(dana.sub),
-      payload: { revision: 1, audience: 'org' }
+      payload: { audience: 'org' }
     })
     expect(created.statusCode).toBe(201)
     const { id, token } = created.json()
@@ -741,7 +704,7 @@ describe('artifact share reads', () => {
     expect((await app.inject({ method: 'POST', url: READ, payload: { token } })).statusCode).toBe(401)
   })
 
-  it('opens the newest revision through a latest link and keeps a revision link on its own', async () => {
+  it('opens the newest revision through the latest link, and answers 410 everywhere once it is off', async () => {
     const { h, dana, orgArtifact, org } = await fixtures()
     const app = appAs(dana.userId, h.service)
     const make = async (payload: object) =>
@@ -750,7 +713,6 @@ describe('artifact share reads', () => {
         token: string
       }
     const latest = await make({ audience: 'public' })
-    const pinned = await make({ revision: 1, audience: 'public' })
     const readOf = async (token: string) => (await app.inject({ method: 'POST', url: READ, payload: { token } })).json()
     expect(await readOf(latest.token)).toMatchObject({ kind: 'latest', revision: { number: 1, entry: 'index.html' } })
 
@@ -777,22 +739,18 @@ describe('artifact share reads', () => {
     expect(movedBatch.statusCode).toBe(409)
     expect(movedBatch.json()).toMatchObject({ code: 'ARTIFACT_SHARE_REVISION_CHANGED' })
 
-    expect(await readOf(pinned.token)).toMatchObject({ kind: 'revision', revision: { number: 1, entry: 'index.html' } })
-    expect((await fileOf(pinned.token, 'report.md')).statusCode).toBe(404)
-
     expect(
-      (await app.inject({ method: 'DELETE', url: `${shares(orgArtifact.artifactId)}/${pinned.id}` })).statusCode
+      (await app.inject({ method: 'DELETE', url: `${shares(orgArtifact.artifactId)}/${latest.id}` })).statusCode
     ).toBe(204)
     for (const [url, payload] of [
-      [READ, { token: pinned.token }],
-      [FILE, { token: pinned.token, path: 'index.html' }],
-      [FILES, { token: pinned.token, paths: ['index.html'] }]
+      [READ, { token: latest.token }],
+      [FILE, { token: latest.token, path: 'report.md' }],
+      [FILES, { token: latest.token, paths: ['report.md'] }]
     ] as const) {
       const res = await app.inject({ method: 'POST', url, payload })
       expect(res.statusCode).toBe(410)
       expect(res.json()).toMatchObject({ code: 'ARTIFACT_SHARE_REVOKED' })
     }
-    expect((await app.inject({ method: 'POST', url: READ, payload: { token: latest.token } })).statusCode).toBe(200)
   })
 
   it('answers every share route as not enabled on a deployment without artifacts', async () => {
@@ -801,7 +759,7 @@ describe('artifact share reads', () => {
       await appAs(dana.userId, h.service).inject({
         method: 'POST',
         url: shares(orgArtifact.artifactId),
-        payload: { revision: 1, audience: 'public' }
+        payload: { audience: 'public' }
       })
     ).json()
     const off = appAs(dana.userId, undefined)
@@ -809,7 +767,7 @@ describe('artifact share reads', () => {
       { method: 'POST' as const, url: READ, payload: { token } },
       { method: 'POST' as const, url: FILE, payload: { token, path: 'index.html' } },
       { method: 'POST' as const, url: FILES, payload: { token, paths: ['index.html'] } },
-      { method: 'POST' as const, url: shares(orgArtifact.artifactId), payload: { revision: 1, audience: 'org' } },
+      { method: 'POST' as const, url: shares(orgArtifact.artifactId), payload: { audience: 'org' } },
       { method: 'GET' as const, url: shares(orgArtifact.artifactId) },
       { method: 'PATCH' as const, url: `${shares(orgArtifact.artifactId)}/${id}`, payload: { audience: 'org' } },
       { method: 'POST' as const, url: `${shares(orgArtifact.artifactId)}/${id}/reset` },
@@ -830,7 +788,7 @@ describe('agent share tools', () => {
   }
   const console_ = (userId: string): ArtifactInitiator => ({ kind: 'console', userId })
 
-  it('returns the latest link or a revision’s link, the same each time, never changing a live link’s audience', async () => {
+  it('returns the latest link, the same each time, never changing a live link’s audience, and no revision’s link', async () => {
     const { h, dana, erin, orgArtifact, org } = await fixtures()
     const artifactId = orgArtifact.artifactId
     await listEditor(artifactId, erin.userId)
@@ -870,26 +828,17 @@ describe('agent share tools', () => {
       })
     }
 
-    // Erin edits but may not share, so she turns no link on, whatever its audience (§6.1).
-    const erinPinned = { ...base, kind: 'revision' as const, revision: 1, initiator: console_(erin.userId) }
-    for (const audience of ['public', 'org'] as const) {
-      expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...erinPinned, audience }))).reason).toBe(
-        'share-forbidden'
-      )
+    // No link stays on one revision (D45), whether the daemon names the kind or is older and names none.
+    for (const req of [
+      { ...base, kind: 'revision' as const, revision: 1, audience: 'org' as const },
+      { ...base, audience: 'public' as const }
+    ]) {
+      for (const initiator of [console_(dana.userId), console_(erin.userId)]) {
+        expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...req, initiator }))).reason).toBe(
+          'revision-links-removed'
+        )
+      }
     }
-    // Dana turns the revision's link on; an older daemon's request from Erin gets that live link.
-    const pinned = await h.service.share(DEFAULT_ORG_ID, {
-      ...erinPinned,
-      audience: 'org',
-      initiator: console_(dana.userId)
-    })
-    expect(pinned).toMatchObject({ kind: 'revision', revision: 1, audience: 'org', turnedOn: true })
-    const older = await h.service.share(DEFAULT_ORG_ID, {
-      ...base,
-      audience: 'public',
-      initiator: console_(erin.userId)
-    })
-    expect(older).toMatchObject({ shareId: pinned.shareId, kind: 'revision', revision: 1, audience: 'org' })
 
     // The list carries each live link with its kind; a latest link names the revision it opens now.
     const listed = (
@@ -899,33 +848,21 @@ describe('agent share tools', () => {
         initiator: console_(dana.userId)
       })
     ).artifacts.find((a) => a.artifactId === artifactId)
-    expect(listed?.shares?.map((s) => [s.shareId, s.kind, s.revision])).toEqual([
-      [pinned.shareId, 'revision', 1],
-      [latest.shareId, 'latest', 1]
-    ])
+    expect(listed?.shares?.map((s) => [s.shareId, s.kind, s.revision])).toEqual([[latest.shareId, 'latest', 1]])
     expect(JSON.stringify(listed)).not.toContain(token)
 
     // The publish result names every live link and its audience, the latest link on the new revision.
     const next = await publish(h, org.agent, org.sessionId, { artifactId, initiator: console_(dana.userId) })
     expect(next.links?.map((l) => [l.shareId, l.kind, l.revision, l.audience])).toEqual([
-      [pinned.shareId, 'revision', 1, 'org'],
       [latest.shareId, 'latest', 2, 'public']
     ])
     expect(JSON.stringify(next)).not.toContain(token)
 
-    // Erin turns no link off; an organization owner does as moderation, and Dana, the owner, does.
+    // Erin turns no link off; an organization owner does as moderation, and Dana, the owner, may too.
     const unshare = (shareId: string, initiator: ArtifactInitiator) =>
       h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId, initiator })
-    for (const shareId of [latest.shareId, pinned.shareId]) {
-      expect((await refusal(unshare(shareId, console_(erin.userId)))).reason).toBe('share-forbidden')
-    }
-    expect(await unshare(pinned.shareId, ORG_OWNER)).toMatchObject({
-      shareId: pinned.shareId,
-      kind: 'revision',
-      audience: 'org',
-      revokedAt: expect.any(String)
-    })
-    const revoked = await unshare(latest.shareId, console_(dana.userId))
+    expect((await refusal(unshare(latest.shareId, console_(erin.userId)))).reason).toBe('share-forbidden')
+    const revoked = await unshare(latest.shareId, ORG_OWNER)
     expect(revoked).toMatchObject({ shareId: latest.shareId, kind: 'latest', revision: 2, audience: 'public' })
     // Repeating it answers the first time; the link answers 410, and sharing again brings the same address.
     expect((await unshare(latest.shareId, console_(dana.userId))).revokedAt).toBe(revoked.revokedAt)
@@ -994,7 +931,11 @@ describe('agent share tools', () => {
       artifactId: orgArtifact.artifactId,
       audience: 'org' as const
     }
-    const { shareId } = await h.service.share(DEFAULT_ORG_ID, { ...base, initiator: console_(dana.userId) })
+    const { shareId } = await h.service.share(DEFAULT_ORG_ID, {
+      ...base,
+      kind: 'latest',
+      initiator: console_(dana.userId)
+    })
     const suspended = await member('collaborator')
     await prisma.membership.updateMany({ where: { userId: suspended.userId }, data: { suspendedAt: new Date() } })
     const ownerless = await newSession(org.agent.id, { ownerIdentity: null })
@@ -1038,7 +979,7 @@ describe('agent share tools', () => {
     ).toBe('no-member-authority')
   })
 
-  it('acts for the person through any agent and session, reaches only what they can view, and only a ready revision', async () => {
+  it('acts for the person through any agent and session, reaches only what they can view, and never a revision’s own link', async () => {
     const { h, dana, erin, privateArtifact, orgArtifact, org } = await fixtures()
     const as = { initiator: console_(dana.userId), audience: 'org' as const }
 
@@ -1048,9 +989,10 @@ describe('agent share tools', () => {
       agentId: other.agentId,
       sessionId: other.sessionId,
       artifactId: orgArtifact.artifactId,
+      kind: 'latest',
       ...as
     })
-    expect(byOther).toMatchObject({ artifactId: orgArtifact.artifactId, kind: 'revision', turnedOn: true })
+    expect(byOther).toMatchObject({ artifactId: orgArtifact.artifactId, kind: 'latest', turnedOn: true })
     await allOff(orgArtifact.artifactId)
 
     // Dana's private artifact is absent for Erin, whose session it is, and reachable for Dana's turn there (D37).
@@ -1061,9 +1003,9 @@ describe('agent share tools', () => {
     })
     const inErins = { agentId: priv.producedByAgentId, sessionId: erinPrivate, artifactId: privateArtifact.artifactId }
     expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...inErins, audience: 'org' }))).reason).toBe('not-found')
-    expect((await h.service.share(DEFAULT_ORG_ID, { ...inErins, ...as })).turnedOn).toBe(true)
+    expect((await h.service.share(DEFAULT_ORG_ID, { ...inErins, kind: 'latest', ...as })).turnedOn).toBe(true)
 
-    // A pending revision is refused until it completes; one that does not exist is not found.
+    // A revision's own link is refused whether it is pending, missing or ready; the latest link opens the latest ready one.
     await h.service.begin(DEFAULT_ORG_ID, org.agent, {
       agentId: org.agent.id,
       sessionId: org.sessionId,
@@ -1074,9 +1016,12 @@ describe('agent share tools', () => {
       network: 'cluster'
     })
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId: orgArtifact.artifactId, ...as }
-    expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...base, revision: 2 }))).reason).toBe('revision-not-ready')
-    expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...base, revision: 9 }))).reason).toBe('not-found')
-    expect((await h.service.share(DEFAULT_ORG_ID, base)).revision).toBe(1)
+    for (const revision of [1, 2, 9]) {
+      expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...base, kind: 'revision', revision }))).reason).toBe(
+        'revision-links-removed'
+      )
+    }
+    expect((await h.service.share(DEFAULT_ORG_ID, { ...base, kind: 'latest' })).revision).toBe(1)
   })
 })
 

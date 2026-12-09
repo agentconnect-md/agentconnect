@@ -14,9 +14,11 @@ import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
 import {
   ARTIFACT_DELETE_TOOLS,
   ARTIFACT_FOLDER_TOOLS,
-  ARTIFACT_SHARING_TOOLS,
   ARTIFACT_TOOLS,
-  PUBLISH_ARTIFACT_FOLDER_TOOL
+  PUBLISH_ARTIFACT_FOLDER_TOOL,
+  SHARE_ARTIFACT_ACCESS_TOOL,
+  SHARE_ARTIFACT_TOOL,
+  UNSHARE_ARTIFACT_TOOL
 } from '../src/mcp/ops/artifacts.js'
 import { buildReadSkillTool } from '../src/mcp/ops/skill-guide.js'
 import { NOTES_HISTORY_TOOL } from '../src/notes/history.js'
@@ -184,8 +186,9 @@ const advertised: ToolDescriptor[] = [
   ...CAPABILITY_REQUEST_TOOLS,
   ...AGENT_CRON_TOOLS,
   ...ARTIFACT_TOOLS,
-  // The widest share tool: toward a Control Plane that takes general access (artifacts.md §7.2).
-  ...ARTIFACT_SHARING_TOOLS,
+  // One validator serves both share tools: links toward an older Control Plane, general access toward a newer one (D45).
+  shareToolsTogether(SHARE_ARTIFACT_TOOL, SHARE_ARTIFACT_ACCESS_TOOL),
+  UNSHARE_ARTIFACT_TOOL,
   ...ARTIFACT_DELETE_TOOLS,
   // The widest publish tool, with `folderId`, and the folder tools: toward a Control Plane that serves folders (artifacts.md §15).
   PUBLISH_ARTIFACT_FOLDER_TOOL,
@@ -194,6 +197,18 @@ const advertised: ToolDescriptor[] = [
   // Built per session from its system skills; the widest form carries every name.
   buildReadSkillTool()
 ]
+
+/** Two descriptors of one tool as one: every argument either advertises, required where both require it. */
+function shareToolsTogether(older: ToolDescriptor, newer: ToolDescriptor): ToolDescriptor {
+  const a = older.inputSchema as ObjectSchemaView
+  const b = newer.inputSchema as ObjectSchemaView
+  const inputSchema = {
+    ...b,
+    properties: { ...a.properties, ...b.properties },
+    required: (b.required ?? []).filter((key) => (a.required ?? []).includes(key))
+  }
+  return { ...newer, inputSchema: inputSchema as ToolDescriptor['inputSchema'] }
+}
 
 interface ObjectSchemaView {
   properties?: Record<string, unknown>

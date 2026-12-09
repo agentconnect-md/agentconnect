@@ -108,7 +108,7 @@ describe('deleting an artifact from the console', () => {
       await app.inject({
         method: 'POST',
         url: `${ORG}/artifacts/${id}/shares`,
-        payload: { revision: 1, audience: 'public' }
+        payload: { audience: 'public' }
       })
     ).json()
     expect((await app.inject({ method: 'POST', url: READ, payload: { token } })).statusCode).toBe(200)
@@ -410,8 +410,8 @@ describe('organization owners moderating through the agent (D39, D40)', () => {
     const { artifactId } = await publish(h, agent, sessionId, { initiator: { kind: 'console', userId: dana } })
     const base = { agentId: agent.id, sessionId, artifactId }
     const asDana = { ...base, initiator: { kind: 'console' as const, userId: dana } }
-    const shared = await h.service.share(DEFAULT_ORG_ID, { ...asDana, audience: 'public' })
-    // Now owned by a chat identity nobody has linked: Restricted, so organization owners do not view it (D39).
+    const shared = await h.service.share(DEFAULT_ORG_ID, { ...asDana, kind: 'latest', audience: 'public' })
+    // Now owned by a chat identity nobody has linked, so organization owners do not view it (D39).
     await prisma.artifact.update({ where: { id: artifactId }, data: { ownerIdentity: 'slack:T-EXAMPLE:U-UNLINKED' } })
     const asOwner = { ...base, initiator: { kind: 'console' as const, userId: DEFAULT_OWNER_ID } }
     await expect(h.service.fetch(DEFAULT_ORG_ID, { ...asOwner, network: 'cluster' })).rejects.toMatchObject({

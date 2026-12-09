@@ -52,7 +52,6 @@ import type {
   ArtifactRecord,
   ArtifactRevisionRecord,
   ArtifactShareRecord,
-  ArtifactShareTarget,
   SessionMetaRecord
 } from '../../persistence/ports.js'
 import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/repositories/artifact.repo.js'
@@ -95,7 +94,9 @@ import {
   ArtifactShareListDto,
   ArtifactShareParams,
   ArtifactForkDto,
+  ArtifactRestoreDto,
   CreateArtifactForkBody,
+  RestoreArtifactRevisionBody,
   CreateArtifactShareBody,
   CreatedArtifactShareDto,
   ErrorDto,
@@ -120,7 +121,14 @@ const tooDeep = {
   message: `folders nest at most ${MAX_FOLDER_DEPTH} levels deep`
 }
 const shareNotFound = { error: 'Not Found', statusCode: 404, message: 'share not found' }
-const revisionNotFound = { error: 'Not Found', statusCode: 404, message: 'revision not found' }
+// D45: no link stays on one revision, so asking for one is refused for good.
+const revisionLinksRemoved = {
+  error: 'Gone',
+  statusCode: 410,
+  code: 'ARTIFACT_REVISION_LINKS_REMOVED',
+  message:
+    'links fixed to one revision no longer exist; share the artifact, whose link always opens its latest revision'
+}
 // The source conversation cannot be read now; `details.reason` says why (notes.md §7.3).
 const sourceUnavailable = (reason: string) => ({
   error: 'Service Unavailable',
@@ -427,7 +435,9 @@ export function artifactRoutes(deps: HttpDeps) {
           delete: can(ArtifactPermission.Delete, artifact, viewer),
           moderateLinks: can(ArtifactPermission.ModerateLink, artifact, viewer),
           // Notes stay in the Notes folder they are filed into (notes.md D12).
-          move: artifact.notesSource == null && can(ArtifactPermission.Move, artifact, viewer)
+          move: artifact.notesSource == null && can(ArtifactPermission.Move, artifact, viewer),
+          // Notes change only through their notes run (notes.md §5).
+          restore: artifact.notesSource == null && can(ArtifactPermission.Update, artifact, viewer)
         }
       }
     }
@@ -1164,7 +1174,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List the organization’s public shares',
           description:
-            'For organization owners, who moderate public links: every live `public` link in the organization, newest first, with its kind (`latest` or `revision`), revision, who last turned it on, creation time and its artifact’s id, title and owner, including artifacts the caller cannot view. It never carries a manifest, a file or an address (`token`, `linkPath` and `link` are null); `artifact.viewerCanView` says whether the caller may open the artifact. Turn one off through `revokeArtifactShare` or give it a new address through `resetArtifactShare`, which an organization owner may do without viewing the artifact. 403 `ARTIFACT_MODERATION_FORBIDDEN` for anyone who is not an organization owner. Pass a page’s `nextCursor` back as `cursor` for older links.',
+            'For organization owners, who moderate public links: every live `public` `latest` link in the organization (each artifact whose general access is Anyone with the link), newest first, with who last turned it on, creation time and its artifact’s id, title and owner, including artifacts the caller cannot view. It never carries a manifest, a file or an address (`token`, `linkPath` and `link` are null); `artifact.viewerCanView` says whether the caller may open the artifact. Turn one off through `revokeArtifactShare` or give it a new address through `resetArtifactShare`, which an organization owner may do without viewing the artifact. 403 `ARTIFACT_MODERATION_FORBIDDEN` for anyone who is not an organization owner. Pass a page’s `nextCursor` back as `cursor` for older links.',
           operationId: 'listOrgArtifactShares',
           querystring: OrgArtifactShareListQuery,
           response: { 200: OrgArtifactSharePageDto, 400: ErrorDto, 403: ErrorDto, 409: ErrorDto }
@@ -1223,7 +1233,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get an artifact',
           description:
-            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete and turn links off or reset them (`moderateLinks`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. `edit` is the Edit with agent button on the latest revision (artifacts.md §11.7): `action` is `edit` for the owner and editors, `fork` for viewers and `none` for anyone else; `agentId` is the producing agent, or null with `reason` (`agent-deleted`, `agent-unavailable`) when the caller must pick an agent they can use; `session` is the caller’s own web conversation to reopen for Edit, or null for a new one. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
+            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete, turn links off or reset them (`moderateLinks`) and restore an older revision (`restore`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. `edit` is the Edit with agent button on the latest revision (artifacts.md §11.7): `action` is `edit` for the owner and editors, `fork` for viewers and `none` for anyone else; `agentId` is the producing agent, or null with `reason` (`agent-deleted`, `agent-unavailable`) when the caller must pick an agent they can use; `session` is the caller’s own web conversation to reopen for Edit, or null for a new one. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
           operationId: 'getArtifact',
           params: ArtifactParams,
           response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto }
@@ -1481,6 +1491,89 @@ export function artifactRoutes(deps: HttpDeps) {
       }
     )
 
+    r.post(
+      '/artifacts/:artifactId/revisions/:revision/restore',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Restore an artifact revision',
+          description:
+            'Publishes a ready older revision’s content again as a new latest revision of the same artifact (artifacts.md §11.4, D46). The files are copied inside the bucket and checked against the manifest before the new revision is ready, so no bytes pass through the control plane and no agent takes part. The new revision records the restored revision’s producing agent and the caller as its initiator. `baseRevision` is the latest revision the caller saw: like an agent’s update (§5.6), the restore is refused when another revision became the latest first. The owner and editors may restore; viewers get 403 `ARTIFACT_RESTORE_FORBIDDEN`, as does anyone on notes, which only their notes run revises; anyone who cannot view the artifact gets 404. Repeating `idempotencyKey` returns the same revision with 200 and finishes a copy an earlier request left. Answers `getArtifact`’s body with the new revision as `restoredRevision`. 404 when the revision is not ready or no longer kept; 409 `ARTIFACT_RESTORE_LATEST` for the latest revision itself, `ARTIFACT_STALE_BASE` with the revision that got there first in `details`, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that restored something else; 503 `ARTIFACT_RESTORE_COPY_FAILED` when the copy failed, to retry with the same key.',
+          operationId: 'restoreArtifactRevision',
+          params: ArtifactRevisionParams,
+          body: RestoreArtifactRevisionBody,
+          response: {
+            200: ArtifactRestoreDto,
+            201: ArtifactRestoreDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        const artifacts = deps.artifacts
+        if (!artifacts) return reply.code(409).send(notEnabled)
+        const found = await visibleRevision(req, req.params.artifactId, req.params.revision)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, revision } = found
+        // Notes change only through their own notes run (notes.md §5); everyone else needs edit (D46).
+        if (artifact.notesSource != null || !can(ArtifactPermission.Update, artifact, viewer)) {
+          return refuse(reply, true, 'ARTIFACT_RESTORE_FORBIDDEN')
+        }
+        if (revision.number === artifact.latestRevision && req.body.baseRevision === artifact.latestRevision) {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_RESTORE_LATEST',
+            message: 'this revision is already the latest'
+          })
+        }
+        let restored
+        try {
+          restored = await artifacts.restore({
+            orgId: orgOf(req),
+            artifact,
+            revision: revision.number,
+            baseRevision: req.body.baseRevision,
+            userId: ctxOf(req).userId,
+            idempotencyKey: req.body.idempotencyKey
+          })
+        } catch (err) {
+          if (!(err instanceof ArtifactRefusal)) throw err
+          const refusal = (status: 409 | 503, code: string, details?: Record<string, unknown>) =>
+            reply.code(status).send({
+              error: status === 409 ? 'Conflict' : 'Service Unavailable',
+              statusCode: status,
+              code,
+              message: err.message,
+              ...(details ? { details } : {})
+            })
+          switch (err.reason) {
+            case 'not-found':
+              return reply.code(404).send(notFound)
+            case 'stale-base':
+              return refusal(409, 'ARTIFACT_STALE_BASE', err.details)
+            case 'org-limit':
+              return refusal(409, 'ARTIFACT_ORG_LIMIT', err.details)
+            case 'idempotency-conflict':
+              return refusal(409, 'ARTIFACT_IDEMPOTENCY_CONFLICT')
+            case 'transfer-unavailable':
+            case 'incomplete':
+              return refusal(503, 'ARTIFACT_RESTORE_COPY_FAILED')
+            default:
+              throw err
+          }
+        }
+        const after = await viewerOf(req, [restored.artifact])
+        return reply.code(restored.replayed ? 200 : 201).send({
+          ...(await artifactBody(req, restored.artifact, after)),
+          restoredRevision: restored.revision
+        })
+      }
+    )
+
     r.put(
       '/artifacts/:artifactId/access',
       {
@@ -1589,7 +1682,8 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Turn on or get an artifact link',
           description:
-            'Returns the artifact’s `latest` link, which opens the newest ready revision whenever it is opened, or with `revision` that revision’s own link, which stays on it. An artifact has one link of each, so this returns the same link every time, address included: 200 when it was already live, with the audience it has, which this never changes (switch it through `updateArtifactShare`); 201 when this request turned it on, a new link or one that was off, with the requested audience and the same address it had before. Anyone who can view the artifact may get a live link; turning one on is for the owner, who alone shares (artifacts.md §6.1, D42). Turning the `latest` link on moves general access with it: `public` is Anyone with the link, `org` the organization, unlisted (§8.3). 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not turn the link on with this audience; 404 when they cannot view it, or the revision does not exist or is no longer kept; 409 `ARTIFACT_REVISION_NOT_READY` while the revision is still uploading.',
+            'Returns the artifact’s `latest` link, which opens the newest ready revision whenever it is opened. An artifact has one, so this returns the same link every time, address included: 200 when it was already live, with the audience it has, which this never changes (switch it through `updateArtifactShare`); 201 when this request turned it on, a new link or one that was off, with the requested audience and the same address it had before. Anyone who can view the artifact may get a live link; turning one on is for the owner, who alone shares (artifacts.md §6.1, D42). Turning the link on moves general access with it: `public` is Anyone with the link, `org` the organization (§8.3). No link stays on one revision (D45): `revision` answers 410 `ARTIFACT_REVISION_LINKS_REMOVED`. 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not turn the link on with this audience; 404 when they cannot view it.',
+
           operationId: 'createArtifactShare',
           params: ArtifactParams,
           body: CreateArtifactShareBody,
@@ -1598,7 +1692,8 @@ export function artifactRoutes(deps: HttpDeps) {
             201: CreatedArtifactShareDto,
             403: ErrorDto,
             404: ErrorDto,
-            409: ErrorDto
+            409: ErrorDto,
+            410: ErrorDto
           }
         }
       },
@@ -1609,29 +1704,17 @@ export function artifactRoutes(deps: HttpDeps) {
         const { artifact, viewer, canView } = found
         // Getting a link copies it, which needs a view of the artifact (§6.3).
         if (!canView) return reply.code(404).send(notFound)
-        let target: ArtifactShareTarget = { kind: 'latest' }
-        if (req.body.revision !== undefined) {
-          const revision = await deps.repos.artifact.getRevision(orgOf(req), artifact.id, req.body.revision)
-          if (!revision) return reply.code(404).send(revisionNotFound)
-          if (revision.state !== 'ready') {
-            return reply.code(409).send({
-              error: 'Conflict',
-              statusCode: 409,
-              code: 'ARTIFACT_REVISION_NOT_READY',
-              message: 'this revision is still uploading'
-            })
-          }
-          target = { kind: 'revision', revisionNumber: revision.number }
-        }
+        // D45: no link stays on one revision; whoever holds the artifact's link sees its latest revision.
+        if (req.body.revision !== undefined) return reply.code(410).send(revisionLinksRemoved)
         const outcome = await deps.artifactShares.turnOn({
           orgId: orgOf(req),
           artifactId: artifact.id,
-          target,
+          target: { kind: 'latest' },
           audience: req.body.audience,
           enabledByIdentity: `user:${ctxOf(req).userId}`,
           mayTurnOn: can(ArtifactPermission.Share, artifact, viewer)
         })
-        if (outcome.state === 'gone') return reply.code(404).send(revisionNotFound)
+        if (outcome.state === 'gone') return reply.code(404).send(notFound)
         if (outcome.state === 'forbidden') return refuse(reply, canView)
         return reply
           .code(outcome.turnedOn ? 201 : 200)
@@ -1646,7 +1729,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List an artifact’s links',
           description:
-            'The artifact’s links: its `latest` link and each revision’s link, live or off, then the live links made before one link per kind (`legacy`), each with its kind, revision, audience, whether it is live, the tail of its token and who last turned it on. A caller who can view the artifact also gets each non-legacy link’s address (`token`, `linkPath`, `link`), which can be copied at any time; a legacy link’s address was never stored. Open to whoever can view the artifact, and to its owner and organization owners, who can turn links off and reset them without viewing the artifact and then get no address. Anyone else gets 404.',
+            'The artifact’s `latest` link, live or off, with its kind, audience, whether it is live, the tail of its token and who last turned it on; links fixed to one revision were turned off for good and are not listed (artifacts.md D45). A caller who can view the artifact also gets the link’s address (`token`, `linkPath`, `link`), which can be copied at any time. Open to whoever can view the artifact, and to its owner and organization owners, who can turn links off and reset them without viewing the artifact and then get no address. Anyone else gets 404.',
           operationId: 'listArtifactShares',
           params: ArtifactParams,
           response: { 200: ArtifactShareListDto, 404: ErrorDto, 409: ErrorDto }

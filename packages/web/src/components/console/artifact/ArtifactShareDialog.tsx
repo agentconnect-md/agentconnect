@@ -1,7 +1,7 @@
 'use client'
 
-// The Share dialog (artifacts.md §6.4): People with access, general access, Copy link and the links listed apart; folders use it too.
-import { useId, useMemo, useState, type ReactNode } from 'react'
+// The Share dialog (artifacts.md §6.4): People with access, general access and Copy link; folders use it too.
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import useSWR, { useSWRConfig } from 'swr'
 import { useTranslations } from 'next-intl'
@@ -53,8 +53,7 @@ import {
   principalOf,
   shareRows,
   transferTargetOf,
-  type InheritedEntry,
-  type ShareViewer
+  type InheritedEntry
 } from '@/lib/artifact-share'
 import { ARTIFACT_CHANGED, artifactFolderPath } from '@/lib/artifacts-page'
 import { CODE_HOST_PROJECTION } from '@/lib/code-hosts'
@@ -65,7 +64,6 @@ import { useProfile } from '@/lib/profile'
 import { consoleKeys } from '@/lib/swr-keys'
 import { AddPeople, GroupMark, memberOption, type AddOption } from './ArtifactShareAdd'
 import { ShareMenu, type ShareMenuAction } from './ArtifactShareMenu'
-import { ArtifactRevisionLinks, ManualCopy, PublicNotice, useCopy } from './ArtifactRevisionLinks'
 
 /** What the dialog reads of an artifact; every sharing write answers a fresh copy. */
 export type SharedArtifact = Pick<
@@ -79,27 +77,10 @@ export type SharedFolder = Pick<
 >
 type Subject = { kind: 'artifact'; value: SharedArtifact } | { kind: 'folder'; value: SharedFolder }
 
-export function ArtifactShareDialog({
-  artifact,
-  revision,
-  newest,
-  onClose
-}: {
-  artifact: SharedArtifact
-  /** The revision the viewer shows, which a new fixed-revision link stays on. */
-  revision: number
-  /** Whether that is the newest revision; an older one opens the fixed-revision links. */
-  newest: boolean
-  onClose: () => void
-}) {
+export function ArtifactShareDialog({ artifact, onClose }: { artifact: SharedArtifact; onClose: () => void }) {
   // Escape the dock's and header's stacking contexts.
   return createPortal(
-    <ShareDialogContent
-      subject={{ kind: 'artifact', value: artifact }}
-      revision={revision}
-      newest={newest}
-      onClose={onClose}
-    />,
+    <ShareDialogContent subject={{ kind: 'artifact', value: artifact }} onClose={onClose} />,
     document.body
   )
 }
@@ -107,7 +88,7 @@ export function ArtifactShareDialog({
 /** The same dialog for a folder: what is in it gets what it gives (rule 9); it has no links of its own yet. */
 export function FolderShareDialog({ folder, onClose }: { folder: SharedFolder; onClose: () => void }) {
   return createPortal(
-    <ShareDialogContent subject={{ kind: 'folder', value: folder }} revision={0} newest onClose={onClose} />,
+    <ShareDialogContent subject={{ kind: 'folder', value: folder }} onClose={onClose} />,
     document.body
   )
 }
@@ -150,17 +131,7 @@ function providerName(provider: string): string {
   )
 }
 
-function ShareDialogContent({
-  subject,
-  revision,
-  newest,
-  onClose
-}: {
-  subject: Subject
-  revision: number
-  newest: boolean
-  onClose: () => void
-}) {
+function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: () => void }) {
   const t = useTranslations('Artifacts.share')
   const titleId = useId()
   const { activeOrg, orgPath } = useOrgs()
@@ -201,8 +172,6 @@ function ShareDialogContent({
 
   const memberById = useMemo(() => new Map(members.map((m) => [m.userId, m])), [members])
   const memberIds = useMemo(() => new Set(members.map((m) => m.userId)), [members])
-  const viewer: ShareViewer | null =
-    current.kind === 'artifact' ? { artifact: current.value, userId: me?.userId ?? null } : null
 
   const refusal = (e: unknown): string => {
     if (!(e instanceof ApiError)) return t('errors.failed')
@@ -743,18 +712,7 @@ function ShareDialogContent({
             {accessConfirm}
             {errorAt('access')}
           </section>
-          {list.data && viewer ? (
-            <ArtifactRevisionLinks
-              artifactId={item.id}
-              shares={list.data}
-              viewer={viewer}
-              canShare={canShare}
-              revision={revision}
-              orgName={orgName}
-              defaultOpen={!newest}
-              onShares={(change) => void list.mutate((shares) => change(shares), { revalidate: false })}
-            />
-          ) : list.error ? (
+          {list.error ? (
             <div role="alert" className={ERROR}>
               {t('listFailed')}
             </div>
@@ -858,6 +816,59 @@ function ConfirmBox({
         <Button variant={primary ? 'primary' : 'danger'} size="xs" onClick={onConfirm}>
           {confirmLabel}
         </Button>
+      </div>
+    </div>
+  )
+}
+
+/** The §8.3 notice before something becomes public. */
+function PublicNotice({ children }: { children: ReactNode }) {
+  return (
+    <div
+      role="note"
+      data-artifact-share-recall=""
+      className="flex items-start gap-2 rounded-md border border-(--border-subtle) bg-(--status-paused-soft) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
+    >
+      <Icon name="triangle-exclamation-point" size={14} color="var(--amber-500)" className="mt-[2px] flex-none" />
+      <span className="flex min-w-0 flex-col gap-1">{children}</span>
+    </div>
+  )
+}
+
+/** Copy to the clipboard, saying "Copied" for two seconds; `onFail` lets the caller show the address to copy by hand. */
+function useCopy(onFail?: () => void) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copy = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+    } catch {
+      onFail?.()
+    }
+  }
+  return { copied, copy }
+}
+
+/** The address to select and copy by hand where the clipboard refuses. */
+function ManualCopy({ link }: { link: string }) {
+  const t = useTranslations('Artifacts.share')
+  return (
+    <div className="flex flex-col gap-1">
+      <input
+        className="inp w-full font-mono text-[12px]"
+        aria-label={t('linkLabel')}
+        value={link}
+        readOnly
+        autoFocus
+        onFocus={(event) => event.currentTarget.select()}
+      />
+      <div role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--text-secondary)">
+        {t('copyFailed')}
       </div>
     </div>
   )

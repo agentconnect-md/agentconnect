@@ -98,7 +98,6 @@ import type {
   ArtifactRevisionKey,
   ArtifactRevisionRecord,
   ArtifactShareRecord,
-  ArtifactShareTarget,
   CronRepo,
   HookRepo,
   OrgMemberRole,
@@ -218,6 +217,12 @@ const sourceGone = () =>
     sourceGone: true
   })
 const shareNotFound = () => new ArtifactRefusal('share-not-found', 'SCOPE_DENIED', 'no such share on this artifact')
+const revisionLinksRemoved = () =>
+  new ArtifactRefusal(
+    'revision-links-removed',
+    'CONFLICT',
+    'links fixed to one revision no longer exist; change who can open the artifact with general access instead, and anyone it admits always sees the latest revision'
+  )
 
 /** A member's identities and the provider decisions `subjects` need, as the console resolves them for that member. */
 export type ArtifactMemberAccess = (
@@ -240,6 +245,24 @@ export interface ArtifactForkRequest {
 export interface ArtifactForkResult {
   artifact: ArtifactRecord
   linkPath: string
+  replayed: boolean
+}
+
+/** Restoring an older revision as the new latest (artifacts.md §11.4, D46); the caller has checked that `userId` may update `artifact`. */
+export interface ArtifactRestoreRequest {
+  orgId: string
+  artifact: ArtifactRecord
+  revision: number
+  /** The latest revision the person saw, which must still be the latest (§5.6). */
+  baseRevision: number
+  userId: string
+  idempotencyKey: string
+}
+
+/** The artifact once the restored revision is ready, its number, and whether the key had already made it. */
+export interface ArtifactRestoreResult {
+  artifact: ArtifactRecord
+  revision: number
   replayed: boolean
 }
 
@@ -286,7 +309,7 @@ export interface ArtifactService {
   fetch(orgId: string, req: ArtifactFetchReq): Promise<ArtifactFetchOk>
   /** `artifact/list`: a page of what the session reaches. */
   list(orgId: string, req: ArtifactListReq): Promise<ArtifactListOk>
-  /** `artifact/share`: turn on or get the latest link or a revision's link, as the turn's person (§7.2). */
+  /** `artifact/share`: turn on or get the latest link, as the turn's person (§7.2); a revision's link is refused (D45). */
   share(orgId: string, req: ArtifactShareReq): Promise<ArtifactShareOk>
   /** `artifact/share` with `generalAccess`: set it as the share dialog does, as the turn's person (§6.2, §7.2). */
   setGeneralAccess(orgId: string, req: ArtifactShareReq): Promise<ArtifactGeneralAccessOk>
@@ -302,6 +325,8 @@ export interface ArtifactService {
   listFolders(orgId: string, req: ArtifactFolderListReq): Promise<ArtifactFolderListOk>
   /** Fork a ready revision into a new private artifact of `userId`, copying its objects inside the bucket (§11.7). */
   fork(req: ArtifactForkRequest): Promise<ArtifactForkResult>
+  /** Publish a ready revision's content again as a new latest revision, copying its objects inside the bucket (D46). */
+  restore(req: ArtifactRestoreRequest): Promise<ArtifactRestoreResult>
   /** Delete the artifact's rows at once and then its objects (§10.1); the caller has checked §6.3. Null when it is gone. */
   deleteArtifact(orgId: string, artifactId: string): Promise<{ deletedAt: Date } | null>
   /** Sweep the objects of deletions due now, dropping each record after its last sweep; returns how many were dropped. */
@@ -1254,19 +1279,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (req.audience === undefined) {
         throw new ArtifactRefusal('not-found', 'BAD_PAYLOAD', 'a link needs an audience')
       }
-      // Without `kind`, an older daemon's request: the link of the named revision, or of the latest ready one.
-      let target: ArtifactShareTarget = { kind: 'latest' }
-      if (req.kind !== 'latest') {
-        const revision = await artifacts.getRevision(orgId, artifact.id, req.revision ?? artifact.latestRevision)
-        if (!revision) throw notFound()
-        if (revision.state !== 'ready')
-          throw new ArtifactRefusal('revision-not-ready', 'CONFLICT', 'this revision is still uploading')
-        target = { kind: 'revision', revisionNumber: revision.number }
-      }
+      // D45: no link stays on one revision; a request without `kind` is an older daemon's revision link.
+      if (req.kind !== 'latest') throw revisionLinksRemoved()
       const outcome = await shares.turnOn({
         orgId,
         artifactId: artifact.id,
-        target,
+        target: { kind: 'latest' },
         audience: req.audience,
         enabledByIdentity: `user:${viewer.principal.userId}`,
         // A live link is returned as it is; turning one on is for whoever may share (§6.1).
@@ -1613,6 +1631,117 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
       if (settled?.state !== 'ready') throw notFound()
       return await done(settled.artifact)
+    },
+
+    async restore({ orgId, artifact, revision: number, baseRevision, userId, idempotencyKey }) {
+      const bucket = requireTransfer()
+      const from = await artifacts.getRevision(orgId, artifact.id, number)
+      if (from?.state !== 'ready') throw notFound()
+      let result
+      try {
+        result = await artifacts.restoreRevision(
+          { orgId, artifactId: artifact.id, number },
+          {
+            manifest: from.manifest,
+            storageMode: 'signed',
+            storagePrefix: (at) => artifactRevisionPrefix(orgId, at.artifactId, at.number),
+            // The content's producer stays its producer; the person who restored it is the initiator (D46).
+            producedByAgentId: from.producedByAgentId,
+            producedByAgentName: from.producedByAgentName,
+            producedInSessionId: null,
+            initiatedBy: `user:${userId}`,
+            idempotencyKey: `restore:${orgId}:${userId}:${idempotencyKey}`,
+            baseRevision,
+            uploadsSignedAt: new Date(now())
+          },
+          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+        )
+      } catch (err) {
+        if (err instanceof ArtifactIdempotencyConflictError) {
+          throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another restore')
+        }
+        if (err instanceof ArtifactStaleBaseError)
+          throw await staleBase(orgId, artifact.id, err.latestRevision, baseRevision)
+        if (err instanceof ArtifactOrgLimitError) {
+          throw new ArtifactRefusal(
+            'org-limit',
+            'CONFLICT',
+            `the organization’s artifacts may hold at most ${formatArtifactBytes(err.limit)}; ${err.used} bytes are in use and this restore adds ${err.bytes} bytes`,
+            false,
+            { limit: err.limit, used: err.used, bytes: err.bytes }
+          )
+        }
+        throw err
+      }
+      if (!result) throw notFound()
+      const target = result.revision
+      const sameRestore =
+        target.baseRevision === baseRevision && canonicalManifest(target.manifest) === canonicalManifest(from.manifest)
+      if (result.replayed && !sameRestore) {
+        throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another restore')
+      }
+      const done = (restored: ArtifactRecord) => ({
+        artifact: restored,
+        revision: target.number,
+        replayed: result.replayed
+      })
+      if (result.replayed) {
+        if (target.state === 'ready') return done(result.artifact)
+        // A repeated click finishes what an earlier one left, and restarts its cleanup clock (§10.1).
+        if (!(await artifacts.touchUploads(orgId, artifact.id, target.number, new Date(now())))) {
+          const settled = await artifacts.get(orgId, artifact.id)
+          if (settled && settled.latestRevision >= target.number) return done(settled)
+          throw notFound()
+        }
+      }
+      try {
+        await mapLimited(from.manifest.files, COPY_CONCURRENCY, (file) =>
+          bucket.copyObject({
+            from: artifactObjectKey(from.storagePrefix, file.path),
+            to: artifactObjectKey(target.storagePrefix, file.path)
+          })
+        )
+      } catch (err) {
+        // Left pending: the same key copies again, and the cleanup of unfinished revisions removes it otherwise.
+        deps.log?.warn({ err, artifactId: artifact.id }, 'artifact restore copy failed')
+        const still = await artifacts.getRevision(orgId, artifact.id, number)
+        if (still?.state !== 'ready') throw notFound()
+        throw new ArtifactRefusal(
+          'transfer-unavailable',
+          'SCOPE_DENIED',
+          'the files could not be copied; try again',
+          true
+        )
+      }
+      const missing = (
+        await mapLimited(from.manifest.files, HEAD_CONCURRENCY, async (file) =>
+          (await bucket.holds({
+            key: artifactObjectKey(target.storagePrefix, file.path),
+            size: file.bytes,
+            sha256: hexToBase64(file.sha256)
+          }))
+            ? null
+            : file.path
+        ).catch((err: unknown) => {
+          throw refusalOf(err)
+        })
+      ).filter((path): path is string => path !== null)
+      if (missing.length > 0) {
+        throw new ArtifactRefusal(
+          'incomplete',
+          'CONFLICT',
+          `${missing.length} copied file(s) differ from the manifest; try again`,
+          true,
+          { paths: missing.slice(0, 20) }
+        )
+      }
+      // The base is checked again under the row lock, so a publish that got there first closes this one (§5.6).
+      const settled = await artifacts.markReady(orgId, artifact.id, target.number)
+      if (!settled) throw notFound()
+      if (settled.state === 'closed') {
+        throw await staleBase(orgId, artifact.id, settled.artifact.latestRevision, baseRevision)
+      }
+      return done(settled.artifact)
     },
 
     deleteArtifact,

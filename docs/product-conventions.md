@@ -926,7 +926,11 @@ it; without one the latest opens, and a revision that is no longer kept opens th
 with a notice. The header holds the title, a revision menu listing every kept revision with
 its time and producing agent (choosing one updates the URL), and **Download**; the info line
 names the producing agent, the audience in the session audience's words, and when the
-revision was published. An older revision notes that a newer one exists and offers to switch.
+revision was published. An older revision notes that a newer one exists and offers to switch;
+for the owner and editors it also offers **Restore this revision**, which after a confirmation
+publishes that revision's content as the new latest revision, keeping every revision in the
+history, and then shows it. If another revision became the latest meanwhile, the restore is
+refused and the notice names it. Viewers see the revision menu too, without Restore.
 
 The console renders a revision from its bytes, fetched through the signed address after the
 access check; nothing renders on the store's origin. An HTML entry, single file or site, runs
@@ -1016,26 +1020,23 @@ Viewer or Editor picker beside the last three. Narrowing it, or removing an entr
 who loses access; going Anyone with the link first says downloaded copies cannot be recalled
 and that everyone holding the link sees each later revision as soon as it is published. Only the
 owner changes the list and general access; everyone else sees them read-only. **Copy link** copies the
-console address, or the public share page under Anyone with the link. Links fixed to one
-revision, an older members link to the latest revision, and links made before links could be
-shown again are listed apart under "Fixed-revision links", where whoever may share makes a
-link to the shown revision for members or anyone, switches a revision link between members
-and anyone (with the public notice first), and links can be copied, turned off and reset
-(older ones only turned off). Someone who may not share sees who has access and Copy
-link, with no controls. On a phone the dialog is a bottom sheet.
+console address, or the public share page under Anyone with the link; either opens the latest
+revision, and the dialog has no link to one revision. Someone who may not share sees who has
+access and Copy link, with no controls. On a phone the dialog is a bottom sheet.
 A folder has the same dialog, on the folder's routes, with a note that everything in it gets
 what it gives. Anyone with the link on a folder turns on its public page, first saying that
 everything in it, including what is put in it later, opens for anyone holding the link; Copy
 link then copies that page's address, and the folder's console address under every other tier.
-Fixed-revision links are not offered on a folder. On an item in a folder, the entries and the
+On an item in a folder, the entries and the
 general access each folder above it gives (its list, its owner as an editor, and the widest
 general access) are shown greyed with "From <folder>"; an own entry the folder matches or
 exceeds shows as the folder's. Raising an inherited role adds the entry on the item; lowering
 it, or lowering general access the folder already gives, changes nothing and says "Change it on
 the folder".
 The viewer's info line and the conversation card name each live link's kind and audience,
-never its address. A share page names "Latest revision (rN)" or "Revision N", and reloads
-itself when a latest link moves on while it is open.
+never its address. A share page names "Latest revision (rN)", and reloads itself when the link
+moves on while it is open; a link that was fixed to one revision answers "This link has been
+revoked".
 
 A fork ([artifacts.md](designs/artifacts.md) §7.4) names its source as "Fork of <title>" on
 the conversation card, in the viewer's info line and on its Artifacts page row. The title links
@@ -1175,9 +1176,8 @@ person the turn acts as can open, with their role on each.
   revision and who can open it, in a sentence the agent repeats: the owner by name, the
   general access and its role, and, said plainly, when the artifact is public (Anyone with
   the link), since everyone holding its link sees the new revision at once. Toward a control
-  plane with the latest-link model it also lists every live share link with its kind and
-  audience, and says who now sees the new revision through them, while links fixed to an
-  earlier revision stay there. Publishing posts
+  plane with the latest-link model it also lists the live share link with its audience, and
+  says who now sees the new revision through it. Publishing posts
   nothing to a chat platform; the agent puts the link in its reply. Every publication leaves
   one card row in the session transcript, committed before a console turn shows it.
 - **Each fetched revision has its own directory.** A fetch writes into
@@ -1199,21 +1199,23 @@ person the turn acts as can open, with their role on each.
   again brings the same address back. The result says who can open the artifact now and
   gives the address to hand out: the public link under Anyone with the link, the console
   address otherwise. The agent chooses Anyone with the link only when asked, and says that
-  every later revision is public at once and downloaded copies cannot be recalled.
-- **One link each, the same every time.** `shareArtifact` with a revision returns that
-  revision's one link, which stays on it, for someone who needs a fixed version. Sharing
-  again returns the same link, so the agent can give it out again; the result says whether
-  this call turned it on or it was already live, and who it admits. A live link keeps its
-  audience: when it differs from the one asked for, the result says so plainly and that it
-  is switched in the console's Share dialog. Toward a control plane without general access,
+  every later revision is public at once and downloaded copies cannot be recalled. There is
+  no link to one revision: toward such a control plane the tool takes only general access,
+  refuses a revision before sending anything, and an older daemon's revision link is refused
+  with a sentence that points at general access and at restoring from the console.
+- **One link each, the same every time.** Toward a control plane without general access,
   `shareArtifact` without a revision returns the artifact's one `latest` link (D27), which
-  always opens the newest revision. `unshareArtifact` turns a link off, and sharing again
+  always opens the newest revision, and with a revision that revision's link, as that control
+  plane offers them. Sharing again returns the same link, so the agent can give it out again;
+  the result says whether this call turned it on or it was already live, and who it admits.
+  A live link keeps its audience: when it differs from the one asked for, the result says so
+  plainly and that it is switched in the console's Share dialog. `unshareArtifact` turns a link off, and sharing again
   brings the same address back; turning off the `latest` link of an artifact that is Anyone
   with the link makes it Restricted. With `reset` it gives the link a new address and leaves
   it on or off, returning the new address only to someone who can view the artifact.
   Whoever may share and organization owners may turn a link off or reset it, and a link made
-  before this model can only be turned off. `listArtifacts` shows each live link's kind,
-  audience and the revision it opens now by the link's last characters, never the link.
+  before this model can only be turned off. `listArtifacts` shows each live link's audience
+  and the revision it opens now by the link's last characters, never the link.
   Toward an older control plane each share is a new link to one revision, shown once, and
   reset is refused before anything is sent.
 - **Deleting is final and is the owner's.** Toward a control plane that also serves

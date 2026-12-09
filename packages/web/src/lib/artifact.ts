@@ -50,6 +50,8 @@ export interface ArtifactPermissions {
   moderateLinks: boolean
   /** Move it into or out of a folder (artifacts.md §6.1 rule 11); absent from a control plane before folders. */
   move?: boolean
+  /** Restore an older revision as the new latest (artifacts.md D46); absent from a control plane before it. */
+  restore?: boolean
 }
 
 /** A person as the artifact routes show one; `userId` is null for someone known only by a chat identity. */
@@ -124,6 +126,11 @@ export interface ArtifactDto {
 export interface ArtifactForkDto extends ArtifactDto {
   linkPath: string
   agentId: string
+}
+
+/** `POST …/revisions/:revision/restore`: the artifact with the restored content as its new latest revision. */
+export interface ArtifactRestoreDto extends ArtifactDto {
+  restoredRevision: number
 }
 
 /** One row of `GET /sessions/:sessionId/artifacts`: the artifact with its latest ready revision. */
@@ -243,7 +250,7 @@ export interface ArtifactFileUrlDto extends ArtifactManifestFile {
 /** Who a share link admits (artifacts.md §8.3): anyone holding it, or signed-in members of the artifact's organization. */
 export type ArtifactShareAudience = 'public' | 'org'
 
-/** `latest` opens the newest ready revision whenever it is opened; `revision` stays on its own revision (artifacts.md D27). */
+/** `latest` opens the newest ready revision whenever it is opened; `revision` links were turned off for good (artifacts.md D45). */
 export type ArtifactShareKind = 'latest' | 'revision'
 
 /** Who last turned a link on, or who created it. */
@@ -290,16 +297,11 @@ export interface OrgArtifactSharePageDto {
   nextCursor: string | null
 }
 
-/** `POST /artifacts/:artifactId/shares`: the link, and whether this request turned it on (201) or found it live (200). */
-export interface CreatedArtifactShareDto extends ArtifactShareDto {
-  turnedOn: boolean
-}
-
 /** `POST /artifact-shares/read`: what a share link shows; no session, owner or newer revision. */
 export interface SharedArtifactDto {
   artifactId: string
   title: string
-  /** `latest`: `revision` is the newest ready revision at this read; `revision`: the link's own. */
+  /** Always `latest` since D45: `revision` is the newest ready revision at this read. */
   kind: ArtifactShareKind
   audience: ArtifactShareAudience
   organization: { name: string }

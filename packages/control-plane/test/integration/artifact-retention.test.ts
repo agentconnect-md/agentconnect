@@ -1,10 +1,11 @@
-// Revision retention and organization deletion (artifacts.md §10.1, P3): old revisions go, objects first; latest and shared stay.
+// Revision retention and organization deletion (artifacts.md §10.1, P3): old revisions go, objects first; the latest stays, and no link keeps one (D45).
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
-import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
+import { buildHttpApp, TEST_API_KEY_PEPPER, type HttpApp } from '../fakes/build-http.js'
 import { agentAndSession, harness, ORG_OWNER, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
 import { revisionExpired } from '../../src/artifacts/retention.js'
+import { ArtifactShareCodec } from '../../src/artifacts/shares.js'
 import { artifactRevisionPrefix } from '../../src/file-transfer/transfer.js'
 import { PgArtifactRepo, PgArtifactShareRepo, PgOrgRepo } from '../../src/persistence/index.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
@@ -124,28 +125,34 @@ describe('the retention sweep', () => {
     expect(await numbers(id)).toEqual([1, 3])
   })
 
-  it('keeps a revision an active share pins, until the share is revoked; the revoked link still answers 410', async () => {
+  it('lets no link keep a revision (D45): a revision link left by an older control plane answers 410 and pins nothing', async () => {
     const { h, id } = await threeRevisions()
     await age(id, 2, 120)
     const app = appAs(h)
-    const created = await app.inject({
-      method: 'POST',
-      url: `${ORG}/artifacts/${id}/shares`,
-      payload: { revision: 1, audience: 'public' }
+    // The latest link follows revision 3, which is always kept.
+    const latest = (
+      await app.inject({ method: 'POST', url: `${ORG}/artifacts/${id}/shares`, payload: { audience: 'public' } })
+    ).json()
+    expect(latest).toMatchObject({ kind: 'latest', revision: null, turnedOn: true })
+    const pinned = new ArtifactShareCodec(TEST_API_KEY_PEPPER).mint()
+    const minted = await new PgArtifactShareRepo(prisma).turnOn({
+      orgId: DEFAULT_ORG_ID,
+      artifactId: id,
+      target: { kind: 'revision', revisionNumber: 1 },
+      audience: 'public',
+      enabledByIdentity: `user:${DEFAULT_OWNER_ID}`,
+      mayTurnOn: true,
+      fresh: { tokenHash: pinned.hash, sealedToken: 'sealed', displayTail: pinned.displayTail }
     })
-    expect(created.statusCode).toBe(201)
-    const { id: shareId, token } = created.json()
+    expect(minted).toMatchObject({ state: 'live' })
+    expect((await app.inject({ method: 'POST', url: READ, payload: { token: pinned.token } })).statusCode).toBe(410)
 
-    expect(await h.service.prune()).toBe(1)
-    expect(await numbers(id)).toEqual([1, 3])
-    expect((await app.inject({ method: 'POST', url: READ, payload: { token } })).statusCode).toBe(200)
-
-    const revoke = await app.inject({ method: 'DELETE', url: `${ORG}/artifacts/${id}/shares/${shareId}` })
-    expect(revoke.statusCode).toBeLessThan(300)
-    expect(await h.service.prune()).toBe(1)
+    expect(await h.service.prune()).toBe(2)
     expect(await numbers(id)).toEqual([3])
-    expect(await prisma.artifactShare.count({ where: { id: shareId } })).toBe(1)
-    expect((await app.inject({ method: 'POST', url: READ, payload: { token } })).statusCode).toBe(410)
+    expect((await app.inject({ method: 'POST', url: READ, payload: { token: latest.token } })).json()).toMatchObject({
+      kind: 'latest',
+      revision: { number: 3 }
+    })
   })
 
   it('keeps the creating agent the producer once revision 1 is gone, and lets any agent act for its owner', async () => {
@@ -164,82 +171,19 @@ describe('the retention sweep', () => {
         ?.producedByAgent
     expect(await producedBy(org.agentId, org.sessionId)).toBe(true)
     expect(await producedBy(other.agentId, other.sessionId)).toBe(false)
-    const shared = await h.service.share(DEFAULT_ORG_ID, { ...base, audience: 'org' })
+    const shared = await h.service.share(DEFAULT_ORG_ID, { ...base, kind: 'latest', audience: 'org' })
     expect(shared.revision).toBe(4)
     await h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId: shared.shareId })
     await h.service.delete(DEFAULT_ORG_ID, base)
     expect(await prisma.artifact.count({ where: { id } })).toBe(0)
   })
 
-  it('refuses a share on a revision the sweep removed', async () => {
-    const { h, id } = await threeRevisions()
-    expect(await h.service.prune()).toBe(1)
-    const shares = new PgArtifactShareRepo(prisma)
-    const turnOn = (revisionNumber: number, artifactId = id) =>
-      shares.turnOn({
-        orgId: DEFAULT_ORG_ID,
-        artifactId,
-        target: { kind: 'revision', revisionNumber },
-        audience: 'org',
-        enabledByIdentity: `user:${DEFAULT_OWNER_ID}`,
-        mayTurnOn: true,
-        fresh: { tokenHash: randomUUID(), sealedToken: 'sealed', displayTail: 'abcd' }
-      })
-    expect(await turnOn(1)).toEqual({ state: 'gone' })
-    expect(await turnOn(3)).toMatchObject({ state: 'live', turnedOn: true })
-    expect(await turnOn(1, randomUUID())).toEqual({ state: 'gone' })
-    const refused = await appAs(h).inject({
-      method: 'POST',
-      url: `${ORG}/artifacts/${id}/shares`,
-      payload: { revision: 1, audience: 'org' }
-    })
-    expect(refused.statusCode).toBe(404)
-  })
-
-  it('protects a revision only by its live revision link: neither a latest link nor an off link keeps it', async () => {
-    const { h, id } = await threeRevisions()
-    await age(id, 2, 120)
-    const app = appAs(h)
-    const share = async (payload: object) =>
-      (await app.inject({ method: 'POST', url: `${ORG}/artifacts/${id}/shares`, payload })).json()
-    // The latest link follows revision 3, which is always kept; it pins neither 1 nor 2.
-    const latest = await share({ audience: 'public' })
-    expect(latest).toMatchObject({ kind: 'latest', revision: null, turnedOn: true })
-    const pinned = await share({ revision: 2, audience: 'org' })
-    expect(pinned).toMatchObject({ kind: 'revision', revision: 2 })
-    const off = await share({ revision: 1, audience: 'org' })
-    await app.inject({ method: 'DELETE', url: `${ORG}/artifacts/${id}/shares/${off.id}` })
-
-    expect(await h.service.prune()).toBe(1)
-    expect(await numbers(id)).toEqual([2, 3])
-    expect((await app.inject({ method: 'POST', url: READ, payload: { token: latest.token } })).json()).toMatchObject({
-      kind: 'latest',
-      revision: { number: 3 }
-    })
-    // The off link's revision aged out, so it cannot be turned on again; its address still answers 410.
-    const again = await app.inject({
-      method: 'POST',
-      url: `${ORG}/artifacts/${id}/shares`,
-      payload: { revision: 1, audience: 'org' }
-    })
-    expect(again.statusCode).toBe(404)
-    expect((await app.inject({ method: 'POST', url: READ, payload: { token: off.token } })).statusCode).toBe(410)
-  })
-
-  it('re-decides under the lock, so a revision shared after the scan is kept', async () => {
-    const { h, id } = await threeRevisions()
+  it('re-decides under the lock, so a retention lengthened after the scan keeps the revision', async () => {
+    const { org, id } = await threeRevisions()
     const repo = new PgArtifactRepo(prisma)
     const [key] = await repo.expiredRevisions(new Date(T0), 10)
     expect(key).toEqual({ orgId: DEFAULT_ORG_ID, artifactId: id, number: 1 })
-    await new PgArtifactShareRepo(prisma).turnOn({
-      orgId: DEFAULT_ORG_ID,
-      artifactId: id,
-      target: { kind: 'revision', revisionNumber: 1 },
-      audience: 'org',
-      enabledByIdentity: `user:${DEFAULT_OWNER_ID}`,
-      mayTurnOn: true,
-      fresh: { tokenHash: randomUUID(), sealedToken: 'sealed', displayTail: 'abcd' }
-    })
+    await prisma.daemon.update({ where: { id: org.daemonId }, data: { sessionRetention: 'never' } })
     const at = { deletedAt: new Date(T0), purgeAfter: new Date(T0) }
     expect(await repo.expireRecording(key!, at, (facts) => revisionExpired(facts, T0))).toBeNull()
     expect(await numbers(id)).toEqual([1, 2, 3])

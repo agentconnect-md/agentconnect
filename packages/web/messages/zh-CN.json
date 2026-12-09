@@ -8886,7 +8886,16 @@
       "detailAgent": "Agent",
       "detailAccess": "访问权限",
       "detailUpdated": "更新于",
-      "detailLinks": "链接"
+      "detailLinks": "链接",
+      "restore": "恢复此修订版本",
+      "restoreConfirm": "恢复修订版本 {number}？其内容将成为最新的修订版本，排在 r{latest} 之后；所有修订版本都保留在历史中。",
+      "restoreAction": "恢复",
+      "restoreCancel": "取消",
+      "restoreStale": "修订版本 {number} 在此期间已发布，请先查看后再恢复。",
+      "restoreOrgLimit": "你的组织已用完 Artifact 存储空间。请删除不再需要的 Artifact 后重试。",
+      "restoreForbidden": "只有所有者和编辑者可以恢复修订版本。",
+      "restoreGone": "此修订版本已不可用。",
+      "restoreFailed": "无法恢复此修订版本，请重试。"
     },
     "page": {
       "kind": "ARTIFACT",
@@ -8997,36 +9006,8 @@
         "noConversation": "此 Artifact 不是在会话中创建的。",
         "gone": "此 Artifact 或链接已不可用。",
         "folderGone": "此文件夹已不存在，或你已无法打开它。",
-        "notReady": "此修订版本仍在上传，请稍后重试。",
-        "legacyReset": "此链接创建于支持重置之前，请改为关闭。",
         "failed": "出错了，请重试。"
       },
-      "fixedLinks": "固定修订版本链接（{count}）",
-      "fixedHint": "每个链接都固定指向对应的修订版本，例如发给他人确认的版本。",
-      "newLink": "修订版本 {number} 的链接",
-      "newLinkHint": "即使之后发布了更新的修订版本，也始终打开修订版本 {number}。",
-      "linkAudienceLabel": "谁可以打开",
-      "linkAudience": {
-        "org": "{org} 的成员",
-        "public": "任何拥有链接的人"
-      },
-      "createLink": "创建链接",
-      "recallRevision": "任何拥有链接的人都可以打开并下载此修订版本。即使之后关闭链接，已下载的副本也无法收回。",
-      "makePublic": "设为公开",
-      "makeMembers": "仅限成员",
-      "turnOff": "关闭",
-      "turnOffConfirm": "关闭此链接？此链接将立即对所有人失效，再次开启会恢复相同的地址。",
-      "turnOffLegacyConfirm": "关闭此链接？此链接将立即对所有人失效，且无法再次开启。",
-      "reset": "重置链接",
-      "resetConfirm": "为此链接生成新地址？旧地址会立即失效，拥有旧地址的人需要使用新地址。",
-      "legacyLinks": "较早的链接",
-      "legacyHint": "这些链接创建于支持重复查看地址之前，无法复制地址，但可以关闭。",
-      "kind": {
-        "latest": "最新修订版本",
-        "revision": "修订版本 {number}"
-      },
-      "enabledMeta": "{by} 开启 · {date}",
-      "createdMeta": "{by} 创建 · {date}",
       "unknownCreator": "未知",
       "listFailed": "无法加载链接，请稍后重试。"
     },

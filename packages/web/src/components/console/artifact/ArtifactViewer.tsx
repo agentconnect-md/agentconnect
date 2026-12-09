@@ -1,6 +1,6 @@
 'use client'
 
-// The viewer: header with the revision menu, Share and Download, the info line, notices, and the entry (artifacts.md §11.3–§11.4, §11.6).
+// The viewer: header with the revision menu, Share and Download, the info line, notices with Restore, and the entry (artifacts.md §11.3–§11.4, §11.6).
 import { useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -24,6 +24,7 @@ import { memberFileUrl } from '@/lib/artifact-download'
 import { ArtifactBody, ArtifactBodyNotice } from './ArtifactBody'
 import { ArtifactForkOf } from './ArtifactForkOf'
 import { ArtifactLinksSummary } from './ArtifactLinks'
+import { RestoreRevision } from './ArtifactRestore'
 import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { useArtifactDownload } from './useArtifactDownload'
 
@@ -217,14 +218,7 @@ export function ArtifactViewer({
       <span className={inPlace ? 'hidden @min-[560px]:inline' : 'max-desktop:hidden'}>{t('share')}</span>
     </Button>
   )
-  const shareDialog = sharing ? (
-    <ArtifactShareDialog
-      artifact={artifact}
-      revision={revision}
-      newest={revision === artifact.latestRevision}
-      onClose={() => setSharing(false)}
-    />
-  ) : null
+  const shareDialog = sharing ? <ArtifactShareDialog artifact={artifact} onClose={() => setSharing(false)} /> : null
 
   const downloadButton = (
     <Button
@@ -297,6 +291,7 @@ export function ArtifactViewer({
       <button type="button" className="lnk text-[12.5px]" onClick={() => onRevision(artifact.latestRevision)}>
         {t('viewLatest')}
       </button>
+      <RestoreRevision artifact={artifact} revision={revision} onRestored={onRevision} />
     </>
   )
 

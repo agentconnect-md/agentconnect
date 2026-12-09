@@ -163,15 +163,15 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         return null
       }
       const { share, artifact } = resolved
-      if (share.revokedAt) {
+      // D45: a revision link is off for good, even one an older control plane turned on after the migration.
+      if (share.revokedAt || share.kind !== 'latest') {
         void reply.code(410).send(revoked)
         return null
       }
       // A `public` link never reads the caller's credentials, so a missing or stale bearer cannot refuse it.
       if (share.audience === 'org' && !(await admitMember(req, reply, share.orgId))) return null
-      // A `latest` link opens the newest ready revision at this request; a `revision` link stays on its own.
-      const number = share.revisionNumber ?? artifact.latestRevision
-      const revision = await deps.repos.artifact.getRevision(share.orgId, share.artifactId, number)
+      // The link opens the newest ready revision at this request.
+      const revision = await deps.repos.artifact.getRevision(share.orgId, share.artifactId, artifact.latestRevision)
       if (revision?.state !== 'ready') {
         void reply.code(404).send(notFound)
         return null
@@ -421,7 +421,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open a shared artifact',
           description:
-            'What a share link shows: the artifact’s title, the source organization’s display name, the link’s `kind` and one revision with its manifest; never the session, the owner or the conversation. A `latest` link shows the newest ready revision at the time of the request; a `revision` link shows its own revision and nothing about newer ones. The token travels in the body to keep it out of URLs. A `public` link needs no credentials. An `org` link needs a signed-in member of the artifact’s organization: 401 without sign-in, 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for anyone else. 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token or a revision that is gone; 410 `ARTIFACT_SHARE_REVOKED` once the link is off, or for an address a reset replaced; 409 `ARTIFACTS_NOT_ENABLED` on a deployment without artifacts. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+            'What a share link shows: the artifact’s title, the source organization’s display name, the link’s `kind` (always `latest`) and the newest ready revision at the time of the request with its manifest; never the session, the owner or the conversation. The token travels in the body to keep it out of URLs. A `public` link needs no credentials. An `org` link needs a signed-in member of the artifact’s organization: 401 without sign-in, 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for anyone else. 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token or a revision that is gone; 410 `ARTIFACT_SHARE_REVOKED` once the link is off, for an address a reset replaced, and for every link fixed to one revision, which are off for good (artifacts.md D45); 409 `ARTIFACTS_NOT_ENABLED` on a deployment without artifacts. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
           operationId: 'readSharedArtifact',
           body: SharedArtifactBody,
           response: { 200: SharedArtifactDto, ...READ_ROUTE_RESPONSES }

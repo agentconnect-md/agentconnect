@@ -377,9 +377,8 @@ export const LIST_ARTIFACTS_TOOL: ToolDescriptor = {
     'List the artifacts the person who started this turn can open, most recently updated first, with each one’s ' +
     'latest revision, their `role` on it (owner, editor or viewer, where reported), whether you may publish new ' +
     'revisions of it for them (`canRevise`), who can open it (`generalAccess`, and `public` when anyone with the ' +
-    'link can) and its live share links (`shares`, when sharing is offered): each with its `kind` (`latest` always ' +
-    'opens the newest revision, `revision` stays on one), its `audience` and the revision it opens now. Pass the ' +
-    'returned `nextCursor` for the next page.',
+    'link can) and its live share link (`shares`, when sharing is offered), with its `audience` and the revision it ' +
+    'opens now. Pass the returned `nextCursor` for the next page.',
   inputSchema: obj({ cursor: { type: 'string', description: 'The previous page’s `nextCursor`.' } })
 }
 
@@ -417,31 +416,30 @@ export const SHARE_ARTIFACT_TOOL: ToolDescriptor = {
   )
 }
 
-/** The share tool toward a CP with `artifact-sharing-v1`: general access, or a link fixed to one revision (artifacts.md §7.1, §7.2). */
+/** The share tool toward a CP with `artifact-sharing-v1`: general access only, since no link stays on one revision (artifacts.md §7.1, D45). */
 export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
   name: 'shareArtifact',
   description:
-    'Change who can open an artifact, or get a link fixed to one of its revisions. You act as the person who ' +
-    'started this turn: only the artifact’s owner may do either; editors never share. ' +
+    'Change who can open an artifact. You act as the person who started this turn: only the artifact’s owner may ' +
+    'do it; editors never share. ' +
     'Pass `generalAccess` to set who can open it, as the Share dialog in the console does. `tier` is "restricted" ' +
     '(only its owner and the people on its list), "conversation" (the members of the conversation it was created ' +
     'in; only for an artifact created in one), "organization" (every member of the organization; `listed: true` ' +
     'also lists it on the Artifacts page) or "link" (Anyone with the link: public, so anyone holding the link opens ' +
     'it without signing in). Every tier but "restricted" gives a `role`: "viewer" (default) can open it, "editor" ' +
-    'can also have an agent change it. "link" turns on the artifact’s public link, which always opens its newest ' +
-    'revision, including every revision published later; leaving "link" turns that link off, and choosing it again ' +
-    'brings the same address back. Choose "link" only when the person asks to make it public, and tell them that ' +
-    'anyone with the link can open it, that each later revision is public as soon as it is published, and that ' +
-    'copies already downloaded cannot be recalled. Pass `revision` with `audience` instead only when the person ' +
-    'needs a fixed version, such as one sent for sign-off: that revision’s own link stays on it, "org" admitting ' +
-    'signed-in members and "public" anyone with the link; sharing it again returns the same link. The result says ' +
-    'who can open the artifact now (`whoCanOpen`) and the `link` to give.',
+    'can also have an agent change it. Whoever it admits always sees the latest revision. "link" turns on the ' +
+    'artifact’s public link, which opens every revision published later too; leaving "link" turns that link off, ' +
+    'and choosing it again brings the same address back. Choose "link" only when the person asks to make it public, ' +
+    'and tell them that anyone with the link can open it, that each later revision is public as soon as it is ' +
+    'published, and that copies already downloaded cannot be recalled. There is no link to one revision; an ' +
+    'earlier revision is brought back by restoring it from the console. The result says who can open the artifact ' +
+    'now (`whoCanOpen`) and the `link` to give.',
   inputSchema: obj(
     {
       artifactId: { type: 'string', description: 'An artifact, from publishArtifact or listArtifacts.' },
       generalAccess: {
         type: 'object',
-        description: 'Who can open the artifact; leave out `revision` and `audience` with it.',
+        description: 'Who can open the artifact.',
         properties: {
           tier: { type: 'string', enum: ['restricted', 'conversation', 'organization', 'link'] },
           role: {
@@ -456,20 +454,9 @@ export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
         },
         required: ['tier'],
         additionalProperties: false
-      },
-      revision: {
-        type: 'integer',
-        minimum: 1,
-        description: 'For a link fixed to that revision, with `audience`.'
-      },
-      audience: {
-        type: 'string',
-        enum: ['org', 'public'],
-        description:
-          'With `revision`: "org" for signed-in organization members, "public" for anyone with the link; a live link keeps its own.'
       }
     },
-    ['artifactId']
+    ['artifactId', 'generalAccess']
   )
 }
 
@@ -477,7 +464,7 @@ export const UNSHARE_ARTIFACT_TOOL: ToolDescriptor = {
   name: 'unshareArtifact',
   description:
     'Turn one share link of an artifact off, or with `reset: true` give it a new address. A link ' +
-    'turned off stops opening at once, and sharing the same artifact or revision again brings the same address ' +
+    'turned off stops opening at once, and sharing the artifact again brings the same address ' +
     'back. Reset a link whose address leaked: the old address stops opening at once, and the link keeps its kind, ' +
     'audience and on or off state under a new address. Copies people already downloaded are never recalled. Pass ' +
     'the `shareId` from shareArtifact or from the artifact’s `shares` in listArtifacts; to find the link someone ' +
@@ -749,7 +736,11 @@ const REFUSALS: Record<string, Refusal> = {
   'share-legacy': (name) =>
     `${name}: this link was made before links could be shown again, so it cannot be reset; links made before then ` +
     'can only be turned off. Turn it off with unshareArtifact without `reset`; shareArtifact then gives the ' +
-    'artifact’s latest link or the revision’s own link, at a different address.'
+    'artifact’s public link, at a different address.',
+  'revision-links-removed': (name) =>
+    `${name}: links fixed to one revision no longer exist, so nothing changed. Share the artifact with ` +
+    '`generalAccess` instead: whoever it admits always sees its latest revision. To bring back an earlier ' +
+    'version, the person restores it from the artifact’s revision menu in the console.'
 }
 
 /** shareArtifact's refusals where its own case says more: a revision that aged out (artifacts.md §8.3). */
@@ -1293,23 +1284,24 @@ export const shareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
   const port = portFor(ctx, deps, 'shareArtifact', 'shares')
   // General access toward a CP that takes it; links as before (artifacts.md §7.1).
   const sharing = port.sharingServed()
-  if (a.generalAccess) {
-    if (!sharing)
+  // Toward a CP with general access the tool takes only that: no link stays on one revision (D45).
+  if (sharing) {
+    if (a.revision !== undefined)
       throw new Error(
-        'shareArtifact: this control plane cannot change who can open an artifact yet; nothing changed. Pass ' +
-          '`audience` to share a link, or tell the person to change it in the artifact’s Share dialog in the console.'
+        'shareArtifact: links fixed to one revision no longer exist; nothing changed. Pass `generalAccess` to change ' +
+          'who can open the artifact: whoever it admits always sees its latest revision.'
       )
-    if (a.revision !== undefined || a.audience !== undefined)
+    if (!a.generalAccess || a.audience !== undefined)
       throw new Error(
-        'shareArtifact: pass `generalAccess` to change who can open the artifact, or `revision` with `audience` for ' +
-          'a link fixed to one revision, not both; nothing changed.'
+        'shareArtifact: pass `generalAccess` to change who can open the artifact (`tier: "link"` makes it public, ' +
+          'with its public link), and nothing else; nothing changed.'
       )
     return shareGeneralAccess(ctx, port, a.artifactId, a.generalAccess)
   }
-  if (sharing && a.revision === undefined)
+  if (a.generalAccess)
     throw new Error(
-      'shareArtifact: pass `generalAccess` to change who can open the artifact (`tier: "link"` makes it public, ' +
-        'with its public link), or `revision` with `audience` for a link fixed to one revision; nothing changed.'
+      'shareArtifact: this control plane cannot change who can open an artifact yet; nothing changed. Pass ' +
+        '`audience` to share a link, or tell the person to change it in the artifact’s Share dialog in the console.'
     )
   if (a.audience === undefined)
     throw new Error('shareArtifact: argument audience must be "org" or "public"; nothing changed.')
@@ -1399,8 +1391,8 @@ export const unshareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
       ...(after ? { displayTail: after.displayTail } : {}),
       ...(live && link ? { link } : {}),
       notice: !live
-        ? 'The link has a new address and stays off; the old address no longer opens. Sharing the artifact or ' +
-          'revision again turns it on at the new address.'
+        ? 'The link has a new address and stays off; the old address no longer opens. Sharing the artifact again ' +
+          'turns it on at the new address.'
         : link
           ? 'The link has a new address and is still on with the same kind and audience; the old address no longer ' +
             'opens. Give the new `link` to the people who should keep access. Copies already downloaded are not recalled.'
@@ -1413,9 +1405,9 @@ export const unshareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     ...base,
     ...(done.revokedAt ? { revokedAt: done.revokedAt } : {}),
     notice: links
-      ? 'The link no longer opens. Copies already downloaded are not recalled. Sharing the same artifact or revision ' +
-        'again turns this link back on at the same address; if the address leaked, reset it with `reset: true` ' +
-        'first so it comes back at a new one.'
+      ? 'The link no longer opens. Copies already downloaded are not recalled. Sharing the artifact again turns ' +
+        'this link back on at the same address; if the address leaked, reset it with `reset: true` first so it ' +
+        'comes back at a new one.'
       : 'The link no longer opens. Copies already downloaded are not recalled.'
   }
 }

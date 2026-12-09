@@ -109,7 +109,7 @@ export function generalAccessFollowsFolderLink(
 export class ArtifactShareService {
   constructor(private readonly deps: ArtifactShareServiceDeps) {}
 
-  /** Turn on an off or new link with `audience`, or return a live one with the audience it has (D27, §7.1). */
+  /** Turn on an off or new `latest` link with `audience`, or return a live one with the audience it has (D27, §7.1). */
   async turnOn(input: {
     orgId: string
     artifactId: string
@@ -201,7 +201,7 @@ export class ArtifactShareService {
     return this.deps.shares.listActive(orgId, artifactId)
   }
 
-  /** Every link a manager may act on: non-legacy ones live or off, and live legacy ones. */
+  /** The `latest` link a manager may act on, live or off; revision links are gone (D45). */
   listForArtifact(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]> {
     return this.deps.shares.listForArtifact(orgId, artifactId)
   }

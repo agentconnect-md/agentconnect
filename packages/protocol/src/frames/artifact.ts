@@ -259,7 +259,7 @@ export type ArtifactFolderSummary = z.infer<typeof ArtifactFolderSummary>
 export const ArtifactShareAudience = z.enum(['public', 'org'])
 export type ArtifactShareAudience = z.infer<typeof ArtifactShareAudience>
 
-/** `latest` follows the newest ready revision; `revision` stays on one revision (artifacts.md D27, §8.3). */
+/** `latest` follows the newest ready revision; `revision` stayed on one, until D45 turned every such link off (artifacts.md §8.3). */
 export const ArtifactShareKind = z.enum(['latest', 'revision'])
 export type ArtifactShareKind = z.infer<typeof ArtifactShareKind>
 
@@ -509,7 +509,7 @@ export const ArtifactShareReq = z
     artifactId: z.string().uuid(),
     /** `latest` asks for the artifact's latest link and names no revision; send it only to a CP with `artifact-links-v2`. */
     kind: ArtifactShareKind.optional(),
-    /** The revision whose link to return; absent without `kind`, the latest ready revision's link, as older daemons ask. */
+    /** A revision's own link, which a CP since D45 refuses as `revision-links-removed`, as it does a request without `kind`. */
     revision: z.number().int().positive().optional(),
     /** The audience an off or new link is turned on with; a live link keeps its own. Required unless `generalAccess` is set. */
     audience: ArtifactShareAudience.optional(),
@@ -703,7 +703,9 @@ export const ArtifactRefusalReason = z.enum([
   /** The person can only view the folder a new folder was asked in; creating in it needs edit (§15). */
   'folder-add-forbidden',
   /** A new folder would nest deeper than folders may (§15). */
-  'folder-too-deep'
+  'folder-too-deep',
+  /** A link fixed to one revision, which no longer exists (artifacts.md D45); share the artifact's general access instead. */
+  'revision-links-removed'
 ])
 export type ArtifactRefusalReason = z.infer<typeof ArtifactRefusalReason>
 
