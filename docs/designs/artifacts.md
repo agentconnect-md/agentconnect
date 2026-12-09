@@ -1123,7 +1123,8 @@ keeps its composer:
 - The viewer's state is in the URL, so "this revision of this artifact" is a link that
   survives a reload.
 - Without an open viewer the Artifacts tab lists the artifacts this session published or
-  updated, with a link to the Artifacts page.
+  updated, with a link to the Artifacts page. With no artifact and no open viewer, the tab
+  is gone.
 - Opening by itself (D23) follows the same table. It switches the dock away from its current
   tab, which is accepted. It does not happen on a phone.
 - A card opens the viewer by itself only when it arrives after the transcript's first page,
@@ -1198,7 +1199,7 @@ keeps its composer:
 | Screen                  | Where                                               | States                                                                                                                                                                                                                                                                    |
 | ----------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Artifact card           | The main conversation; a task thread in the dock    | Latest; newer revision available; deleted; no access; icons for page, document, slides, spreadsheet, image, PDF, code and other file; phone width                                                                                                                         |
-| Artifacts tab list      | The right dock                                      | With content; empty; link to the Artifacts page                                                                                                                                                                                                                           |
+| Artifacts tab list      | The right dock                                      | With content; link to the Artifacts page                                                                                                                                                                                                                                  |
 | Viewer in the dock      | The right dock                                      | Header and info line; revision menu open; More menu; how the actions collapse at the dock's 380px minimum                                                                                                                                                                 |
 | Viewer in the left pane | The left pane, task thread kept in the dock         | As above, wide                                                                                                                                                                                                                                                            |
 | Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; a table, with the source switch for CSV and TSV; source; download-only file; loading; failed to load                                                                                      |

@@ -8925,7 +8925,6 @@
       "loadFailed": "无法加载此工件，请稍后重试。"
     },
     "list": {
-      "empty": "还没有工件",
       "loadFailed": "无法加载工件，请稍后重试。",
       "more": "显示更多",
       "loadingMore": "正在加载…",

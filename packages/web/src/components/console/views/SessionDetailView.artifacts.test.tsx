@@ -26,7 +26,9 @@ const wire = vi.hoisted(() => ({
   owns: true,
   role: 'collaborator',
   latest: {} as Record<string, number>,
-  activity: {} as Record<string, number>
+  activity: {} as Record<string, number>,
+  // The artifacts the session's Artifacts tab lists.
+  sessionArtifacts: [] as string[]
 }))
 
 vi.mock('next/navigation', () => ({
@@ -105,6 +107,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchAssistantSubsessions: vi.fn(() => Promise.resolve({ subsessions: [], truncated: false, nextCursor: null })),
     fetchAssistantSubsession: vi.fn(() => Promise.reject(new actual.ApiError('task not found', 404))),
     getArtifact: vi.fn((id: string) => Promise.resolve(artifactDto(id))),
+    listSessionArtifacts: vi.fn(() =>
+      Promise.resolve({ artifacts: wire.sessionArtifacts.map((id) => sessionArtifact(id)), nextCursor: null })
+    ),
     // The body stays loading: these cases are about where the viewer opens, not what it draws.
     getArtifactRevision: vi.fn(() => new Promise(() => {}))
   }
@@ -144,6 +149,11 @@ function artifactDto(id: string = ARTIFACT) {
     updatedAt: '2026-11-25T10:00:00.000Z',
     revisions: Array.from({ length: latest }, (_, i) => revision(latest - i))
   }
+}
+
+function sessionArtifact(id: string) {
+  const { revisions, ...rest } = artifactDto(id)
+  return { ...rest, latest: revisions[0] }
 }
 
 const agent = {
@@ -383,6 +393,7 @@ beforeEach(() => {
   wire.role = 'collaborator'
   wire.latest = {}
   wire.activity = {}
+  wire.sessionArtifacts = [ARTIFACT]
   daemonFeatures.length = 0
   daemonFeatures.push('session-mode-auto-v1', 'webchat-threads-v1', 'session-thread-reads-v1')
   setViewport(false)
@@ -481,6 +492,31 @@ describe('the artifact viewer on a session page (artifacts.md §11.2)', () => {
     await open()
     expect(q('[data-dock-tab="artifacts"]')).toBeNull()
     expect(viewer()).toBeNull()
+  })
+})
+
+describe('the Artifacts tab', () => {
+  it('is offered once the session has an artifact', async () => {
+    conversation()
+    await open()
+    expect(q('[data-dock-tab="artifacts"]')).not.toBeNull()
+  })
+
+  it('is dropped while the session has none', async () => {
+    wire.sessionArtifacts = []
+    wire.messages = [row(1, 'sam', 'Chart last quarter')]
+    await open()
+    expect(q('[data-dock-tab="tasks"]')).not.toBeNull()
+    expect(q('[data-dock-tab="artifacts"]')).toBeNull()
+  })
+
+  it('stays for a viewer the address opens in the dock', async () => {
+    wire.sessionArtifacts = []
+    conversation()
+    nav.search = `artifact=${ARTIFACT}&artifactRevision=2`
+    await open()
+    expect(q('[data-dock-tab="artifacts"]')?.getAttribute('aria-selected')).toBe('true')
+    expect(viewer()?.dataset.variant).toBe('dock')
   })
 })
 
