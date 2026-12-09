@@ -22,7 +22,6 @@ const api = vi.hoisted(() => ({
   setAccess: vi.fn(),
   removeAccess: vi.fn(),
   setGeneral: vi.fn(),
-  setEditors: vi.fn(),
   transfer: vi.fn(),
   getFolder: vi.fn(),
   setFolderAccess: vi.fn(),
@@ -40,7 +39,6 @@ vi.mock(import('@/lib/api'), async (importOriginal) => ({
   setArtifactAccess: api.setAccess,
   removeArtifactAccess: api.removeAccess,
   setArtifactGeneralAccess: api.setGeneral,
-  setArtifactEditorsCanShare: api.setEditors,
   transferArtifactOwnership: api.transfer,
   getArtifactFolder: api.getFolder,
   setArtifactFolderAccess: api.setFolderAccess,
@@ -102,26 +100,27 @@ const agentEntry = {
   principal: { kind: 'agentEditors' as const, agentId: 'agent-1', agentName: 'Ops bot' }
 }
 
-type As = 'owner' | 'sharingEditor' | 'editor' | 'viewer'
+// Only the owner shares (D42): an editor edits and moves, never changes who has access.
+type As = 'owner' | 'editor' | 'viewer'
 const permissionsAs = (as: As): ArtifactPermissions => {
   const owner = as === 'owner'
-  const shares = owner || as === 'sharingEditor'
   return {
     rename: as !== 'viewer',
-    changeAudience: shares,
-    sharePublic: shares,
-    revokeShares: shares,
-    share: shares,
+    changeAudience: owner,
+    sharePublic: owner,
+    revokeShares: owner,
+    share: owner,
     transferOwnership: owner,
-    setEditorsCanShare: owner,
+    setEditorsCanShare: false,
     delete: owner,
-    moderateLinks: shares
+    moderateLinks: owner,
+    move: as !== 'viewer'
   }
 }
 const sharingOf = (over: Partial<ArtifactSharing> = {}): ArtifactSharing => ({
   owner: person('u-ana', 'Ana'),
   generalAccess: { tier: 'restricted', role: 'viewer', listed: false },
-  editorsCanShare: true,
+  editorsCanShare: false,
   conversation: null,
   entries: [benEntry, chatEntry],
   ...over
@@ -238,35 +237,31 @@ describe('who sees which controls (artifacts.md §6.1)', () => {
     expect(menu('role', entry(benEntry.key))).not.toBeNull()
     expect(menu('tier')?.dataset.shareValue).toBe('organization')
     expect(menu('tier-role')).not.toBeNull()
-    expect(dialog().querySelector('[data-artifact-share-listed] [role="switch"]')).not.toBeNull()
-    const editors = dialog().querySelector<HTMLButtonElement>('[data-artifact-share-editors] [role="switch"]')!
-    expect(editors.disabled).toBe(false)
-    expect(editors.getAttribute('aria-checked')).toBe('true')
     expect(button('Copy link')).toBeDefined()
   })
 
-  it('lets an editor share while editors can, but not switch that or transfer', async () => {
-    who.userId = 'u-ben'
-    await open(artifactAs('sharingEditor'))
-    expect(field()).not.toBeNull()
-    expect(menu('tier')).not.toBeNull()
-    expect(entry(benEntry.key).textContent).toContain('Ben (you)')
-    const editors = dialog().querySelector<HTMLButtonElement>('[data-artifact-share-editors] [role="switch"]')!
-    expect(editors.disabled).toBe(true)
-    expect(dialog().querySelector('[data-artifact-share-editors]')!.textContent).toContain(
-      'Only the owner can change this.'
+  it('shows neither the listed switch nor the editors-can-share switch, even to the owner (D42, D43)', async () => {
+    // An older control plane's answer still carries the switches' values; the dialog shows neither.
+    await open(
+      artifactAs('owner', {
+        generalAccess: { tier: 'organization', role: 'viewer', listed: false },
+        editorsCanShare: true
+      })
     )
-    await click(menu('role', entry(benEntry.key)))
-    expect(document.querySelector('[data-share-action="transfer"]')).toBeNull()
-    expect(document.querySelector('[data-share-action="remove"]')).not.toBeNull()
+    expect(menu('tier')?.dataset.shareValue).toBe('organization')
+    expect(dialog().querySelector('[data-artifact-share-listed]')).toBeNull()
+    expect(dialog().querySelector('[data-artifact-share-editors]')).toBeNull()
+    expect(dialog().querySelector('[role="switch"]')).toBeNull()
+    expect(dialog().textContent).not.toContain('Listed on the Artifacts page')
+    expect(dialog().textContent).not.toContain('Editors can change permissions and share')
   })
 
   it.each([
-    ['an editor while editors cannot share', 'editor' as const],
+    ['an editor, even where an older answer says editors can share', 'editor' as const],
     ['a viewer', 'viewer' as const]
   ])('shows %s who has access, read-only, with Copy link', async (_, as) => {
     who.userId = 'u-cleo'
-    await open(artifactAs(as, { editorsCanShare: false }))
+    await open(artifactAs(as, { editorsCanShare: true }))
     expect(dialog().dataset.shareEditable).toBe('false')
     expect(dialog().querySelector('[data-artifact-share-readonly]')).not.toBeNull()
     expect(field()).toBeNull()
@@ -294,22 +289,20 @@ describe('People with access (artifacts.md §6.4)', () => {
     })
   })
 
-  it('offers the organization and the recorded conversation as groups, but not the owner or who is listed', async () => {
+  it('offers only members not on the list, never the organization or the conversation as a group (D44)', async () => {
     const artifact = artifactAs('owner', { conversation: { provider: 'slack', scopeId: SCOPE } })
-    api.setAccess.mockResolvedValue(answer(artifact, {}))
     await open(artifact)
     await type('')
-    expect(options().map((o) => o.dataset.shareOption)).toEqual([
-      'identity:user:u-cleo',
-      'organization',
-      `conversation:slack:${SCOPE}`
-    ])
-    await type('slack')
-    await click(options().find((o) => o.dataset.shareOption === `conversation:slack:${SCOPE}`))
-    expect(api.setAccess).toHaveBeenCalledWith(ID, {
-      principal: { kind: 'conversation', provider: 'slack', scopeId: SCOPE },
-      role: 'viewer'
-    })
+    expect(options().map((o) => o.dataset.shareOption)).toEqual(['identity:user:u-cleo'])
+    for (const text of ['Example Org', 'organization', 'conversation', 'Slack']) {
+      await type(text)
+      expect(options().map((o) => o.dataset.shareOption)).not.toEqual(
+        expect.arrayContaining([expect.stringMatching(/^(organization|conversation:)/)])
+      )
+    }
+    expect(dialog().querySelector('[data-share-option="organization"]')).toBeNull()
+    expect(dialog().querySelector(`[data-share-option="conversation:slack:${SCOPE}"]`)).toBeNull()
+    expect(api.setAccess).not.toHaveBeenCalled()
   })
 
   it('adds a chat user who has not linked yet, typed as platform:workspace:user', async () => {
@@ -360,7 +353,7 @@ describe('People with access (artifacts.md §6.4)', () => {
       ...answer(artifact, { owner: person('u-ben', 'Ben') }),
       viewerIsOwner: false,
       role: 'editor',
-      permissions: permissionsAs('sharingEditor')
+      permissions: permissionsAs('editor')
     })
     await open(artifact)
     await click(menu('role', entry(chatEntry.key)))
@@ -374,13 +367,11 @@ describe('People with access (artifacts.md §6.4)', () => {
   })
 
   it('closes when the caller can no longer view the artifact after a change', async () => {
-    who.userId = 'u-ben'
-    const artifact = artifactAs('sharingEditor')
-    api.removeAccess.mockResolvedValue(undefined)
+    const artifact = artifactAs('owner')
+    api.setGeneral.mockResolvedValue(undefined)
     await open(artifact)
-    await pick(menu('role', entry(benEntry.key)), 'remove')
-    expect(confirmBox()?.textContent).toContain('You will lose the access this entry gives you')
-    await click(button('Remove', confirmBox()!))
+    await pick(menu('tier'), 'organization')
+    expect(api.setGeneral).toHaveBeenCalled()
     expect(onClose).toHaveBeenCalled()
   })
 
@@ -404,7 +395,7 @@ describe('general access (artifacts.md §6.2)', () => {
     ).toEqual(['restricted', 'organization', 'link'])
   })
 
-  it('widens at once with the role and the listed switch in the body', async () => {
+  it('widens at once with the role, the organization always listed (D43)', async () => {
     const artifact = artifactAs('owner', { conversation: { provider: 'slack', scopeId: SCOPE } })
     const organization = { tier: 'organization' as const, role: 'viewer' as const, listed: true }
     api.setGeneral.mockResolvedValueOnce(answer(artifact, { generalAccess: organization }))
@@ -412,12 +403,15 @@ describe('general access (artifacts.md §6.2)', () => {
     await pick(menu('tier'), 'organization')
     expect(api.setGeneral).toHaveBeenLastCalledWith(ID, organization)
     expect(dialog().textContent).toContain('Any member of Example Org can open it.')
+    expect(dialog().querySelector('[data-artifact-share-listed]')).toBeNull()
     api.setGeneral.mockResolvedValueOnce(answer(artifact, { generalAccess: { ...organization, role: 'editor' } }))
     await pick(menu('tier-role'), 'editor')
     expect(api.setGeneral).toHaveBeenLastCalledWith(ID, { ...organization, role: 'editor' })
-    api.setGeneral.mockResolvedValueOnce(answer(artifact, { generalAccess: { ...organization, listed: false } }))
-    await click(dialog().querySelector<HTMLElement>('[data-artifact-share-listed] [role="switch"]'))
-    expect(api.setGeneral).toHaveBeenLastCalledWith(ID, { tier: 'organization', role: 'editor', listed: false })
+    const conversation = { tier: 'conversation' as const, role: 'editor' as const, listed: false }
+    api.setGeneral.mockResolvedValueOnce(answer(artifact, { generalAccess: conversation }))
+    await pick(menu('tier'), 'conversation')
+    await click(button('Change access', confirmBox()!))
+    expect(api.setGeneral).toHaveBeenLastCalledWith(ID, conversation)
   })
 
   it('says who loses access before narrowing', async () => {
@@ -472,17 +466,6 @@ describe('general access (artifacts.md §6.2)', () => {
     expect(confirmBox()?.textContent).toContain('Anyone with the link who isn’t on the list will lose access.')
     expect(confirmBox()?.textContent).toContain('The public link stops working.')
   })
-
-  it('switches "Editors can change permissions and share" for the owner', async () => {
-    const artifact = artifactAs('owner')
-    api.setEditors.mockResolvedValue(answer(artifact, { editorsCanShare: false }))
-    await open(artifact)
-    await click(dialog().querySelector<HTMLElement>('[data-artifact-share-editors] [role="switch"]'))
-    expect(api.setEditors).toHaveBeenCalledWith(ID, false)
-    expect(dialog().querySelector('[data-artifact-share-editors] [role="switch"]')?.getAttribute('aria-checked')).toBe(
-      'false'
-    )
-  })
 })
 
 describe('fixed-revision links (artifacts.md §8.3)', () => {
@@ -510,7 +493,7 @@ describe('fixed-revision links (artifacts.md §8.3)', () => {
     const r2 = link('share-r2')
     api.list.mockResolvedValue([r2, link('org-latest', { kind: 'latest', revision: null })])
     api.update.mockResolvedValueOnce({ ...r2, audience: 'public' })
-    await open(artifactAs('sharingEditor'), { revision: 2, newest: false })
+    await open(artifactAs('owner'), { revision: 2, newest: false })
     const row = () => dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
     // A members latest link made before D31 is only turned off or reset here.
     expect(
@@ -571,10 +554,11 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     kind: null,
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
+    // An editor of the folder: it edits and moves, never shares (D42).
     permissions: {
       addTo: true,
       rename: true,
-      share: true,
+      share: false,
       move: true,
       transferOwnership: false,
       setEditorsCanShare: false,
@@ -658,7 +642,14 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
         sharing: sharingOf({ owner: person('u-dan', 'Dan'), entries: [cleoEntry] })
       })
     )
-    const folder = folderOf({ path: [{ id: PARENT, name: 'Team' }] })
+    const folder = folderOf({
+      path: [{ id: PARENT, name: 'Team' }],
+      owner: person('u-ana', 'Ana'),
+      viewerIsOwner: true,
+      role: 'owner',
+      sharing: sharingOf({ entries: [] }),
+      permissions: { ...folderOf().permissions, share: true, transferOwnership: true, delete: true }
+    })
     api.setFolderAccess.mockResolvedValue({ ...folder, sharing: { ...folder.sharing, entries: [benEntry] } })
     await act(async () => {
       root.render(
@@ -690,5 +681,26 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
       `${window.location.origin}/example/artifacts?folder=${FOLDER}`
     )
+    expect(dialog().querySelector('[data-artifact-share-editors]')).toBeNull()
+  })
+
+  it('shows a folder’s editor who has access, read-only', async () => {
+    who.userId = 'u-cleo'
+    api.getFolder.mockResolvedValue(folderOf())
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <FolderShareDialog
+            folder={folderOf({ sharing: sharingOf({ owner: person('u-dan', 'Dan'), entries: [cleoEntry] }) })}
+            onClose={onClose}
+          />
+        </SWRConfig>
+      )
+    })
+    await settle()
+    expect(dialog().dataset.shareEditable).toBe('false')
+    expect(field()).toBeNull()
+    expect(dialog().querySelector('[data-share-menu]')).toBeNull()
+    expect(dialog().querySelector('[role="switch"]')).toBeNull()
   })
 })

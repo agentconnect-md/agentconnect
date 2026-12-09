@@ -661,6 +661,8 @@ export interface SessionListFilters {
   integration?: string
   channel?: string
   triggeredBy?: string
+  /** Only the caller's own sessions and those shared with them by name; takes the place of `triggeredBy`. */
+  mine?: boolean
   githubRepoId?: string
   /** Leave tasks (delegated tasks, follow-ups and approved proposals) out of the rows, the total and the facets. */
   excludeTasks?: boolean
@@ -2909,6 +2911,7 @@ function appendSessionFilters(q: URLSearchParams, filters: SessionListFilters): 
   if (filters.integration) q.set('integration', filters.integration)
   if (filters.channel) q.set('channel', filters.channel)
   if (filters.triggeredBy) q.set('triggeredBy', filters.triggeredBy)
+  if (filters.mine) q.set('mine', 'true')
   if (filters.githubRepoId) q.set('githubRepoId', filters.githubRepoId)
   if (filters.excludeTasks) q.set('tasks', 'exclude')
   if (filters.excludeDreams) q.set('dreams', 'exclude')
@@ -3762,11 +3765,6 @@ export function setArtifactGeneralAccess(
   return apiPut<ArtifactDto | undefined>(`${artifactBase(artifactId)}/general-access`, input)
 }
 
-/** The owner's "Editors can change permissions and share" switch. */
-export function setArtifactEditorsCanShare(artifactId: string, enabled: boolean): Promise<ArtifactDto | undefined> {
-  return apiPut<ArtifactDto | undefined>(`${artifactBase(artifactId)}/editors-can-share`, { enabled })
-}
-
 /** Makes a member already on the list the owner; the old owner stays on it as an editor. */
 export function transferArtifactOwnership(artifactId: string, userId: string): Promise<ArtifactDto | undefined> {
   return apiPost<ArtifactDto | undefined>(`${artifactBase(artifactId)}/transfer`, { userId })
@@ -3833,13 +3831,6 @@ export function setArtifactFolderGeneralAccess(
   input: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole; listed: boolean }
 ): Promise<ArtifactFolderDto | undefined> {
   return apiPut<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/general-access`, input)
-}
-
-export function setArtifactFolderEditorsCanShare(
-  folderId: string,
-  enabled: boolean
-): Promise<ArtifactFolderDto | undefined> {
-  return apiPut<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/editors-can-share`, { enabled })
 }
 
 export function transferArtifactFolderOwnership(

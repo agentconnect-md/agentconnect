@@ -824,23 +824,31 @@ There is no separate "new multi-agent conversation" screen. The existing entry
 points keep working and gain roster assembly in place:
 
 - **Home composer** (`packages/web/src/components/console/views/HomeView.tsx`)
-  — the main entry. The Agent pill stays the single-select fast path: pick one
-  agent and send, identical to today. Beside it, a `+` chip (rendered only
-  when the CP feature flag is on) opens the same `ComposerMenu` list as a
-  multi-select; agents whose daemon lacks `webchat_multi_agent_v1` are dimmed
-  with the reason in the description line, exactly like today's offline/auth
-  dimming. With two or more selected, the pill expands into a **roster chip
-  row**. Every chip — including the first — is removable until the first
-  send; the primary carries **no visual marker** and is simply the first
-  agent of the final list at send time, re-derived automatically when a chip
-  is removed. Primary is an internal anchor (default route, title source,
-  compat column), not a concept the user manages or sees.
+  — the main entry. One **Chat with** picker (`ChatWithPicker.tsx`) holds the
+  agents and the people. Its trigger stacks their faces — the primary agent,
+  then added agents, then people, three at most with a count past that — beside
+  the primary's name. It opens on an **Agents** tab with a filter: clicking a
+  name switches to that agent alone, the one-click fast path; **Add** on a row
+  (shown on hover, always on touch) brings that agent in beside it and keeps the
+  menu open; an added row shows **Added**, and **Remove** on hover. An agent
+  that can't take a session is dimmed with the reason, and can be switched to
+  but not added. The primary is the agent switched to — an internal anchor
+  (default route, title source, compat column) the user never manages beyond
+  the switch. The **People** tab lists the members who can use every agent
+  picked; see the People bullet below.
 - **Multi-agent hides the runtime pills.** The Model / Effort / Permission
   selectors (and the runtime mark on the agent pill) are meaningful only when
   one agent runs the turn; as soon as the roster has two or more agents the
-  composer footer shows the roster chips only, and every participant runs its
+  composer footer shows the Chat with picker only, and every participant runs its
   configured runtime defaults. A single-agent composer keeps today's pills
   unchanged.
+- **People don't make a conversation multi-agent.** Picking people on the
+  People tab keeps the runtime pills of a single-agent composer, and the
+  message never goes to the coordinator conversation (auto-session-mode.md §10):
+  it opens an ordinary conversation. Once each of its sessions exists, the
+  console shares it with them through the owner's visibility write
+  (session-visibility.md §4.3). A picked person who can't use an agent added
+  afterwards is flagged, and sending waits until they are removed.
 - **`@` in the composer text** is the second way in: before the first send the
   autocomplete lists eligible org agents, and picking one joins the roster and
   inserts a mention chip — so "@b @c compare your answers" composes the
@@ -850,7 +858,7 @@ points keep working and gain roster assembly in place:
   live conversation composer allows `@`-adding agents only until the first
   message is sent.
 
-**Growth points.** Before the first message, chips are pure client state and
+**Growth points.** Before the first message, the picks are pure client state and
 freely removable; the Home path creates the conversation at send
 (`HomeView.tsx:169-182` calls `openPlayground` inside `send()`), minting with
 `agentIds[]`. After that, agents join through the section 3.1 endpoint — the

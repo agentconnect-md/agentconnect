@@ -466,7 +466,7 @@ a finding must show more than that.
   session, and send `X-Robots-Tag: noindex` and `Cache-Control: no-store`; share pages refuse every
   framer but their own origin, as the console does. An agent sets general access and turns links on,
   off or resets them only where the person its turn acts as may share (`artifacts.md` §7.2, D30:
-  the owner, or an editor while editors can share; `ArtifactPermission.Share` and `ModerateLink` in
+  the owner only, D42; `ArtifactPermission.Share` and `ModerateLink` in
   `authorization/artifact-roles.ts`), through the same `artifacts/general-access.ts` coupling the
   console's Share dialog uses, so the `latest` link is live exactly while general access is Anyone
   with the link. While it is, any revision an editor publishes is public as soon as it is ready; the

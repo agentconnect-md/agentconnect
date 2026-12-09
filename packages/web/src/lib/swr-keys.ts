@@ -163,7 +163,8 @@ export const consoleKeys = {
     githubRepoId: string,
     view: string,
     tasks: string,
-    dreams: string
+    dreams: string,
+    mine = ''
   ) =>
     consoleKey(
       orgId,
@@ -178,7 +179,8 @@ export const consoleKeys = {
       githubRepoId,
       view,
       tasks,
-      dreams
+      dreams,
+      mine
     ),
   sessionFacets: (
     orgId: string | null | undefined,

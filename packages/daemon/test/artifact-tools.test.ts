@@ -1590,7 +1590,21 @@ describe('shareArtifact general access (artifact-sharing-v1)', () => {
     expect(current.inputSchema).toMatchObject({ properties: { generalAccess: { required: ['tier'] } } })
     expect(current.inputSchema).toMatchObject({ required: ['artifactId'] })
     expect(current.description).toMatch(/"link" \(Anyone with the link: public/)
-    expect(current.description).toMatch(/only the artifact’s owner, or an editor while the owner lets editors share/)
+    expect(current.description).toMatch(/only the artifact’s owner may do either; editors never share/)
+  })
+
+  it('says only the owner shares, in every sharing tool and the guide (D42)', async () => {
+    const [legacy, unshare] = ARTIFACT_SHARE_TOOLS
+    expect(legacy!.description).toMatch(/only the artifact’s owner can turn a link on \(editors never share\)/)
+    expect(unshare!.description).toMatch(/whoever may share the artifact \(its owner\) or an organization owner/)
+    const guide = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
+    expect(guide.rules.join(' ')).toMatch(/Only the owner may; editors never share\./)
+    for (const text of [
+      ...[...ARTIFACT_SHARE_TOOLS, ...ARTIFACT_SHARING_TOOLS].map((t) => t.description),
+      ...guide.rules
+    ]) {
+      expect(text).not.toMatch(/editor while|lets editors share/)
+    }
   })
 
   it('sets general access as the turn’s person and gives the console address', async () => {

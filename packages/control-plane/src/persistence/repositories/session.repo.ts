@@ -413,7 +413,13 @@ function pageWhereSql(
   const integration = integrationSql(q, a)
   if (integration) filters.push(integration)
   if (q.channel) filters.push(Prisma.sql`${a}."channel" = ${q.channel}`)
-  if (q.triggeredBy?.length) filters.push(Prisma.sql`${a}."triggeredBy" IN (${Prisma.join(q.triggeredBy)})`)
+  const startedBy = q.triggeredBy?.length ? [Prisma.sql`${a}."triggeredBy" IN (${Prisma.join(q.triggeredBy)})`] : []
+  // The partial GIN index on non-empty lists serves this arm.
+  const sharedWith = q.orSharedWith
+    ? [Prisma.sql`(${a}."sharedWith" <> '{}' AND ${a}."sharedWith" @> ARRAY[${q.orSharedWith}]::text[])`]
+    : []
+  if (startedBy.length || sharedWith.length)
+    filters.push(Prisma.sql`(${Prisma.join([...startedBy, ...sharedWith], ' OR ')})`)
   if (q.activityState) filters.push(Prisma.sql`${a}."activityState" = ${q.activityState}::"ActivityState"`)
   if (q.excludeSubsessions) {
     // A threaded task runs on its platform thread rather than a `subsession:` one; the session that owns it marks it a task.

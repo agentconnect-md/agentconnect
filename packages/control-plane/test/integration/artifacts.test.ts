@@ -155,7 +155,7 @@ describe('artifact publishing', () => {
       generalAccess: 'restricted',
       generalAccessRole: 'viewer',
       listed: false,
-      editorsCanShare: true,
+      editorsCanShare: false,
       entries: []
     }
 

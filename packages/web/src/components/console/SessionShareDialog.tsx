@@ -19,6 +19,7 @@ import {
   type SessionVisibility
 } from '@/lib/api'
 import type { Agent } from '@/lib/data'
+import { memberCanUseAgent } from '@/lib/session-share'
 
 export interface ShareVisibility {
   sessionId: string
@@ -67,12 +68,7 @@ function addable(
   ownerUserId: string | null | undefined,
   listed: readonly string[]
 ): MemberDto[] {
-  return pool.filter(
-    (m) =>
-      m.userId !== ownerUserId &&
-      !listed.includes(m.userId) &&
-      (m.role === 'owner' || agent?.visibility === 'org' || (agent?.sharedWith ?? []).includes(m.userId))
-  )
+  return pool.filter((m) => m.userId !== ownerUserId && !listed.includes(m.userId) && memberCanUseAgent(m, agent))
 }
 
 // Keep success feedback mounted after the dialog closes, including in task threads.

@@ -23,7 +23,9 @@ import { useConsoleData } from '@/lib/data-context'
 import { useSessionList } from '@/lib/use-session-list'
 import { unreadFirst } from '@/lib/use-mark-sessions-read'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
-import { ComposerMenu } from '@/components/console/ComposerMenu'
+import { ChatWithPicker, type PickerAgent, type PickerPerson } from '@/components/console/ChatWithPicker'
+import { useSharePool } from '@/components/console/VisibilityField'
+import { memberCanUseAgent, stagePendingShare } from '@/lib/session-share'
 import { MentionMenu, type MentionOption } from '@/components/console/MentionMenu'
 import { useMentionAutocomplete } from '@/components/console/useMentionAutocomplete'
 import { Card, CardLink, EmptyRow, RecentSessionsCard } from '@/components/console/RecentSessionsCard'
@@ -81,7 +83,7 @@ import { cronEnded, cronNext, cronHuman, fmtNextRun } from '@/lib/cron'
 import { useScheduleTimeZone } from '@/lib/schedule-timezone'
 import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { agentStrategyValue, HOST_STRATEGY, strategyModelSource, strategyUsesImage } from '@/lib/execution-strategy'
-import { openCoordinatorConversation } from '@/lib/api'
+import { memberDisplayName, openCoordinatorConversation } from '@/lib/api'
 import { opensCoordinator, prewarmAgentOnOpen, prewarmsOnOpen } from '@/components/console/playground/coordinator'
 
 // Design composer selectors: agent/model are "pills" (rounded, with a leading
@@ -137,7 +139,7 @@ export default function HomeView() {
   const permissionT = useTranslations('Common.permissionModes')
   const locale = useLocale()
   const clock = useScheduleTimeZone()
-  const { user, me } = useProfile()
+  const { user } = useProfile()
   const firstName = user.name.trim().split(/\s+/)[0] ?? ''
   const { orgPath, activeOrg } = useOrgs()
   const { agents, daemons, crons, allSessions, usage24h, getAgent, loading, memberSets, orgSetIds } = useConsoleData()
@@ -204,14 +206,14 @@ export default function HomeView() {
     [memberIds, agents, agent?.id]
   )
   const multi = members.length > 0
-  const removeMember = (mid: string) => setMemberIds((cur) => cur.filter((x) => x !== mid))
-  // Removing the first chip promotes the next pick to primary — silently.
-  const removePrimary = () => {
-    const next = members[0]
-    if (!next) return
-    setAgentId(next.id)
-    setMemberIds((cur) => cur.filter((x) => x !== next.id))
-  }
+  // Members the new conversation is shared with once it starts (session-visibility.md §4.3); the agents stay as picked.
+  const [peopleIds, setPeopleIds] = useState<string[]>([])
+  const { pool, accountIds } = useSharePool()
+  const otherMembers = pool.filter((m) => !m.isCurrentUser)
+  const roster = agent ? [agent, ...members] : []
+  const agentTheyCantUse = (m: (typeof pool)[number]) => roster.find((a) => !memberCanUseAgent(m, a))
+  const people = peopleIds.flatMap((id) => otherMembers.filter((m) => m.userId === id))
+  const cantUsePeople = people.filter((m) => agentTheyCantUse(m))
 
   const [input, setInput] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -221,7 +223,7 @@ export default function HomeView() {
   // structural mention on send, so no extra state travels with the message.
   // Not memoized: cheap over a handful of agents, and it depends on
   // `agentReady`/`isOnline` closures that aren't worth tracking as deps —
-  // matches `addOptions` below, which computes the same way.
+  // matches `pickerAgents` below, which computes the same way.
   const mentionCandidates: MentionOption[] = agents.map((a) => {
     const inRoster = a.id === agent?.id || memberIds.includes(a.id)
     const ready = agentReady(a)
@@ -262,7 +264,7 @@ export default function HomeView() {
   const filesUploading = files.some((f) => f.status !== 'ready')
   const readyFiles = files.flatMap((f) => (f.status === 'ready' && f.attachment ? [f.attachment] : []))
   // Which selector menu is open (only one at a time), and the run-runtime overrides.
-  const [menu, setMenu] = useState<'agent' | 'model' | 'add' | 'attach' | null>(null)
+  const [menu, setMenu] = useState<'agent' | 'model' | 'attach' | null>(null)
   const [runtime, setRuntime] = useState<{
     runtime?: string
     model?: string
@@ -380,14 +382,12 @@ export default function HomeView() {
         : authRequiredFor(executionAgent!)
           ? 'auth'
           : null
-  // A multi-agent create needs every roster pick startable — the "+" menu only
-  // OFFERS ready agents, but the @mention picker (unlike it) also lists unready
-  // ones dimmed (so a typed name still resolves to a real candidate), and
-  // readiness can change mid-compose regardless of how a member was added.
-  const canSend = !!agent && blocked === null && members.every(agentReady)
+  // Every roster pick must be startable: Chat with adds only ready agents, but @mentions and later readiness can add others.
+  const canSend = !!agent && blocked === null && members.every(agentReady) && cantUsePeople.length === 0
   const notReadyMember = members.find((m) => !agentReady(m))
-  // auto-session-mode.md §10: one agent opens the member's private coordinator with it, which follows the agent's own settings.
-  const coordinated = !multi && !!agent && !MOCK_MODE && opensCoordinator(agent, daemons, memberSets)
+  // auto-session-mode.md §10: one agent opens the member's private coordinator with it; a conversation shared with people is an ordinary one.
+  const coordinated =
+    !multi && peopleIds.length === 0 && !!agent && !MOCK_MODE && opensCoordinator(agent, daemons, memberSets)
   // auto-session-mode.md §4.9: the agent's pod and the member's coordinator start while they compose.
   // Keyed on the id alone, so a refetch that only renews the agent row asks nothing again.
   const prewarmAgentId = coordinated && agent && prewarmsOnOpen(agent, orgSetIds) ? agent.id : undefined
@@ -475,6 +475,11 @@ export default function HomeView() {
       return
     }
     const id = openPlayground(agent, members, !multi && gitWorkspace ? { worktree } : undefined)
+    stagePendingShare(
+      id,
+      people.map((m) => m.userId)
+    )
+    setPeopleIds([])
     // Stage the EFFECTIVE (displayed) runtime before the turn — not just explicit
     // overrides — so the session runs exactly what the composer showed. stageRuntimeChange
     // is a synchronous ref write, so pgSend's payload picks it up (PlaygroundProvider).
@@ -506,7 +511,7 @@ export default function HomeView() {
     () => [...agents].sort((a, b) => (sessionsByAgent.get(b.id) ?? 0) - (sessionsByAgent.get(a.id) ?? 0)),
     [agents, sessionsByAgent]
   )
-  // Recent opens on the member's own web chats: a channel session is already read where it happened.
+  // Recent opens on the member's web chats, their own and those shared with them: a channel session is already read where it happened.
   const [recentScope, setRecentScope] = useState<RecentScope>('mine')
   useEffect(() => {
     try {
@@ -524,7 +529,7 @@ export default function HomeView() {
   const { sessions: recentRows, isLoading: recentRowsLoading } = useSessionList(MOCK_MODE ? null : activeOrg?.id, {
     excludeTasks: true,
     excludeDreams: true,
-    ...(mine ? { platform: 'webchat', ...(me?.userId ? { triggeredBy: me.userId } : {}) } : {})
+    ...(mine ? { platform: 'webchat', mine: true } : {})
   })
   // ponytail: unread floats within the loaded page only; an `unread` list filter on the CP if one ever hides past row 50.
   const recentSessions = useMemo(
@@ -544,7 +549,12 @@ export default function HomeView() {
   const composerRef = useRef<HTMLDivElement>(null)
   // Hold the dashboard while onboarding decides whether to redirect or the first load is empty.
   const dashboardHidden = holdForOnboarding || (loading && agents.length === 0 && recentSessions.length === 0)
-  const availableHeight = useAvailableHeight(gridRef, composerRef, !isMobile && !dashboardHidden, blocked)
+  const availableHeight = useAvailableHeight(
+    gridRef,
+    composerRef,
+    !isMobile && !dashboardHidden,
+    `${blocked}:${cantUsePeople.length > 0}`
+  )
   const { sessionRows, agentRows, cronRows, aligned } = useMemo(
     () =>
       isMobile
@@ -569,58 +579,37 @@ export default function HomeView() {
 
   if (dashboardHidden) return <LoadingState fill />
 
-  const agentOptions = agents.map((a) => {
-    const ready = agentReady(a)
-    const reason = !isOnline(a)
-      ? t('composer.offlineDescription', { agent: agentLabel(a) })
-      : t('composer.authDescription', { agent: agentLabel(a) })
-    return {
-      value: a.id,
-      label: agentLabel(a),
-      dimmed: !ready,
-      description: ready ? t('composer.pickAgent') : reason,
-      leading: (
-        <span className="relative flex-none">
-          <span className="av h-[18px] w-[18px] rounded-xs">
-            <AgentIconView icon={a.icon} runtime={a.runtime} size={18} />
-          </span>
-          {!ready && (
-            <span
-              className="dot absolute -right-[2px] -bottom-[2px] h-[7px] w-[7px] ring-2 ring-(--surface-card)"
-              style={{ background: 'var(--status-error)' }}
-            />
-          )}
-        </span>
-      )
-    }
-  })
-
-  // Agents addable as extra participants: everyone not already in the roster.
-  // Only ready agents are selectable — a multi-agent create requires every
-  // pick startable (and its daemon multi-agent capable; the CP enforces that).
-  const rosterIds = new Set([agent?.id, ...memberIds])
-  const addOptions = agents
-    .filter((a) => !rosterIds.has(a.id))
-    .map((a) => {
-      const ready = agentReady(a)
-      return {
-        value: a.id,
-        label: agentLabel(a),
-        dimmed: !ready,
-        description: ready
-          ? t('composer.addToConversation')
-          : !isOnline(a)
+  // Chat with: an agent that can't take a session can still be switched to, which shows why, but not added beside another.
+  const pickerAgents: PickerAgent[] = agents.map((a) => ({
+    id: a.id,
+    label: agentLabel(a),
+    icon: a.icon,
+    runtime: a.runtime,
+    ...(agentReady(a)
+      ? {}
+      : {
+          unavailable: !isOnline(a)
             ? t('composer.offlineDescription', { agent: agentLabel(a) })
             : imageBinaryMissingFor(a)
               ? t('composer.imageBinaryMissing')
-              : t('composer.authDescription', { agent: agentLabel(a) }),
-        leading: (
-          <span className="av h-[18px] w-[18px] flex-none rounded-xs">
-            <AgentIconView icon={a.icon} runtime={a.runtime} size={18} />
-          </span>
-        )
-      }
-    })
+              : t('composer.authDescription', { agent: agentLabel(a) })
+        })
+  }))
+  // People offered are those who can use every agent picked; one picked before an agent they can't use stays, flagged.
+  const pickerPeople: PickerPerson[] = otherMembers.flatMap((m) => {
+    const blocker = agentTheyCantUse(m)
+    if (blocker && !peopleIds.includes(m.userId)) return []
+    return [{ member: m, account: accountIds.has(m.userId), ...(blocker ? { cantUse: agentLabel(blocker) } : {}) }]
+  })
+  const firstCantUse = cantUsePeople[0]
+  const cantUseText = !firstCantUse
+    ? ''
+    : cantUsePeople.length === 1
+      ? t('composer.cantUseAgent', {
+          person: memberDisplayName(firstCantUse),
+          agent: agentLabel(agentTheyCantUse(firstCantUse)!)
+        })
+      : t('composer.cantUseAgents', { people: cantUsePeople.map(memberDisplayName).join(', ') })
 
   return (
     <div
@@ -753,69 +742,26 @@ export default function HomeView() {
           <div className="flex min-h-[30px] min-w-0 flex-1 flex-wrap items-center gap-[6px]">
             {agent ? (
               <>
-                {multi ? (
-                  // Roster chips (webchat-multi-agents.md §9.1): every chip —
-                  // including the first — is removable until the first send; the
-                  // primary is silently re-derived as the first of the final list.
-                  [agent, ...members].map((a, i) => (
-                    <span
-                      key={a.id}
-                      className="inline-flex h-7 min-w-0 items-center gap-[7px] rounded-full bg-(--surface-hover) px-[10px] font-sans text-[12.5px] font-medium leading-normal text-(--text-primary)"
-                    >
-                      <span className="av h-4 w-4 flex-none rounded-xs">
-                        <AgentIconView icon={a.icon} runtime={a.runtime} size={16} />
-                      </span>
-                      <span className="truncate">{agentLabel(a)}</span>
-                      <button
-                        type="button"
-                        aria-label={t('composer.removeAgent', { agent: agentLabel(a) })}
-                        className="-mr-1 px-1 text-(--text-tertiary) hover:text-(--text-primary)"
-                        onClick={() => (i === 0 ? removePrimary() : removeMember(a.id))}
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))
-                ) : (
-                  <ComposerMenu
-                    title={t('composer.agent')}
-                    value={agent.id}
-                    options={agentOptions}
-                    searchable
-                    searchPlaceholder={t('composer.searchAgents')}
-                    open={menu === 'agent'}
-                    align="left"
-                    placement="down"
-                    className="max-desktop:static"
-                    triggerClassName="inline-flex h-[30px] items-center gap-[7px] rounded-sm px-2 font-sans text-[12.5px] font-medium leading-normal text-(--text-primary) hover:bg-(--surface-hover)"
-                    leading={
-                      <span className="av h-4 w-4 rounded-xs">
-                        <AgentIconView icon={agent.icon} runtime={agent.runtime} size={16} />
-                      </span>
-                    }
-                    onOpenChange={(o) => setMenu(o ? 'agent' : null)}
-                    onChange={setAgentId}
-                  />
-                )}
-                {addOptions.length > 0 && (
-                  <ComposerMenu
-                    title={t('composer.addAgents')}
-                    value=""
-                    options={addOptions}
-                    searchable
-                    searchPlaceholder={t('composer.searchAgents')}
-                    iconOnly
-                    open={menu === 'add'}
-                    align="left"
-                    placement="down"
-                    className="max-desktop:static"
-                    triggerClassName="inline-flex size-[30px] items-center justify-center rounded-sm font-sans leading-normal text-(--text-secondary) hover:bg-(--surface-hover) hover:text-(--text-primary)"
-                    tooltips={false}
-                    leading={<Icon name="plus" size={14} />}
-                    onOpenChange={(o) => setMenu(o ? 'add' : null)}
-                    onChange={(v) => setMemberIds((cur) => (cur.includes(v) ? cur : [...cur, v]))}
-                  />
-                )}
+                <ChatWithPicker
+                  agents={pickerAgents}
+                  primaryId={agent.id}
+                  addedIds={members.map((m) => m.id)}
+                  people={pickerPeople}
+                  pickedIds={peopleIds}
+                  open={menu === 'agent'}
+                  className="max-desktop:static"
+                  onOpenChange={(o) => setMenu(o ? 'agent' : null)}
+                  onSwitch={(id) => {
+                    setAgentId(id)
+                    setMemberIds([])
+                  }}
+                  onToggleAgent={(id) =>
+                    setMemberIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+                  }
+                  onTogglePerson={(id) =>
+                    setPeopleIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+                  }
+                />
                 {!multi && !coordinated && (modelChoices.length > 0 || byDecision) && (
                   <RuntimeModelSelect
                     compact
@@ -907,7 +853,7 @@ export default function HomeView() {
                         : imageBinaryMissingFor(notReadyMember)
                           ? t('composer.imageBinaryMissing')
                           : t('composer.authMemberSend', { agent: agentLabel(notReadyMember) })
-                      : t('composer.send')
+                      : cantUseText || t('composer.send')
             }
           />
         </div>
@@ -955,6 +901,25 @@ export default function HomeView() {
           )}
         </div>
       )}
+
+      {/* A picked person who can't use an agent in the conversation could never read it, so sending waits until they're removed. */}
+      {firstCantUse ? (
+        <div className="mb-3 flex items-center gap-3 rounded-lg border border-(--status-paused-soft) bg-(--status-paused-soft) px-4 py-[10px]">
+          <Icon name="triangle-exclamation-point" size={16} color="var(--status-paused)" />
+          <span className="min-w-0 flex-1 font-sans text-[13px] leading-normal text-(--text-secondary)">
+            {cantUseText}
+          </span>
+          <button
+            type="button"
+            className="flex-none font-sans text-[13px] font-semibold leading-normal text-(--text-brand) hover:underline"
+            onClick={() => setPeopleIds((cur) => cur.filter((id) => !cantUsePeople.some((m) => m.userId === id)))}
+          >
+            {cantUsePeople.length === 1
+              ? t('composer.removePerson', { person: memberDisplayName(firstCantUse) })
+              : t('composer.removeThem')}
+          </button>
+        </div>
+      ) : null}
 
       <div ref={gridRef} className="grid grid-cols-1 gap-3 desktop:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <RecentSessionsCard

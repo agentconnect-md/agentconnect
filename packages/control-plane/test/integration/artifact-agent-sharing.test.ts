@@ -117,7 +117,7 @@ describe('general access from the agent (artifacts.md §7.2)', () => {
     expect(await latestLinks(created.artifactId)).toHaveLength(1)
   })
 
-  it('lets an editor change it while editors can share, and refuses a viewer, an unlinked sender and a conversation it lacks', async () => {
+  it('refuses an editor and a viewer, since only the owner shares (D42), an unlinked sender and a conversation it lacks', async () => {
     const { h, dana, bob } = await world()
     const own = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
     const created = await publish(h, own.agent, own.sessionId, { initiator: console_(dana) })
@@ -141,10 +141,15 @@ describe('general access from the agent (artifacts.md §7.2)', () => {
     await role('viewer')
     expect((await refusal(asBob(orgViewer))).reason).toBe('share-forbidden')
     await role('editor')
-    expect((await asBob(orgViewer)).access.generalAccess.tier).toBe('organization')
-    await repo.changeSharing(DEFAULT_ORG_ID, created.artifactId, (state) => ({ ...state, editorsCanShare: false }))
+    const asEditor = await refusal(asBob(orgViewer))
+    expect([asEditor.reason, asEditor.message]).toEqual([
+      'share-forbidden',
+      'the person who started this turn may not share this artifact: only its owner shares it'
+    ])
+    // A row stored with editors sharing before D42 changes nothing.
+    await repo.changeSharing(DEFAULT_ORG_ID, created.artifactId, (state) => ({ ...state, editorsCanShare: true }))
     expect((await refusal(asBob({ tier: 'link', role: 'viewer', listed: false }))).reason).toBe('share-forbidden')
-    expect(await artifactRow(created.artifactId)).toMatchObject({ generalAccess: 'organization' })
+    expect(await artifactRow(created.artifactId)).toMatchObject({ generalAccess: 'restricted' })
     expect(await latestLinks(created.artifactId)).toEqual([])
 
     // An unlinked sender reaches nothing that exists, and is told why (§7.2).

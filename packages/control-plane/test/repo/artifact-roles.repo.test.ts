@@ -188,14 +188,15 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
         got[viewerName][place] = inSql
       }
     }
-    const listed = ['aliceListed', 'listedOrganization']
+    // Organization holds every organization-tier artifact, whatever its stored listed says (D43).
+    const listed = ['aliceListed', 'listedOrganization', 'organization', 'ownerlessOrganization']
     // The owner: their own and their linked chat identity's, wherever they are shared; the whole-organization entry is shared.
     expect(got.alice).toEqual({
       mine: ['aliceListed', 'bobListed', 'conversationS1', 'restrictedAlice', 'restrictedTuple'],
       shared: ['wholeOrgGroup'],
       org: listed
     })
-    // An entry and channel member: named entries, groups and Anyone in the conversation, never the unlisted organization tier or a bare link.
+    // An entry and channel member: named entries, groups and Anyone in the conversation, never a bare link.
     expect(got.bob).toEqual({
       mine: [],
       shared: [
@@ -209,7 +210,7 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
       ],
       org: listed
     })
-    // A viewer-role member owns what they own and sees the listed organization tier like anyone else.
+    // A viewer-role member owns what they own and sees the organization tier like anyone else.
     expect(got.vera).toEqual({
       mine: [
         'channelGroup',

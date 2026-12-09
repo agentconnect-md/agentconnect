@@ -13,6 +13,7 @@ import { randomUuid } from '@/lib/random-uuid'
 import { reconcilePersistedLiveSteps } from '@/lib/session-transcript'
 import { ahpAnswer, ahpSteps, ahpUsageFields } from '@/lib/ahp/view'
 import type { ComposerFile } from '@/lib/webchat-file'
+import { applyPendingShare } from '@/lib/session-share'
 import type { PlaygroundData, QueuedTurn, WebchatRuntimeConfig } from './contract'
 import { AhpConversation } from './AhpConversation'
 
@@ -153,6 +154,10 @@ export class AhpPlaygroundStore {
         ...(typeof values.permissionMode === 'string' ? { permissionMode: values.permissionMode } : {}),
         ...(typeof values.fastMode === 'boolean' ? { fastMode: values.fastMode } : {})
       }
+    }
+    for (const peer of connection.peers.values()) {
+      const meta = peer.snapshot.session?._meta?.['agentconnect.md'] as { sessionId?: string } | undefined
+      if (meta?.sessionId) void applyPendingShare(id, meta.sessionId)
     }
     this.changed()
   }

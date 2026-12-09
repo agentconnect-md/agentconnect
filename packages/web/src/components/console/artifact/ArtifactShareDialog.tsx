@@ -1,13 +1,12 @@
 'use client'
 
-// The Share dialog (artifacts.md §6.4): People with access, general access, Copy link, the editors-can-share switch and the links listed apart; folders use it too.
+// The Share dialog (artifacts.md §6.4): People with access, general access, Copy link and the links listed apart; folders use it too.
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import useSWR, { useSWRConfig } from 'swr'
 import { useTranslations } from 'next-intl'
 import { isCodeHostProvider } from '@agentconnect.md/protocol/code-host'
-import { Button, Icon, Toggle } from '@/components/ui'
-import { Spinner } from '@/components/marks'
+import { Button, Icon } from '@/components/ui'
 import { Scrim } from '@/components/console/Scrim'
 import { ShareAvatar } from '@/components/console/VisibilityField'
 import {
@@ -18,9 +17,7 @@ import {
   removeArtifactAccess,
   removeArtifactFolderAccess,
   setArtifactAccess,
-  setArtifactEditorsCanShare,
   setArtifactFolderAccess,
-  setArtifactFolderEditorsCanShare,
   setArtifactFolderGeneralAccess,
   setArtifactGeneralAccess,
   transferArtifactFolderOwnership,
@@ -284,12 +281,6 @@ function ShareDialogContent({
           : setArtifactFolderGeneralAccess(item.id, next).then(asFolder),
       true
     )
-  const setEditorsCanShare = (enabled: boolean) =>
-    run('settings', 'editors', () =>
-      isArtifact
-        ? setArtifactEditorsCanShare(item.id, enabled).then(asArtifact)
-        : setArtifactFolderEditorsCanShare(item.id, enabled).then(asFolder)
-    )
 
   /** Lowering what a folder gives changes nothing here, so the dialog says where to change it (rule 9). */
   const heldByFolder = (next: GeneralAccess): boolean => {
@@ -305,7 +296,8 @@ function ShareDialogContent({
     const next: GeneralAccess = {
       tier,
       role: tier === 'restricted' || general.tier === 'restricted' ? 'viewer' : general.role,
-      listed: tier === 'organization' ? (general.tier === 'organization' ? general.listed : true) : false
+      // D42: the organization tier is always on the Artifacts page.
+      listed: tier === 'organization'
     }
     setError(null)
     setHeld(null)
@@ -459,35 +451,13 @@ function ShareDialogContent({
     />
   )
 
-  // The add field offers what is not on the list yet: members, the organization, and the recorded conversation.
+  // The add field offers people not on the list yet; the organization and the conversation are General access choices (D44).
   const listed = new Set(sharing.entries.map((entry) => entry.key))
   if (owner?.userId) listed.add(principalKey({ kind: 'identity', identity: `user:${owner.userId}` }))
   const addOptions: AddOption[] = canShare
-    ? [
-        ...members
-          .filter((m) => !listed.has(principalKey({ kind: 'identity', identity: `user:${m.userId}` })))
-          .map(memberOption),
-        ...(!listed.has('organization')
-          ? [
-              {
-                principal: { kind: 'organization' as const },
-                label: t('organization', { org: orgName }),
-                detail: t('group'),
-                mark: <GroupMark icon="building" />
-              }
-            ]
-          : []),
-        ...(sharing.conversation && !listed.has(principalKey({ kind: 'conversation', ...sharing.conversation }))
-          ? [
-              {
-                principal: { kind: 'conversation' as const, ...sharing.conversation },
-                label: t('conversation', { place }),
-                detail: t('conversationHint'),
-                mark: <GroupMark icon="messages-square" />
-              }
-            ]
-          : [])
-      ]
+    ? members
+        .filter((m) => !listed.has(principalKey({ kind: 'identity', identity: `user:${m.userId}` })))
+        .map(memberOption)
     : []
 
   const entryRow = (entry: ArtifactAccessEntry) => {
@@ -744,25 +714,6 @@ function ShareDialogContent({
                 )
               ) : null}
             </div>
-            {general.tier === 'organization' && canShare ? (
-              <div className="flex items-center gap-3 pl-11" data-artifact-share-listed="">
-                <div className="min-w-0 flex-1">
-                  <div className="font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
-                    {t('listed')}
-                  </div>
-                  <div className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                    {t('listedHint')}
-                  </div>
-                </div>
-                <Toggle
-                  size="sm"
-                  checked={general.listed}
-                  disabled={busy !== null}
-                  ariaLabel={t('listed')}
-                  onChange={(listed) => void applyAccess({ ...general, listed })}
-                />
-              </div>
-            ) : null}
             {fromFolder ? (
               <div data-share-inherited-general={fromFolder.tier} className="flex min-h-11 min-w-0 items-center gap-3">
                 <span className="flex min-w-0 flex-1 items-center gap-3 opacity-60">
@@ -783,32 +734,6 @@ function ShareDialogContent({
             {accessConfirm}
             {errorAt('access')}
           </section>
-          {canShare ? (
-            <section className="flex flex-col gap-2 border-t border-(--border-subtle) pt-4">
-              <div className="flex items-center gap-3" data-artifact-share-editors="">
-                <Icon name="settings" size={16} color="var(--text-tertiary)" className="flex-none" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
-                    {t('editorsCanShare')}
-                  </div>
-                  {!permissions.setEditorsCanShare ? (
-                    <div className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                      {t('editorsCanShareOwner')}
-                    </div>
-                  ) : null}
-                </div>
-                {busy === 'editors' ? <Spinner size={12} /> : null}
-                <Toggle
-                  size="sm"
-                  checked={sharing.editorsCanShare}
-                  disabled={!permissions.setEditorsCanShare || busy !== null}
-                  ariaLabel={t('editorsCanShare')}
-                  onChange={(enabled) => void setEditorsCanShare(enabled)}
-                />
-              </div>
-              {errorAt('settings')}
-            </section>
-          ) : null}
           {list.data && viewer ? (
             <ArtifactRevisionLinks
               artifactId={item.id}

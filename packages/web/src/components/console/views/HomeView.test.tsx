@@ -24,12 +24,25 @@ const mocks = vi.hoisted(() => ({
   openCoordinator: vi.fn(async (): Promise<{ conversationId: string; sessionId?: string }> => ({
     conversationId: 'conv-co'
   })),
-  upload: vi.fn()
+  upload: vi.fn(),
+  members: [] as Array<Record<string, unknown>>,
+  picker: null as null | {
+    primaryId: string
+    people: Array<{ member: { userId: string }; cantUse?: string }>
+    onTogglePerson(id: string): void
+    onToggleAgent(id: string): void
+  },
+  stagePendingShare: vi.fn()
 }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   openCoordinatorConversation: mocks.openCoordinator
+}))
+
+vi.mock('@/lib/session-share', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/session-share')>()),
+  stagePendingShare: mocks.stagePendingShare
 }))
 
 vi.mock('@/lib/decisions/provider', () => ({ useDecisionsPrototype: () => ({ decisions: [] }) }))
@@ -94,7 +107,9 @@ vi.mock('@/lib/data-context', () => ({
     allSessions: mocks.allSessions,
     usage24h: null,
     getAgent: () => undefined,
-    loading: false
+    loading: false,
+    members: mocks.members,
+    serviceAccounts: []
   })
 }))
 vi.mock('@/components/console/PlaygroundProvider', () => ({
@@ -106,6 +121,13 @@ vi.mock('@/components/console/PlaygroundProvider', () => ({
     pgSetEffort: mocks.pgSetEffort,
     pgSetPermissionPreset: mocks.pgSetPermissionPreset
   })
+}))
+vi.mock('@/components/console/ChatWithPicker', () => ({
+  ChatWithPicker: (props: NonNullable<typeof mocks.picker> & { agents: { id: string }[] }) => {
+    mocks.menus.push({ title: 'Agent', value: props.primaryId, options: props.agents.map((a) => a.id) })
+    mocks.picker = props
+    return <div data-menu="Agent" />
+  }
 }))
 vi.mock('@/components/console/ComposerMenu', () => ({
   ComposerMenu: (props: { title: string; value: string; options: { value: string }[] }) => {
@@ -207,6 +229,9 @@ beforeEach(() => {
   mocks.pgSetPermissionPreset.mockClear()
   mocks.push.mockClear()
   mocks.openCoordinator.mockClear()
+  mocks.members = []
+  mocks.picker = null
+  mocks.stagePendingShare.mockClear()
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -840,5 +865,72 @@ describe('HomeView coordinator entry', () => {
     expect(menu('Model')).toBeTruthy()
     await sendText('hello')
     expect(mocks.openCoordinator).not.toHaveBeenCalled()
+  })
+})
+
+describe('HomeView people', () => {
+  const member = (userId: string, name: string, over: Record<string, unknown> = {}) => ({
+    userId,
+    name,
+    email: `${userId}@example.test`,
+    picture: null,
+    role: 'collaborator',
+    isCurrentUser: false,
+    joinedAt: '',
+    ...over
+  })
+  const sendText = async (text: string) => {
+    const ta = host.querySelector('textarea')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, text)
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button.sendbtn')!.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+  }
+
+  it('opens an ordinary conversation shared with the people picked, never the coordinator', async () => {
+    mocks.agents = [agent({ visibility: 'org' })]
+    mocks.daemons = [daemon({ caps: { features: ['session-mode-auto-v1'] } })]
+    mocks.members = [member('u-me', 'Riley Kim', { isCurrentUser: true, role: 'owner' }), member('u-sam', 'Sam Lin')]
+    await render()
+    expect(mocks.picker!.people.map((p) => p.member.userId)).toEqual(['u-sam'])
+    await act(async () => mocks.picker!.onTogglePerson('u-sam'))
+    expect(menu('Model')).toBeTruthy()
+    await sendText('hello')
+    expect(mocks.openCoordinator).not.toHaveBeenCalled()
+    expect(mocks.openPlayground).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }), [], undefined)
+    expect(mocks.stagePendingShare).toHaveBeenCalledWith('pg_1', ['u-sam'])
+    expect(mocks.pgSend).toHaveBeenCalledWith('pg_1', 'a1', 'hello', undefined, undefined, undefined, undefined, [])
+  })
+
+  it('offers only people who can use every agent, and holds the message while a picked one cannot', async () => {
+    mocks.agents = [
+      agent({ visibility: 'org' }),
+      agent({ id: 'a2', name: 'deploy', visibility: 'restricted', sharedWith: ['u-ana'] })
+    ]
+    mocks.daemons = [daemon()]
+    mocks.members = [member('u-sam', 'Sam Lin'), member('u-ana', 'Ana Kim')]
+    await render()
+    await act(async () => mocks.picker!.onTogglePerson('u-sam'))
+    await act(async () => mocks.picker!.onToggleAgent('a2'))
+    expect(mocks.picker!.people.map((p) => [p.member.userId, p.cantUse])).toEqual([
+      ['u-sam', 'deploy'],
+      ['u-ana', undefined]
+    ])
+    expect(host.textContent).toContain('Sam Lin can’t use deploy.')
+    expect(host.querySelector<HTMLButtonElement>('button.sendbtn')!.disabled).toBe(true)
+    const remove = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Remove Sam Lin')!
+    await act(async () => remove.click())
+    expect(host.textContent).not.toContain('can’t use')
+    await sendText('ship it')
+    expect(mocks.openPlayground).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'a1' }),
+      [expect.objectContaining({ id: 'a2' })],
+      undefined
+    )
+    expect(mocks.stagePendingShare).toHaveBeenCalledWith('pg_1', [])
   })
 })

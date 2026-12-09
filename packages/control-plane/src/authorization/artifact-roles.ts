@@ -153,7 +153,8 @@ export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, 
             externalScopeIsAllowed(sharing.externalProvider, sharing.externalScopeId, viewer.externalAccess)))
       )
     case 'org':
-      return sharing.generalAccess === 'organization' && sharing.listed
+      // D43: whoever has access through the organization tier finds it under Organization; there is no unlisted state.
+      return sharing.generalAccess === 'organization'
   }
 }
 
@@ -186,7 +187,7 @@ export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSha
   const role = artifactRoleOf(sharing, viewer)
   if (sharing.fixed && permission !== ArtifactPermission.View) return false
   const orgOwner = viewer.principal.role === 'owner'
-  const canShare = role === 'owner' || (role === 'editor' && sharing.editorsCanShare)
+  // D42 (2026-12-09): only the owner shares; there is no "editors can share" any more.
   switch (permission) {
     case ArtifactPermission.View:
     case ArtifactPermission.Fork:
@@ -196,23 +197,25 @@ export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSha
     case ArtifactPermission.AddTo:
       return roleAtLeast(role, 'editor')
     case ArtifactPermission.Share:
-    case ArtifactPermission.Move:
-      return canShare
-    case ArtifactPermission.SetEditorsCanShare:
       return role === 'owner'
+    // Moving follows the folder rules: edit on what moves and on the destination (rule 11).
+    case ArtifactPermission.Move:
+      return roleAtLeast(role, 'editor')
+    case ArtifactPermission.SetEditorsCanShare:
+      return false
     case ArtifactPermission.TransferOwnership:
       return role === 'owner' || (orgOwner && (sharing.ownerIdentity === null || !sharing.ownerIsMember))
     case ArtifactPermission.Delete:
       return role === 'owner' || orgOwner
     case ArtifactPermission.ModerateLink:
-      return canShare || orgOwner
+      return role === 'owner' || orgOwner
   }
 }
 
 /** Why a move is refused: no right on what moves, or none on the destination. */
 export type MoveRefusal = 'item' | 'destination'
 
-/** Rule 11 and §15: a move needs Move on the item (editors only while they can share) and AddTo on the destination; null is the owner's top level. */
+/** Rule 11 and §15: a move needs Move (edit) on the item and AddTo on the destination; null is the owner's top level. */
 export function moveRefusal(
   item: ArtifactSharing,
   destination: ArtifactSharing | null,
@@ -237,39 +240,22 @@ export type MigratedSharing = Pick<
   'generalAccess' | 'generalAccessRole' | 'listed' | 'editorsCanShare' | 'entries'
 >
 
-/** §16.1: the sharing an artifact migrates to from its audience and its live `latest` link's audience, merged so no one loses what they can do today. */
+/** §16.1: the sharing an artifact migrates to from its audience and its live `latest` link's audience; general access is one choice (D44). */
 export function migratedSharing(legacy: LegacyArtifactAudience, latestLink: 'public' | 'org' | null): MigratedSharing {
-  const scope =
-    legacy.visibility === 'external' && legacy.externalProvider !== null && legacy.externalScopeId !== null
-      ? { kind: 'conversation' as const, provider: legacy.externalProvider, scopeId: legacy.externalScopeId }
-      : null
+  const scoped = legacy.visibility === 'external' && legacy.externalProvider !== null && legacy.externalScopeId !== null
   const entries: ArtifactAccessEntry[] = []
   if (legacy.visibility === 'editors' && legacy.editorsAgentId !== null) {
     entries.push({ principal: { kind: 'agentEditors', agentId: legacy.editorsAgentId }, role: 'editor' })
   }
-  // Organization-visible and channel-scoped members can change it today but cannot make it public, so editors may not share.
-  const editorsCanShare = legacy.visibility !== 'org' && legacy.visibility !== 'external'
-  if (latestLink === 'public') {
-    // General access holds one tier: the widest is the link, and a narrower audience with a higher role goes on the list.
-    if (legacy.visibility === 'org') entries.push({ principal: { kind: 'organization' }, role: 'editor' })
-    if (scope) entries.push({ principal: scope, role: 'editor' })
-    return { generalAccess: 'link', generalAccessRole: 'viewer', listed: false, editorsCanShare, entries }
-  }
+  // D42, D43: editors never share and nothing is unlisted, so both switches are off.
+  const base = { listed: false, editorsCanShare: false, entries }
+  if (latestLink === 'public') return { ...base, generalAccess: 'link', generalAccessRole: 'viewer' }
   if (latestLink === 'org' && legacy.visibility !== 'org') {
-    if (scope) entries.push({ principal: scope, role: 'editor' })
-    return { generalAccess: 'organization', generalAccessRole: 'viewer', listed: false, editorsCanShare, entries }
+    return { ...base, generalAccess: 'organization', generalAccessRole: 'viewer' }
   }
-  switch (legacy.visibility) {
-    case 'org':
-      return { generalAccess: 'organization', generalAccessRole: 'editor', listed: true, editorsCanShare, entries }
-    case 'external':
-      return scope
-        ? { generalAccess: 'conversation', generalAccessRole: 'editor', listed: false, editorsCanShare, entries }
-        : { generalAccess: 'restricted', generalAccessRole: 'viewer', listed: false, editorsCanShare, entries }
-    case 'private':
-    case 'editors':
-      return { generalAccess: 'restricted', generalAccessRole: 'viewer', listed: false, editorsCanShare, entries }
-  }
+  if (legacy.visibility === 'org') return { ...base, generalAccess: 'organization', generalAccessRole: 'editor' }
+  if (scoped) return { ...base, generalAccess: 'conversation', generalAccessRole: 'editor' }
+  return { ...base, generalAccess: 'restricted', generalAccessRole: 'viewer' }
 }
 
 /** What older clients' writes change: general access, its switches and the list (§4.1 Compatibility). */
@@ -288,60 +274,28 @@ export function withEntry(entries: readonly ArtifactAccessEntry[], entry: Artifa
   )
 }
 
-/** The group the current tier names, as an entry with its role, so leaving the tier for the link keeps what they had (§16.1's merge). */
-function tierAsEntry(state: SharingState): ArtifactAccessEntry | null {
-  const role = state.generalAccessRole
-  if (state.generalAccess === 'organization') return { principal: { kind: 'organization' }, role }
-  if (state.generalAccess === 'conversation' && state.externalProvider !== null && state.externalScopeId !== null) {
-    return {
-      principal: { kind: 'conversation', provider: state.externalProvider, scopeId: state.externalScopeId },
-      role
-    }
-  }
-  return null
-}
-
-/** An older client turning the `latest` link on as `public` or `org`, or off (null): general access follows the link (§8.3). */
+/** An older client turning the `latest` link on as `public` or `org`, or off (null): general access follows the link, one choice (§8.3, D44). */
 export function sharingAfterLatestLink(state: SharingState, link: 'public' | 'org' | null): SharingState {
-  const kept = tierAsEntry(state)
-  const entries = kept ? withEntry(state.entries, kept) : [...state.entries]
   switch (link) {
     case 'public':
       if (state.generalAccess === 'link') return state
-      return { ...state, generalAccess: 'link', generalAccessRole: 'viewer', listed: false, entries }
+      return { ...state, generalAccess: 'link', generalAccessRole: 'viewer' }
     case 'org':
       if (state.generalAccess === 'organization') return state
-      return { ...state, generalAccess: 'organization', generalAccessRole: 'viewer', listed: false, entries }
+      return { ...state, generalAccess: 'organization', generalAccessRole: 'viewer' }
     case null:
-      // Only the tier a link gave goes; an organization tier listed on the Artifacts page was the audience, not a link.
-      if (state.generalAccess === 'link' || (state.generalAccess === 'organization' && !state.listed)) {
-        return { ...state, generalAccess: 'restricted', generalAccessRole: 'viewer', listed: false }
-      }
-      return state
+      // Only the tier the link is goes.
+      return state.generalAccess === 'link'
+        ? { ...state, generalAccess: 'restricted', generalAccessRole: 'viewer' }
+        : state
   }
 }
 
-/** An older client moving the audience between `private` and `org` (§4.1 Compatibility): `org` is today's meaning, members as editors. */
+/** An older client moving the audience between `private` and `org` (§4.1 Compatibility): one choice that replaces the last, `org` is members as editors (D44). */
 export function sharingAfterAudienceWrite(state: SharingState, audience: 'private' | 'org'): SharingState {
-  const wholeOrg = { principal: { kind: 'organization' }, role: 'editor' } as const
-  if (state.generalAccess === 'link') {
-    // The link keeps general access; the audience lives on the list beside it.
-    const entries =
-      audience === 'org'
-        ? withEntry(state.entries, wholeOrg)
-        : state.entries.filter((entry) => entry.principal.kind !== 'organization')
-    return { ...state, entries, editorsCanShare: audience === 'org' ? false : state.editorsCanShare }
-  }
-  if (audience === 'org') {
-    return {
-      ...state,
-      generalAccess: 'organization',
-      generalAccessRole: 'editor',
-      listed: true,
-      editorsCanShare: false
-    }
-  }
-  return { ...state, generalAccess: 'restricted', generalAccessRole: 'viewer', listed: false }
+  return audience === 'org'
+    ? { ...state, generalAccess: 'organization', generalAccessRole: 'editor' }
+    : { ...state, generalAccess: 'restricted', generalAccessRole: 'viewer' }
 }
 
 /** `entries` with `entry` added, or its role set to `entry.role` (§6.4: the share dialog sets a role, up or down). */
@@ -373,7 +327,8 @@ export function withGeneralAccess(state: SharingState, change: GeneralAccessChan
     ...state,
     generalAccess: change.tier,
     generalAccessRole: change.tier === 'restricted' ? 'viewer' : change.role,
-    listed: change.tier === 'organization' && change.listed
+    // D43: the organization tier is always on the Artifacts page.
+    listed: change.tier === 'organization'
   }
 }
 

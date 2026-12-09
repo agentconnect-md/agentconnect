@@ -139,6 +139,9 @@ artifacts exist.
 | D39 | (2026-12-08) Organization owners look after a not-yet-linked owner's artifacts only with the rights that need no view; on a platform with no account linking, the gap is accepted for now (§6.2)                                                                                                                                                                                                                                                                                                                                                                  |
 | D40 | (2026-12-08) Organization owners keep deleting any member's artifact as moderation, an exception to "only the owner deletes" (§6.3; settles P18)                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | D41 | (2026-12-08) When §7.3's walk reaches no person, the turn fails for artifacts, publishing a new one included, with a reason the agent passes on (settles P19)                                                                                                                                                                                                                                                                                                                                                                                                     |
+| D42 | (2026-12-09) Editors never change who has access: only the owner changes the list and general access and turns links on, and there is no "Editors can change permissions and share" switch. A deliberate departure from Google, decided by the owner after trying the dialog; moving, renaming and Edit with agent stay with editors (§6.1)                                                                                                                                                                                                                       |
+| D43 | (2026-12-09) There is no "Listed on the Artifacts page" switch: whoever has access sees the artifact on the Artifacts page, so an artifact whose general access is the organization is under Organization for every member (§6.2, §11.5)                                                                                                                                                                                                                                                                                                                          |
+| D44 | (2026-12-09) General access is exactly one choice with one role, and changing it replaces the last. The organization and the conversation an artifact was made in are General access choices only, never rows on the list, and nothing is added to the list by itself; the list holds people and, from an `editors` session, that agent's editors (§6.1, §6.4, §16.1)                                                                                                                                                                                             |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -546,15 +549,16 @@ instead and what adding each later costs).
 1. Each artifact has **one owner**: the person who started the turn that created it. Ownership
    can be transferred to someone on the list.
 2. Everyone else has one of two roles: **Viewer** (view, download, make a copy) and **Editor**
-   (also has the agent change the content, renames, and by default shares).
-3. **People with access:** a list of people or groups, each entry with a role. A chat identity
-   not yet linked to an account is written `<im>:<uid>`; it can be put on the list first and
-   takes effect once linked.
+   (also has the agent change the content, renames and moves; editors never share, D42).
+3. **People with access:** a list of people, each entry with a role (and, from an `editors`
+   session, that agent's editors, D36). A chat identity not yet linked to an account is written
+   `<im>:<uid>`; it can be put on the list first and takes effect once linked. The organization
+   and the conversation are General access choices, never list rows (D44).
 4. **General access** is one of four: **Restricted** (only the people on the list), **Anyone in
    the conversation**, **the organization**, and **Anyone with the link**; the last three also
    pick Viewer or Editor.
-5. The owner can turn off "Editors can change permissions and share". Only the owner can delete
-   and transfer ownership.
+5. Only the owner changes the list and general access, deletes and transfers ownership; editors
+   never share (D42, which replaces Google's "Editors can change permissions and share").
 6. **An agent is what a third-party app is in Google:** it acts as the person who started the
    turn, can do what that person can, and which agent is used makes no difference.
 7. A new artifact belongs to the person who created it. One created in a channel conversation
@@ -572,19 +576,19 @@ instead and what adding each later costs).
 12. Only the owner can delete their own things. A folder's editor can only move someone else's
     item out of the folder, and it goes back to its owner's top level.
 
-Rules 1 to 6 and 8 to 12 are copied from Google. Anyone in the conversation in rule 4, rule 7,
-and the second half of rule 3 are this product's own.
+Rules 1, 2, 4, 6 and 8 to 12 are copied from Google. Anyone in the conversation in rule 4, rule 7,
+the second half of rule 3, and rule 5's editors who never share (D42) are this product's own.
 
 **A person's role on an artifact** is the highest of: whether they are its owner; their own
 entry on the list, or the entry of a group they belong to; what general access gives them; and
 what each folder above it gives them, worked out the same way.
 
-| Can                                                                           | Viewer | Editor                           | Owner |
-| ----------------------------------------------------------------------------- | ------ | -------------------------------- | ----- |
-| View, download, see revisions, make a copy (Fork)                             | ✔      | ✔                                | ✔     |
-| Have the agent publish a new revision (Edit with agent), rename               |        | ✔                                | ✔     |
-| Change the list and general access, move                                      |        | ✔, unless the owner turns it off | ✔     |
-| Delete, transfer ownership, switch "Editors can change permissions and share" |        |                                  | ✔     |
+| Can                                                                   | Viewer | Editor | Owner |
+| --------------------------------------------------------------------- | ------ | ------ | ----- |
+| View, download, see revisions, make a copy (Fork)                     | ✔      | ✔      | ✔     |
+| Have the agent publish a new revision (Edit with agent), rename, move |        | ✔      | ✔     |
+| Change the list and general access, turn links on (D42)               |        |        | ✔     |
+| Delete, transfer ownership                                            |        |        | ✔     |
 
 An identity grants these rights only to a viewer whose identity set contains it, and an
 identity set is only ever built for a signed-in member, so `<im>:<uid>` holds nothing until it
@@ -596,7 +600,7 @@ is linked ([session-visibility.md](session-visibility.md) §2).
 | -------------------------- | ------------------------------------------------------------------------------------------- | ---------------- | ----------------------------- |
 | Restricted                 | Only the owner and the people on the list                                                   | None             | Yes                           |
 | Anyone in the conversation | The people in the conversation it was created in, such as a Slack channel's current members | Viewer or Editor | **No**, added by this product |
-| The organization           | Any member of the organization. With a switch, "Listed on the Artifacts page"               | Viewer or Editor | Yes ("your organization")     |
+| The organization           | Any member of the organization, who finds it under Organization on the Artifacts page (D43) | Viewer or Editor | Yes ("your organization")     |
 | Anyone with the link       | Anyone, without signing in                                                                  | Viewer or Editor | Yes                           |
 
 **What Anyone in the conversation means exactly:**
@@ -644,11 +648,10 @@ is linked ([session-visibility.md](session-visibility.md) §2).
   people who can read that conversation able to reach its artifacts; the owner confirmed this on
   2026-12-08.
 
-**The organization tier's "Listed on the Artifacts page" switch** matches Drive's difference,
-within an organization, between "can be found in search" and "only people with the link": when
-it is on, the artifact appears in every member's Artifacts page under Organization, as an
-organization-visible artifact does today; when it is off, a member needs the address to open
-it.
+**No "Listed on the Artifacts page" switch (D43).** Drive's difference within an organization
+between "can be found in search" and "only people with the link" is not copied: whoever has
+access sees the artifact on the Artifacts page, so the organization tier is always under
+Organization.
 
 **"Anyone with the link · Editor"** means here: an organization member with the link can edit;
 someone outside the organization has no agent to use, so in practice can only view. A role
@@ -690,7 +693,7 @@ Share "Q4 sales dashboard"
 │   Anyone in the conversation ▾  #launch members       [Viewer ▾] │  ← Restricted / Anyone in the conversation / Organization / Anyone with the link
 │   (the last three pick Viewer / Editor on the right)             │
 ├──────────────────────────────────────────────────────────────────┤
-│ [Copy link]  ⚙ Editors can change permissions and share ☑        │
+│ [Copy link]                                                      │
 │              Fixed-revision links (1)                            │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -698,10 +701,11 @@ Share "Q4 sales dashboard"
 - It maps one to one onto Google's dialog: the list above, general access and its role below,
   with one extra tier, Anyone in the conversation. Artifacts and folders use the same dialog. It
   replaces today's private / organization switch and the current share dialog.
-- **Who can be added to the list:** organization members; groups (the whole organization, one
-  channel's members); and chat users who have not linked yet, shown as `<im>:<uid>` with "takes
-  effect once linked". People outside the organization cannot be added; they can only view
-  through Anyone with the link.
+- **Who can be added to the list:** organization members, and chat users who have not linked yet,
+  shown as `<im>:<uid>` with "takes effect once linked". The organization and the conversation
+  are General access choices, not list rows (D44). People outside the organization cannot be
+  added; they can only view through Anyone with the link.
+- **Only the owner changes it (D42):** everyone else sees the dialog read-only, with Copy link.
 - **Copy link:** with Restricted, Anyone in the conversation or the organization, it is the
   console address, which needs a sign-in; with Anyone with the link, it is the public share
   page's address, which does not. The public address can be reset (§6.5).
@@ -757,8 +761,9 @@ Rules the implementation settled where the sections above leave the detail open 
   artifact's row lock against general access as it stands, so racing changes agree.
 - **Older clients:** the `audience` they read is derived and never narrower than the truth (a
   list naming anyone reads as `org`); an `audience` write of `org` is the organization as
-  editors, `private` is Restricted; their `latest` link moves general access the same way, and
-  the tier it leaves goes on the list with its role.
+  editors, `private` is Restricted; their `latest` link moves general access the same way. Since
+  D44 a write replaces general access and adds nothing to the list; the `editors-can-share`
+  routes stay for older clients, always off.
 - **Transfer** goes to a member with an entry of their own; access through a group or a linked
   chat identity does not count as being on the list.
 - **The Artifacts page's places:** My artifacts is what the person owns (and, for organization
@@ -1428,11 +1433,11 @@ here.
 | Access to a file without access to its folder: the file appears in Shared with me, and the folder is not visible                                                   | No      | Copied: the artifact appears in Shared with me, without the folder's name or breadcrumbs                                                                            |
 | A file you create or upload is yours, even in someone else's folder; transferring a folder's ownership does not take the files in it                               | Yes     | Copied (rule 10). The person who started the turn is the owner                                                                                                      |
 | A folder's owner can edit what others created in it (inherited)                                                                                                    | No      | Copied (rule 10)                                                                                                                                                    |
-| A folder's editors can open, edit and move any file in it and add new ones; by default they can also share                                                         | Yes     | Copied                                                                                                                                                              |
+| A folder's editors can open, edit and move any file in it and add new ones; by default they can also share                                                         | Yes     | Copied, except that editors never share (D42)                                                                                                                       |
 | Someone with only view access cannot add to a folder or move things out of it                                                                                      | No      | Copied                                                                                                                                                              |
 | A move needs rights at both ends; without them nothing moves and a shortcut is made at the destination; moving into a folder in My Drive needs edit on it          | Yes     | Rights at both ends copied (rule 11); **no shortcuts**: without the rights, the move is refused with the reason                                                     |
 | A move is a move, not a copy; access inherited from the old folder does not come along, access given to the file directly stays                                    | Yes\*   | Copied (rule 11). Before a move, the person is told "these people will lose access"                                                                                 |
-| Once the owner turns off "Editors can change permissions and share", editors cannot move it                                                                        | No      | Copied: a move changes who has access, so it counts as changing permissions                                                                                         |
+| Once the owner turns off "Editors can change permissions and share", editors cannot move it                                                                        | No      | Not copied: there is no such switch (D42); editors move under rule 11 and never share                                                                               |
 | You cannot delete a file that is not yours; removing someone else's file from a shared folder returns it to its owner's My Drive, and only the owner can undo that | Yes     | Copied (rule 12): it returns to its owner's top level                                                                                                               |
 | An owner's deletion goes to the trash first, and is permanent after 30 days; until then others can still open it                                                   | Yes     | **The trash is not copied:** deletion stays final (D13). Once there is a trash, this is copied                                                                      |
 | Deleting a folder: the folder and what in it is yours go to the trash together; other people's files go back to their owners                                       | No      | **Different:** with no trash, deleting a folder deletes only the folder itself; none of the artifacts in it is deleted, and each goes back to its owner's top level |
@@ -1505,6 +1510,14 @@ list as a group. The live `latest` public link row is already written that way. 
 
 "Editors can change permissions and share", turned off by the audience row, stays off.
 
+**Amended on 2026-12-09 (D42 to D44).** A second migration turns "editors can share" off and
+"listed" on for the organization tier everywhere, since neither switch exists any more, and
+removes every organization and conversation row from the lists, leaving general access as it
+was. Where an artifact had a wider general access and such a row, those people now have what the
+wider choice gives, usually Viewer; the owner restores edit by switching general access back or
+by adding people. The merge rule above no longer adds rows: general access is one choice. The
+owner asked not to preserve history further ("there are no serious artifacts yet").
+
 ### 16.2 Shipped behaviour that changes
 
 Compared with the released v2.19.0 and the v2.20.0 release candidates:
@@ -1532,6 +1545,12 @@ Compared with the released v2.19.0 and the v2.20.0 release candidates:
 - The private / organization switch and the old share dialog become §6.4's one dialog; the
   meaning of `canRevise`, `whoCanOpen` and `forkedFrom` in the agent tools' results changes
   with them.
+
+- **Since 2026-12-09 (D42 to D44):** editors no longer share or turn links on, only the owner
+  does; every artifact whose general access is the organization is under Organization on the
+  Artifacts page, including those that were reachable only by their link; and the organization
+  and a channel's members are no longer rows on a list, so "public to view, channel to edit" on
+  one artifact is no longer possible.
 
 ## 17. Sources on the Google side
 
