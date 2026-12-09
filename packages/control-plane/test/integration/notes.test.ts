@@ -89,6 +89,26 @@ describe('the notes publisher (notes.md §5)', () => {
     expect(await prisma.artifact.count({ where: { notesAgentId: agentId } })).toBe(1)
   })
 
+  it('files every new notes into the organization’s one restricted Notes folder, and leaves notes a person moved', async () => {
+    const h = harness()
+    const { agent, agentId } = await agentAndSession()
+    const first = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc() })
+    const folder = await prisma.artifactFolder.findFirstOrThrow({ where: { orgId: DEFAULT_ORG_ID, kind: 'notes' } })
+    expect(folder).toMatchObject({ name: 'Notes', ownerIdentity: null, parentId: null, generalAccess: 'restricted' })
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: first.artifactId } })).folderId).toBe(folder.id)
+
+    const other = await publish(h, agent, await notesRun(agentId, source('chat-example-direct', 'direct')), {
+      manifest: notesDoc()
+    })
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: other.artifactId } })).folderId).toBe(folder.id)
+    expect(await prisma.artifactFolder.count({ where: { orgId: DEFAULT_ORG_ID } })).toBe(1)
+
+    // A later revision of notes moved out keeps them where the person put them.
+    await prisma.artifact.update({ where: { id: first.artifactId }, data: { folderId: null } })
+    await publish(h, agent, await notesRun(agentId), { manifest: notesDoc('# Two') })
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: first.artifactId } })).folderId).toBeNull()
+  })
+
   it('lets a notes run reach only its own notes, and nothing else revise them', async () => {
     const h = harness()
     const { agent, agentId, sessionId } = await agentAndSession()
@@ -178,6 +198,53 @@ describe('the notes list (notes.md §7.2)', () => {
     }
     expect(artifacts.artifacts.map((a) => a.id)).toContain(ordinary.artifactId)
     expect(artifacts.artifacts.map((a) => a.id)).not.toContain(group.artifactId)
+    // The Notes folder sits at an owner's My artifacts top level, and browsing it shows the notes, not movable (D12).
+    const folder = await prisma.artifactFolder.findFirstOrThrow({ where: { orgId: DEFAULT_ORG_ID, kind: 'notes' } })
+    const mine = (
+      await owner.inject({ method: 'GET', url: `${ORG}/artifact-folders?place=mine&parentId=root` })
+    ).json() as { folders: Array<{ id: string; name: string }> }
+    expect(mine.folders).toContainEqual(expect.objectContaining({ id: folder.id, name: 'Notes' }))
+    const inFolder = (await owner.inject({ method: 'GET', url: `${ORG}/artifacts?folderId=${folder.id}` })).json() as {
+      artifacts: Array<{ id: string; permissions: { move: boolean } }>
+    }
+    const listed = inFolder.artifacts.find((a) => a.id === group.artifactId)
+    expect(listed).toMatchObject({ permissions: { move: false } })
+    expect(inFolder.artifacts.find((a) => a.id === ordinary.artifactId)).toBeUndefined()
+
+    // The product keeps the Notes folder: an organization owner views it, and changes nothing about it (D12).
+    const at = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) =>
+      owner.inject({ method, url: `${ORG}${url}`, ...(payload ? { payload } : {}) })
+    expect((await at('GET', `/artifact-folders/${folder.id}`)).json()).toMatchObject({
+      kind: 'notes',
+      permissions: {
+        addTo: false,
+        rename: false,
+        share: false,
+        move: false,
+        transferOwnership: false,
+        setEditorsCanShare: false,
+        delete: false
+      }
+    })
+    expect((await at('DELETE', `/artifact-folders/${folder.id}`)).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_DELETE_FORBIDDEN'
+    })
+    expect((await at('PATCH', `/artifact-folders/${folder.id}`, { name: 'Renamed' })).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_UPDATE_FORBIDDEN'
+    })
+    expect(
+      (await at('PUT', `/artifact-folders/${folder.id}/general-access`, { tier: 'organization' })).statusCode
+    ).toBe(403)
+    expect((await at('POST', '/artifact-folders', { name: 'Inside', parentId: folder.id })).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_ADD_FORBIDDEN'
+    })
+    expect((await at('POST', `/artifacts/${ordinary.artifactId}/move`, { folderId: folder.id })).statusCode).toBe(403)
+    expect(await prisma.artifactFolder.findUniqueOrThrow({ where: { id: folder.id } })).toMatchObject({
+      name: 'Notes',
+      generalAccess: 'restricted'
+    })
+    // An ordinary folder's own listing still reports kind null.
+    expect(mine.folders.every((f) => f.id === folder.id || (f as { kind?: string | null }).kind === null)).toBe(true)
 
     // Notes are organization owners' only.
     const dana = await makeUser(`notes-dana-${randomUUID()}`, 'collaborator')

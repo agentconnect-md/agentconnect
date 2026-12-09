@@ -626,6 +626,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
         conversation: null,
         entries: []
       },
+      kind: null,
       createdAt: '2026-12-01T00:00:00.000Z',
       updatedAt: new Date(Date.now() - 60_000).toISOString(),
       permissions: ownFolderRights,
@@ -736,6 +737,39 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     await click(button(dialog, 'Create'))
     expect(api.createArtifactFolder).toHaveBeenCalledWith({ name: 'Q4 reports', parentId: F(2) })
     expect(api.listArtifactFolders.mock.calls.length).toBeGreaterThan(calls)
+  })
+
+  it('offers only Open and Copy link on the Notes folder (notes.md D12)', async () => {
+    const locked = {
+      addTo: false,
+      rename: false,
+      share: false,
+      move: false,
+      transferOwnership: false,
+      setEditorsCanShare: false,
+      delete: false
+    }
+    api.listArtifactFolders.mockResolvedValue({
+      folders: [
+        folder(1, {
+          name: 'Notes',
+          kind: 'notes',
+          owner: null,
+          viewerIsOwner: false,
+          role: 'owner',
+          permissions: locked
+        })
+      ],
+      nextCursor: null
+    })
+    api.listArtifacts.mockResolvedValue(page([]))
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    await renderView()
+    const items = await openMenu(`[data-artifact-folder-row="${F(1)}"]`)
+    expect(actionKeys(items)).toEqual(['open', 'copyLink'])
+    await click(items.find((el) => el.getAttribute('data-action') === 'copyLink'))
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/acme/artifacts?place=mine&folder=${F(1)}`)
   })
 
   it('renames a folder, and offers delete only to whom the CP allows, saying its content goes back to its owners', async () => {

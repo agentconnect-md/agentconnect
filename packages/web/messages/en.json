@@ -9247,7 +9247,8 @@
       "cancel": "Cancel",
       "nameLabel": "Name",
       "actions": {
-        "move": "Move to…"
+        "move": "Move to…",
+        "copyLink": "Copy link"
       },
       "create": {
         "title": "New folder",

@@ -9247,7 +9247,8 @@
       "cancel": "取消",
       "nameLabel": "名称",
       "actions": {
-        "move": "移动到…"
+        "move": "移动到…",
+        "copyLink": "复制链接"
       },
       "create": {
         "title": "新建文件夹",

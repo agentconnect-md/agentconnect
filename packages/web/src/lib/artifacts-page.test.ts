@@ -55,6 +55,7 @@ function folder(id: string, over: Partial<ArtifactFolderDto> = {}): ArtifactFold
       conversation: null,
       entries: []
     },
+    kind: null,
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     permissions: folderPermissions,

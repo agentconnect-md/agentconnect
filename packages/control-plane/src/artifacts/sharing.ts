@@ -35,7 +35,8 @@ function ownSharingOf(record: OwnSharingRecord, ownerIsMember?: boolean): OwnSha
     editorsCanShare: record.editorsCanShare,
     externalProvider: record.externalProvider,
     externalScopeId: record.externalScopeId,
-    entries: record.accessEntries
+    entries: record.accessEntries,
+    ...(record.kind === 'notes' ? { fixed: true } : {})
   }
 }
 

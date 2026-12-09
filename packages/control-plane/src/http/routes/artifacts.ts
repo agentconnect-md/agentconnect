@@ -420,7 +420,8 @@ export function artifactRoutes(deps: HttpDeps) {
           setEditorsCanShare: can(ArtifactPermission.SetEditorsCanShare, artifact, viewer),
           delete: can(ArtifactPermission.Delete, artifact, viewer),
           moderateLinks: can(ArtifactPermission.ModerateLink, artifact, viewer),
-          move: can(ArtifactPermission.Move, artifact, viewer)
+          // Notes stay in the Notes folder they are filed into (notes.md D12).
+          move: artifact.notesSource == null && can(ArtifactPermission.Move, artifact, viewer)
         }
       }
     }
@@ -571,6 +572,7 @@ export function artifactRoutes(deps: HttpDeps) {
         viewerIsOwner: isArtifactOwner(folder, viewer.identitySet),
         role: artifactRoleOf(sharingOf(folder), viewer),
         sharing: await sharingDto(req, folder, owner, members, agents),
+        kind: folder.kind === 'notes' ? ('notes' as const) : null,
         createdAt: folder.createdAt.toISOString(),
         updatedAt: folder.updatedAt.toISOString(),
         permissions: {
@@ -1006,7 +1008,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List the organization’s artifacts',
           description:
-            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s Restricted artifact is never listed, even to an organization owner. `place` keeps one place of the Artifacts page (artifacts.md §11.5): `mine` is what the caller owns, with an organization owner also holding artifacts that have no owner; `shared` is what they do not own but have a role on through People with access (an entry naming them, the whole organization, a conversation they are in or an agent’s editors they belong to) or through Anyone in the conversation for a conversation they are in, and not what only the organization tier or a link opens; `org` is what has general access the organization and is listed on the Artifacts page. `scope=mine` remains for older clients as `place=mine`. Further filters: `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share; `folderId` keeps those directly in that folder, which the caller must be able to view (else 404), and `root` those at their owner’s top level, so `place=mine&folderId=root` is My artifacts at the top level, beside `listArtifactFolders`’s `place=mine&parentId=root` (artifacts.md §15). A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
+            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s Restricted artifact is never listed, even to an organization owner. `place` keeps one place of the Artifacts page (artifacts.md §11.5): `mine` is what the caller owns, with an organization owner also holding artifacts that have no owner; `shared` is what they do not own but have a role on through People with access (an entry naming them, the whole organization, a conversation they are in or an agent’s editors they belong to) or through Anyone in the conversation for a conversation they are in, and not what only the organization tier or a link opens; `org` is what has general access the organization and is listed on the Artifacts page. `scope=mine` remains for older clients as `place=mine`. Further filters: `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share; `folderId` keeps those directly in that folder, notes included (without it notes are never listed), which the caller must be able to view (else 404), and `root` those at their owner’s top level, so `place=mine&folderId=root` is My artifacts at the top level, beside `listArtifactFolders`’s `place=mine&parentId=root` (artifacts.md §15). A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
           operationId: 'listArtifacts',
           querystring: ArtifactListQuery,
           response: { 200: OrgArtifactPageDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto }
@@ -1028,8 +1030,8 @@ export function artifactRoutes(deps: HttpDeps) {
           ...(folderId !== undefined ? { folderId: folderId === 'root' ? null : folderId } : {}),
           ...(req.query.agentId ? { producedByAgentId: req.query.agentId } : {}),
           ...(req.query.publiclyShared ? { publiclyShared: true } : {}),
-          // Notes are listed on their own page (notes.md §7.2).
-          notes: false
+          // Notes are listed on their own page, and in a folder only when browsing it (notes.md §7.2, D12).
+          ...(folderId === undefined ? { notes: false } : {})
         }
         const picked: Array<{ artifact: ArtifactRecord; latest: ArtifactRevisionRecord }> = []
         let cursor = decoded
@@ -1768,7 +1770,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Move an artifact into a folder or out of one',
           description:
-            'Puts the artifact in `folderId`, or with null back at its owner’s top level, and answers who loses access: each People-with-access entry, general access tier and owner of a folder the artifact leaves that nothing on the artifact or at the destination still gives with at least that role, since what it got from a folder it leaves is gone (artifacts.md §6.1 rule 11). A move needs rights at both ends: the caller may move the artifact (its owner or an editor, a folder’s editors included) and edit the destination; nothing is moved otherwise and there are no shortcuts. `dryRun: true` checks the same and answers `losesAccess` without moving, for the console’s warning. Notes are never in folders. Returns `getArtifact`’s body after the move while the caller can still view the artifact. 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` `item` or `destination`; 404 when the caller cannot view the artifact, or `folder not found` when the destination does not exist or they cannot view it; 409 `ARTIFACT_NOTES_NOT_MOVABLE`.',
+            'Puts the artifact in `folderId`, or with null back at its owner’s top level, and answers who loses access: each People-with-access entry, general access tier and owner of a folder the artifact leaves that nothing on the artifact or at the destination still gives with at least that role, since what it got from a folder it leaves is gone (artifacts.md §6.1 rule 11). A move needs rights at both ends: the caller may move the artifact (its owner or an editor, a folder’s editors included) and edit the destination; nothing is moved otherwise and there are no shortcuts. `dryRun: true` checks the same and answers `losesAccess` without moving, for the console’s warning. Notes stay in the Notes folder they are filed into and are not moved (notes.md D12). Returns `getArtifact`’s body after the move while the caller can still view the artifact. 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` `item` or `destination`; 404 when the caller cannot view the artifact, or `folder not found` when the destination does not exist or they cannot view it; 409 `ARTIFACT_NOTES_NOT_MOVABLE`.',
           operationId: 'moveArtifact',
           params: ArtifactParams,
           body: MoveArtifactBody,
@@ -1786,7 +1788,7 @@ export function artifactRoutes(deps: HttpDeps) {
             error: 'Conflict',
             statusCode: 409,
             code: 'ARTIFACT_NOTES_NOT_MOVABLE',
-            message: 'notes are never in folders'
+            message: 'notes stay in the Notes folder'
           })
         }
         const destination = await moveDestination(req, req.body.folderId)

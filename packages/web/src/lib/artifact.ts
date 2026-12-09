@@ -193,6 +193,8 @@ export interface ArtifactFolderDto {
   viewerIsOwner: boolean
   role: ArtifactRole | null
   sharing: ArtifactSharing
+  /** `notes` for the organization's Notes folder, which can only be viewed (notes.md D12). */
+  kind: 'notes' | null
   createdAt: string
   updatedAt: string
   permissions: ArtifactFolderPermissions
