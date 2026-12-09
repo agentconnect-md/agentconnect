@@ -648,8 +648,6 @@ function ArtifactListBody({
       {dialog?.kind === 'share' && (
         <ArtifactShareDialog
           artifact={dialog.row}
-          revision={dialog.row.latest.number}
-          newest
           onClose={() => {
             setDialog(null)
             // A change of access or links there changes the row.

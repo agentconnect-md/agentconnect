@@ -117,6 +117,7 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
       role: 'editor',
       rename: true,
       move: true,
+      restore: true,
       share: false,
       transferOwnership: false,
       setEditorsCanShare: false,

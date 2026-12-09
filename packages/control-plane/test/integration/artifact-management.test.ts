@@ -60,21 +60,36 @@ async function allPages(userId: string, service: Service, query: string) {
   return { ids, pages }
 }
 
-/** Turns on one revision's link, or the artifact's `latest` link when `revision` is null. */
-const share = async (
-  userId: string,
-  service: Service,
-  artifactId: string,
-  audience: 'public' | 'org',
-  revision: number | null = 1
-) => {
+/** Turns the artifact's `latest` link on, which moves general access with it (§8.3). */
+const share = async (userId: string, service: Service, artifactId: string, audience: 'public' | 'org') => {
   const res = await appAs(userId, service).inject({
     method: 'POST',
     url: `${ORG}/artifacts/${artifactId}/shares`,
-    payload: { ...(revision === null ? {} : { revision }), audience }
+    payload: { audience }
   })
   expect(res.statusCode, res.body).toBe(201)
   return res.json().id as string
+}
+
+/** A live link row as an older client left it, without moving general access; a `revision` one no longer counts (D45). */
+const linkRow = async (artifactId: string, audience: 'public' | 'org', kind: 'latest' | 'revision' = 'latest') => {
+  const id = randomUUID()
+  await prisma.artifactShare.create({
+    data: {
+      id,
+      orgId: DEFAULT_ORG_ID,
+      artifactId,
+      kind,
+      revisionNumber: kind === 'revision' ? 1 : null,
+      tokenHash: randomUUID(),
+      sealedToken: 'sealed',
+      displayTail: '…abcdef',
+      audience,
+      createdByIdentity: `user:${DEFAULT_OWNER_ID}`,
+      enabledByIdentity: `user:${DEFAULT_OWNER_ID}`
+    }
+  })
+  return id
 }
 
 describe('organization artifact list', () => {
@@ -121,8 +136,10 @@ describe('organization artifact list', () => {
       new Set([...everyoneSees, editorsArtifact.artifactId, ownerless.artifactId])
     )
 
-    await share(dana, h.service, danaOrg.artifactId, 'public')
-    await share(dana, h.service, widened.artifactId, 'org')
+    await linkRow(danaOrg.artifactId, 'public')
+    await linkRow(widened.artifactId, 'org')
+    // A revision link an older control plane left counts as no share at all (D45).
+    await linkRow(purged.artifactId, 'public', 'revision')
     const rows = new Map((await listAs(erin, h.service)).artifacts.map((row) => [row.id, row]))
     expect(rows.get(danaOrg.artifactId)).toMatchObject({
       title: 'Weekly report',
@@ -166,7 +183,8 @@ describe('organization artifact list', () => {
       setEditorsCanShare: false,
       delete: true,
       moderateLinks: true,
-      move: true
+      move: true,
+      restore: true
     })
     expect(ownerRows.get(ownerless.artifactId)?.permissions).toMatchObject({ rename: true, changeAudience: true })
   })
@@ -203,7 +221,8 @@ describe('organization artifact list', () => {
       setEditorsCanShare: false,
       delete: true,
       moderateLinks: true,
-      move: true
+      move: true,
+      restore: true
     }
     const none = Object.fromEntries(Object.keys(all).map((key) => [key, false]))
     const moderates = { revokeShares: true, delete: true, moderateLinks: true }
@@ -406,8 +425,7 @@ describe('artifact rename and audience change', () => {
     expect((await patch(DEFAULT_OWNER_ID, h.service, danaPrivate.artifactId, { audience: 'org' })).statusCode).toBe(404)
     expect((await patch(erin, h.service, danaPrivate.artifactId, { title: 'x' })).statusCode).toBe(404)
 
-    // Dana widens it, keeping its share; Erin now edits it, so she renames it but may not change who has access.
-    const shareId = await share(dana, h.service, danaPrivate.artifactId, 'public')
+    // Dana widens it; Erin now edits it, so she renames it but may not change who has access.
     const widened = await patch(dana, h.service, danaPrivate.artifactId, { audience: 'org', title: 'Q3 final' })
     expect(widened.json()).toMatchObject({ title: 'Q3 final', audience: { visibility: 'org' } })
     expect(await idsOf(erin, h.service)).toContain(danaPrivate.artifactId)
@@ -415,10 +433,6 @@ describe('artifact rename and audience change', () => {
     const forbidden = await patch(erin, h.service, danaPrivate.artifactId, { audience: 'private' })
     expect(forbidden.statusCode).toBe(403)
     expect(forbidden.json()).toMatchObject({ code: 'ARTIFACT_UPDATE_FORBIDDEN' })
-    expect(await prisma.artifactShare.findUniqueOrThrow({ where: { id: shareId } })).toMatchObject({
-      audience: 'public',
-      revokedAt: null
-    })
 
     // An organization owner views a new org artifact like any member, so neither renames nor narrows it; its owner does.
     expect((await patch(DEFAULT_OWNER_ID, h.service, danaOrg.artifactId, { title: 'Moderated' })).statusCode).toBe(403)
@@ -500,10 +514,8 @@ describe('public share moderation', () => {
       initiator: { kind: 'console', userId: dana }
     })
 
-    const hidden = await share(dana, h.service, danaPrivate.artifactId, 'public', null)
-    // Only those who may share turn a link on (§6.1); the organization's members edit this one but may not share it.
-    const visible = await share(dana, h.service, orgArtifact.artifactId, 'org')
-    const publicOrg = await share(dana, h.service, orgArtifact.artifactId, 'public', null)
+    const hidden = await share(dana, h.service, danaPrivate.artifactId, 'public')
+    const publicOrg = await share(dana, h.service, orgArtifact.artifactId, 'public')
     // The public latest link makes it Anyone with the link, one choice (D44): the organization owner views it only from the list.
     const listedOwner = await appAs(dana, h.service).inject({
       method: 'PUT',
@@ -511,12 +523,9 @@ describe('public share moderation', () => {
       payload: { principal: { kind: 'identity', identity: `user:${DEFAULT_OWNER_ID}` }, role: 'viewer' }
     })
     expect(listedOwner.json().sharing.generalAccess.tier).toBe('link')
-    const revoked = await share(dana, h.service, orgArtifact.artifactId, 'public', 2)
-    await appAs(dana, h.service).inject({
-      method: 'DELETE',
-      url: `${ORG}/artifacts/${orgArtifact.artifactId}/shares/${revoked}`
-    })
-    for (const [i, id] of [hidden, visible, publicOrg, revoked].entries()) {
+    // A public revision link an older control plane left is not reviewed: it never opens (D45).
+    const pinned = await linkRow(orgArtifact.artifactId, 'public', 'revision')
+    for (const [i, id] of [hidden, publicOrg, pinned].entries()) {
       await prisma.artifactShare.update({ where: { id }, data: { createdAt: new Date(T0 + i * 1000) } })
     }
 
@@ -547,7 +556,7 @@ describe('public share moderation', () => {
     // Moderation never carries an address, even for an artifact the owner can view.
     expect(body.shares.every((s) => s.token === null && s.linkPath === null && s.link === null)).toBe(true)
     expect(JSON.stringify(body)).not.toMatch(/manifest|\/share\/|index\.html/)
-    expect(body.shares.map((s) => s.id)).not.toContain(visible)
+    expect(body.shares.map((s) => s.id)).not.toContain(pinned)
 
     // Without viewing the private artifact, the organization owner revokes its public link.
     expect(
@@ -571,12 +580,11 @@ describe('public share moderation', () => {
   it('pages the public shares newest first', async () => {
     const h = harness()
     const { agent, sessionId } = await agentAndSession()
-    const done = await publish(h, agent, sessionId, { initiator: { kind: 'console', userId: DEFAULT_OWNER_ID } })
-    for (let i = 0; i < 3; i += 1) await publish(h, agent, sessionId, { artifactId: done.artifactId })
-    // One link per kind and revision: the latest link and each of the four revisions' links.
+    // One public link per artifact: its latest link.
     const created: string[] = []
-    for (const revision of [null, 1, 2, 3, 4]) {
-      created.push(await share(DEFAULT_OWNER_ID, h.service, done.artifactId, 'public', revision))
+    for (let i = 0; i < 5; i += 1) {
+      const done = await publish(h, agent, sessionId, { initiator: { kind: 'console', userId: DEFAULT_OWNER_ID } })
+      created.push(await share(DEFAULT_OWNER_ID, h.service, done.artifactId, 'public'))
     }
     for (const [i, id] of created.entries()) {
       await prisma.artifactShare.update({ where: { id }, data: { createdAt: new Date(T0 + i * 1000) } })

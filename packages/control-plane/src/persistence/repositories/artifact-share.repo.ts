@@ -1,4 +1,4 @@
-// PgArtifactShareRepo — links (artifacts.md §4, §8.3, §15): one row per artifact, kind and revision, or a folder's public address, its token sealed beside its peppered hash.
+// PgArtifactShareRepo — latest artifact links and public folder addresses; revision links stay off (D45).
 import { randomUUID } from 'node:crypto'
 import { Prisma, type ArtifactShare } from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
@@ -292,8 +292,9 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
   }
 
   async listActive(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]> {
+    // D45: only the `latest` link opens, so a revision link an older control plane made is never shown.
     const rows = await this.db.artifactShare.findMany({
-      where: { orgId, artifactId, revokedAt: null },
+      where: { orgId, artifactId, kind: 'latest', revokedAt: null },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
     })
     return rows.map(toShare)
@@ -301,14 +302,8 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
 
   async listForArtifact(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]> {
     const rows = await this.db.artifactShare.findMany({
-      where: { orgId, artifactId, OR: [{ legacy: false }, { revokedAt: null }] },
-      orderBy: [
-        { legacy: 'asc' },
-        { kind: 'asc' },
-        { revisionNumber: { sort: 'desc', nulls: 'first' } },
-        { createdAt: 'desc' },
-        { id: 'desc' }
-      ]
+      where: { orgId, artifactId, kind: 'latest', legacy: false },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
     })
     return rows.map(toShare)
   }
@@ -326,7 +321,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     enabledByIdentity: string
   ): Promise<ArtifactShareRecord | null> {
     const updated = await this.db.artifactShare.updateManyAndReturn({
-      where: { id, orgId, artifactId, revokedAt: null },
+      where: { id, orgId, artifactId, kind: 'latest', revokedAt: null },
       data: { audience, enabledByIdentity, updatedAt: new Date() }
     })
     return updated[0] ? toShare(updated[0]) : null
@@ -372,7 +367,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
   ): Promise<Array<{ artifactId: string; audience: ArtifactShareAudience }>> {
     if (artifactIds.length === 0) return []
     const rows = await this.db.artifactShare.findMany({
-      where: { orgId, artifactId: { in: [...artifactIds] }, revokedAt: null },
+      where: { orgId, artifactId: { in: [...artifactIds] }, kind: 'latest', revokedAt: null },
       select: { artifactId: true, audience: true },
       distinct: ['artifactId', 'audience']
     })
@@ -385,7 +380,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     page: ArtifactSharePageQuery
   ): Promise<Array<{ share: ArtifactShareRecord; artifact: ArtifactRecord }>> {
     const rows = await this.db.artifactShare.findMany({
-      where: { orgId, audience, artifactId: { not: null }, revokedAt: null, ...pageWhere(page.cursor) },
+      where: { orgId, audience, artifactId: { not: null }, kind: 'latest', revokedAt: null, ...pageWhere(page.cursor) },
       include: { artifact: { include: WITH_ACCESS } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: page.limit

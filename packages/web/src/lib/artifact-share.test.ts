@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/lib/api'
 import type { ArtifactAccessEntry, ArtifactShareDto, ArtifactSharing } from '@/lib/artifact'
 import {
-  canResetShare,
-  canTurnOffShare,
   chatIdentityOf,
   copyLinkAddress,
   generalAccessHeldByFolder,
@@ -12,7 +10,6 @@ import {
   inheritedFrom,
   lowersInherited,
   shareRows,
-  linksApart,
   liveShares,
   narrowsAccess,
   principalKey,
@@ -20,35 +17,9 @@ import {
   shareLink,
   sharePageProblem,
   shareTokenOf,
-  transferTargetOf,
-  turnedOffShare,
-  upsertShare
+  transferTargetOf
 } from './artifact-share'
 
-const none = {
-  rename: false,
-  changeAudience: false,
-  sharePublic: false,
-  revokeShares: false,
-  share: false,
-  transferOwnership: false,
-  setEditorsCanShare: false,
-  delete: false,
-  moderateLinks: false
-}
-const all = {
-  rename: true,
-  changeAudience: true,
-  sharePublic: true,
-  revokeShares: true,
-  share: true,
-  transferOwnership: true,
-  setEditorsCanShare: true,
-  delete: true,
-  moderateLinks: true
-}
-const member = { artifact: { permissions: none }, userId: 'user-2' }
-const manager = { ...member, artifact: { permissions: all } }
 const person = (userId: string | null) => ({ userId, displayName: null, email: null, platform: null })
 const link = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareDto => ({
   id,
@@ -68,24 +39,6 @@ const link = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareDt
   linkPath: '/share/tok',
   link: null,
   ...over
-})
-
-describe('who may act in the Share dialog (artifacts.md §6.3)', () => {
-  it('lets the member who last turned a link on turn it off, and only that one', () => {
-    expect(canTurnOffShare(member, { enabledBy: person('user-2') })).toBe(true)
-    expect(canTurnOffShare(member, { enabledBy: person('user-3') })).toBe(false)
-    expect(canTurnOffShare({ ...member, userId: null }, { enabledBy: person(null) })).toBe(false)
-    expect(canTurnOffShare(manager, { enabledBy: person('user-3') })).toBe(true)
-  })
-
-  it('resets only with the CP’s `revokeShares`, and never a legacy link', () => {
-    expect(canResetShare(member, { legacy: false })).toBe(false)
-    expect(canResetShare(manager, { legacy: false })).toBe(true)
-    expect(
-      canResetShare({ ...member, artifact: { permissions: { ...none, revokeShares: true } } }, { legacy: false })
-    ).toBe(true)
-    expect(canResetShare(manager, { legacy: true })).toBe(false)
-  })
 })
 
 describe('People with access and general access (artifacts.md §6.2, §6.4)', () => {
@@ -156,29 +109,6 @@ describe('links (artifacts.md §6.4, §8.3)', () => {
     expect(copyLinkAddress('link', [latest], consoleAddress, origin)).toBe(`${origin}/share/pub`)
     expect(copyLinkAddress('link', undefined, consoleAddress, origin)).toBeNull()
     expect(copyLinkAddress('link', [{ ...latest, live: false }], consoleAddress, origin)).toBeNull()
-  })
-
-  it('lists apart every live link but the public latest one, and the live legacy ones', () => {
-    const r2 = link('r2')
-    const r3off = link('r3', { revision: 3, live: false })
-    const orgLatest = link('org-latest', { kind: 'latest', revision: null, audience: 'org' })
-    const old = link('old', { legacy: true, token: null, linkPath: null })
-    expect(linksApart([latest, r2, r3off, orgLatest, old])).toEqual({ fixed: [r2, orgLatest], legacy: [old] })
-  })
-
-  it('keeps a turned-off link listed as off, but drops a legacy one', () => {
-    const r2 = link('r2')
-    const old = link('old', { legacy: true })
-    const after = turnedOffShare([r2, old], r2, '2026-11-30T00:00:00.000Z')
-    expect(after.find((s) => s.id === 'r2')).toMatchObject({ live: false, revokedAt: '2026-11-30T00:00:00.000Z' })
-    expect(turnedOffShare([r2, old], old, '2026-11-30T00:00:00.000Z').map((s) => s.id)).toEqual(['r2'])
-  })
-
-  it('replaces a changed link in place and puts a new one first', () => {
-    const r2 = link('r2')
-    expect(upsertShare([r2], { ...r2, audience: 'public' })).toEqual([{ ...r2, audience: 'public' }])
-    expect(upsertShare([r2], link('latest')).map((s) => s.id)).toEqual(['latest', 'r2'])
-    expect(upsertShare(undefined, r2)).toEqual([r2])
   })
 
   it('names live links with the latest one first', () => {

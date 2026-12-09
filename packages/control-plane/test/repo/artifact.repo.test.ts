@@ -437,12 +437,11 @@ describe('PgArtifactRepo (real Postgres)', () => {
         id: '5ea5ea5e-1111-4111-8111-111111111111',
         orgId: ORG,
         artifactId: scoped.id,
-        revisionNumber: 1,
         tokenHash: 'h'.repeat(64),
+        sealedToken: 'sealed',
         displayTail: '…abcdef',
         audience: 'public',
-        kind: 'revision',
-        legacy: true,
+        kind: 'latest',
         createdByIdentity: 'user:alice',
         enabledByIdentity: 'user:alice'
       }

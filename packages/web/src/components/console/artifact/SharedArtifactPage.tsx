@@ -243,11 +243,8 @@ export function SharedArtifact({
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-[2px] font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
             <span className="truncate">{organization}</span>
             <span aria-hidden>·</span>
-            <span data-share-kind={shared.kind}>
-              {shared.kind === 'latest'
-                ? t('latestRevision', { number: revision.number })
-                : tv('revision', { number: revision.number })}
-            </span>
+            {/* A link always opens the latest revision (artifacts.md D45). */}
+            <span data-share-kind="latest">{t('latestRevision', { number: revision.number })}</span>
             <span aria-hidden>·</span>
             <span title={format.dateTime(new Date(shared.sharedAt), { dateStyle: 'medium', timeStyle: 'short' })}>
               {t('sharedOn', { date: format.dateTime(new Date(shared.sharedAt), { dateStyle: 'medium' }) })}

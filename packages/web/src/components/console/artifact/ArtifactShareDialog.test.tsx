@@ -15,10 +15,8 @@ import type {
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
-  create: vi.fn(),
   revoke: vi.fn(),
   reset: vi.fn(),
-  update: vi.fn(),
   setAccess: vi.fn(),
   removeAccess: vi.fn(),
   setGeneral: vi.fn(),
@@ -33,10 +31,8 @@ const who = vi.hoisted(() => ({ userId: 'u-ana' }))
 vi.mock(import('@/lib/api'), async (importOriginal) => ({
   ...(await importOriginal()),
   listArtifactShares: api.list,
-  createArtifactShare: api.create,
   revokeArtifactShare: api.revoke,
   resetArtifactShare: api.reset,
-  updateArtifactShare: api.update,
   setArtifactAccess: api.setAccess,
   removeArtifactAccess: api.removeAccess,
   setArtifactGeneralAccess: api.setGeneral,
@@ -169,11 +165,11 @@ async function settle() {
     })
 }
 
-async function open(artifact: SharedArtifact, { revision = 3, newest = true } = {}) {
+async function open(artifact: SharedArtifact) {
   await act(async () => {
     root.render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <ArtifactShareDialog artifact={artifact} revision={revision} newest={newest} onClose={onClose} />
+        <ArtifactShareDialog artifact={artifact} onClose={onClose} />
       </SWRConfig>
     )
   })
@@ -457,7 +453,7 @@ describe('general access (artifacts.md §6.2)', () => {
     expect(api.setGeneral).toHaveBeenCalledWith(ID, { tier: 'link', role: 'viewer', listed: false })
     await click(copyLink())
     expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(publicLatest.link)
-    // The public latest link is general access, not one of the links listed apart.
+    // The public latest link is general access, never a row of its own.
     expect(dialog().querySelector(`[data-artifact-share="${publicLatest.id}"]`)).toBeNull()
   })
 
@@ -471,75 +467,20 @@ describe('general access (artifacts.md §6.2)', () => {
   })
 })
 
-describe('fixed-revision links (artifacts.md §8.3)', () => {
-  it('lists revision links apart with Copy, and turns one off after a confirmation', async () => {
+describe('no link fixed to one revision (artifacts.md D45)', () => {
+  it('lists no revision link, offers none, and copies only the console or public address', async () => {
+    // A revision link an older control plane still lists is not shown.
     api.list.mockResolvedValue([
       link('share-r2'),
       link('old', { legacy: true, token: null, linkPath: null, link: null })
     ])
-    api.revoke.mockResolvedValue(undefined)
     await open(artifactAs('owner'))
-    const toggle = dialog().querySelector<HTMLElement>('[data-artifact-share-fixed-toggle]')!
-    expect(toggle.textContent).toContain('Fixed-revision links (2)')
-    await click(toggle)
-    const row = dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
-    expect(row.textContent).toContain('Revision 2 · Members of Example Org')
-    await click(button('Copy', row))
-    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith('https://console.example.test/share/tok-share-r2')
-    expect(dialog().querySelector('[data-artifact-share-legacy]')).not.toBeNull()
-    await click(button('Turn off', row))
-    await click(button('Turn off', confirmBox()!))
-    expect(api.revoke).toHaveBeenCalledWith(ID, 'share-r2')
-  })
-
-  it('switches a revision link to anyone after the public notice, and back to members at once', async () => {
-    const r2 = link('share-r2')
-    api.list.mockResolvedValue([r2, link('org-latest', { kind: 'latest', revision: null })])
-    api.update.mockResolvedValueOnce({ ...r2, audience: 'public' })
-    await open(artifactAs('owner'), { revision: 2, newest: false })
-    const row = () => dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
-    // A members latest link made before D31 is only turned off or reset here.
-    expect(
-      button('Make public', dialog().querySelector<HTMLElement>('[data-artifact-share="org-latest"]')!)
-    ).toBeUndefined()
-    await click(button('Make public', row()))
-    expect(api.update).not.toHaveBeenCalled()
-    expect(confirmBox()?.dataset.artifactShareConfirm).toBe('public')
-    expect(confirmBox()?.textContent).toContain('Copies already downloaded can’t be recalled')
-    await click(button('Make public', confirmBox()!))
-    expect(api.update).toHaveBeenLastCalledWith(ID, 'share-r2', 'public')
-    expect(row().textContent).toContain('Revision 2 · Anyone with the link')
-    api.update.mockResolvedValueOnce(r2)
-    await click(button('Members only', row()))
-    expect(api.update).toHaveBeenLastCalledWith(ID, 'share-r2', 'org')
-    expect(row().textContent).toContain('Revision 2 · Members of Example Org')
-  })
-
-  it('offers no audience switch to someone who cannot share', async () => {
-    who.userId = 'u-cleo'
-    api.list.mockResolvedValue([link('share-r2')])
-    await open(artifactAs('viewer'), { revision: 2, newest: false })
-    const row = dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
-    expect(button('Make public', row)).toBeUndefined()
-    expect(button('Copy', row)).toBeDefined()
-  })
-
-  it('makes a link to the shown revision, open from the start on an older one', async () => {
-    api.create.mockResolvedValue({ ...link('share-r2'), turnedOn: true })
-    await open(artifactAs('owner'), { revision: 2, newest: false })
-    const maker = dialog().querySelector<HTMLElement>('[data-artifact-share-new-link]')!
-    expect(maker.textContent).toContain('Link to revision 2')
-    await click(maker.querySelector<HTMLElement>('[data-share-link-audience="public"]'))
-    expect(maker.querySelector('[data-artifact-share-recall]')).not.toBeNull()
-    await click(button('Create link', maker))
-    expect(api.create).toHaveBeenCalledWith(ID, { revision: 2, audience: 'public' })
-    expect(dialog().querySelector('[data-artifact-share="share-r2"]')).not.toBeNull()
-  })
-
-  it('offers no new link to someone who cannot share', async () => {
-    who.userId = 'u-cleo'
-    await open(artifactAs('viewer'), { revision: 2, newest: false })
     expect(dialog().querySelector('[data-artifact-share-fixed]')).toBeNull()
+    expect(dialog().querySelector('[data-artifact-share]')).toBeNull()
+    expect(dialog().querySelector('[data-artifact-share-new-link]')).toBeNull()
+    expect(dialog().textContent).not.toMatch(/Fixed-revision|revision \d/i)
+    await click(copyLink())
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(`${window.location.origin}/example/artifacts/${ID}`)
   })
 })
 

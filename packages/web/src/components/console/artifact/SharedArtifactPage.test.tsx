@@ -43,7 +43,7 @@ function shared(
   entry: string,
   mediaType: string,
   audience: 'public' | 'org' = 'public',
-  kind: 'latest' | 'revision' = 'revision',
+  kind: 'latest' | 'revision' = 'latest',
   number = 4
 ): SharedArtifactDto {
   const files = [{ path: entry, mediaType, sha256: '0'.repeat(64), bytes: 12 }]
@@ -127,7 +127,7 @@ describe('the share page', () => {
     const banner = container.querySelector('[data-share-ugc-banner]')!
     expect(banner.textContent).toContain('Shared by Example Org.')
     expect(container.querySelector('h1')!.textContent).toBe('Launch plan')
-    expect(container.textContent).toContain('Example Org·Revision 4·Shared Nov 20, 2026')
+    expect(container.textContent).toContain('Example Org·Latest revision (r4)·Shared Nov 20, 2026')
     expect(container.textContent).toContain('step one')
     // The file route is asked for the revision the page read.
     expect(bytes.url).toHaveBeenCalledWith('tok', 'plan.txt', 4)
@@ -153,10 +153,15 @@ describe('the share page', () => {
     expect(remote()).toBe(true)
   })
 
-  it('names a latest link’s revision as the latest one', async () => {
+  it('names the revision as the latest one, even for an older control plane’s revision link (D45)', async () => {
     api.read.mockResolvedValue(shared('plan.txt', 'text/plain', 'public', 'latest', 6))
     await render()
     expect(container.querySelector('[data-share-kind]')!.textContent).toBe('Latest revision (r6)')
+    act(() => root.unmount())
+    root = createRoot(container)
+    api.read.mockResolvedValue(shared('plan.txt', 'text/plain', 'public', 'revision', 2))
+    await render()
+    expect(container.querySelector('[data-share-kind]')!.textContent).toBe('Latest revision (r2)')
   })
 
   it('reads a latest link again when it moved on to a newer revision mid-view', async () => {

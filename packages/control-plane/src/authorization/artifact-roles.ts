@@ -168,7 +168,7 @@ export const ArtifactPermission = {
   Rename: 'rename',
   /** Create in or put something in; asked of a folder (§6.1 rule 10). */
   AddTo: 'add-to',
-  /** Change the list, general access and fixed-revision links. */
+  /** Change the list and general access, whose Anyone with the link is the `latest` link. */
   Share: 'share',
   Move: 'move',
   Delete: 'delete',

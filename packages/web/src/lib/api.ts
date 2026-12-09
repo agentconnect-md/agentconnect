@@ -103,12 +103,11 @@ import type {
   ArtifactGeneralAccessTier,
   ArtifactGrantRole,
   ArtifactPrincipal,
+  ArtifactRestoreDto,
   ArtifactRevisionDto,
-  ArtifactShareAudience,
   ArtifactShareDto,
   ArtifactListFilters,
   ArtifactMoveDto,
-  CreatedArtifactShareDto,
   OrgArtifactPageDto,
   OrgArtifactSharePageDto,
   SessionArtifactPageDto,
@@ -3710,6 +3709,18 @@ export function createArtifactFork(
   return apiPost<ArtifactForkDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/forks`, input)
 }
 
+/** Publishes an older revision's content as the new latest (artifacts.md D46); `baseRevision` is the latest the person saw. */
+export function restoreArtifactRevision(
+  artifactId: string,
+  revision: number,
+  input: { baseRevision: number; idempotencyKey: string }
+): Promise<ArtifactRestoreDto> {
+  return apiPost<ArtifactRestoreDto>(
+    `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/revisions/${revision}/restore`,
+    input
+  )
+}
+
 /** Deletes an artifact with every revision and share at once; there is no undo. */
 export function deleteArtifact(artifactId: string): Promise<void> {
   return apiDelete<void>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}`)
@@ -3877,31 +3888,11 @@ export function transferArtifactFolderOwnership(
   return apiPost<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/transfer`, { userId })
 }
 
-/** The artifact's links, live or off, then its live legacy ones (artifacts.md §8.3). */
+/** The artifact's `latest` link, live or off (artifacts.md §8.3); no link stays on one revision (D45). */
 export async function listArtifactShares(artifactId: string): Promise<ArtifactShareDto[]> {
   return (
     await apiGet<{ shares: ArtifactShareDto[] }>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares`)
   ).shares
-}
-
-/** Turns on or gets the artifact's `latest` link, or with `revision` that revision's link; 403 `ARTIFACT_SHARE_FORBIDDEN` when §6.3 refuses the audience. */
-export function createArtifactShare(
-  artifactId: string,
-  input: { revision?: number; audience: ArtifactShareAudience }
-): Promise<CreatedArtifactShareDto> {
-  return apiPost<CreatedArtifactShareDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares`, input)
-}
-
-/** Moves a live link between `public` and `org`; its address stays the same. */
-export function updateArtifactShare(
-  artifactId: string,
-  shareId: string,
-  audience: ArtifactShareAudience
-): Promise<ArtifactShareDto> {
-  return apiPatch<ArtifactShareDto>(
-    `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares/${encodeURIComponent(shareId)}`,
-    { audience }
-  )
 }
 
 /** Turns a link off; it answers "revoked" from the next read on, and sharing again brings the same address back. */

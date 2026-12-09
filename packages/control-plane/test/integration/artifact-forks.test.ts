@@ -219,6 +219,7 @@ describe('who may update an artifact (artifacts.md §7.2)', () => {
       agentId: agent.id,
       sessionId,
       artifactId: source.artifactId,
+      kind: 'latest',
       audience: 'org',
       initiator: console_(dana)
     })
@@ -246,7 +247,7 @@ describe('who may update an artifact (artifacts.md §7.2)', () => {
     expect(await artifactRow(source.artifactId)).toMatchObject({ latestRevision: 2, revisionCounter: 2 })
     expect(await prisma.artifactShare.findUniqueOrThrow({ where: { id: link.shareId } })).toMatchObject({
       artifactId: source.artifactId,
-      revisionNumber: 1,
+      kind: 'latest',
       revokedAt: null
     })
   })

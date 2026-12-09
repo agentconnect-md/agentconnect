@@ -492,7 +492,7 @@ export function artifactFilterWhere(filter: ArtifactListFilter): Prisma.Artifact
   if (filter.producedByAgentId) {
     where.push({ revisions: { some: { producedByAgentId: filter.producedByAgentId, state: 'ready' } } })
   }
-  if (filter.publiclyShared) where.push({ shares: { some: { audience: 'public', revokedAt: null } } })
+  if (filter.publiclyShared) where.push({ shares: { some: { kind: 'latest', audience: 'public', revokedAt: null } } })
   if (filter.folderId !== undefined) where.push({ folderId: filter.folderId })
   if (filter.notes === false) where.push({ notesAgentId: null })
   else if (filter.notes) {
@@ -623,6 +623,15 @@ async function notesFolderId(tx: PrismaLike, orgId: string): Promise<string> {
     select: { id: true }
   })
   return found.id
+}
+
+/** The next revision number, from the artifact's counter and never the highest row, so a removed unfinished revision's number is not reused. */
+async function nextNumber(tx: PrismaLike, artifactId: string): Promise<number> {
+  const allocated = await tx.$queryRaw<Array<{ number: number }>>`
+    UPDATE "artifact" SET "revisionCounter" = GREATEST("revisionCounter",
+      (SELECT COALESCE(MAX("number"), 0) FROM "artifact_revision" WHERE "artifactId" = ${artifactId}::uuid)) + 1
+    WHERE "id" = ${artifactId}::uuid RETURNING "revisionCounter" AS "number"`
+  return allocated[0]!.number
 }
 
 export class PgArtifactRepo implements ArtifactRepo {
@@ -793,14 +802,9 @@ export class PgArtifactRepo implements ArtifactRepo {
         }
         // Taken after the artifact's row lock and never before it, so two appends cannot deadlock.
         await holdOrgTotal(tx, orgId, manifestBytes(revision.manifest), limits)
-        // From the artifact's counter, never the highest row, so a removed unfinished revision's number is not reused.
-        const allocated = await tx.$queryRaw<Array<{ number: number }>>`
-          UPDATE "artifact" SET "revisionCounter" = GREATEST("revisionCounter",
-            (SELECT COALESCE(MAX("number"), 0) FROM "artifact_revision" WHERE "artifactId" = ${artifactId}::uuid)) + 1
-          WHERE "id" = ${artifactId}::uuid RETURNING "revisionCounter" AS "number"`
         const retention = await daemonRetention(tx, revision.publishedByDaemonId)
         const appended = await tx.artifactRevision.create({
-          data: revisionData(revision, artifactId, allocated[0]!.number, retention)
+          data: revisionData(revision, artifactId, await nextNumber(tx, artifactId), retention)
         })
         const current = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId }, include: WITH_ACCESS })
         return { artifact: toArtifact(current), revision: toRevision(appended), replayed: false }
@@ -811,6 +815,59 @@ export class PgArtifactRepo implements ArtifactRepo {
         isUniqueViolation(err) || err instanceof ArtifactOrgLimitError || err instanceof ArtifactStaleBaseError
       if (!replayable) throw err
       const raced = await this.replayFor(revision, sameArtifact)
+      if (raced) return raced
+      throw err
+    }
+  }
+
+  async restoreRevision(
+    source: ArtifactRevisionKey,
+    revision: NewArtifactRevision & { baseRevision: number },
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult | null> {
+    const { orgId, artifactId } = source
+    // Looked up by key alone, as a fork made at the click is; a partial unique index backs it.
+    const replay = async () => {
+      const row = await this.db.artifactRevision.findFirst({
+        where: { idempotencyKey: revision.idempotencyKey, producedInSessionId: null, artifact: { orgId } },
+        include: { artifact: { include: WITH_ACCESS } }
+      })
+      if (!row) return null
+      const { artifact, ...rest } = row
+      if (artifact.id !== artifactId) throw new ArtifactIdempotencyConflictError()
+      return { artifact: toArtifact(artifact), revision: toRevision(rest), replayed: true }
+    }
+    const replayed = await replay()
+    if (replayed) return replayed
+    try {
+      return await withAmbientTx(this.db, async (tx) => {
+        // The same row lock as an append, so the base check and the number agree with every publish (§5.6).
+        const locked = await tx.$queryRaw<Array<{ latestRevision: number }>>`
+          SELECT "latestRevision" FROM "artifact" WHERE "id" = ${artifactId}::uuid AND "orgId" = ${orgId} FOR UPDATE`
+        const latestRevision = locked[0]?.latestRevision
+        if (latestRevision === undefined) return null
+        if (revision.baseRevision !== latestRevision) throw new ArtifactStaleBaseError(latestRevision)
+        const from = await tx.artifactRevision.findUnique({
+          where: { artifactId_number: { artifactId, number: source.number } }
+        })
+        if (from?.state !== 'ready') return null
+        await holdOrgTotal(tx, orgId, manifestBytes(revision.manifest), limits)
+        // It ages as the revision it restores, by that revision's daemon (§10.1).
+        const restored = await tx.artifactRevision.create({
+          data: {
+            ...revisionData(revision, artifactId, await nextNumber(tx, artifactId), from.publishedRetention),
+            publishedByDaemonId: from.publishedByDaemonId
+          }
+        })
+        const current = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId }, include: WITH_ACCESS })
+        return { artifact: toArtifact(current), revision: toRevision(restored), replayed: false }
+      })
+    } catch (err) {
+      // A same-key restore that committed while this one waited is a replay, not a stale base or a full total.
+      const replayable =
+        isUniqueViolation(err) || err instanceof ArtifactOrgLimitError || err instanceof ArtifactStaleBaseError
+      if (!replayable) throw err
+      const raced = await replay()
       if (raced) return raced
       throw err
     }
@@ -953,11 +1010,6 @@ export class PgArtifactRepo implements ArtifactRepo {
         AND w.days IS NOT NULL
         AND r."createdAt" + make_interval(days => w.days) < ${now}
         AND NOT EXISTS (
-          SELECT 1 FROM "artifact_share" s
-          WHERE s."artifactId" = r."artifactId" AND s."kind" = 'revision' AND s."revisionNumber" = r."number"
-            AND s."revokedAt" IS NULL
-        )
-        AND NOT EXISTS (
           SELECT 1 FROM "artifact" f JOIN "artifact_revision" fr ON fr."artifactId" = f."id"
           WHERE f."forkedFromArtifactId" = r."artifactId" AND f."forkedFromRevision" = r."number"
             AND fr."state" = 'pending' AND fr."producedInSessionId" IS NULL
@@ -982,14 +1034,10 @@ export class PgArtifactRepo implements ArtifactRepo {
         where: { artifactId_number: { artifactId: key.artifactId, number: key.number } }
       })
       if (!revision) return null
-      const [daemon, activeShares, copyingForks] = await Promise.all([
+      const [daemon, copyingForks] = await Promise.all([
         revision.publishedByDaemonId
           ? tx.daemon.findUnique({ where: { id: revision.publishedByDaemonId }, select: { sessionRetention: true } })
           : null,
-        // Only a live revision link keeps its revision; a `latest` link protects nothing extra (§10.1).
-        tx.artifactShare.count({
-          where: { artifactId: key.artifactId, kind: 'revision', revisionNumber: key.number, revokedAt: null }
-        }),
         // A fork made at the click holds its source while it copies; it takes this row's lock first (§11.7).
         tx.artifactRevision.count({ where: { state: 'pending', producedInSessionId: null, artifact: forkOf(key) } })
       ])
@@ -999,7 +1047,6 @@ export class PgArtifactRepo implements ArtifactRepo {
         createdAt: revision.createdAt,
         latestRevision,
         retention: daemon?.sessionRetention ?? revision.publishedRetention,
-        activelyShared: activeShares > 0,
         heldByFork: copyingForks > 0
       }
       if (!expired(facts)) return null

@@ -84,7 +84,7 @@ describe('member removal — artifacts', () => {
     const share = await appAs(dana, h.service).app.inject({
       method: 'POST',
       url: `${ORG}/artifacts/${shared}/shares`,
-      payload: { revision: 1, audience: 'org' }
+      payload: { audience: 'org' }
     })
     expect(share.statusCode).toBe(201)
 
@@ -101,7 +101,7 @@ describe('member removal — artifacts', () => {
     const publicShare = await asOwner.app.inject({
       method: 'POST',
       url: `${ORG}/artifacts/${priv}/shares`,
-      payload: { revision: 1, audience: 'public' }
+      payload: { audience: 'public' }
     })
     expect(publicShare.statusCode).toBe(201)
     // The org-audience artifact reads as before, ownerless.

@@ -417,7 +417,7 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
     const created = await owner.inject({
       method: 'POST',
       url: `/api/v1/orgs/${DEFAULT_ORG_ID}/artifacts/${notes.artifactId}/shares`,
-      payload: { revision: 1, audience: 'public' }
+      payload: { audience: 'public' }
     })
     expect(created.statusCode, created.body).toBe(201)
     const shared = await owner.inject({

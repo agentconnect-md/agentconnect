@@ -16,7 +16,6 @@ const facts = (over: Partial<RevisionRetentionFacts> = {}): RevisionRetentionFac
   createdAt: new Date(NOW - 91 * DAY),
   latestRevision: 2,
   retention: '90d',
-  activelyShared: false,
   heldByFork: false,
   ...over
 })
@@ -33,7 +32,7 @@ describe('retentionWindowMs', () => {
 })
 
 describe('revisionExpired', () => {
-  it('expires a ready, older, unshared revision past its window', () => {
+  it('expires a ready, older revision past its window', () => {
     expect(revisionExpired(facts(), NOW)).toBe(true)
   })
 
@@ -45,10 +44,6 @@ describe('revisionExpired', () => {
 
   it('always keeps the latest revision', () => {
     expect(revisionExpired(facts({ number: 2, latestRevision: 2 }), NOW)).toBe(false)
-  })
-
-  it('keeps a revision an active share pins', () => {
-    expect(revisionExpired(facts({ activelyShared: true }), NOW)).toBe(false)
   })
 
   it('keeps a revision a fork made at the click is still copying', () => {

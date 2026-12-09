@@ -2,6 +2,11 @@
 
 **Status:** draft. The owner answered Q1–Q10 on 2026-12-04 (§9).
 
+**Since 2026-12-09:** sharing follows [artifacts.md](artifacts.md) §6 (D30–D46): there are no
+fixed-revision links (D45), so the Share sheet's revision links below are gone and the control
+plane refuses them (410 `ARTIFACT_REVISION_LINKS_REMOVED`); an earlier revision is viewed and,
+by the owner and editors, restored (D46).
+
 **Sources:** [artifacts.md](artifacts.md) (D1–D29), [artifact-file-preview.md](artifact-file-preview.md) (F1–F16),
 [mobile-devices-qr-login.md](mobile-devices-qr-login.md) (the app's OAuth and devices), web's
 `components/console/artifact/*`, `dock/ArtifactsPanel.tsx`, `views/ArtifactsView.tsx`, `lib/artifact-content/*`,

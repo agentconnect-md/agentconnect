@@ -138,6 +138,8 @@ function artifactDto(id: string = ARTIFACT) {
     },
     originSessionId: 'session-1',
     latestRevision: latest,
+    // A viewer who may not restore, so the older-revision notice offers View latest alone.
+    permissions: { restore: false },
     createdAt: '2026-11-25T10:00:00.000Z',
     updatedAt: '2026-11-25T10:00:00.000Z',
     revisions: Array.from({ length: latest }, (_, i) => revision(latest - i))

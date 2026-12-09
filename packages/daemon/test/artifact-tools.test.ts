@@ -1591,16 +1591,36 @@ describe('shareArtifact general access (artifact-sharing-v1)', () => {
     ...over
   })
 
-  it('offers generalAccess only toward a CP that advertises it', () => {
+  it('offers generalAccess only toward a CP that advertises it', async () => {
     const legacy = artifactToolsFor(true, { thread: 'T1' }, true, true).find((t) => t.name === 'shareArtifact')!
     const current = artifactToolsFor(true, { thread: 'T1' }, true, true, true).find((t) => t.name === 'shareArtifact')!
     expect(legacy).toBe(SHARE_ARTIFACT_TOOL)
     expect(current).toBe(SHARE_ARTIFACT_ACCESS_TOOL)
     expect(JSON.stringify(legacy.inputSchema)).not.toMatch(/generalAccess/)
     expect(current.inputSchema).toMatchObject({ properties: { generalAccess: { required: ['tier'] } } })
-    expect(current.inputSchema).toMatchObject({ required: ['artifactId'] })
+    expect(current.inputSchema).toMatchObject({ required: ['artifactId', 'generalAccess'] })
     expect(current.description).toMatch(/"link" \(Anyone with the link: public/)
-    expect(current.description).toMatch(/only the artifact’s owner may do either; editors never share/)
+    expect(current.description).toMatch(/only the artifact’s owner may do it; editors never share/)
+    // No link stays on one revision (D45): the tool offers none, and neither does the guide.
+    expect(Object.keys((current.inputSchema as { properties: object }).properties).sort()).toEqual([
+      'artifactId',
+      'generalAccess'
+    ])
+    const guide = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
+    for (const text of [current.description, ...ARTIFACT_SHARING_TOOLS.map((t) => t.description), ...guide.rules]) {
+      expect(text).not.toMatch(/fixed to one|sign-off|revision’s own link|same artifact or revision/)
+    }
+  })
+
+  it('tells the agent when an older daemon’s revision link is refused (D45)', async () => {
+    const h = harness('x', {
+      share: async () => {
+        throw new WireError('CONFLICT', 'gone', false, { reason: 'revision-links-removed' })
+      }
+    })
+    await expect(shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'org', revision: 2 }, h.deps)).rejects.toThrow(
+      /links fixed to one revision no longer exist, so nothing changed\. Share the artifact with/
+    )
   })
 
   it('says only the owner shares, in every sharing tool and the guide (D42)', async () => {
@@ -1689,7 +1709,7 @@ describe('shareArtifact general access (artifact-sharing-v1)', () => {
     })
   })
 
-  it('refuses general access toward an older CP, a mix with a link, and a latest link under the new model', async () => {
+  it('refuses general access toward an older CP, and a link of any kind under the new model (D45)', async () => {
     const older = harness('x')
     await expect(
       shareArtifact(ctx(), { artifactId: ARTIFACT, generalAccess: { tier: 'link' } }, older.deps)
@@ -1697,24 +1717,23 @@ describe('shareArtifact general access (artifact-sharing-v1)', () => {
     const h = harness('x', { sharingServed: () => true })
     await expect(
       shareArtifact(ctx(), { artifactId: ARTIFACT, generalAccess: { tier: 'link' }, audience: 'public' }, h.deps)
-    ).rejects.toThrow(/not both; nothing changed/)
+    ).rejects.toThrow(/and nothing else; nothing changed/)
     await expect(shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'public' }, h.deps)).rejects.toThrow(
       /pass `generalAccess` to change who can open the artifact \(`tier: "link"` makes it public/
     )
     await expect(
       shareArtifact(ctx(), { artifactId: ARTIFACT, generalAccess: { tier: 'everyone' } }, h.deps)
     ).rejects.toThrow(/generalAccess.tier must be "restricted", "conversation", "organization" or "link"/)
-    // A revision link still works as before.
+    // A link fixed to one revision is refused before anything reaches the control plane.
     const pinned = harness('x', {
       sharingServed: () => true,
-      share: async (req) => {
-        expect(req).toMatchObject({ kind: 'revision', revision: 2, audience: 'org' })
-        return shareOk({ shareId: SHARE, kind: 'revision', revision: 2, turnedOn: false })
+      share: async () => {
+        throw new Error('no share frame is sent')
       }
     })
-    expect(
-      await shareArtifact(ctx(), { artifactId: ARTIFACT, revision: 2, audience: 'org' }, pinned.deps)
-    ).toMatchObject({ kind: 'revision', revision: 2 })
+    await expect(
+      shareArtifact(ctx(), { artifactId: ARTIFACT, revision: 2, audience: 'org' }, pinned.deps)
+    ).rejects.toThrow(/links fixed to one revision no longer exist; nothing changed/)
   })
 
   it('maps the general access refusals', async () => {

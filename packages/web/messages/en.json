@@ -8887,7 +8887,16 @@
       "detailAgent": "Agent",
       "detailAccess": "Access",
       "detailUpdated": "Updated",
-      "detailLinks": "Links"
+      "detailLinks": "Links",
+      "restore": "Restore this revision",
+      "restoreConfirm": "Restore revision {number}? Its content becomes the newest revision, after r{latest}; every revision stays in the history.",
+      "restoreAction": "Restore",
+      "restoreCancel": "Cancel",
+      "restoreStale": "Revision {number} was published in the meantime. Look at it before restoring.",
+      "restoreOrgLimit": "Your organization has used all of its artifact storage. Delete artifacts you no longer need, then try again.",
+      "restoreForbidden": "Only the owner and editors can restore a revision.",
+      "restoreGone": "This revision is no longer available.",
+      "restoreFailed": "Couldn’t restore this revision. Try again."
     },
     "page": {
       "kind": "ARTIFACT",
@@ -8998,36 +9007,8 @@
         "noConversation": "This artifact wasn’t created in a conversation.",
         "gone": "This artifact or link is no longer available.",
         "folderGone": "This folder no longer exists, or you can no longer open it.",
-        "notReady": "This revision is still uploading. Try again in a moment.",
-        "legacyReset": "This link was created before links could be reset. Turn it off instead.",
         "failed": "Something went wrong. Try again."
       },
-      "fixedLinks": "Fixed-revision links ({count})",
-      "fixedHint": "Each link stays on its own revision, for example one sent for sign-off.",
-      "newLink": "Link to revision {number}",
-      "newLinkHint": "Stays on revision {number}, even after newer revisions are published.",
-      "linkAudienceLabel": "Who can open it",
-      "linkAudience": {
-        "org": "Members of {org}",
-        "public": "Anyone with the link"
-      },
-      "createLink": "Create link",
-      "recallRevision": "Anyone with the link can open and download this revision. Copies already downloaded can’t be recalled, even after you turn the link off.",
-      "makePublic": "Make public",
-      "makeMembers": "Members only",
-      "turnOff": "Turn off",
-      "turnOffConfirm": "Turn off this link? It will stop working immediately for everyone who has it. Turning it on again brings back the same address.",
-      "turnOffLegacyConfirm": "Turn off this link? It will stop working immediately for everyone who has it, and it can’t be turned on again.",
-      "reset": "Reset link",
-      "resetConfirm": "Give this link a new address? The old address will stop working immediately, so anyone who has it will need the new one.",
-      "legacyLinks": "Older links",
-      "legacyHint": "Created before links could be viewed again, so their addresses can’t be copied. You can still turn them off.",
-      "kind": {
-        "latest": "Latest revision",
-        "revision": "Revision {number}"
-      },
-      "enabledMeta": "Turned on by {by} · {date}",
-      "createdMeta": "Created by {by} · {date}",
       "unknownCreator": "Unknown",
       "listFailed": "Links couldn’t be loaded. Try again later."
     },

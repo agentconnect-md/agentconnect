@@ -5691,7 +5691,9 @@ export const ArtifactDto = z.object({
     /** Turn links off and reset them. */
     moderateLinks: z.boolean(),
     /** Move it into a folder or out of one (artifacts.md §6.1 rule 11); the destination is checked when moving. */
-    move: z.boolean()
+    move: z.boolean(),
+    /** Restore an older revision as the new latest (artifacts.md D46): the owner and editors, never on notes. */
+    restore: z.boolean()
   }),
   edit: ArtifactEditDto,
   notes: z
@@ -5907,6 +5909,16 @@ export const CreateArtifactForkBody = z
     idempotencyKey: z.string().min(8).max(128)
   })
   .strict()
+export const RestoreArtifactRevisionBody = z
+  .object({
+    /** The latest revision the caller saw; the restore is refused once another is the latest (artifacts.md §5.6). */
+    baseRevision: z.number().int().positive(),
+    /** One per confirmation; repeating it returns the same restored revision. */
+    idempotencyKey: z.string().min(8).max(128)
+  })
+  .strict()
+/** `getArtifact`'s body once the restored revision is the latest, and its number. */
+export const ArtifactRestoreDto = ArtifactDto.extend({ restoredRevision: z.number().int() })
 /** `getArtifact`'s body for the new fork, its console path, and the agent to open a session with. */
 export const ArtifactForkDto = ArtifactDto.extend({ linkPath: z.string(), agentId: z.string() })
 export const ArtifactRevisionDto = ArtifactRevisionSummaryDto.extend({
@@ -5925,13 +5937,13 @@ const ArtifactSignPaths = z
 export const ArtifactFilesSignBody = z.object({ paths: ArtifactSignPaths }).strict()
 /** One signed download per requested path, in request order. */
 export const ArtifactFileUrlListDto = z.object({ files: z.array(ArtifactFileUrlDto) })
-// ── Artifact links (artifacts.md §4, §8.3): the artifact's `latest` link and one link per revision, `public` or `org` ──
+// ── Artifact links (artifacts.md §4, §8.3): the artifact's `latest` link, `public` or `org`; revision links are gone (D45) ──
 export const ArtifactShareAudienceDto = z.enum(['public', 'org'])
 export const ArtifactShareKindDto = z.enum(['latest', 'revision'])
 export const ArtifactShareParams = ArtifactParams.extend({ shareId: z.string().uuid() })
 export const CreateArtifactShareBody = z
   .object({
-    /** The revision whose link to return; absent, the artifact's `latest` link. */
+    /** Refused with 410 `ARTIFACT_REVISION_LINKS_REMOVED`: no link stays on one revision (artifacts.md D45). */
     revision: z.number().int().positive().optional(),
     /** The audience an off or new link is turned on with; a live link keeps its own. */
     audience: ArtifactShareAudienceDto
@@ -6023,7 +6035,7 @@ export const SharedArtifactDto = z.object({
   /** Names the revision's content-domain origin (§5.5); grants nothing by itself. */
   artifactId: z.string(),
   title: z.string(),
-  /** `latest`: `revision` is the newest ready revision at this request; `revision`: the link's own. */
+  /** Always `latest` since D45: `revision` is the newest ready revision at this request. */
   kind: ArtifactShareKindDto,
   audience: ArtifactShareAudienceDto,
   /** The source organization's display name, for the user-generated-content banner. */

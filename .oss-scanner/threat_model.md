@@ -443,11 +443,11 @@ a finding must show more than that.
   sign-in state, calls no CP endpoint, and is sent with `frame-ancestors 'none'` and `no-store`
   (`web/src/proxy.ts`). It loads no product analytics or browser telemetry (`isUntrackedPage` in
   `web/src/lib/analytics.ts`), so the signed file URLs it fetches never reach a span or event.
-- **Artifact links** (`artifacts.md` §6.3, §7.3, §8.3, D27; `artifacts/shares.ts`,
+- **Artifact links** (`artifacts.md` §6.3, §7.3, §8.3, D27, D45; `artifacts/shares.ts`,
   `artifact-share.repo.ts`, `http/routes/artifacts.ts`, `http/routes/artifact-shares.ts`): an artifact
-  has one `latest` link, which opens the newest ready revision when it is read, and one link per
-  revision, which stays on it; one row each, live or off, under partial unique indexes, so a share
-  returns the same address every time and never mints a second one. The token is 256 random bits; the
+  has one `latest` link, which opens the newest ready revision when it is read; one row, live or off,
+  under a partial unique index, so a share returns the same address every time and never mints a
+  second one. The token is 256 random bits; the
   row keeps its peppered HMAC for lookups and the token itself sealed through the secret cipher under
   the organization's scope (`SECRET_CIPHER=none` stores it as plaintext, as every other secret), so
   the database together with the cipher's key reveals every live link, the cost the design accepts
@@ -458,10 +458,10 @@ a finding must show more than that.
   link's audience; turning off and resetting are for the owner and organization owners, including
   without viewing, and turning off also for the member who last turned the link on. An off link and an
   address a reset replaced (`artifact_share_retired_token`) answer 410; deleting the artifact removes
-  both, and they answer 404. Turning a revision link on takes the artifact's share lock and refuses a
-  revision retention removed; only a live revision link keeps its revision. Links made before D27
-  (`legacy`) have no stored token: they keep opening their revision, can be turned off, and are never
-  turned on, copied or reset. The read routes sit outside `/orgs/:orgId`, admit a `public` link without
+  both, and they answer 404. No link stays on one revision (D45): asking for one is refused (410
+  `ARTIFACT_REVISION_LINKS_REMOVED`, or `revision-links-removed` to an agent), a migration turned every
+  such link off, legacy ones made before D27 included, and the read routes answer 410 for any of them,
+  even one an older control plane turned on afterwards; no link keeps a revision from retention. The read routes sit outside `/orgs/:orgId`, admit a `public` link without
   credentials and an `org` link only for a signed-in member, return one revision and nothing of the
   session, and send `X-Robots-Tag: noindex` and `Cache-Control: no-store`; share pages refuse every
   framer but their own origin, as the console does. An agent sets general access and turns links on,
@@ -489,6 +489,9 @@ a finding must show more than that.
   returns their fork. A deletion of the source wins over a fork still copying: completion takes the
   source's row lock, and a fork that finds it gone is deleted with its copies. Edit reopens only the
   caller's own top-level web conversation with the producing agent and never posts through a bot.
+  Restoring an older revision (D46) needs `artifactCan(Update)` like an agent's update, never on
+  notes; it copies by CopyObject into a new revision under the same row lock and base check (§5.6),
+  holds the organization total, records the caller as initiator, and scopes its key to the caller.
 
 - **Session files** (`inbound-file-attachments.md` §2.4): a session's `uploads/` and `outputs/` sit
   beside its checkout. `shareFile`, `sendMessage` attachments and the console's `root: 'uploads' |

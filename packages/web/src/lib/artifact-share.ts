@@ -3,7 +3,6 @@ import { ApiError } from '@/lib/api'
 import {
   ARTIFACTS_NOT_ENABLED,
   type ArtifactAccessEntry,
-  type ArtifactDto,
   type ArtifactFolderShareDto,
   type ArtifactFolderDto,
   type ArtifactFolderRef,
@@ -16,7 +15,6 @@ import {
 
 /** The CP's refusal when §6.3 does not let the caller take a share action. */
 export const ARTIFACT_SHARE_FORBIDDEN = 'ARTIFACT_SHARE_FORBIDDEN'
-export const ARTIFACT_REVISION_NOT_READY = 'ARTIFACT_REVISION_NOT_READY'
 export const ARTIFACT_SHARE_NOT_FOUND = 'ARTIFACT_SHARE_NOT_FOUND'
 export const ARTIFACT_SHARE_REVOKED = 'ARTIFACT_SHARE_REVOKED'
 export const ARTIFACT_SHARE_MEMBERS_ONLY = 'ARTIFACT_SHARE_MEMBERS_ONLY'
@@ -27,28 +25,6 @@ export const ARTIFACT_SHARE_REVISION_CHANGED = 'ARTIFACT_SHARE_REVISION_CHANGED'
 
 /** The console page a share link opens, outside every organization path. */
 export const SHARE_PAGE_PREFIX = '/share/'
-
-/** Who is looking at the dialog: the artifact with the CP's `permissions` for them, and their user id. */
-export interface ShareViewer {
-  artifact: Pick<ArtifactDto, 'permissions'>
-  userId: string | null
-}
-
-/** §6.3: turning off or resetting any link, as the CP decided for the viewer. */
-export function canManageLinks(viewer: ShareViewer): boolean {
-  return viewer.artifact.permissions.revokeShares
-}
-
-/** The member who last turned a link on may also turn it off; the server confirms with their linked identities. */
-export function canTurnOffShare(viewer: ShareViewer, share: Pick<ArtifactShareDto, 'enabledBy'>): boolean {
-  if (canManageLinks(viewer)) return true
-  return viewer.userId !== null && share.enabledBy.userId === viewer.userId
-}
-
-/** A legacy link's address was never stored, so it has nothing to reset. */
-export function canResetShare(viewer: ShareViewer, share: Pick<ArtifactShareDto, 'legacy'>): boolean {
-  return !share.legacy && canManageLinks(viewer)
-}
 
 /** The refusals of the sharing routes (artifacts.md §6.4). */
 export const ARTIFACT_ACCESS_PRINCIPAL_INVALID = 'ARTIFACT_ACCESS_PRINCIPAL_INVALID'
@@ -245,30 +221,6 @@ export function folderCopyLinkAddress(
   if (tier !== 'link') return consoleAddress
   const live = shares?.find((share) => share.live)
   return live ? shareLink(live, origin) : null
-}
-
-/** The links listed apart: live revision links, a members `latest` link made before D31, and live legacy links. */
-export function linksApart(shares: readonly ArtifactShareDto[]): {
-  fixed: ArtifactShareDto[]
-  legacy: ArtifactShareDto[]
-} {
-  const latest = publicLatestShare(shares)
-  return {
-    fixed: shares.filter((s) => s.live && !s.legacy && s !== latest),
-    legacy: shares.filter((s) => s.live && s.legacy)
-  }
-}
-
-/** The list after one link changed: replaced in place, or first when it is new. */
-export function upsertShare(shares: readonly ArtifactShareDto[] | undefined, share: ArtifactShareDto) {
-  const list = shares ?? []
-  return list.some((s) => s.id === share.id) ? list.map((s) => (s.id === share.id ? share : s)) : [share, ...list]
-}
-
-/** The list after a link was turned off: an off legacy link leaves the list, any other stays as off. */
-export function turnedOffShare(shares: readonly ArtifactShareDto[] | undefined, share: ArtifactShareDto, at: string) {
-  if (share.legacy) return (shares ?? []).filter((s) => s.id !== share.id)
-  return upsertShare(shares, { ...share, live: false, revokedAt: at })
 }
 
 /** The links that open now, the `latest` one first, as a card or the viewer names them. */
