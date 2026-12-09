@@ -16,11 +16,16 @@ type DialogState = {
 
 const DialogContext = createContext<DialogState | null>(null)
 
-/** Where a focus-taking overlay portals: the open dialog, whose focus trap would pull focus back out of `document.body`. */
+const OverlayRootContext = createContext<HTMLElement | null>(null)
+
+/** Where a focus-taking overlay portals: the modal layer it sits in, whose focus trap or `inert` backdrop would cut it off from `document.body`. */
 export function useOverlayRoot(): HTMLElement | null {
-  const node = useContext(DialogContext)?.node
+  const node = useContext(OverlayRootContext)
   return node ?? (typeof document === 'undefined' ? null : document.body)
 }
+
+/** Makes a modal layer that is not a `Dialog` the overlay root of its children. */
+export const OverlayRoot = OverlayRootContext.Provider
 
 /** A modal dialog: `.scrim` + `.modal`, focus trapped inside and handed back on close; Escape closes the topmost one unless `busy`. */
 export function Dialog({
@@ -86,7 +91,9 @@ export function Dialog({
           {...rest}
           className={`modal outline-none ${className ?? ''}`}
         >
-          <DialogContext.Provider value={state}>{children}</DialogContext.Provider>
+          <DialogContext.Provider value={state}>
+            <OverlayRootContext.Provider value={node}>{children}</OverlayRootContext.Provider>
+          </DialogContext.Provider>
         </div>
       </FocusScope>
     </Scrim>
