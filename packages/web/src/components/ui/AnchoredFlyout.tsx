@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useOverlayRoot } from './Dialog'
 
 export type AnchoredFlyoutStyle = Pick<CSSProperties, 'top' | 'bottom' | 'left' | 'width' | 'maxHeight'>
 
@@ -78,6 +79,7 @@ export function AnchoredFlyout({
   const menuRef = useRef<HTMLDivElement>(null)
   const [style, setStyle] = useState<AnchoredFlyoutStyle | null>(null)
   const menuId = useId()
+  const overlayRoot = useOverlayRoot()
   const open = style !== null
 
   const close = useCallback((restoreFocus = false) => {
@@ -129,6 +131,7 @@ export function AnchoredFlyout({
         {trigger(controls)}
       </span>
       {style &&
+        overlayRoot &&
         createPortal(
           <>
             <span
@@ -149,7 +152,7 @@ export function AnchoredFlyout({
               {children({ close })}
             </div>
           </>,
-          document.body
+          overlayRoot
         )}
     </>
   )

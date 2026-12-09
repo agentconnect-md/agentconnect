@@ -3,6 +3,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Dialog } from '@/components/ui/Dialog'
 import {
   GithubConnectedBanner,
   GithubPrivateReposNotice,
@@ -176,5 +177,34 @@ describe('WorkspaceFormFields', () => {
 
     await act(async () => container?.querySelector('.modalbody')?.dispatchEvent(new Event('scroll')))
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('opens the repository menu inside its dialog, where the search box can hold focus', async () => {
+    const field = (open: boolean) => (
+      <Dialog onClose={() => undefined}>
+        <GithubRepositoryField
+          value=""
+          loading={false}
+          open={open}
+          query=""
+          onToggle={() => undefined}
+          onClose={() => undefined}
+          onQueryChange={() => undefined}
+        >
+          <GithubRepositoryOption
+            fullName="example-org/example-repo"
+            description="Repository"
+            onSelect={() => undefined}
+          />
+        </GithubRepositoryField>
+      </Dialog>
+    )
+    await render(field(false))
+    await act(async () => root?.render(field(true)))
+
+    const dialog = document.querySelector('[role="dialog"]')!
+    const search = dialog.querySelector<HTMLInputElement>('.fmenu input')
+    expect(search).not.toBeNull()
+    expect(document.activeElement).toBe(search)
   })
 })

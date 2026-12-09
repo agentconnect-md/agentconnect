@@ -39,7 +39,7 @@ import EditOrgModal from './modals/EditOrgModal'
 import GroupModal from './modals/GroupModal'
 import RuntimeLoginModal, { type RuntimeLoginTarget } from './modals/RuntimeLoginModal'
 import DeleteGroupModal from './modals/DeleteGroupModal'
-import { Scrim } from './Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 export type ModalKind =
   | 'nativeIntegration'
@@ -154,126 +154,121 @@ export function ModalProvider({ children }: { children: ReactNode }) {
       {children}
       {/* No close on a scrim click (it would discard form state); Esc asks the active dialog to dismiss first. */}
       {open && (
-        <Scrim onEscape={requestClose}>
-          <div
-            role={open.kind === 'nativeIntegration' ? 'dialog' : undefined}
-            aria-modal={open.kind === 'nativeIntegration' ? true : undefined}
-            aria-label={
-              open.kind === 'nativeIntegration' && open.opts?.nativeUi ? nativeUiTitle(open.opts.nativeUi) : undefined
-            }
-            className={
-              // Agent editors: the narrowest width that keeps the Visibility tiles two-up beside the section rail.
-              open.kind === 'agent' ||
-              open.kind === 'editAgent' ||
-              (open.kind === 'nativeIntegration' &&
-                (open.opts?.nativeUi?.resourceUri === AGENT_SETUP_URI ||
-                  open.opts?.nativeUi?.resourceUri === AGENT_TOOLS_URI))
-                ? 'modal desktop:max-w-[830px]'
-                : (open.kind === 'integration' && !open.opts?.botId) || open.kind === 'nativeIntegration'
-                  ? 'modal desktop:max-w-[700px]'
-                  : 'modal'
-            }
-          >
-            {open.kind === 'nativeIntegration' && open.opts?.nativeUi && (
-              <NativeIntegrationDialog
-                ui={open.opts.nativeUi}
-                onClose={() => closeNativeIntegration(open.opts!.nativeRequestId!)}
-                onCompleted={open.opts.onCompleted!}
-              />
-            )}
-            {/* `group` with no target creates; with one it renames — a group has one property. */}
-            {open.kind === 'group' && <GroupModal group={open.target as MemberSetRow | undefined} onClose={close} />}
-            {open.kind === 'deleteGroup' && open.target && (
-              <DeleteGroupModal group={open.target as MemberSetRow} onClose={close} />
-            )}
-            {open.kind === 'agent' && <AddAgentModal onClose={close} />}
-            {open.kind === 'computer' && <AddComputerModal onClose={close} />}
-            {open.kind === 'addDevice' && <AddDeviceModal onClose={close} onDeviceAdded={open.opts?.onDeviceAdded} />}
-            {open.kind === 'poolComputer' && <AddPoolComputer onClose={close} />}
-            {/* Opened from an agent's "Add daemon" affordance: once the daemon connects,
+        <Dialog
+          onClose={requestClose}
+          ariaLabel={
+            open.kind === 'nativeIntegration' && open.opts?.nativeUi ? nativeUiTitle(open.opts.nativeUi) : undefined
+          }
+          className={
+            // Agent editors: the narrowest width that keeps the Visibility tiles two-up beside the section rail.
+            open.kind === 'agent' ||
+            open.kind === 'editAgent' ||
+            (open.kind === 'nativeIntegration' &&
+              (open.opts?.nativeUi?.resourceUri === AGENT_SETUP_URI ||
+                open.opts?.nativeUi?.resourceUri === AGENT_TOOLS_URI))
+              ? 'desktop:max-w-[830px]'
+              : (open.kind === 'integration' && !open.opts?.botId) || open.kind === 'nativeIntegration'
+                ? 'desktop:max-w-[700px]'
+                : undefined
+          }
+        >
+          {open.kind === 'nativeIntegration' && open.opts?.nativeUi && (
+            <NativeIntegrationDialog
+              ui={open.opts.nativeUi}
+              onClose={() => closeNativeIntegration(open.opts!.nativeRequestId!)}
+              onCompleted={open.opts.onCompleted!}
+            />
+          )}
+          {/* `group` with no target creates; with one it renames — a group has one property. */}
+          {open.kind === 'group' && <GroupModal group={open.target as MemberSetRow | undefined} onClose={close} />}
+          {open.kind === 'deleteGroup' && open.target && (
+            <DeleteGroupModal group={open.target as MemberSetRow} onClose={close} />
+          )}
+          {open.kind === 'agent' && <AddAgentModal onClose={close} />}
+          {open.kind === 'computer' && <AddComputerModal onClose={close} />}
+          {open.kind === 'addDevice' && <AddDeviceModal onClose={close} onDeviceAdded={open.opts?.onDeviceAdded} />}
+          {open.kind === 'poolComputer' && <AddPoolComputer onClose={close} />}
+          {/* Opened from an agent's "Add daemon" affordance: once the daemon connects,
                 Continue chains back into that agent's edit dialog with the fresh daemon
                 selected in the placement picker. */}
-            {open.kind === 'daemon' && (
-              <AddDaemonModal
-                onClose={close}
-                onDone={
-                  open.target
-                    ? (daemonId) => openModal('editAgent', open.target, { ...open.opts, daemonId })
-                    : undefined
-                }
-                registerDismiss={registerDismiss}
-              />
-            )}
-            {/* Reconnect fixes the app; ordinary adds either fix the calling agent or offer a picker. */}
-            {open.kind === 'integration' &&
-              (open.opts?.botId ? (
-                <ReconnectIntegrationModal botId={open.opts.botId} onClose={close} />
-              ) : open.target ? (
-                <AddIntegrationModal
-                  agent={open.target as Agent}
-                  initialPlatform={open.opts?.platform}
-                  initialFeishuRegion={open.opts?.feishuRegion}
-                  onClose={close}
-                />
-              ) : (
-                <AddIntegrationForOrgModal
-                  initialPlatform={open.opts?.platform}
-                  initialFeishuRegion={open.opts?.feishuRegion}
-                  onClose={close}
-                />
-              ))}
-            {open.kind === 'deleteIntegration' && open.target && (
-              <DeleteIntegrationModal integration={open.target as IntegrationRow} onClose={close} />
-            )}
-            {open.kind === 'deleteHook' && open.target && (
-              <DeleteHookModal hook={open.target as HookDto | HookDto[]} onClose={close} />
-            )}
-            {open.kind === 'cron' && <AddCronModal cron={open.target as CronDto | undefined} onClose={close} />}
-            {open.kind === 'reconnectDaemon' && open.target && (
-              <ReconnectDaemonModal daemon={open.target as DaemonRow} onClose={close} />
-            )}
-            {open.kind === 'deleteDaemon' && open.target && (
-              <DeleteDaemonModal daemon={open.target as DaemonRow} onClose={close} />
-            )}
-            {open.kind === 'upgradeDaemon' && open.target && (
-              <DaemonLifecycleModal daemon={open.target as DaemonRow} mode="upgrade" onClose={close} />
-            )}
-            {open.kind === 'restartDaemon' && open.target && (
-              <DaemonLifecycleModal daemon={open.target as DaemonRow} mode="restart" onClose={close} />
-            )}
-            {open.kind === 'editDaemon' && open.target && (
-              <EditDaemonModal daemon={open.target as DaemonRow} onClose={close} />
-            )}
-            {(open.kind === 'approveDaemon' || open.kind === 'revokeDaemon') && open.target && (
-              <DaemonApprovalModal
-                daemon={open.target as DaemonRow}
-                revoke={open.kind === 'revokeDaemon'}
-                onClose={close}
-              />
-            )}
-            {open.kind === 'deleteAgent' && open.target && (
-              <DeleteAgentModal agent={open.target as Agent} onClose={close} />
-            )}
-            {open.kind === 'editAgent' && open.target && (
-              <EditAgentModal
+          {open.kind === 'daemon' && (
+            <AddDaemonModal
+              onClose={close}
+              onDone={
+                open.target ? (daemonId) => openModal('editAgent', open.target, { ...open.opts, daemonId }) : undefined
+              }
+              registerDismiss={registerDismiss}
+            />
+          )}
+          {/* Reconnect fixes the app; ordinary adds either fix the calling agent or offer a picker. */}
+          {open.kind === 'integration' &&
+            (open.opts?.botId ? (
+              <ReconnectIntegrationModal botId={open.opts.botId} onClose={close} />
+            ) : open.target ? (
+              <AddIntegrationModal
                 agent={open.target as Agent}
-                focusSection={open.opts?.focusSection}
-                preselectDaemonId={open.opts?.daemonId}
-                {...(open.opts?.onSaved ? { onSaved: open.opts.onSaved } : {})}
+                initialPlatform={open.opts?.platform}
+                initialFeishuRegion={open.opts?.feishuRegion}
                 onClose={close}
               />
-            )}
-            {open.kind === 'editAgentDesc' && open.target && (
-              <EditDescriptionModal agent={open.target as Agent} onClose={close} />
-            )}
-            {/* The "Login required" warning on a runtime row — the command belongs on that host. */}
-            {open.kind === 'runtimeLogin' && open.target && (
-              <RuntimeLoginModal target={open.target as RuntimeLoginTarget} onClose={close} />
-            )}
-            {open.kind === 'editProfile' && <EditProfileModal onClose={close} />}
-            {open.kind === 'editOrg' && <EditOrgModal onClose={close} />}
-          </div>
-        </Scrim>
+            ) : (
+              <AddIntegrationForOrgModal
+                initialPlatform={open.opts?.platform}
+                initialFeishuRegion={open.opts?.feishuRegion}
+                onClose={close}
+              />
+            ))}
+          {open.kind === 'deleteIntegration' && open.target && (
+            <DeleteIntegrationModal integration={open.target as IntegrationRow} onClose={close} />
+          )}
+          {open.kind === 'deleteHook' && open.target && (
+            <DeleteHookModal hook={open.target as HookDto | HookDto[]} onClose={close} />
+          )}
+          {open.kind === 'cron' && <AddCronModal cron={open.target as CronDto | undefined} onClose={close} />}
+          {open.kind === 'reconnectDaemon' && open.target && (
+            <ReconnectDaemonModal daemon={open.target as DaemonRow} onClose={close} />
+          )}
+          {open.kind === 'deleteDaemon' && open.target && (
+            <DeleteDaemonModal daemon={open.target as DaemonRow} onClose={close} />
+          )}
+          {open.kind === 'upgradeDaemon' && open.target && (
+            <DaemonLifecycleModal daemon={open.target as DaemonRow} mode="upgrade" onClose={close} />
+          )}
+          {open.kind === 'restartDaemon' && open.target && (
+            <DaemonLifecycleModal daemon={open.target as DaemonRow} mode="restart" onClose={close} />
+          )}
+          {open.kind === 'editDaemon' && open.target && (
+            <EditDaemonModal daemon={open.target as DaemonRow} onClose={close} />
+          )}
+          {(open.kind === 'approveDaemon' || open.kind === 'revokeDaemon') && open.target && (
+            <DaemonApprovalModal
+              daemon={open.target as DaemonRow}
+              revoke={open.kind === 'revokeDaemon'}
+              onClose={close}
+            />
+          )}
+          {open.kind === 'deleteAgent' && open.target && (
+            <DeleteAgentModal agent={open.target as Agent} onClose={close} />
+          )}
+          {open.kind === 'editAgent' && open.target && (
+            <EditAgentModal
+              agent={open.target as Agent}
+              focusSection={open.opts?.focusSection}
+              preselectDaemonId={open.opts?.daemonId}
+              {...(open.opts?.onSaved ? { onSaved: open.opts.onSaved } : {})}
+              onClose={close}
+            />
+          )}
+          {open.kind === 'editAgentDesc' && open.target && (
+            <EditDescriptionModal agent={open.target as Agent} onClose={close} />
+          )}
+          {/* The "Login required" warning on a runtime row — the command belongs on that host. */}
+          {open.kind === 'runtimeLogin' && open.target && (
+            <RuntimeLoginModal target={open.target as RuntimeLoginTarget} onClose={close} />
+          )}
+          {open.kind === 'editProfile' && <EditProfileModal onClose={close} />}
+          {open.kind === 'editOrg' && <EditOrgModal onClose={close} />}
+        </Dialog>
       )}
     </Ctx.Provider>
   )

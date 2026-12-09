@@ -1,9 +1,9 @@
 'use client'
 
-import { useId, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { Button, Icon } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Button } from '@/components/ui'
+import { Dialog, DialogBody, DialogFooter, DialogHeader } from '@/components/ui/Dialog'
 
 export function ConfirmationDialog({
   title,
@@ -32,51 +32,31 @@ export function ConfirmationDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Common.actions')
-  const titleId = useId()
 
   return (
-    <Scrim onEscape={busy ? undefined : onClose}>
-      <div className="modal max-w-[480px]" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="modalhead">
-          {destructive ? (
-            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-              <Icon name="triangle-exclamation-point" size={16} color="var(--status-error)" />
-            </span>
-          ) : (
-            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-paused-soft)">
-              <Icon name="triangle-exclamation-point" size={16} color="var(--amber-500)" />
-            </span>
-          )}
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {title}
-          </span>
-          <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <div className="font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">{children}</div>
-          {error ? (
-            <div
-              className="mt-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)"
-              role="alert"
-            >
-              {error}
-            </div>
-          ) : null}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            {cancelLabel ?? t('cancel')}
+    <Dialog onClose={onClose} busy={busy} className="max-w-[480px]">
+      <DialogHeader icon="triangle-exclamation-point" tone={destructive ? 'danger' : 'warning'}>
+        {title}
+      </DialogHeader>
+      <DialogBody>
+        <div className="font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">{children}</div>
+        {error ? (
+          <div className="mt-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)" role="alert">
+            {error}
+          </div>
+        ) : null}
+      </DialogBody>
+      <DialogFooter>
+        <div className="flex-1" />
+        <Button variant="ghost" disabled={busy} onClick={onClose}>
+          {cancelLabel ?? t('cancel')}
+        </Button>
+        {onConfirm && (
+          <Button variant={destructive ? 'danger' : 'primary'} disabled={busy} onClick={onConfirm}>
+            {busy ? busyLabel : confirmLabel}
           </Button>
-          {onConfirm && (
-            <Button variant={destructive ? 'danger' : 'primary'} disabled={busy} onClick={onConfirm}>
-              {busy ? busyLabel : confirmLabel}
-            </Button>
-          )}
-        </div>
-      </div>
-    </Scrim>
+        )}
+      </DialogFooter>
+    </Dialog>
   )
 }

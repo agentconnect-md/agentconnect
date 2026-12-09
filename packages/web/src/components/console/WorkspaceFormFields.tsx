@@ -7,6 +7,7 @@ import { AzureDevOpsMark, GiteaMark, GithubMark, GitlabMark } from '@/components
 import { CodeHostMark } from '@/components/console/CodeHostMark'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { useOverlayRoot } from '@/components/ui/Dialog'
 import { CODE_HOST_PROJECTION, PICKABLE_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { featureFlagEnabled } from '@/lib/feature-flags'
 import type { AzureDevOpsRepositoryChoice } from '@/lib/azure-devops-repositories'
@@ -612,6 +613,7 @@ function RepositoryPickerField({
   const t = useTranslations('Integrations.dialog.workspaceFields')
   const triggerRef = useRef<HTMLDivElement>(null)
   const [menuStyle, setMenuStyle] = useState<RepositoryMenuStyle | null>(null)
+  const overlayRoot = useOverlayRoot()
 
   useLayoutEffect(() => {
     if (!open) return
@@ -667,6 +669,7 @@ function RepositoryPickerField({
       </div>
       {open &&
         menuStyle &&
+        overlayRoot &&
         createPortal(
           <>
             <div className="fixed inset-0 z-[1090]" onClick={onClose} />
@@ -692,7 +695,7 @@ function RepositoryPickerField({
               {children}
             </div>
           </>,
-          document.body
+          overlayRoot
         )}
       {note}
     </div>
