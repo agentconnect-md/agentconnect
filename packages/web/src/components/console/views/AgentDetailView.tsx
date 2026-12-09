@@ -408,7 +408,7 @@ function AgentDetail() {
     sessions: agentSessionRows,
     total: agentSessionTotal,
     isLoading: agentSessionsLoading
-  } = useSessionList(MOCK_MODE ? null : activeOrg?.id, { agentId: id, excludeTasks: true })
+  } = useSessionList(MOCK_MODE ? null : activeOrg?.id, { agentId: id, kinds: ['conversation', 'dream'] })
   const {
     sessions: workspaceSessionRows,
     nextCursor: workspaceSessionsNextCursor,

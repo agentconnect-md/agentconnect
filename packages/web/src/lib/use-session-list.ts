@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useMemo } from 'react'
 import useSWRInfinite from 'swr/infinite'
-import { fetchConversations, fetchSessions, type SessionListFilters, type SessionListPage } from '@/lib/api'
+import {
+  fetchConversations,
+  fetchSessions,
+  SESSION_KINDS,
+  type SessionKind,
+  type SessionListFilters,
+  type SessionListPage
+} from '@/lib/api'
 import { accessNotificationSnapshot } from '@/lib/access-notification-snapshot'
 import { consoleKeys } from '@/lib/swr-keys'
 
@@ -28,6 +35,17 @@ export function sessionFilterAgentKey(agentId: SessionListFilters['agentId']): s
   return (typeof agentId === 'string' ? [agentId] : [...agentId]).filter(Boolean).sort().join(',')
 }
 
+/** The kind filter as one scalar SWR key part, in a fixed order so the same set addresses one cache entry. */
+export function sessionFilterKindsKey(kinds: SessionListFilters['kinds']): string {
+  if (!kinds) return ''
+  return SESSION_KINDS.filter((kind) => kinds.includes(kind)).join(',')
+}
+
+/** The kinds a key part names, back as the filter's list. */
+export function sessionKindsFromKey(key: string): SessionKind[] | undefined {
+  return key ? (key.split(',') as SessionKind[]) : undefined
+}
+
 export function useSessionList(
   orgId: string | null | undefined,
   filters: SessionListFilters = {},
@@ -48,8 +66,7 @@ export function useSessionList(
   const channel = filters.channel ?? ''
   const triggeredBy = filters.triggeredBy ?? ''
   const githubRepoId = filters.githubRepoId ?? ''
-  const tasks = filters.excludeTasks ? 'exclude' : ''
-  const dreams = filters.excludeDreams ? 'exclude' : ''
+  const kinds = sessionFilterKindsKey(filters.kinds)
   const mine = filters.mine ? 'mine' : ''
   const getKey = useCallback(
     (pageIndex: number, previousPage: SessionListPage | null) => {
@@ -67,12 +84,11 @@ export function useSessionList(
         triggeredBy,
         githubRepoId,
         grouped ? 'grouped' : 'flat',
-        tasks,
-        dreams,
+        kinds,
         mine
       )
     },
-    [agentId, channel, dreams, githubRepoId, grouped, integration, mine, orgId, platform, tasks, triggeredBy]
+    [agentId, channel, githubRepoId, grouped, integration, kinds, mine, orgId, platform, triggeredBy]
   )
   const {
     data: pages = [],
@@ -98,8 +114,7 @@ export function useSessionList(
         keyTriggeredBy,
         keyGithubRepoId,
         keyView,
-        keyTasks,
-        keyDreams,
+        keyKinds,
         keyMine
       ] = args as SessionPageKey
       const fetchPage = keyView === 'grouped' ? fetchConversations : fetchSessions
@@ -110,8 +125,7 @@ export function useSessionList(
         ...(keyChannel ? { channel: keyChannel } : {}),
         ...(keyTriggeredBy ? { triggeredBy: keyTriggeredBy } : {}),
         ...(keyGithubRepoId ? { githubRepoId: keyGithubRepoId } : {}),
-        ...(keyTasks === 'exclude' ? { excludeTasks: true } : {}),
-        ...(keyDreams === 'exclude' ? { excludeDreams: true } : {}),
+        ...(keyKinds ? { kinds: sessionKindsFromKey(keyKinds) } : {}),
         ...(keyMine ? { mine: true } : {})
       })
     },

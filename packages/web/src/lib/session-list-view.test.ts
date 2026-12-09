@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isDefaultSessionKinds,
   isFlatSessionView,
+  sessionListKinds,
   sessionListSearchParams,
-  showsDreams,
-  showsTasks,
-  withShowDreams,
-  withShowTasks
+  withSessionListKinds
 } from './session-list-view'
 
 describe('session list view query', () => {
@@ -19,25 +18,30 @@ describe('session list view query', () => {
     expect(sessionListSearchParams(params).toString()).toBe('view=flat&agent=agent-1')
   })
 
-  it('hides tasks unless the Show tasks toggle is on, and carries the toggle', () => {
-    expect(showsTasks(new URLSearchParams(''))).toBe(false)
-    expect(showsTasks(new URLSearchParams('tasks=hide'))).toBe(false)
-    expect(showsTasks(new URLSearchParams('tasks=show'))).toBe(true)
-    expect(sessionListSearchParams(new URLSearchParams('agent=agent-1&tasks=show')).toString()).toBe(
-      'agent=agent-1&tasks=show'
-    )
-    expect(withShowTasks(new URLSearchParams('agent=agent-1'), true).toString()).toBe('agent=agent-1&tasks=show')
-    expect(withShowTasks(new URLSearchParams('agent=agent-1&tasks=show'), false).toString()).toBe('agent=agent-1')
+  it('lists conversations alone unless the Type filter names other kinds, in a fixed order', () => {
+    expect(sessionListKinds(new URLSearchParams(''))).toEqual(['conversation'])
+    expect(sessionListKinds(new URLSearchParams('type=nonsense'))).toEqual(['conversation'])
+    expect(sessionListKinds(new URLSearchParams('type=task'))).toEqual(['task'])
+    expect(sessionListKinds(new URLSearchParams('type=dream&type=task&type=conversation'))).toEqual([
+      'conversation',
+      'task',
+      'dream'
+    ])
+    expect(isDefaultSessionKinds(['conversation'])).toBe(true)
+    expect(isDefaultSessionKinds(['conversation', 'task'])).toBe(false)
+    expect(isDefaultSessionKinds(['task'])).toBe(false)
   })
 
-  it('hides memory dream sessions unless their toggle is on, and carries the toggle', () => {
-    expect(showsDreams(new URLSearchParams(''))).toBe(false)
-    expect(showsDreams(new URLSearchParams('dreams=hide'))).toBe(false)
-    expect(showsDreams(new URLSearchParams('dreams=show'))).toBe(true)
-    expect(sessionListSearchParams(new URLSearchParams('tasks=show&dreams=show')).toString()).toBe(
-      'tasks=show&dreams=show'
+  it('writes the Type filter into the address, drops it at rest, and carries it to a session', () => {
+    expect(withSessionListKinds(new URLSearchParams('agent=agent-1'), ['task', 'conversation']).toString()).toBe(
+      'agent=agent-1&type=conversation&type=task'
     )
-    expect(withShowDreams(new URLSearchParams('tasks=show'), true).toString()).toBe('tasks=show&dreams=show')
-    expect(withShowDreams(new URLSearchParams('tasks=show&dreams=show'), false).toString()).toBe('tasks=show')
+    expect(withSessionListKinds(new URLSearchParams('agent=agent-1&type=task'), ['conversation']).toString()).toBe(
+      'agent=agent-1'
+    )
+    expect(sessionListSearchParams(new URLSearchParams('agent=agent-1&type=dream')).toString()).toBe(
+      'agent=agent-1&type=dream'
+    )
+    expect(sessionListSearchParams(new URLSearchParams('type=conversation')).toString()).toBe('')
   })
 })

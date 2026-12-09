@@ -673,7 +673,7 @@ As implemented (PR 8):
 
 A task's own session keeps its four-part key, `webchat:<conv>:<rootPostId>:<agent>`, so the merged
 conversation codec (merged-conversation-view.md §5.1) would group it as a conversation of its own.
-Session lists leave tasks out by default and list them under "Show tasks" through
+Session lists leave tasks out by default and list them under the Type filter's Tasks through
 `taskParentSessionId` (product-conventions.md "Tasks"), so a task thread appears only there, as its
 own entry linked to its coordinator, never folded into the coordinator's entry.
 

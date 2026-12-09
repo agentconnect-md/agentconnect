@@ -34,6 +34,7 @@ import {
   type PushTriggerPolicy
 } from '../push-trigger.js'
 import { fromDbHookKind, isStoredHookKind } from '../hook-kind.js'
+import { SESSION_KINDS } from '../ports.js'
 import type {
   HookKind,
   SessionRepo,
@@ -63,7 +64,8 @@ import type {
   SessionExternalAccessPolicyRecord,
   ExternalAccessPolicyState,
   ExecutorObservation,
-  ExecutorHint
+  ExecutorHint,
+  SessionKind
 } from '../ports.js'
 import { AgentId, BotId, DaemonId, LaunchId, OrgId, SessionId } from '../../domain/ids.js'
 import { sessionKeyStr, type SessionKey } from '../../domain/sessionKey.js'
@@ -398,6 +400,22 @@ function conversationParticipantsSql(q: SessionFilterQuery, a: Prisma.Sql, probe
   })
 }
 
+/** The rows of the asked kinds; null when every kind is asked for. */
+function sessionKindSql(kinds: readonly SessionKind[] | undefined, a: Prisma.Sql): Prisma.Sql | null {
+  if (!kinds || SESSION_KINDS.every((kind) => kinds.includes(kind))) return null
+  const subsession = `${SUBSESSION_COORDINATE_PREFIX}%`
+  // A threaded task runs on its platform thread rather than a `subsession:` one; the session that owns it marks it a task.
+  const arms: Record<SessionKind, Prisma.Sql> = {
+    conversation: Prisma.sql`((${a}."thread" IS NULL OR ${a}."thread" NOT LIKE ${subsession}) AND ${a}."taskParentSessionId" IS NULL AND ${a}."platform" IS DISTINCT FROM 'dream')`,
+    task: Prisma.sql`(${a}."thread" LIKE ${subsession} OR ${a}."taskParentSessionId" IS NOT NULL)`,
+    dream: Prisma.sql`${a}."platform" = 'dream'`
+  }
+  return Prisma.sql`(${Prisma.join(
+    kinds.map((kind) => arms[kind]),
+    ' OR '
+  )})`
+}
+
 function pageWhereSql(
   q: SessionFilterQuery,
   includeCursor: boolean,
@@ -421,13 +439,8 @@ function pageWhereSql(
   if (startedBy.length || sharedWith.length)
     filters.push(Prisma.sql`(${Prisma.join([...startedBy, ...sharedWith], ' OR ')})`)
   if (q.activityState) filters.push(Prisma.sql`${a}."activityState" = ${q.activityState}::"ActivityState"`)
-  if (q.excludeSubsessions) {
-    // A threaded task runs on its platform thread rather than a `subsession:` one; the session that owns it marks it a task.
-    filters.push(
-      Prisma.sql`((${a}."thread" IS NULL OR ${a}."thread" NOT LIKE ${`${SUBSESSION_COORDINATE_PREFIX}%`}) AND ${a}."taskParentSessionId" IS NULL)`
-    )
-  }
-  if (q.excludeDreams) filters.push(Prisma.sql`${a}."platform" IS DISTINCT FROM 'dream'`)
+  const kinds = sessionKindSql(q.kinds, a)
+  if (kinds) filters.push(kinds)
   if (q.hookTriggerIds) {
     const repository = hookTriggerSql(q.hookTriggerIds, a)
     const installation = q.hookTriggerInstallationChannel

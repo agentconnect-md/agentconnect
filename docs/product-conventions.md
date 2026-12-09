@@ -2132,11 +2132,11 @@ The session page shows no hierarchy. Its Sessions tab's Related list is flat and
 sessions only, each with a visible label: the session that started this one, "Started by", and
 the sessions this one called or woke, "References", plus a merged conversation's attribution rows.
 Tasks never appear there; they are in the Tasks tab. A phone's related-sessions card follows the
-same rules. The All sessions list leaves tasks out by default and offers a "Show tasks" filter that
-lists them too; the choice is kept in the page's address like the other filters, and the Control
-Plane applies it, so every page of results stays full. Memory dream sessions follow the same rule
-behind their own "Show dreams" filter, and Home's Recent sessions never lists them; a dream's
-session stays reachable from the agent's Dreams history.
+same rules. The All sessions list shows conversations by default, and its Type filter ticks any
+mix of conversations, tasks and memory dream sessions, one of them alone included; the last ticked
+type stays ticked. The choice is kept in the page's address like the other filters, and the Control
+Plane applies it, so every page of results stays full. Home's Recent sessions lists conversations
+only; a dream's session stays reachable from the agent's Dreams history.
 
 A person can also ask the conversation that delegated a task to stop it, on any platform:
 "stop the one writing the release notes". The agent asks which one is meant only when that is not

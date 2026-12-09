@@ -1784,8 +1784,8 @@ export default function SessionDetailView() {
     isLoading: seededRailLoading
   } = useSessionList(
     MOCK_MODE || !railQuery ? null : activeOrg?.id,
-    // Tasks belong to their session's Tasks tab, so the rail lists sessions only, as All sessions does by default.
-    { ...(railQuery ?? {}), excludeTasks: true },
+    // Tasks belong to their session's Tasks tab, so the rail leaves them out.
+    { ...(railQuery ?? {}), kinds: ['conversation', 'dream'] },
     { grouped: !flatView }
   )
   // Which panel is on screen. Sessions is where a session page opens; every other tab is one the reader asked for.
@@ -2151,7 +2151,7 @@ export default function SessionDetailView() {
   const railSeedWidened = !MOCK_MODE && railSeedKeyNow !== '' && widenedSeed === railSeedKeyNow
   const { sessions: widenedRailRows, total: widenedRailTotal } = useSessionList(
     railSeedWidened ? activeOrg?.id : null,
-    { excludeTasks: true },
+    { kinds: ['conversation', 'dream'] },
     { grouped: !flatView }
   )
   const railSessionRows = railSeedWidened ? widenedRailRows : seededRailRows

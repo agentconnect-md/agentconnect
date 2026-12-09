@@ -1,43 +1,43 @@
+import { SESSION_KINDS, type SessionKind } from './api'
+
 const SESSION_FILTER_KEYS = ['agent', 'integration', 'channel', 'trigger'] as const
 
-type SearchParamsReader = Pick<URLSearchParams, 'get'>
+type SearchParamsReader = Pick<URLSearchParams, 'get' | 'getAll'>
 
-/** The All sessions toggle that lists tasks beside conversations; tasks are hidden unless it is on. */
-export const SHOW_TASKS_PARAM = 'tasks'
-const SHOW_TASKS_VALUE = 'show'
-
-/** The All sessions toggle that lists memory dream sessions; they are hidden unless it is on. */
-export const SHOW_DREAMS_PARAM = 'dreams'
-const SHOW_DREAMS_VALUE = 'show'
+/** The All sessions Type filter: repeated once per kind it shows, absent while it shows conversations alone. */
+export const SESSION_TYPE_PARAM = 'type'
+const DEFAULT_KINDS: readonly SessionKind[] = ['conversation']
 
 export function isFlatSessionView(params: SearchParamsReader): boolean {
   return params.get('view') === 'flat'
 }
 
-/** Whether the list shows tasks (delegated tasks, follow-ups, approved proposals) as well as conversations. */
-export function showsTasks(params: SearchParamsReader): boolean {
-  return params.get(SHOW_TASKS_PARAM) === SHOW_TASKS_VALUE
+/** The kinds the list shows, in a fixed order; conversations alone unless the address names others. */
+export function sessionListKinds(params: SearchParamsReader): SessionKind[] {
+  const named = new Set(params.getAll(SESSION_TYPE_PARAM))
+  const kinds = SESSION_KINDS.filter((kind) => named.has(kind))
+  return kinds.length > 0 ? kinds : [...DEFAULT_KINDS]
 }
 
-/** `params` with the Show tasks toggle set to `on`, every other key kept. */
-export function withShowTasks(params: URLSearchParams, on: boolean): URLSearchParams {
+/** Whether the list shows conversations alone, the Type filter's resting state. */
+export function isDefaultSessionKinds(kinds: readonly SessionKind[]): boolean {
+  return kinds.length === DEFAULT_KINDS.length && DEFAULT_KINDS.every((kind) => kinds.includes(kind))
+}
+
+/** `params` with the Type filter set to `kinds`, every other key kept. */
+export function withSessionListKinds(params: URLSearchParams, kinds: readonly SessionKind[]): URLSearchParams {
   const next = new URLSearchParams(params.toString())
-  if (on) next.set(SHOW_TASKS_PARAM, SHOW_TASKS_VALUE)
-  else next.delete(SHOW_TASKS_PARAM)
+  next.delete(SESSION_TYPE_PARAM)
+  appendKinds(
+    next,
+    SESSION_KINDS.filter((kind) => kinds.includes(kind))
+  )
   return next
 }
 
-/** Whether the list shows memory dream sessions as well as conversations. */
-export function showsDreams(params: SearchParamsReader): boolean {
-  return params.get(SHOW_DREAMS_PARAM) === SHOW_DREAMS_VALUE
-}
-
-/** `params` with the Show dreams toggle set to `on`, every other key kept. */
-export function withShowDreams(params: URLSearchParams, on: boolean): URLSearchParams {
-  const next = new URLSearchParams(params.toString())
-  if (on) next.set(SHOW_DREAMS_PARAM, SHOW_DREAMS_VALUE)
-  else next.delete(SHOW_DREAMS_PARAM)
-  return next
+function appendKinds(params: URLSearchParams, kinds: readonly SessionKind[]): void {
+  if (kinds.length === 0 || isDefaultSessionKinds(kinds)) return
+  for (const kind of kinds) params.append(SESSION_TYPE_PARAM, kind)
 }
 
 /** Query state that remains meaningful while moving between the Sessions list
@@ -49,7 +49,6 @@ export function sessionListSearchParams(params: SearchParamsReader): URLSearchPa
     const value = params.get(key)
     if (value && value !== 'all') next.set(key, value)
   }
-  if (showsTasks(params)) next.set(SHOW_TASKS_PARAM, SHOW_TASKS_VALUE)
-  if (showsDreams(params)) next.set(SHOW_DREAMS_PARAM, SHOW_DREAMS_VALUE)
+  appendKinds(next, sessionListKinds(params))
   return next
 }

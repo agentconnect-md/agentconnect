@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// All sessions hides tasks (delegated tasks, follow-ups, approved proposals) and memory dream sessions unless their toggle is on: a URL param the list and facet reads pass to the CP, on desktop and in the phone's filter sheet.
+// All sessions lists conversations unless its Type filter ticks tasks or memory dreams too, or instead: a URL param the list and facet reads pass to the CP, on desktop and in the phone's filter sheet.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -88,7 +88,15 @@ async function render() {
   })
 }
 
-const toggle = () => document.querySelector<HTMLButtonElement>('[data-show-tasks]')
+const typeButton = () => document.querySelector<HTMLButtonElement>('button[aria-label="Filter types"]')
+const typeOption = (label: string) =>
+  Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-multiselectable="true"] [role="option"]')).find(
+    (option) => option.textContent === label
+  )
+const sheetPill = (label: string) =>
+  Array.from(document.querySelectorAll<HTMLButtonElement>('.msheet-scrim button')).find(
+    (button) => button.textContent === label
+  )
 
 beforeEach(() => {
   mocks.search = ''
@@ -106,90 +114,66 @@ afterEach(async () => {
   mocks.replace.mockClear()
 })
 
-describe('SessionsView, Show tasks', () => {
-  it('asks the CP to leave tasks out by default, for the rows and the facets alike', async () => {
+describe('SessionsView, the Type filter', () => {
+  it('asks the CP for conversations alone by default, for the rows and the facets alike', async () => {
     await render()
-    expect(mocks.listFilters.at(-1)).toEqual({ excludeTasks: true, excludeDreams: true })
-    expect(mocks.facetFilters.at(-1)).toEqual({ excludeTasks: true, excludeDreams: true })
-    expect(toggle()?.getAttribute('aria-pressed')).toBe('false')
-    expect(toggle()?.textContent).toBe('Show tasks')
+    expect(mocks.listFilters.at(-1)).toEqual({ kinds: ['conversation'] })
+    expect(mocks.facetFilters.at(-1)).toEqual({ kinds: ['conversation'] })
+    expect(typeButton()?.textContent).toBe('Conversations')
   })
 
-  it('turns the toggle on through the URL, keeping the other filters', async () => {
+  it('ticks a kind through the URL, keeping the other filters and the menu open', async () => {
     mocks.search = 'agent=agent-a'
     await render()
-    await act(async () => toggle()?.click())
-    expect(mocks.replace).toHaveBeenCalledWith('/acme/sessions?agent=agent-a&tasks=show')
+    await act(async () => typeButton()?.click())
+    await act(async () => typeOption('Tasks')?.click())
+    expect(mocks.replace).toHaveBeenCalledWith('/acme/sessions?agent=agent-a&type=conversation&type=task')
+    expect(typeOption('Memory dreams')).toBeDefined()
   })
 
-  it('lists tasks once the toggle is on, and turns it off again', async () => {
-    mocks.search = 'tasks=show'
+  it('lists one kind alone, and keeps its last kind ticked', async () => {
+    mocks.search = 'type=task'
     await render()
-    expect(mocks.listFilters.at(-1)).toEqual({ excludeDreams: true })
-    expect(mocks.facetFilters.at(-1)).toEqual({ excludeDreams: true })
-    expect(toggle()?.getAttribute('aria-pressed')).toBe('true')
-    await act(async () => toggle()?.click())
-    expect(mocks.replace).toHaveBeenCalledWith('/acme/sessions')
+    expect(mocks.listFilters.at(-1)).toEqual({ kinds: ['task'] })
+    expect(mocks.facetFilters.at(-1)).toEqual({ kinds: ['task'] })
+    expect(typeButton()?.textContent).toBe('Tasks')
+    await act(async () => typeButton()?.click())
+    expect(typeOption('Tasks')?.getAttribute('aria-selected')).toBe('true')
+    expect(typeOption('Tasks')?.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => typeOption('Tasks')?.click())
+    expect(mocks.replace).not.toHaveBeenCalled()
   })
 
-  it('offers the same choice in the phone’s filter sheet, and a chip that clears it', async () => {
+  it('names every ticked kind, and unticks one back to rest', async () => {
+    mocks.search = 'type=conversation&type=task&type=dream'
     await render()
-    await act(async () => mocks.openSheet?.())
-    const pill = Array.from(document.querySelectorAll<HTMLButtonElement>('.msheet-scrim button')).find(
-      (button) => button.textContent === 'Show tasks'
-    )
-    expect(pill).toBeDefined()
-    await act(async () => pill?.click())
-    expect(mocks.replace).toHaveBeenCalledWith('/acme/sessions?tasks=show')
+    expect(mocks.listFilters.at(-1)).toEqual({ kinds: ['conversation', 'task', 'dream'] })
+    expect(typeButton()?.textContent).toBe('Conversations, tasks, dreams')
+    await act(async () => typeButton()?.click())
+    await act(async () => typeOption('Conversations')?.click())
+    expect(mocks.replace).toHaveBeenLastCalledWith('/acme/sessions?type=task&type=dream')
 
     if (root) await act(async () => root?.unmount())
     host?.remove()
-    mocks.search = 'tasks=show'
+    mocks.search = 'type=conversation&type=dream'
     await render()
-    const clear = document.querySelector<HTMLElement>('[aria-label="Clear Tasks filter"]')
-    expect(clear).not.toBeNull()
-    await act(async () => clear?.click())
+    await act(async () => typeButton()?.click())
+    await act(async () => typeOption('Memory dreams')?.click())
     expect(mocks.replace).toHaveBeenLastCalledWith('/acme/sessions')
   })
-})
-
-describe('SessionsView, Show dreams', () => {
-  const dreamToggle = () => document.querySelector<HTMLButtonElement>('[data-show-dreams]')
-
-  it('turns the toggle on through the URL, keeping the other filters', async () => {
-    mocks.search = 'tasks=show'
-    await render()
-    expect(dreamToggle()?.getAttribute('aria-pressed')).toBe('false')
-    expect(dreamToggle()?.textContent).toBe('Show dreams')
-    await act(async () => dreamToggle()?.click())
-    expect(mocks.replace).toHaveBeenCalledWith('/acme/sessions?tasks=show&dreams=show')
-  })
-
-  it('lists memory dream sessions once the toggle is on, and turns it off again', async () => {
-    mocks.search = 'dreams=show'
-    await render()
-    expect(mocks.listFilters.at(-1)).toEqual({ excludeTasks: true })
-    expect(mocks.facetFilters.at(-1)).toEqual({ excludeTasks: true })
-    expect(dreamToggle()?.getAttribute('aria-pressed')).toBe('true')
-    await act(async () => dreamToggle()?.click())
-    expect(mocks.replace).toHaveBeenCalledWith('/acme/sessions')
-  })
 
   it('offers the same choice in the phone’s filter sheet, and a chip that clears it', async () => {
     await render()
     await act(async () => mocks.openSheet?.())
-    const pill = Array.from(document.querySelectorAll<HTMLButtonElement>('.msheet-scrim button')).find(
-      (button) => button.textContent === 'Show dreams'
-    )
-    expect(pill).toBeDefined()
-    await act(async () => pill?.click())
-    expect(mocks.replace).toHaveBeenCalledWith('/acme/sessions?dreams=show')
+    expect(sheetPill('Conversations')).toBeDefined()
+    await act(async () => sheetPill('Memory dreams')?.click())
+    expect(mocks.replace).toHaveBeenCalledWith('/acme/sessions?type=conversation&type=dream')
 
     if (root) await act(async () => root?.unmount())
     host?.remove()
-    mocks.search = 'dreams=show'
+    mocks.search = 'type=dream'
     await render()
-    const clear = document.querySelector<HTMLElement>('[aria-label="Clear Dreams filter"]')
+    const clear = document.querySelector<HTMLElement>('[aria-label="Clear Type filter"]')
     expect(clear).not.toBeNull()
     await act(async () => clear?.click())
     expect(mocks.replace).toHaveBeenLastCalledWith('/acme/sessions')
