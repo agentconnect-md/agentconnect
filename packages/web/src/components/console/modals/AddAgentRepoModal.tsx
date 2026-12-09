@@ -9,13 +9,11 @@
 // GitLab project that is not set up yet runs its provisioning saga inline before
 // the selection lands; a Gitea repository is bound by the grant itself (§6).
 //
-// This renders its own scrim/modal overlay because Edit workspace can expose it
-// as a preserved-state subview while another editor (such as GitHub hook setup)
-// remains underneath. Escape closes only this layer (capture-phase listener),
-// so a nested open never tears down the caller.
+// Its own Dialog, because Edit workspace shows it over another editor that stays mounted; Escape closes only this layer.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
+import { Dialog } from '@/components/ui/Dialog'
 import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentRepositorySelector } from '@agentconnect.md/protocol/decision'
 import { GithubMark, LoadingState } from '@/components/marks'
@@ -230,18 +228,6 @@ export default function AddAgentRepoModal({
   const [azPick, setAzPick] = useState('')
   const [azPickOpen, setAzPickOpen] = useState(false)
   const az = useAzureDevOpsRepositories(provider === 'azure-devops')
-
-  // Escape closes THIS layer only: capture-phase + stopPropagation beats the
-  // ModalProvider's bubble-phase window listener when we're nested in a dialog.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
 
   // Probe installations on open; re-probe on focus ("Install GitHub app"
   // finishes in another tab, coming back should light the picker up).
@@ -1132,66 +1118,64 @@ export default function AddAgentRepoModal({
   }
 
   return (
-    <div className="scrim">
-      <div className="modal">
-        <div className="modalhead">
-          {showBack ? (
-            <button className="iconbtn" title={t('backToWorkspace')} onClick={onClose}>
-              <Icon name="arrow-left" size={16} />
-            </button>
-          ) : (
-            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-              <span className="flex h-[17px] w-[17px] items-center justify-center">
-                <GithubMark color="var(--text-secondary)" />
-              </span>
-            </span>
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="font-sans text-[16px] font-semibold leading-normal">
-              {workspaceContext ? t('editWorkspace') : t('addRepository')}
-            </div>
-            <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-              {workspaceContext
-                ? t('authorizeAdditional', { noun: hostProjection.repoNoun })
-                : t('authorizeRepo', { host: hostProjection.label, noun: hostProjection.repoNoun })}{' '}
-              <span className="mono">{agentLabel(agent)}</span>
-            </div>
-          </div>
-          <button className="iconbtn" onClick={onExit ?? onClose}>
-            <Icon name="x" size={16} />
+    <Dialog onClose={onClose}>
+      <div className="modalhead">
+        {showBack ? (
+          <button className="iconbtn" title={t('backToWorkspace')} onClick={onClose}>
+            <Icon name="arrow-left" size={16} />
           </button>
+        ) : (
+          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
+            <span className="flex h-[17px] w-[17px] items-center justify-center">
+              <GithubMark color="var(--text-secondary)" />
+            </span>
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="font-sans text-[16px] font-semibold leading-normal">
+            {workspaceContext ? t('editWorkspace') : t('addRepository')}
+          </div>
+          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+            {workspaceContext
+              ? t('authorizeAdditional', { noun: hostProjection.repoNoun })
+              : t('authorizeRepo', { host: hostProjection.label, noun: hostProjection.repoNoun })}{' '}
+            <span className="mono">{agentLabel(agent)}</span>
+          </div>
         </div>
-        <div className="modalbody">
-          {/* A repository fixed by a manual GitHub workspace pins the host too. */}
-          {!fixedRepo && (
-            <WorkspaceModeField
-              className="mb-[18px]"
-              label={t('codeHost')}
-              value={provider}
-              modes={PICKABLE_CODE_HOST_PROVIDERS}
-              onChange={(value) => {
-                setProvider(value)
-                setErr(null)
-              }}
-            />
-          )}
-          {/* The picked host's own picker, selected through the table above. */}
-          {grantPicker[provider]()}
-          {err && <div className="font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
-        </div>
-        <div className="modalfoot">
-          <span className="flex-1" />
-          <Button variant="ghost" onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button
-            onClick={() => void submit()}
-            className={!canSubmit || saving ? 'pointer-events-none opacity-50' : undefined}
-          >
-            {saving ? t('adding') : t('add')}
-          </Button>
-        </div>
+        <button className="iconbtn" onClick={onExit ?? onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </div>
+      <div className="modalbody">
+        {/* A repository fixed by a manual GitHub workspace pins the host too. */}
+        {!fixedRepo && (
+          <WorkspaceModeField
+            className="mb-[18px]"
+            label={t('codeHost')}
+            value={provider}
+            modes={PICKABLE_CODE_HOST_PROVIDERS}
+            onChange={(value) => {
+              setProvider(value)
+              setErr(null)
+            }}
+          />
+        )}
+        {/* The picked host's own picker, selected through the table above. */}
+        {grantPicker[provider]()}
+        {err && <div className="font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
+      </div>
+      <div className="modalfoot">
+        <span className="flex-1" />
+        <Button variant="ghost" onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button
+          onClick={() => void submit()}
+          className={!canSubmit || saving ? 'pointer-events-none opacity-50' : undefined}
+        >
+          {saving ? t('adding') : t('add')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }

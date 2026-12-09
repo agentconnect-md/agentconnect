@@ -1,9 +1,10 @@
 // No 'use client' here: rendered only inside client boundaries (the Integrations view's Slack fragments, the agent page's Slack card).
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { Dialog } from '@/components/ui/Dialog'
 import type { BotDto } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
 import { slackApi } from './api'
@@ -97,15 +98,6 @@ export function SlackReplaceTokenAction({
   const [open, setOpen] = useState(false)
   const revoked = attention ?? !!(bot.revokedAt || bot.credentialRejectedAt)
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
-
   return (
     <>
       <button
@@ -122,10 +114,10 @@ export function SlackReplaceTokenAction({
       {open &&
         createPortal(
           // React events bubble through portals, so the host row must not see clicks made inside the dialog.
-          <div className="scrim" onClick={(e) => e.stopPropagation()}>
-            <div className="modal" role="dialog" aria-modal="true" aria-label={t('title')}>
+          <div className="contents" onClick={(e) => e.stopPropagation()}>
+            <Dialog onClose={() => setOpen(false)} ariaLabel={t('title')}>
               <SlackReplaceTokenModal bot={bot} onClose={() => setOpen(false)} onReplaced={onReplaced} />
-            </div>
+            </Dialog>
           </div>,
           document.body
         )}

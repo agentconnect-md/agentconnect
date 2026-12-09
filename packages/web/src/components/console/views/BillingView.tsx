@@ -7,6 +7,7 @@
 // the purchase until the service says the payment settled. The return redirect
 // itself is never treated as proof of payment.
 
+import { Dialog } from '@/components/ui/Dialog'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -834,27 +835,18 @@ function AddCreditsCard({ orgId, returnPath }: { orgId: string; returnPath: stri
 // The plan layout's purchase dialog: the Balance card's Add credits opens it instead of an inline card.
 function AddCreditsDialog({ orgId, returnPath, onClose }: { orgId: string; returnPath: string; onClose: () => void }) {
   const t = useTranslations('Billing.addCredits')
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal max-w-[520px]" role="dialog" aria-modal="true" aria-label={t('title')}>
-        <div className="modalhead">
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-          <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <AddCreditsForm orgId={orgId} returnPath={returnPath} />
-        </div>
+    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[520px]" ariaLabel={t('title')}>
+      <div className="modalhead">
+        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
+        <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </div>
+      <div className="modalbody">
+        <AddCreditsForm orgId={orgId} returnPath={returnPath} />
+      </div>
+    </Dialog>
   )
 }
 

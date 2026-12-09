@@ -2,7 +2,8 @@
 
 // The org's plan on the Billing page: the Plan card, the balance's plan-credit strip and its dialog, and the plan banners; owners' actions arrive as props.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { Dialog } from '@/components/ui/Dialog'
+import { useState, type ReactNode } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import {
@@ -727,75 +728,66 @@ const CREDIT_TAG = {
 function PlanCreditsDialog({ rows, onClose }: { rows: PlanCreditRow[]; onClose: () => void }) {
   const t = useTranslations('Billing.plan.credits')
   const { day, dayTime } = useUtcDates()
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className="modal max-w-[600px]"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('title')}
-        data-plan-credits-dialog="true"
-      >
-        <div className="modalhead">
-          <span className="cardtitle flex-1">{t('title')}</span>
-          <button className="iconbtn border-0" onClick={onClose} aria-label={t('close')}>
-            <Icon name="x" size={16} />
-          </button>
+    <Dialog
+      onClose={onClose}
+      dismissOnBackdrop
+      className="max-w-[600px]"
+      ariaLabel={t('title')}
+      data-plan-credits-dialog="true"
+    >
+      <div className="modalhead">
+        <span className="cardtitle flex-1">{t('title')}</span>
+        <button className="iconbtn border-0" onClick={onClose} aria-label={t('close')}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      {rows.length === 0 ? (
+        <div className="px-5 py-5 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary)">
+          {t('empty')}
         </div>
-        {rows.length === 0 ? (
-          <div className="px-5 py-5 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary)">
-            {t('empty')}
+      ) : (
+        <div className="overflow-x-auto">
+          <div className={`row h rounded-none ${CREDIT_GRID}`}>
+            <span>{t('columns.cycle')}</span>
+            <span className="text-right">{t('columns.granted')}</span>
+            <span className="text-right">{t('columns.remaining')}</span>
+            <span className="text-right">{t('columns.expires')}</span>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <div className={`row h rounded-none ${CREDIT_GRID}`}>
-              <span>{t('columns.cycle')}</span>
-              <span className="text-right">{t('columns.granted')}</span>
-              <span className="text-right">{t('columns.remaining')}</span>
-              <span className="text-right">{t('columns.expires')}</span>
-            </div>
-            {rows.map((r) => {
-              const expired = r.tag === 'expired'
-              return (
-                <div key={r.key} data-credit-row={r.tag} className={`row ${CREDIT_GRID}`}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={`truncate font-sans text-[13px] font-medium leading-normal ${expired ? 'text-(--text-tertiary)' : ''}`}
-                    >
-                      {r.grantedAt ? t('cycle', { date: day(r.grantedAt) }) : '—'}
-                    </span>
-                    <span
-                      className={`mono inline-flex h-[19px] flex-none items-center rounded-[4px] px-[7px] text-[10.5px] font-semibold tracking-[0.04em] uppercase ${CREDIT_TAG[r.tag]}`}
-                    >
-                      {t(`tags.${r.tag}`)}
-                    </span>
-                  </span>
-                  <span className="mono text-right text-[12.5px] text-(--text-secondary)">
-                    {r.grantedMicro === null ? '—' : fmtMicroUsd(r.grantedMicro)}
+          {rows.map((r) => {
+            const expired = r.tag === 'expired'
+            return (
+              <div key={r.key} data-credit-row={r.tag} className={`row ${CREDIT_GRID}`}>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={`truncate font-sans text-[13px] font-medium leading-normal ${expired ? 'text-(--text-tertiary)' : ''}`}
+                  >
+                    {r.grantedAt ? t('cycle', { date: day(r.grantedAt) }) : '—'}
                   </span>
                   <span
-                    className={`mono text-right text-[12.5px] ${expired ? 'text-(--text-tertiary) line-through' : ''}`}
+                    className={`mono inline-flex h-[19px] flex-none items-center rounded-[4px] px-[7px] text-[10.5px] font-semibold tracking-[0.04em] uppercase ${CREDIT_TAG[r.tag]}`}
                   >
-                    {fmtMicroUsd(r.remainingMicro)}
+                    {t(`tags.${r.tag}`)}
                   </span>
-                  <span className="mono text-right text-[12px] text-(--text-secondary)">{dayTime(r.expiresAt)}</span>
-                </div>
-              )
-            })}
-          </div>
-        )}
-        <div className="modalbody px-5 py-3.5 font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-          {t('footer')}
+                </span>
+                <span className="mono text-right text-[12.5px] text-(--text-secondary)">
+                  {r.grantedMicro === null ? '—' : fmtMicroUsd(r.grantedMicro)}
+                </span>
+                <span
+                  className={`mono text-right text-[12.5px] ${expired ? 'text-(--text-tertiary) line-through' : ''}`}
+                >
+                  {fmtMicroUsd(r.remainingMicro)}
+                </span>
+                <span className="mono text-right text-[12px] text-(--text-secondary)">{dayTime(r.expiresAt)}</span>
+              </div>
+            )
+          })}
         </div>
+      )}
+      <div className="modalbody px-5 py-3.5 font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+        {t('footer')}
       </div>
-    </div>
+    </Dialog>
   )
 }
 

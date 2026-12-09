@@ -51,6 +51,11 @@ export function Dialog({
   // Read during the first render: a child's `autoFocus` takes focus at commit, before FocusScope can record who had it.
   const [opener] = useState(() => (typeof document === 'undefined' ? null : (document.activeElement as HTMLElement)))
   const state = useMemo(() => ({ node, titleId, busy, onClose, setTitled }), [node, titleId, busy, onClose])
+  // FocusScope pulls stray focus back to the last element it saw focused, and an `autoFocus` child took focus before it was listening.
+  useEffect(() => {
+    const held = document.activeElement
+    if (held && node?.contains(held)) held.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+  }, [node])
 
   return (
     <Scrim
