@@ -226,4 +226,23 @@ describe('Dialog', () => {
     act(() => flyout.querySelector('button')!.focus())
     expect(document.activeElement?.textContent).toBe('option')
   })
+
+  it('leaves Escape to an open flyout even where the flyout cannot prevent the event', () => {
+    const onClose = vi.fn()
+    render(
+      <Dialog onClose={onClose}>
+        <AnchoredFlyout ariaLabel="Options" trigger={({ toggle }) => <button onClick={toggle}>open</button>}>
+          {() => <button>option</button>}
+        </AnchoredFlyout>
+      </Dialog>
+    )
+    const trigger = dialog().querySelector('button')!
+    act(() => trigger.click())
+    // Not cancelable, as inside a passive listener: only stopping the event keeps it from the dialog.
+    key(trigger, { key: 'Escape', cancelable: false })
+    expect(document.querySelector('[data-anchored-flyout]')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    key(trigger, { key: 'Escape', cancelable: false })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

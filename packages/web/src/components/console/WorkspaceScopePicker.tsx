@@ -87,6 +87,7 @@ export function WorkspaceScopePicker({
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
+      event.stopPropagation()
       setOpen(false)
       requestAnimationFrame(() => triggerRef.current?.focus())
     }
