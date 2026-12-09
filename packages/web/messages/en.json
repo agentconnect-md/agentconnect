@@ -8885,6 +8885,8 @@
       "share": "Share",
       "details": "Details",
       "detailsTitle": "Artifact details",
+      "detailOrigin": "Created in",
+      "detailOriginLink": "Session",
       "detailAgent": "Agent",
       "detailAccess": "Access",
       "detailUpdated": "Updated",
@@ -9025,26 +9027,27 @@
       "ofHidden": "Fork of an artifact you can’t open"
     },
     "edit": {
-      "edit": "Edit with agent",
+      "newSession": "New session",
+      "newSessionWith": "New session with {agent}",
       "fork": "Fork",
       "prompt": "Update artifact `{id}` (latest revision r{revision}): ",
       "forkDialog": {
         "title": "Fork “{title}”?",
         "older": "Older revisions can’t be edited. This will fork revision {number} into your own copy, visible only to you.",
         "no-change": "You can’t edit this artifact. This will fork revision {number} into your own copy, visible only to you.",
-        "opensWith": "It will open alongside a new chat with {agent}.",
-        "opensBeside": "It will open alongside a new chat with its agent.",
+        "opensWith": "It will open alongside a new session with {agent}.",
+        "opensBeside": "It will open alongside a new session with its agent.",
         "pick": "Choose an agent to work on this fork",
         "noAgents": "You don’t have any agents available to work on this fork.",
         "forking": "Forking…"
       },
       "editDialog": {
-        "title": "Edit “{title}” with an agent",
+        "title": "New session for “{title}”",
         "agent-deleted": "The agent that created this artifact was deleted. Choose another agent to edit it with.",
         "agent-unavailable": "You can’t use the agent that created this artifact. Choose another agent to edit it with.",
         "pick": "Choose an agent",
         "noAgents": "You don’t have any agents available to edit it with.",
-        "open": "Open chat"
+        "open": "New session"
       },
       "errors": {
         "agentRequired": "This artifact’s agent isn’t available to you. Choose an agent to work on the fork.",
@@ -9156,9 +9159,7 @@
         "cancel": "Cancel",
         "open": "Open",
         "openRevision": "Open revision {number}",
-        "revisions": "Revisions",
         "share": "Share",
-        "session": "Open session",
         "rename": "Rename",
         "delete": "Delete"
       },
@@ -9171,13 +9172,6 @@
         "body": "This immediately deletes the artifact, all of its revisions, and all of its share links. Existing links will stop working for everyone who has them. This can’t be undone.",
         "confirm": "Delete",
         "deleting": "Deleting…"
-      },
-      "revisionsDialog": {
-        "title": "Revisions of “{title}”",
-        "revision": "Revision {number}",
-        "latest": "Latest",
-        "meta": "{date} · {agent} · {size}",
-        "loadFailed": "Revisions couldn’t be loaded. Try again later."
       },
       "errors": {
         "forbidden": "Only the artifact’s owner or an organization owner can do this.",
@@ -9194,6 +9188,7 @@
           "createdBy": "Shared by",
           "sharedAt": "Shared"
         },
+        "latest": "Latest",
         "sharedBy": "Shared by {name} · {date}",
         "cannotView": "You can’t open this artifact",
         "revoke": "Revoke link",

@@ -5600,15 +5600,15 @@ export const ArtifactRevisionSummaryDto = z.object({
   producedInSessionId: z.string().nullable(),
   createdAt: z.string()
 })
-/** The Edit with agent button for the caller on the latest revision (artifacts.md §11.7, D29); an older revision is always Fork. */
+/** The Edit button for the caller on the latest revision (artifacts.md §11.7, D29); an older revision is always Fork. */
 export const ArtifactEditDto = z.object({
-  /** `edit` (owner and editors) opens an agent on the latest revision; `fork` (viewers) copies the revision shown into an artifact of the caller's; `none` offers neither. */
+  /** `edit` (owner and editors) opens a new web session on the latest revision; `fork` (viewers) copies the revision shown into an artifact of the caller's; `none` offers neither. */
   action: z.enum(['edit', 'fork', 'none']),
   /** Why `agentId` is null for Edit or Fork: the producing agent was deleted, or the caller cannot use it, so they pick one. */
   reason: z.enum(['agent-deleted', 'agent-unavailable']).nullable(),
   /** The agent to open a session with, and a fork's producer; null when the caller must pick one, or for `none`. */
   agentId: z.string().nullable(),
-  /** For `edit`: the caller's own web conversation that published the latest revision, to reopen; null opens a new web session with `agentId`. */
+  /** Always null since 2026-12-09: Edit opens a new web session with `agentId` and never reopens one; kept for clients that read it. */
   session: z.object({ id: z.string(), conversationId: z.string() }).nullable()
 })
 /** A person as the artifact routes show one; `userId` is null for someone known only by a platform identity. */
@@ -5671,6 +5671,8 @@ export const ArtifactDto = z.object({
   /** The folder it is in, only when the caller can view that folder; null at the top level or otherwise (artifacts.md §15). */
   folder: z.object({ id: z.string(), name: z.string() }).nullable(),
   originSessionId: z.string().nullable(),
+  /** Whether `originSessionId` still exists and the caller can view it, for the link back to the session (artifacts.md §11.3). */
+  originSessionVisible: z.boolean(),
   latestRevision: z.number().int(),
   /** Null unless a fork (artifacts.md §7.4): its source and the revision it was built on; `title` only when the caller can view the source. */
   forkedFrom: z.object({ artifactId: z.string(), revision: z.number().int(), title: z.string().nullable() }).nullable(),
@@ -5715,7 +5717,12 @@ export const SessionArtifactListQuery = z.object({
   cursor: z.string().min(1).max(200).optional()
 })
 /** `getArtifact`'s fields without the revision list, plus the latest ready revision. */
-export const SessionArtifactDto = ArtifactDto.omit({ revisions: true, notes: true, notesSource: true }).extend({
+export const SessionArtifactDto = ArtifactDto.omit({
+  revisions: true,
+  notes: true,
+  notesSource: true,
+  originSessionVisible: true
+}).extend({
   latest: ArtifactRevisionSummaryDto
 })
 export const SessionArtifactPageDto = z.object({

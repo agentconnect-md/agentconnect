@@ -12,15 +12,12 @@ const edit = (over: Partial<ArtifactEdit> = {}): ArtifactEdit => ({
   action: 'edit',
   reason: null,
   agentId: AGENT,
-  session: null,
   ...over
 })
 
 describe('artifactEditButton', () => {
-  it('is Edit on the latest revision, carrying the session to reopen', () => {
-    const session = { id: 'session-1', conversationId: 'conv-1' }
-    expect(artifactEditButton(edit({ session }), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, reason: null, session })
-    expect(artifactEditButton(edit(), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, reason: null, session: null })
+  it('is a new session on the latest revision, with the producing agent', () => {
+    expect(artifactEditButton(edit(), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, reason: null })
   })
 
   it('stays Edit with a picker when the producing agent is gone or not the editor’s to use', () => {
@@ -28,8 +25,7 @@ describe('artifactEditButton', () => {
       expect(artifactEditButton(edit({ reason, agentId: null }), 3, 3)).toEqual({
         kind: 'edit',
         agentId: null,
-        reason,
-        session: null
+        reason
       })
     }
   })

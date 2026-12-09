@@ -83,9 +83,8 @@ const all = {
   moderateLinks: true
 }
 const row = (
-  over: Partial<Pick<OrgArtifactDto, 'originSessionVisible' | 'permissions' | 'audience'>> = {}
-): Pick<OrgArtifactDto, 'originSessionVisible' | 'permissions' | 'audience'> => ({
-  originSessionVisible: false,
+  over: Partial<Pick<OrgArtifactDto, 'permissions' | 'audience'>> = {}
+): Pick<OrgArtifactDto, 'permissions' | 'audience'> => ({
   permissions: none,
   audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
   ...over
@@ -240,20 +239,14 @@ describe('columns', () => {
 })
 
 describe('row actions', () => {
-  it('gives a member who can view only open, revisions and share', () => {
+  it('gives a member who can view only open and share', () => {
     expect(artifactRowActions(row())).toEqual({
       open: true,
-      revisions: true,
       share: true,
-      session: false,
       rename: false,
       move: false,
       delete: false
     })
-  })
-
-  it('offers the session link only while the session is visible', () => {
-    expect(artifactRowActions(row({ originSessionVisible: true })).session).toBe(true)
   })
 
   it('gives the owner rename and delete', () => {

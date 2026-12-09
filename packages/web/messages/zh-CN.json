@@ -8885,6 +8885,8 @@
       "share": "分享",
       "details": "详情",
       "detailsTitle": "工件详情",
+      "detailOrigin": "创建于",
+      "detailOriginLink": "会话",
       "detailAgent": "Agent",
       "detailAccess": "访问权限",
       "detailUpdated": "更新于",
@@ -9025,26 +9027,27 @@
       "ofHidden": "派生自你无法打开的工件"
     },
     "edit": {
-      "edit": "让 Agent 修改",
+      "newSession": "新建会话",
+      "newSessionWith": "与 {agent} 新建会话",
       "fork": "派生",
       "prompt": "更新工件 `{id}`（最新修订版本 r{revision}）：",
       "forkDialog": {
         "title": "派生“{title}”？",
         "older": "旧修订版本无法直接修改，将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
         "no-change": "你无法修改此工件，将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
-        "opensWith": "副本将在与 {agent} 的新对话旁打开。",
-        "opensBeside": "副本将在对应 Agent 的新对话旁打开。",
+        "opensWith": "副本将在与 {agent} 的新会话旁打开。",
+        "opensBeside": "副本将在对应 Agent 的新会话旁打开。",
         "pick": "选择处理此副本的 Agent",
         "noAgents": "当前没有可用于处理此副本的 Agent。",
         "forking": "正在派生…"
       },
       "editDialog": {
-        "title": "让 Agent 修改“{title}”",
+        "title": "为“{title}”新建会话",
         "agent-deleted": "创建此工件的 Agent 已被删除，请选择另一个 Agent 来修改它。",
         "agent-unavailable": "你无法使用创建此工件的 Agent，请选择另一个 Agent 来修改它。",
         "pick": "选择 Agent",
         "noAgents": "当前没有可用于修改它的 Agent。",
-        "open": "打开对话"
+        "open": "新建会话"
       },
       "errors": {
         "agentRequired": "你无法使用此工件的 Agent，请选择一个 Agent 来处理此副本。",
@@ -9156,9 +9159,7 @@
         "cancel": "取消",
         "open": "打开",
         "openRevision": "打开修订版本 {number}",
-        "revisions": "修订版本",
         "share": "分享",
-        "session": "打开会话",
         "rename": "重命名",
         "delete": "删除"
       },
@@ -9171,13 +9172,6 @@
         "body": "将立即删除此工件、其所有修订版本及所有分享链接，现有链接将全部失效。此操作无法撤销。",
         "confirm": "删除",
         "deleting": "正在删除…"
-      },
-      "revisionsDialog": {
-        "title": "“{title}”的修订版本",
-        "revision": "修订版本 {number}",
-        "latest": "最新",
-        "meta": "{date} · {agent} · {size}",
-        "loadFailed": "无法加载修订版本，请稍后重试。"
       },
       "errors": {
         "forbidden": "只有此工件的所有者或组织所有者可以执行此操作。",
@@ -9194,6 +9188,7 @@
           "createdBy": "分享者",
           "sharedAt": "分享时间"
         },
+        "latest": "最新",
         "sharedBy": "{name} 分享 · {date}",
         "cannotView": "你无法打开此工件",
         "revoke": "撤销链接",
