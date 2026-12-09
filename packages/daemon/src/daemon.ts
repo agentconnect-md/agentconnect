@@ -35412,7 +35412,7 @@ export class Daemon {
         continue
       }
       // A reclaimed workspace has nothing left to judge, and judging it would wake a pod for nothing.
-      const res: SessionWorktreeCleanupResult = workspaceReclaimed(rec)
+      const res: SessionWorktreeCleanupResult = this.workspaceReclaimedHere(rec)
         ? { outcome: 'absent' }
         : await this.cleanupSessionWorktree(rec)
       if (res.outcome === 'active') {
@@ -35496,6 +35496,17 @@ export class Daemon {
     return discarded
   }
 
+  /**
+   * Whether the row's workspace was reclaimed and this daemon's disk holds no directory of it. Daemons that share
+   * one store each keep their own session directories, so a row one daemon stamped reclaimed (finding nothing on its
+   * disk) can still have a directory on another, which that daemon must judge itself.
+   */
+  private workspaceReclaimedHere(rec: SessionRecord): boolean {
+    if (!workspaceReclaimed(rec)) return false
+    const agent = this.agents.get(rec.agentId)
+    return agent === undefined || confinedSessionDirIn(agent.dir, rec.key) === undefined
+  }
+
   /** Reclaim the workspace, sandbox and runtime home of each finished session past the workspace window, keeping its row and transcript; returns how many session VMs it discarded. */
   private async sweepExpiredWorkspaces(): Promise<number> {
     const windowMs = workspaceRetentionMs(this.cfg.sessions)
@@ -35510,7 +35521,7 @@ export class Daemon {
       // A row past its own window is the purge's to judge, which takes the workspace with it.
       const ownWindowMs = reclaim ? this.reclaimRowWindowMs(rec, rowWindowMs, poolMember) : rowWindowMs
       if (ownWindowMs !== null && rec.updatedAt < now - ownWindowMs) continue
-      if (workspaceReclaimed(rec) || retentionRecheckPending(rec, now)) continue
+      if (this.workspaceReclaimedHere(rec) || retentionRecheckPending(rec, now)) continue
       if (this.judgesStoredSessions(rec.agentId) && !(await this.keepsAppendSession(rec))) expired.push(rec)
     }
     if (!expired.length) return 0
