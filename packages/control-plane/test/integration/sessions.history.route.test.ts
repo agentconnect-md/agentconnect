@@ -401,6 +401,55 @@ describe('GET /sessions (metadata list from CP DB)', () => {
     }
   })
 
+  it('lists the caller’s own sessions and those shared with them for mine, and no one else’s', async () => {
+    await seedDaemon(prisma, DAEMON)
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    const started = randomUUID()
+    const shared = randomUUID()
+    const others = randomUUID()
+    const row = (
+      id: string,
+      triggeredBy: string,
+      at: string,
+      extra: { visibility?: 'private'; ownerIdentity?: string; sharedWith?: string[] } = {}
+    ) => ({
+      id,
+      agentId: AGENT,
+      orgId: DEFAULT_ORG_ID,
+      platform: 'webchat',
+      channel: id,
+      triggeredBy,
+      phase: 'start' as const,
+      lastActivityAt: new Date(at),
+      ...extra
+    })
+    await prisma.sessionMeta.createMany({
+      data: [
+        row(started, DEFAULT_OWNER_ID, '2026-07-05T09:00:00.000Z'),
+        row(shared, 'colleague@example.test', '2026-07-05T08:00:00.000Z', {
+          visibility: 'private',
+          ownerIdentity: 'colleague@example.test',
+          sharedWith: [DEFAULT_OWNER_ID]
+        }),
+        row(others, 'colleague@example.test', '2026-07-05T07:00:00.000Z')
+      ]
+    })
+    running = buildHttpApp(prisma)
+
+    const res = await running.app.inject({ method: 'GET', url: `${ORG}/sessions?view=flat&platform=webchat&mine=true` })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as { sessions: Array<{ sessionId: string }>; total: number }
+    expect(body.sessions.map((session) => session.sessionId)).toEqual([started, shared])
+    expect(body.total).toBe(2)
+
+    // The home reads the grouped list.
+    const grouped = await running.app.inject({ method: 'GET', url: `${ORG}/sessions?platform=webchat&mine=true` })
+    expect(grouped.statusCode).toBe(200)
+    const conversations = (grouped.json() as { conversations: Array<{ sessions: Array<{ sessionId: string }> }> })
+      .conversations
+    expect(conversations.flatMap((c) => c.sessions.map((session) => session.sessionId))).toEqual([started, shared])
+  })
+
   it('cascades each facet through the other active filters while keeping its own alternatives', async () => {
     const secondAgent = 'b0b0b0b0-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
     await seedDaemon(prisma, DAEMON)

@@ -139,7 +139,7 @@ export default function HomeView() {
   const permissionT = useTranslations('Common.permissionModes')
   const locale = useLocale()
   const clock = useScheduleTimeZone()
-  const { user, me } = useProfile()
+  const { user } = useProfile()
   const firstName = user.name.trim().split(/\s+/)[0] ?? ''
   const { orgPath, activeOrg } = useOrgs()
   const { agents, daemons, crons, allSessions, usage24h, getAgent, loading, memberSets, orgSetIds } = useConsoleData()
@@ -511,7 +511,7 @@ export default function HomeView() {
     () => [...agents].sort((a, b) => (sessionsByAgent.get(b.id) ?? 0) - (sessionsByAgent.get(a.id) ?? 0)),
     [agents, sessionsByAgent]
   )
-  // Recent opens on the member's own web chats: a channel session is already read where it happened.
+  // Recent opens on the member's web chats, their own and those shared with them: a channel session is already read where it happened.
   const [recentScope, setRecentScope] = useState<RecentScope>('mine')
   useEffect(() => {
     try {
@@ -529,7 +529,7 @@ export default function HomeView() {
   const { sessions: recentRows, isLoading: recentRowsLoading } = useSessionList(MOCK_MODE ? null : activeOrg?.id, {
     excludeTasks: true,
     excludeDreams: true,
-    ...(mine ? { platform: 'webchat', ...(me?.userId ? { triggeredBy: me.userId } : {}) } : {})
+    ...(mine ? { platform: 'webchat', mine: true } : {})
   })
   // ponytail: unread floats within the loaded page only; an `unread` list filter on the CP if one ever hides past row 50.
   const recentSessions = useMemo(

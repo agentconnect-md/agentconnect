@@ -50,6 +50,7 @@ export function useSessionList(
   const githubRepoId = filters.githubRepoId ?? ''
   const tasks = filters.excludeTasks ? 'exclude' : ''
   const dreams = filters.excludeDreams ? 'exclude' : ''
+  const mine = filters.mine ? 'mine' : ''
   const getKey = useCallback(
     (pageIndex: number, previousPage: SessionListPage | null) => {
       if (!orgId) return null
@@ -67,10 +68,11 @@ export function useSessionList(
         githubRepoId,
         grouped ? 'grouped' : 'flat',
         tasks,
-        dreams
+        dreams,
+        mine
       )
     },
-    [agentId, channel, dreams, githubRepoId, grouped, integration, orgId, platform, tasks, triggeredBy]
+    [agentId, channel, dreams, githubRepoId, grouped, integration, mine, orgId, platform, tasks, triggeredBy]
   )
   const {
     data: pages = [],
@@ -97,7 +99,8 @@ export function useSessionList(
         keyGithubRepoId,
         keyView,
         keyTasks,
-        keyDreams
+        keyDreams,
+        keyMine
       ] = args as SessionPageKey
       const fetchPage = keyView === 'grouped' ? fetchConversations : fetchSessions
       return fetchPage(cursor || undefined, Number(limit), keyOrgId, {
@@ -108,7 +111,8 @@ export function useSessionList(
         ...(keyTriggeredBy ? { triggeredBy: keyTriggeredBy } : {}),
         ...(keyGithubRepoId ? { githubRepoId: keyGithubRepoId } : {}),
         ...(keyTasks === 'exclude' ? { excludeTasks: true } : {}),
-        ...(keyDreams === 'exclude' ? { excludeDreams: true } : {})
+        ...(keyDreams === 'exclude' ? { excludeDreams: true } : {}),
+        ...(keyMine ? { mine: true } : {})
       })
     },
     {
