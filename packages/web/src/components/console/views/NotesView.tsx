@@ -8,6 +8,7 @@ import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { LoadingState, PlatformMark } from '@/components/marks'
+import { AgentCell } from '@/components/console/AgentCell'
 import { ApiError, listNotes, type NotesDto, type NotesPageDto } from '@/lib/api'
 import { ARTIFACTS_NOT_ENABLED, artifactsContentDomain } from '@/lib/artifact'
 import { NOTES_PAGE_SIZE, notesFiltersQuery, readNotesFilters, type NotesFilters } from '@/lib/notes'
@@ -240,7 +241,11 @@ function NotesRow({ row, first }: { row: NotesDto; first: boolean }) {
         </span>
       </span>
       <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{kind}</span>
-      <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{agent}</span>
+      {writer ? (
+        <AgentCell agent={writer} name={agent} className="hidden desktop:flex" />
+      ) : (
+        <span className="hidden text-[12px] text-(--text-tertiary) desktop:block">—</span>
+      )}
       <span
         title={new Date(row.writtenAt).toLocaleString()}
         className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block"

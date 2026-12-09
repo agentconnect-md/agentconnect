@@ -56,6 +56,7 @@ import {
 import { useProfile } from '@/lib/profile'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { useMobileFilterSlot } from '@/components/console/Shell'
+import { FilterOpt, FilterSelect, type FilterOption as SharedFilterOption } from '@/components/console/FilterSelect'
 import {
   AgentIconView,
   AzureDevOpsMark,
@@ -973,147 +974,11 @@ export default function SessionsView() {
   )
 }
 
-type FilterOption = {
-  v: string
-  label: string
-  face?: ReactNode
-  // Optional trailing mark, right-aligned before the check — used to show a
-  // channel/person's source platform (Slack/Discord/Telegram) while the leading
-  // `face` carries the category glyph (# / avatar).
-  rightFace?: ReactNode
-  // Leading mark for the mobile filter pill, which shows a single mark (no split
-  // left/right). Defaults to `face`; channels override it to the platform mark
-  // (their desktop `face` is the `#` glyph, but the pill wants the platform).
-  pillFace?: ReactNode
+type FilterOption = SharedFilterOption & {
   /** The trigger category this option came from — one vocabulary with `sessionTriggerKind`. */
   kind?: SessionTriggerKind
 }
 type FilterGroup = { label: string; options: FilterOption[] }
-
-// One option row in the custom filter menu — leading face, label, then an optional
-// right-aligned platform mark, and a check on the selected one.
-function FilterOpt({
-  option,
-  selected,
-  mono,
-  locked,
-  onPick
-}: {
-  option: FilterOption
-  selected: boolean
-  mono?: boolean
-  /** Ticked and the only one left, so a multi-select cannot drop it. */
-  locked?: boolean
-  onPick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      role="option"
-      aria-selected={selected}
-      aria-disabled={locked || undefined}
-      className="fopt"
-      onClick={onPick}
-    >
-      <span className="flex h-5 w-5 flex-none items-center justify-center">{option.face}</span>
-      <span className={`min-w-0 flex-1 truncate ${mono ? 'font-mono' : ''}`}>{option.label}</span>
-      {option.rightFace && (
-        <span className="flex h-4 w-4 flex-none items-center justify-center opacity-85">{option.rightFace}</span>
-      )}
-      {selected && <Icon name="check" size={14} color="var(--brand)" className="flex-none" />}
-    </button>
-  )
-}
-
-// Desktop filter control — a custom button + floating menu (replaces the old native
-// <select> overlay). The button shows the current selection's face + label, sized to
-// its own label so the bar doesn't reflow as async options load in; the menu lists
-// the options with a check on the active one, plus optional grouped sections (the
-// Triggered-by control splits its senders by actor/source kind.
-function FilterSelect({
-  value,
-  onChange,
-  options,
-  groups,
-  mono,
-  placeholder,
-  ariaLabel
-}: {
-  value: string
-  onChange: (v: string) => void
-  options: FilterOption[]
-  groups?: FilterGroup[]
-  mono?: boolean
-  placeholder: string
-  ariaLabel: string
-}) {
-  const t = useTranslations('Sessions.list')
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const all = groups ? [...options, ...groups.flatMap((g) => g.options)] : options
-  const selected = all.find((o) => o.v === value) ?? all[0]
-  const pick = (v: string) => {
-    onChange(v)
-    setOpen(false)
-  }
-  // Type-to-filter over option labels (case-insensitive substring), applied to the
-  // flat options and each group; a group with no matches drops its header too.
-  const q = query.trim().toLowerCase()
-  const matches = (o: FilterOption) => o.label.toLowerCase().includes(q)
-  const shownOptions = options.filter(matches)
-  const shownGroups = (groups ?? [])
-    .map((g) => ({ label: g.label, options: g.options.filter(matches) }))
-    .filter((g) => g.options.length > 0)
-  const noHit = shownOptions.length === 0 && shownGroups.length === 0
-  // Close on Escape (outside clicks are caught by the .fscrim below).
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
-  // Reset the query whenever the menu closes so it reopens fresh.
-  useEffect(() => {
-    if (!open) setQuery('')
-  }, [open])
-  return (
-    <div className="relative">
-      <button type="button" className={open ? 'selbtn on' : 'selbtn'} onClick={() => setOpen((v) => !v)}>
-        <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{selected?.face}</span>
-        <span className={`lbl ${mono ? 'font-mono' : ''}`}>{selected?.label}</span>
-      </button>
-      {open && (
-        <>
-          <div className="fscrim" onClick={() => setOpen(false)} />
-          <div className="fmenu" role="listbox">
-            <input
-              className="fsearch"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={placeholder}
-              autoFocus
-              aria-label={ariaLabel}
-            />
-            {shownOptions.map((o) => (
-              <FilterOpt key={o.v} option={o} selected={o.v === value} mono={mono} onPick={() => pick(o.v)} />
-            ))}
-            {shownGroups.map((g) => (
-              <div key={g.label}>
-                <div className="fhdr">{g.label}</div>
-                {g.options.map((o) => (
-                  <FilterOpt key={o.v} option={o} selected={o.v === value} mono={mono} onPick={() => pick(o.v)} />
-                ))}
-              </div>
-            ))}
-            {noHit && <div className="fnohit">{t('noMatchesShort')}</div>}
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
 
 // Desktop multi-select filter: the same button and menu as FilterSelect, but a pick ticks or unticks and the menu stays open.
 function FilterMultiSelect({

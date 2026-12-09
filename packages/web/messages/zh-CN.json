@@ -431,6 +431,9 @@
       "waiting": "等待中",
       "done": "已完成",
       "failed": "失败"
+    },
+    "filterMenu": {
+      "noMatches": "无匹配项"
     }
   },
   "Profile": {
@@ -884,8 +887,7 @@
       "typeTasksShort": "任务",
       "typeDreamsShort": "Dreaming",
       "typeSeparator": "、",
-      "all": "全部",
-      "noMatchesShort": "无匹配项"
+      "all": "全部"
     },
     "coordinator": {
       "label": "协调会话",
@@ -9084,18 +9086,21 @@
       "loadingMore": "加载中…"
     },
     "manage": {
-      "description": "Agent 发布且你可以打开的所有 Artifact。可在此分享、重命名、更改可见范围或删除。",
       "places": {
-        "label": "Artifact",
         "mine": "我的 Artifact",
         "shared": "与我共享",
         "org": "组织",
         "public": "公开链接"
       },
+      "place": "位置",
       "agent": "Agent",
       "allAgents": "所有 Agent",
       "type": "类型",
       "allTypes": "所有类型",
+      "filterAgents": "筛选 Agent…",
+      "filterAgentsLabel": "筛选 Agent",
+      "filterTypes": "筛选类型…",
+      "filterTypesLabel": "筛选类型",
       "types": {
         "page": "页面",
         "document": "文档",
@@ -9106,9 +9111,6 @@
         "code": "代码",
         "other": "文件"
       },
-      "sharing": "分享",
-      "publicAny": "不限",
-      "publiclyShared": "已公开分享",
       "clearFilters": "清除筛选",
       "clearFilter": "移除“{filter}”筛选",
       "filterTitle": "筛选 Artifact",
