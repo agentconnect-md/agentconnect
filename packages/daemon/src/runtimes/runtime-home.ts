@@ -23,6 +23,8 @@ import { withDescentSync } from '../shim/safe-descent.js'
 import { readRegularFileSync, RegularFileError } from '../fs/regular-file.js'
 import { looksLikePlaceholder } from '../credential-proxy/placeholder.js'
 import { restoreProxiedDeepSeekKey, restoreProxiedFileKeys, restoreProxiedOmpKeys } from './proxied-key-restore.js'
+import { isDeepSeekRuntime } from './model-provider-config.js'
+import type { RuntimeDef } from '../config/config-schema.js'
 import type { RuntimeStateLocation } from './probe.js'
 
 // The runtimes whose sign-in and config files an srt launch projects with the credential proxy's placeholders (github-app-git-credentials.md, Provider keys).
@@ -424,23 +426,31 @@ function inheritedEnvironment(source: NodeJS.ProcessEnv): Record<string, string>
 }
 
 /** Launcher caches a disposable probe HOME keeps on the HOST: npx/uvx otherwise rebuild
- *  their whole install tree per sweep (~210s for a 700-package harness), and the bytes
+ *  their whole install tree per sweep (~210s for a 700-package harness), and dsh-acp
+ *  otherwise re-downloads its ~200 MB standalone runtime archive on every sweep; the bytes
  *  are content-addressed packages, not user state. Probe launches only — see the
  *  `hostPackageCache` option in prepareRuntimeLaunch for why an agent must not get it. */
 export function hostPackageCacheEnv(
   command: string | undefined,
-  hostEnv: NodeJS.ProcessEnv = process.env
+  hostEnv: NodeJS.ProcessEnv = process.env,
+  runtimeId?: string,
+  runtime?: RuntimeDef
 ): Record<string, string> {
+  const env: Record<string, string> = {}
   if (command === 'npx') {
-    return {
-      npm_config_cache: hostEnv.npm_config_cache || hostEnv.NPM_CONFIG_CACHE || join(hostHomeDir(hostEnv), '.npm')
-    }
-  }
-  if (command === 'uvx') {
+    env.npm_config_cache = hostEnv.npm_config_cache || hostEnv.NPM_CONFIG_CACHE || join(hostHomeDir(hostEnv), '.npm')
+  } else if (command === 'uvx') {
     const cacheHome = hostEnv.XDG_CACHE_HOME || join(hostHomeDir(hostEnv), '.cache')
-    return { UV_CACHE_DIR: hostEnv.UV_CACHE_DIR || join(cacheHome, 'uv') }
+    env.UV_CACHE_DIR = hostEnv.UV_CACHE_DIR || join(cacheHome, 'uv')
   }
-  return {}
+  if ((runtimeId !== undefined || runtime !== undefined) && isDeepSeekRuntime(runtimeId ?? '', runtime)) {
+    const cacheBase =
+      (process.platform === 'win32' && hostEnv.LOCALAPPDATA) ||
+      hostEnv.XDG_CACHE_HOME ||
+      join(hostHomeDir(hostEnv), '.cache')
+    env.DSH_ACP_CACHE_DIR = hostEnv.DSH_ACP_CACHE_DIR || join(cacheBase, 'dsh-acp')
+  }
+  return env
 }
 
 type RuntimePrivateEnv = (home: string, hostEnv: NodeJS.ProcessEnv) => Record<string, string>

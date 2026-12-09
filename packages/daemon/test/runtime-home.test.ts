@@ -996,6 +996,26 @@ describe('hostPackageCacheEnv', () => {
     })
   })
 
+  it('pins DSH_ACP_CACHE_DIR for DeepSeek Harness so probes reuse the standalone runtime archive', () => {
+    expect(hostPackageCacheEnv('npx', { HOME: '/host' }, 'dsh-acp')).toEqual({
+      npm_config_cache: join('/host', '.npm'),
+      DSH_ACP_CACHE_DIR: join('/host', '.cache', 'dsh-acp')
+    })
+    expect(hostPackageCacheEnv('npx', { HOME: '/host', XDG_CACHE_HOME: '/xdg' }, 'dsh-acp')).toEqual({
+      npm_config_cache: join('/host', '.npm'),
+      DSH_ACP_CACHE_DIR: join('/xdg', 'dsh-acp')
+    })
+    expect(hostPackageCacheEnv('npx', { HOME: '/host', DSH_ACP_CACHE_DIR: '/opt/dsh-cache' }, 'dsh-acp')).toEqual({
+      npm_config_cache: join('/host', '.npm'),
+      DSH_ACP_CACHE_DIR: '/opt/dsh-cache'
+    })
+    expect(
+      hostPackageCacheEnv('dsh-acp', { HOME: '/host' }, 'custom', { command: 'dsh-acp', args: [], env: [] })
+    ).toEqual({
+      DSH_ACP_CACHE_DIR: join('/host', '.cache', 'dsh-acp')
+    })
+  })
+
   it('pins nothing for a real binary distribution', () => {
     expect(hostPackageCacheEnv('qodercli', { HOME: '/host' })).toEqual({})
     expect(hostPackageCacheEnv(undefined, { HOME: '/host' })).toEqual({})
