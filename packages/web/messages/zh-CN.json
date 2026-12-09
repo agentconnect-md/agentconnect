@@ -9120,19 +9120,13 @@
         "agent": "Agent",
         "owner": "所有者",
         "updated": "更新时间",
-        "size": "大小",
-        "shared": "分享"
+        "size": "大小"
       },
       "owner": {
         "you": "你",
         "orgOwners": "组织所有者",
         "unknown": "未知",
         "platform": "{platform} 账号"
-      },
-      "shared": {
-        "public": "公开链接",
-        "org": "成员",
-        "none": "未分享"
       },
       "empty": {
         "mine": {

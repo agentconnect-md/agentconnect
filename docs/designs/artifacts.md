@@ -1175,9 +1175,10 @@ keeps its composer:
   and **Shared with me** (what I do not own and am on the list of, a conversation or group I am
   in can see, or the whole organization can see; D47). Organization owners also pick **Public
   links** there, the publicly shared links they moderate.
-- Columns: title, type, producing agent, owner, last update, size, shared or not. The type
-  shows the type filter's icon, the agent its mark as in the Sessions list, and each person their
-  avatar as in the Share dialog; an ownerless item names the organization, with its icon.
+- Columns: title, type, producing agent, owner, last update, size. The type shows the type
+  filter's icon, the agent its mark as in the Sessions list, and each person their avatar as in
+  the Share dialog; an ownerless item names the organization, with its icon. There is no Shared
+  column (2026-12-09): who can open an item is the Share dialog's to show.
 - Filters: by agent and by type, each a searchable menu; they work inside a folder as well.
 - Row actions: open, revisions, share, move, delete, each for those allowed (§6.1).
 - A link back to the originating session while it exists and is visible.

@@ -9120,19 +9120,13 @@
         "agent": "Agent",
         "owner": "Owner",
         "updated": "Updated",
-        "size": "Size",
-        "shared": "Shared"
+        "size": "Size"
       },
       "owner": {
         "you": "You",
         "orgOwners": "Organization owners",
         "unknown": "Unknown",
         "platform": "{platform} account"
-      },
-      "shared": {
-        "public": "Public link",
-        "org": "Members",
-        "none": "Not shared"
       },
       "empty": {
         "mine": {
