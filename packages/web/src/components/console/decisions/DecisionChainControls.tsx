@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { OverlayRoot } from '@/components/ui/Dialog'
 import type { DecisionDefinition } from '@agentconnect.md/protocol/decision'
 import { DecisionChip } from './DecisionChip'
 import { DecisionHoverRows } from './DecisionPicker'
@@ -66,6 +67,8 @@ export function DecisionChainSheet({
   const t = useTranslations('Decisions')
   const scrim = useRef<HTMLDivElement>(null)
   const dialog = useRef<HTMLDivElement>(null)
+  // The sheet's flyouts portal into its scrim: the Dialog beneath is inert and covered, and the sheet itself is transformed.
+  const [root, setRoot] = useState<HTMLElement | null>(null)
   // Whatever held focus when this sheet opened, read before the editor beneath goes inert.
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
   // Layout-phase, so a closing menu's queued focus lands on an inert trigger instead of the covered editor.
@@ -89,6 +92,8 @@ export function DecisionChainSheet({
     if (!top) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      // An open menu inside the sheet is the top layer; it closes itself.
+      if (scrim.current?.querySelector('[data-anchored-flyout-backdrop]')) return
       event.stopImmediatePropagation()
       onCancel()
     }
@@ -96,7 +101,14 @@ export function DecisionChainSheet({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [top, onCancel])
   return createPortal(
-    <div ref={scrim} className="scrim bg-[rgba(17,22,29,0.28)]" onClick={onCancel}>
+    <div
+      ref={(node) => {
+        scrim.current = node
+        setRoot(node)
+      }}
+      className="scrim bg-[rgba(17,22,29,0.28)]"
+      onClick={onCancel}
+    >
       <div
         ref={dialog}
         role="dialog"
@@ -128,7 +140,7 @@ export function DecisionChainSheet({
           </button>
         </div>
         <div className="modalbody flex flex-col gap-3">
-          {children}
+          <OverlayRoot value={root}>{children}</OverlayRoot>
           <div className="flex flex-wrap items-center gap-[9px]">
             {canWrite && (
               <Button variant="primary" size="sm" className="max-desktop:flex-1" onClick={onSave}>
