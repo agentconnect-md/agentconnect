@@ -397,12 +397,16 @@ describe('prepareRuntimeLaunch', () => {
     const probe = prepareRuntimeLaunch({ ...base, hostPackageCache: true })
     expect(probe.env.npm_config_cache).toBe(join(hostHome, '.npm'))
     expect(coveredBy(probe.sandbox!.writable, realpathSync(join(hostHome, '.npm')))).toBe(true)
+    expect(probe.env.DSH_ACP_CACHE_DIR).toBe(join(hostHome, '.cache', 'dsh-acp'))
+    expect(coveredBy(probe.sandbox!.writable, realpathSync(join(hostHome, '.cache', 'dsh-acp')))).toBe(true)
 
     // An agent launch keeps the private cache: its model-driven tool use must not be
     // able to write the install trees other runtimes launch from.
     const agent = prepareRuntimeLaunch(base)
     expect(agent.env.npm_config_cache).toBeUndefined()
     expect(coveredBy(agent.sandbox!.writable, join(hostHome, '.npm'))).toBe(false)
+    expect(agent.env.DSH_ACP_CACHE_DIR).toBeUndefined()
+    expect(coveredBy(agent.sandbox!.writable, join(hostHome, '.cache', 'dsh-acp'))).toBe(false)
   })
 
   it('reopens an operator write root below the hidden host HOME writable, but never HOME itself', () => {

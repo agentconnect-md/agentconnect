@@ -429,7 +429,9 @@ export function prepareRuntimeLaunch(opts: {
     ambient.preparePrivateHome(runtimeHome)
   }
   credentials?.preparePrivateHome(runtimeHome)
-  const packageCacheEnv = opts.hostPackageCache ? hostPackageCacheEnv(opts.runtime?.command, stateSourceEnv) : {}
+  const packageCacheEnv = opts.hostPackageCache
+    ? hostPackageCacheEnv(opts.runtime?.command, stateSourceEnv, opts.runtimeId, opts.runtime)
+    : {}
   const env = {
     ...runtimeHomeEnvironment(opts.runtimeId, runtimeHome, opts.explicitEnv, opts.hostEnv),
     ...packageCacheEnv,
