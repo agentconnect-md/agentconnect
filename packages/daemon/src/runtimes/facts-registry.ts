@@ -21,6 +21,7 @@ import { capsFromConfigOptions, augmentEffortOptions } from './config-caps.js'
 import { isClaudeRuntimeDef } from '../runtime-defs/claude-runtime.js'
 import { catalogFingerprint } from './model-catalog.js'
 import { parseArchiveLaunch } from './archive-store.js'
+import { pruneProbePackageCache } from './probe-package-cache.js'
 import { mcpSocketPath } from '../paths.js'
 import { formatErr } from '../daemon/text.js'
 
@@ -539,6 +540,12 @@ export class RuntimeFactsRegistry {
       // Probe results can change runtime-derived registration capabilities, and
       // register ran before this sweep — re-announce if the set moved.
       this.host.updateCapabilities()
+      // Each registry bump pins a new version and npx installs it beside the old one, so drop every tree no runtime launches now.
+      pruneProbePackageCache(
+        launch.daemonRoot,
+        [...Object.values(this.host.localProbeCatalog().runtimes), ...Object.values(this.host.catalog().runtimes)],
+        log
+      )
     } catch (err) {
       log.warn(`probe: sweep failed: ${formatErr(err)}`)
     } finally {
