@@ -835,7 +835,8 @@ points keep working and gain roster assembly in place:
   but not added. The primary is the agent switched to — an internal anchor
   (default route, title source, compat column) the user never manages beyond
   the switch. The **People** tab lists the members who can use every agent
-  picked; see the People bullet below.
+  picked, with the same Add, Added and Remove on each row, and a click on the
+  row itself adds or removes too; see the People bullet below.
 - **Multi-agent hides the runtime pills.** The Model / Effort / Permission
   selectors (and the runtime mark on the agent pill) are meaningful only when
   one agent runs the turn; as soon as the roster has two or more agents the

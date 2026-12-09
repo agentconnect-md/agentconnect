@@ -124,6 +124,22 @@ describe('ChatWithPicker', () => {
     expect(shown).toEqual(['u-sam'])
   })
 
+  it('adds and removes people with the same chips as agents, and always offers Remove for one who cannot stay', () => {
+    mount(<Harness initialPeople={['u-noah']} />)
+    open()
+    click([...container!.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'People')!)
+    click(q('[data-picker-person-add="u-sam"]'))
+    expect(state()).toBe('a1|u-noah,u-sam')
+    expect(q('[data-picker-person-add="u-sam"]')).toBeNull()
+    expect(q('[data-picker-person-remove="u-sam"]').textContent).toContain('Added')
+    click(q('[data-picker-person-remove="u-sam"]'))
+    expect(state()).toBe('a1|u-noah')
+    expect(q('[data-picker-person-remove="u-noah"]').textContent).toBe('Remove')
+    click(q('[data-picker-person-remove="u-noah"]'))
+    expect(state()).toBe('a1|')
+    expect(q('[role="dialog"]')).not.toBeNull()
+  })
+
   it('stacks the agents and people in its trigger, three faces at most, and names them all', () => {
     mount(<Harness initialPeople={['u-sam', 'u-ana', 'u-noah']} />)
     const trigger = q('[data-chat-with]')
