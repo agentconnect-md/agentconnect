@@ -83,6 +83,16 @@ describe('share-link tokens', () => {
       properties: { $pathname: '/share/folders/[token]?folder=x' }
     })
   })
+
+  it('leave a Date timestamp as it is, so the capture endpoint accepts the event', async () => {
+    const a = await import('./analytics')
+    await a.initAnalytics()
+    const { before_send } = sdk.init.mock.calls[0]![1] as { before_send: (event: unknown) => unknown }
+    const timestamp = new Date('2026-01-01T00:00:00Z')
+    const sent = before_send({ event: '$pageview', properties: { $pathname: '/share/abc' }, timestamp })
+    expect(sent).toEqual({ event: '$pageview', properties: { $pathname: '/share/[token]' }, timestamp })
+    expect((sent as { timestamp: unknown }).timestamp).toBe(timestamp)
+  })
 })
 
 describe('QR sign-in fallback', () => {

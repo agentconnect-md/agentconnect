@@ -47,7 +47,8 @@ export function redactShareTokens<T>(value: T): T {
   if (typeof value === 'string')
     return value.replace(SHARE_TOKEN_RE, (_match, folder?: string) => `/share/${folder ?? ''}[token]`) as T
   if (Array.isArray(value)) return value.map(redactShareTokens) as T
-  if (value && typeof value === 'object')
+  // Only plain objects are rebuilt: Object.entries of a Date is empty, which would send the event with `timestamp: {}`.
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype)
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactShareTokens(item)])) as T
   return value
 }
