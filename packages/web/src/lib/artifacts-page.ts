@@ -167,12 +167,6 @@ export function uniqueRows<T extends { id: string }>(pages: readonly { rows: rea
   return [...byId.values()]
 }
 
-/** What the Shared column says: an active `public` link, only `org` links, or none. */
-export function artifactSharedState(row: Pick<OrgArtifactDto, 'shared'>): 'public' | 'org' | 'none' {
-  if (row.shared.public) return 'public'
-  return row.shared.any ? 'org' : 'none'
-}
-
 /** Who the Owner column names; an artifact without an owner belongs to organization owners (D21). */
 export type ArtifactOwnerLabel =
   | { kind: 'you' }
@@ -215,13 +209,6 @@ export function artifactRowActions(
     move: permissions.move === true,
     delete: permissions.revokeShares
   }
-}
-
-/** What a folder row's Shared column says, from its general access and list. */
-export function folderSharedState(folder: Pick<ArtifactFolderDto, 'sharing'>): 'public' | 'org' | 'none' {
-  const { generalAccess, entries } = folder.sharing
-  if (generalAccess.tier === 'link') return 'public'
-  return generalAccess.tier !== 'restricted' || entries.length > 0 ? 'org' : 'none'
 }
 
 /** A folder row's actions (artifacts.md §6.1, §15): open and share for everyone who can see it, the rest as the CP allows. */

@@ -7,7 +7,6 @@ import {
   artifactFolderPath,
   folderPlace,
   folderRowActions,
-  folderSharedState,
   moveDestinations,
   moveRefusalOf,
   ARTIFACT_TITLE_MAX,
@@ -15,7 +14,6 @@ import {
   artifactFiltersActive,
   artifactOwnerLabel,
   artifactRowActions,
-  artifactSharedState,
   artifactsPageQuery,
   clearedArtifactFilters,
   followNextPage,
@@ -225,12 +223,6 @@ describe('paging', () => {
 })
 
 describe('columns', () => {
-  it('says public over org, and none without a link', () => {
-    expect(artifactSharedState({ shared: { any: true, public: true } })).toBe('public')
-    expect(artifactSharedState({ shared: { any: true, public: false } })).toBe('org')
-    expect(artifactSharedState({ shared: { any: false, public: false } })).toBe('none')
-  })
-
   it('names the owner, and organization owners for an artifact without one', () => {
     const person = { userId: 'u1', displayName: 'Ada', email: 'ada@example.test', platform: null }
     expect(artifactOwnerLabel(person, true)).toEqual({ kind: 'you' })
@@ -305,13 +297,6 @@ describe('folders', () => {
     expect(
       folderRowActions(folder('a', { permissions: { ...folderPermissions, move: true, rename: true, delete: true } }))
     ).toMatchObject({ move: true, rename: true, delete: true })
-  })
-
-  it('says a folder is shared from its general access or its list', () => {
-    expect(folderSharedState(folder('a'))).toBe('none')
-    const shared = folder('a')
-    shared.sharing = { ...shared.sharing, generalAccess: { tier: 'organization', role: 'viewer', listed: true } }
-    expect(folderSharedState(shared)).toBe('org')
   })
 
   it('offers as destinations only folders the person can add to, never where it is or into itself', () => {

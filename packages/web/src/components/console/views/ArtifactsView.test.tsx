@@ -312,12 +312,12 @@ describe('ArtifactsView list', () => {
     expect(first!.textContent).toContain('Grace')
     expect(first!.textContent).toContain('4.0 KB')
     expect(first!.textContent).toContain('3 files')
-    expect(first!.textContent).toContain('Public link')
-    // The row leaves out the revision number and the audience.
+    // The row leaves out the revision number, the audience and whether it is shared.
     expect(first!.textContent).not.toContain('r2 ·')
+    expect(first!.textContent).not.toContain('Public link')
     expect(second!.textContent).toContain('PDF')
     expect(second!.textContent).toContain('Acme')
-    expect(second!.textContent).toContain('Not shared')
+    expect(second!.textContent).not.toContain('Not shared')
     expect(first!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts/${id(1)}`)
     // Agent and owner cells carry a mark before the name, as Sessions and the Share dialog do.
     expect(first!.querySelector('[data-agent-cell]')?.textContent).toBe('Atlas')

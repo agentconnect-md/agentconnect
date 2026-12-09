@@ -65,12 +65,10 @@ import {
   artifactFolderListFilters,
   artifactOwnerLabel,
   artifactRowActions,
-  artifactSharedState,
   artifactsPageQuery,
   clearedArtifactFilters,
   folderPlace,
   folderRowActions,
-  folderSharedState,
   followNextPage,
   moderatedSharePath,
   moderationActions,
@@ -303,7 +301,7 @@ type Dialog =
   | { kind: 'deleteModerated'; share: OrgArtifactShareDto }
   | null
 
-const GRID = 'grid-cols-[minmax(0,2.4fr)_.8fr_1.1fr_1.1fr_.9fr_.7fr_.9fr_32px] gap-3'
+const GRID = 'grid-cols-[minmax(0,2.4fr)_.8fr_1.1fr_1.1fr_.9fr_.7fr_32px] gap-3'
 
 function ArtifactList({
   places,
@@ -581,7 +579,6 @@ function ArtifactListBody({
               <span>{t('columns.owner')}</span>
               <span>{t('columns.updated')}</span>
               <span>{t('columns.size')}</span>
-              <span>{t('columns.shared')}</span>
               <span />
             </div>
             {folders.rows.map((row, index) => (
@@ -754,11 +751,9 @@ function FolderRow({
   first: boolean
   items: RowMenuItem[]
 }) {
-  const t = useTranslations('Artifacts.manage')
   const tf = useTranslations('Artifacts.folders')
   const ownerName = useOwnerName()
   const updated = useUpdatedLabel()
-  const shared = folderSharedState(folder)
   return (
     <div
       data-artifact-folder-row={folder.id}
@@ -792,30 +787,10 @@ function FolderRow({
         {updated(folder.updatedAt)}
       </span>
       <span className="hidden text-[12px] text-(--text-tertiary) desktop:block">—</span>
-      <span className="hidden min-w-0 desktop:block">
-        <SharedBadge shared={shared} />
-      </span>
-      {shared !== 'none' && (
-        <span className="flex-none desktop:hidden" title={shared === 'public' ? t('shared.public') : t('shared.org')}>
-          <Icon name={shared === 'public' ? 'globe' : 'users'} size={15} color="var(--text-tertiary)" />
-        </span>
-      )}
       <span className="flex justify-end">
         <ArtifactRowMenu title={folder.name} items={items} />
       </span>
     </div>
-  )
-}
-
-function SharedBadge({ shared }: { shared: 'public' | 'org' | 'none' }) {
-  const t = useTranslations('Artifacts.manage')
-  return shared === 'none' ? (
-    <span className="font-sans text-[12px] text-(--text-tertiary)">{t('shared.none')}</span>
-  ) : (
-    <span className="inline-flex items-center gap-[5px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary)">
-      <Icon name={shared === 'public' ? 'globe' : 'users'} size={13} color="var(--text-tertiary)" />
-      {shared === 'public' ? t('shared.public') : t('shared.org')}
-    </span>
   )
 }
 
@@ -907,7 +882,6 @@ function ArtifactRow({
   const { agents } = useConsoleData()
   const ownerName = useOwnerName()
   const updated = useUpdatedLabel()
-  const shared = artifactSharedState(row)
   const producer = agents.find((agent) => agent.id === row.latest.producedBy.agentId)
   const producerName = producer ? agentLabel(producer) : row.latest.producedBy.name
   const href = orgPath(artifactPath(row.id))
@@ -977,15 +951,6 @@ function ArtifactRow({
           </span>
         ) : null}
       </span>
-      <span className="hidden min-w-0 desktop:block">
-        <SharedBadge shared={shared} />
-      </span>
-      {/* Phone: the shared state sits beside the menu. */}
-      {shared !== 'none' && (
-        <span className="flex-none desktop:hidden" title={shared === 'public' ? t('shared.public') : t('shared.org')}>
-          <Icon name={shared === 'public' ? 'globe' : 'users'} size={15} color="var(--text-tertiary)" />
-        </span>
-      )}
       <span className="flex justify-end">
         <ArtifactRowMenu title={row.title} items={items} />
       </span>
