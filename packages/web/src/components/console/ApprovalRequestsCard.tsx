@@ -23,7 +23,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { useOptionalNotifications } from '@/lib/notifications'
 import { approvalSourceKey } from '@/lib/approval-notifications'
 import { Button, Icon } from '@/components/ui'
-import { ConfirmStrip } from '@/components/console/ConfirmStrip'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { ProposedFollowUp } from '@/components/console/follow-up'
 import {
   approvalCommandText,
@@ -533,32 +533,37 @@ function ProposalRow({
           )}
         </div>
       ) : null}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button variant="primary" size="xs" onClick={() => setConfirming('approve')}>
+          {t('drafts.approve')}
+        </Button>
+        <Button variant="secondary" size="xs" onClick={() => setConfirming('deny')}>
+          {t('drafts.proposal.deny')}
+        </Button>
+      </div>
       {confirming ? (
-        <ConfirmStrip
-          prompt={
+        <ConfirmationDialog
+          title={
             confirming === 'deny'
-              ? t('drafts.proposal.denyConfirm')
+              ? t('drafts.proposal.denyTitle')
               : proposal.followUp
-                ? t('drafts.proposal.takeConfirmHere')
-                : t('drafts.proposal.approveConfirmHere')
+                ? t('drafts.proposal.takeTitle')
+                : t('drafts.proposal.approveTitle')
           }
-          confirm={confirming === 'deny' ? t('drafts.proposal.deny') : t('drafts.approve')}
-          keep={t('drafts.cancel')}
+          confirmLabel={confirming === 'deny' ? t('drafts.proposal.deny') : t('drafts.approve')}
           busy={busy}
-          tone={confirming === 'deny' ? 'danger' : 'primary'}
+          busyLabel={confirming === 'deny' ? t('drafts.proposal.denying') : t('drafts.approving')}
+          destructive={confirming === 'deny'}
           onConfirm={() => void decide(confirming)}
-          onKeep={() => setConfirming(null)}
-        />
-      ) : (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button variant="primary" size="xs" onClick={() => setConfirming('approve')}>
-            {t('drafts.approve')}
-          </Button>
-          <Button variant="secondary" size="xs" onClick={() => setConfirming('deny')}>
-            {t('drafts.proposal.deny')}
-          </Button>
-        </div>
-      )}
+          onClose={() => setConfirming(null)}
+        >
+          {confirming === 'deny'
+            ? t('drafts.proposal.denyBody')
+            : proposal.followUp
+              ? t('drafts.proposal.takeBodyHere')
+              : t('drafts.proposal.approveBodyHere')}
+        </ConfirmationDialog>
+      ) : null}
       {shown ? (
         <div role="alert" className="mt-1 font-sans text-[11.5px] text-(--status-paused)">
           {shown}

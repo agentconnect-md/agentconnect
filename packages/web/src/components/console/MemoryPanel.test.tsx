@@ -587,7 +587,7 @@ describe('MemoryPanel settings draft', () => {
 
     expect(nativeConfirm).not.toHaveBeenCalled()
     expect(mocks.updateAgent).not.toHaveBeenCalled()
-    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
     expect(dialog?.textContent).toContain('Switch memory backend')
 
     const confirmButton = Array.from(dialog?.querySelectorAll('button') ?? []).find(
@@ -671,9 +671,10 @@ describe('MemoryPanel memory home', () => {
 
   const homePill = (host: HTMLElement, value: string) =>
     host.querySelector<HTMLButtonElement>(`[data-memory-home="${value}"]`)
-  const dialog = (host: HTMLElement) => host.querySelector<HTMLElement>('[role="dialog"]')
-  const dialogButton = (host: HTMLElement, label: string) =>
-    Array.from(dialog(host)?.querySelectorAll('button') ?? []).find((button) => button.textContent === label)
+  // The confirmation portals to the body, outside the panel.
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+  const dialogButton = (label: string) =>
+    Array.from(dialog()?.querySelectorAll('button') ?? []).find((button) => button.textContent === label)
 
   it('reads the home from the binding and carries it through an unrelated save', async () => {
     const host = await mount({ memoryHome: 'control-plane' })
@@ -697,14 +698,14 @@ describe('MemoryPanel memory home', () => {
     await act(async () => homePill(host, 'control-plane')?.click())
     await clickButton(host, 'Save memory settings')
     expect(mocks.updateAgent).not.toHaveBeenCalled()
-    expect(dialog(host)?.textContent).toContain('Move memory to AgentConnect?')
-    expect(dialog(host)?.textContent).toContain('Memory is unavailable until the copy finishes')
+    expect(dialog()?.textContent).toContain('Move memory to AgentConnect?')
+    expect(dialog()?.textContent).toContain('Memory is unavailable until the copy finishes')
 
-    await act(async () => dialogButton(host, 'Move')?.click())
+    await act(async () => dialogButton('Move')?.click())
     expect(mocks.updateAgent).toHaveBeenCalledWith(AGENT_ID, {
       memory: { provider: 'managed', autoDistill: false, home: 'control-plane' }
     })
-    expect(dialog(host)).toBeNull()
+    expect(dialog()).toBeNull()
   })
 
   it('shows the quiet status and locks the control while the copy is pending', async () => {
@@ -724,15 +725,15 @@ describe('MemoryPanel memory home', () => {
 
     await clickButton(host, 'Move memory back to the daemon')
     expect(mocks.updateAgent).not.toHaveBeenCalled()
-    expect(dialog(host)?.textContent).toContain('Move memory back to the daemon?')
-    expect(dialog(host)?.textContent).toContain('Nothing is kept')
+    expect(dialog()?.textContent).toContain('Move memory back to the daemon?')
+    expect(dialog()?.textContent).toContain('Nothing is kept')
 
-    await act(async () => dialogButton(host, 'Move')?.click())
+    await act(async () => dialogButton('Move')?.click())
     expect(mocks.updateAgent).toHaveBeenCalledWith(AGENT_ID, {
       memory: { provider: 'managed', autoDistill: false, home: 'daemon' },
       force: true
     })
-    expect(dialog(host)).toBeNull()
+    expect(dialog()).toBeNull()
     expect(host.textContent).toContain('On the daemon')
   })
 
@@ -741,8 +742,8 @@ describe('MemoryPanel memory home', () => {
     const host = await mount({ memoryHome: 'control-plane' })
     await openSettings(host)
     await clickButton(host, 'Move memory back to the daemon')
-    await act(async () => dialogButton(host, 'Move')?.click())
-    expect(dialog(host)?.querySelector('[role="alert"]')?.textContent).toContain('requires force')
+    await act(async () => dialogButton('Move')?.click())
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain('requires force')
   })
 
   it('fixes the home to control-plane on a group or the pool, with a reason and no way back', async () => {
@@ -797,7 +798,7 @@ describe('MemoryPanel memory home', () => {
     const mounts = mocks.entryMounts
     await openSettings(host)
     await clickButton(host, 'Move memory back to the daemon')
-    await act(async () => dialogButton(host, 'Move')?.click())
+    await act(async () => dialogButton('Move')?.click())
     // The agents poll delivers the returned binding; the tree the browser showed is gone with it.
     await act(async () => {
       root?.render(

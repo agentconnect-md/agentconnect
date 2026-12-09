@@ -174,7 +174,10 @@ it('requires deletion confirmation and submits the selected revision', async () 
   await click('Topic')
   await click('Delete memory')
   expect(api.deleteAgentMemoryEntry).not.toHaveBeenCalled()
-  await click('Confirm deletion')
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Delete “Topic”?')
+  const confirm = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Delete')
+  await act(async () => confirm!.click())
   expect(api.deleteAgentMemoryEntry).toHaveBeenCalledWith('agent', { ref: 'opaque-ref', revision: 'r1' }, 'one')
 })
 it('prevents a mutation exceeding the advertised request budget', async () => {

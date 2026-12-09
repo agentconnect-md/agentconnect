@@ -673,15 +673,20 @@ describe('TasksPanel groups', () => {
       Array.from(container?.querySelectorAll('[data-task-group="follow-ups"] [data-subsession-row]') ?? []).find(
         (row) => row.textContent?.includes(title)
       )
+    // The confirmation portals to the body.
+    const asked = () => document.querySelector('[role="dialog"]')?.textContent ?? ''
     const pressed = (label: string) =>
-      Array.from(container?.querySelectorAll('button') ?? []).find((b) => b.textContent === label)
+      Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent === label)
     await click(rowOf('Send the weekly report')?.querySelector('button[aria-label="End"]'))
-    expect(text()).toContain('Cancel this reminder? Nothing will be posted.')
+    expect(asked()).toContain('Cancel this reminder?')
+    expect(asked()).toContain('Nothing will be posted.')
     expect(pressed('Cancel reminder')).toBeDefined()
-    expect(text()).not.toContain('The agent will stop checking')
-    await click(pressed('Keep'))
+    expect(asked()).not.toContain('The agent will stop checking')
+    await click(pressed('Cancel'))
+    expect(asked()).toBe('')
     await click(rowOf('Rerun the backfill')?.querySelector('button[aria-label="End"]'))
-    expect(text()).toContain('End this follow-up? The agent won’t come back to it.')
+    expect(asked()).toContain('End this follow-up?')
+    expect(asked()).toContain('The agent won’t come back to it.')
   })
 
   it('keeps the tab for finished delegated tasks alone, leaving out an untracked runtime', async () => {

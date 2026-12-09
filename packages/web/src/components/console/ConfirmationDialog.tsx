@@ -1,9 +1,10 @@
 'use client'
 
 import { type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui'
-import { Dialog, DialogBody, DialogFooter, DialogHeader } from '@/components/ui/Dialog'
+import { Dialog, DialogBody, DialogFooter, DialogHeader, useOverlayRoot } from '@/components/ui/Dialog'
 
 export function ConfirmationDialog({
   title,
@@ -32,8 +33,9 @@ export function ConfirmationDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Common.actions')
+  const layer = useOverlayRoot()
 
-  return (
+  const dialog = (
     <Dialog onClose={onClose} busy={busy} className="max-w-[480px]">
       <DialogHeader icon="triangle-exclamation-point" tone={destructive ? 'danger' : 'warning'}>
         {title}
@@ -59,4 +61,6 @@ export function ConfirmationDialog({
       </DialogFooter>
     </Dialog>
   )
+  // Portals into the dialog it sits over, else to the body, out of a dock's or header's stacking context.
+  return layer ? createPortal(dialog, layer) : dialog
 }

@@ -7,10 +7,10 @@ import Link from 'next/link'
 import { useFormatter, useTranslations } from 'next-intl'
 import { PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
-import { ConfirmStrip } from '@/components/console/ConfirmStrip'
 import { StateIcon, type StateKind } from '@/components/console/StateIcon'
 import {
   FollowUpChecks,
+  EndFollowUpDialog,
   followUpEndKeys,
   followUpKindKey,
   followUpNextKey,
@@ -517,14 +517,12 @@ export function BackgroundTaskRow({
               <FollowUpChecks followUp={followUp} />
             </div>
           ) : null}
-          {confirming && stoppable ? (
-            <ConfirmStrip
-              prompt={tf(followUp ? followUpEndKeys(followUp).prompt : 'endConfirm')}
-              confirm={tf(followUp ? followUpEndKeys(followUp).confirm : 'end')}
-              keep={tf('keep')}
+          {confirming && stoppable && followUp ? (
+            <EndFollowUpDialog
+              followUp={followUp}
               busy={stop === 'busy'}
               onConfirm={() => void onStop(row).then(() => setConfirming(false))}
-              onKeep={() => setConfirming(false)}
+              onClose={() => setConfirming(false)}
             />
           ) : null}
           <StopNote row={row} stop={stop} className="mt-1" />

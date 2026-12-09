@@ -196,6 +196,14 @@ async function pick(label: string) {
   await act(async () => {})
 }
 
+/** The Apply to all confirmation, portalled to the body beside the rules editor, and its buttons. */
+const applyAllDialog = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((d) =>
+    d.textContent?.includes('Existing rules on this bot’s channels will be replaced.')
+  )
+const inApplyAll = (label: string) =>
+  [...(applyAllDialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label)
+
 describe('IntegrationChannelList By decision', () => {
   it('collapses Code channels below DMs and expands them without trigger or session-mode settings', async () => {
     await render([
@@ -405,8 +413,6 @@ describe('IntegrationChannelList By decision', () => {
   })
 
   it('applies the rules to every channel of the bot but its DMs, after a confirm', async () => {
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
     await render([
       group(),
       group({ channelId: 'C2', name: 'random' }),
@@ -414,19 +420,21 @@ describe('IntegrationChannelList By decision', () => {
     ])
     await addDecision()
     await click(byText('Apply to all channels'))
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('all 2 channels'))
+    expect(applyAllDialog()?.textContent).toContain('Apply to all 2 channels?')
+    await click(inApplyAll('Cancel'))
+    expect(applyAllDialog()).toBeUndefined()
+    expect(data.setChannelDecision).not.toHaveBeenCalled()
+    await click(byText('Apply to all channels'))
+    await click(inApplyAll('Apply'))
     const gate = { type: 'gate', decisionId: 'support-category', when: CHOICE_WHEN }
     expect(data.setChannelDecision.mock.calls).toEqual([
       ['int-1', 'C1', gate],
       ['int-1', 'C2', gate]
     ])
     expect(byText('Trigger when')).toBeUndefined()
-    vi.unstubAllGlobals()
   })
 
   it('names the channels an Apply to all could not save and retries them all', async () => {
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
     data.setChannelDecision.mockImplementation(async (...args: unknown[]) => {
       if (args[1] === 'C2') throw new Error('network down')
       return undefined
@@ -434,11 +442,11 @@ describe('IntegrationChannelList By decision', () => {
     await render([group(), group({ channelId: 'C2', name: 'random' })])
     await addDecision()
     await click(byText('Apply to all channels'))
+    await click(inApplyAll('Apply'))
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("1 channel couldn't be saved (random)")
     data.setChannelDecision.mockReset().mockResolvedValue(undefined)
     await click(byText('Retry'))
     expect(data.setChannelDecision.mock.calls.map((call) => call[1])).toEqual(['C1', 'C2'])
-    vi.unstubAllGlobals()
   })
 
   it('offers no Apply to all from a group DM, whose rules stay its own', async () => {

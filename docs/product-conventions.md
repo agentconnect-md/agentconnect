@@ -35,6 +35,19 @@ Visibility controls use audience language: show **Everyone** for the internal `o
 value, never **Org** or "org-visible". Keep **Organization** only when the copy is
 actually about organization management, membership, or ownership.
 
+## Confirmations
+
+The console asks before a change only when the person cannot undo it themselves:
+deleting, removing someone (yourself included), merging, posting or running what an
+agent drafted or proposed, ending a follow-up, replacing a set of rules. It asks in its
+standard confirmation dialog, stacked over whatever is open: the question as the title,
+one sentence on what follows, Cancel, and the bare verb. A change the person can put
+back applies at once — restoring an earlier revision, returning tools to Full access,
+taking a bot out of a chat it can be added back to. Nothing asks inline: no button that
+arms on its first press, no strip that opens under a row, no browser `confirm()`. Each
+of those leaves two buttons for one decision on the page, and none reads like the rest
+of the console.
+
 ## Team visibility always has an audience
 
 Every Agent, Daemon, scheduled task, MCP provider, skill source, and Decision set to
@@ -927,10 +940,10 @@ with a notice. The header holds the title, a revision menu listing every kept re
 its time and producing agent (choosing one updates the URL), and **Download**; the info line
 names the producing agent, the audience in the session audience's words, and when the
 revision was published. An older revision notes that a newer one exists and offers to switch;
-for the owner and editors it also offers **Restore this revision**, which after a confirmation
-publishes that revision's content as the new latest revision, keeping every revision in the
-history, and then shows it. If another revision became the latest meanwhile, the restore is
-refused and the notice names it. Viewers see the revision menu too, without Restore.
+for the owner and editors it also offers **Restore this revision**, which at once publishes
+that revision's content as the new latest revision, keeping every revision in the history, and
+then shows it. If another revision became the latest meanwhile, the restore is refused and the
+notice names it. Viewers see the revision menu too, without Restore.
 
 The console renders a revision from its bytes, fetched through the signed address after the
 access check; nothing renders on the store's origin. An HTML entry, single file or site, runs
@@ -1380,7 +1393,7 @@ What Leave can mean differs by platform, and the difference is real rather than
 cosmetic. Telegram can withdraw from one conversation. A Discord bot has no
 per-channel membership at all — it joins a server and sees that server's channels
 through permissions — so the smallest thing it can leave is the whole server, taking
-every channel of it along. That action therefore belongs to the server, is confirmed
+every channel of it along. That action therefore belongs to the server, is labelled
 as such, and is never offered on a channel row as though it were smaller than it is —
 which makes a Discord channel row one that cannot leave, so it offers removing the row
 and points at the server for the rest.
@@ -3376,8 +3389,8 @@ one file at a time when the workspace is scratch. New UTF-8 files use exclusive
 creation and never overwrite an existing path; slash-separated names locate an
 existing subdirectory or create the missing parent directories. Existing-file
 edits load the complete file and save against the mtime they opened. Deletion also
-requires the last-read mtime and an inline confirmation. Saving or deleting while
-the agent is working surfaces a conflict; otherwise the daemon quiesces its
+requires the last-read mtime and asks first in a confirmation dialog. Saving or
+deleting while the agent is working surfaces a conflict; otherwise the daemon quiesces its
 runtime before atomically applying the mutation, so an agent change is never
 silently overwritten or removed. GitHub workspace files remain read-only, and
 workspace bodies continue to transit the control plane without being persisted.

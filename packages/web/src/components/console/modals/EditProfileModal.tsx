@@ -1,14 +1,11 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-// Edit-profile dialog (design: `isEditProfileModal`). The display name saves via
-// PATCH /me. Email stays provider-owned, while profile photos use the CP's
-// validated image upload and fall back to the sign-in-provider photo when removed.
-// Without a CP /me record (mock mode / CP down) the dialog stays display-only.
-// With sign-in configured it also hosts the delete-account danger zone.
+// Edits the display name (PATCH /me) and photo, is display-only without a CP /me record, and deletes the account when sign-in is configured.
 
 import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Avatar, Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import {
   ACCOUNT_OWNS_ORGANIZATIONS,
   ApiError,
@@ -41,7 +38,7 @@ export default function EditProfileModal({ onClose }: { onClose: () => void }) {
   const [removePicture, setRemovePicture] = useState(false)
   const pictureInput = useRef<HTMLInputElement>(null)
   const canEditPicture = !!me?.pictureUploadEnabled
-  const [deleteArmed, setDeleteArmed] = useState(false)
+  const [asking, setAsking] = useState(false)
   // No-auth installs have one fixed account; deleting it would lock the console out.
   const canDeleteAccount = !!me && isAuthConfigured()
 
@@ -87,7 +84,6 @@ export default function EditProfileModal({ onClose }: { onClose: () => void }) {
 
   const removeAccount = async () => {
     if (busy) return
-    if (!deleteArmed) return setDeleteArmed(true) // first click arms
     setBusy(true)
     setErr(null)
     try {
@@ -100,7 +96,6 @@ export default function EditProfileModal({ onClose }: { onClose: () => void }) {
           .join(', ')
         setErr(t('editProfileForm.ownsOrganizations', { orgs }))
       } else setErr(e instanceof Error ? e.message : String(e))
-      setDeleteArmed(false)
       setBusy(false)
     }
   }
@@ -213,16 +208,17 @@ export default function EditProfileModal({ onClose }: { onClose: () => void }) {
               </div>
             </div>
             <button
-              onClick={() => void removeAccount()}
-              className={`flex-none cursor-pointer rounded-[7px] border border-[rgba(220,75,75,.4)] px-[11px] py-[6px] font-sans text-[12px] font-semibold leading-normal ${
-                deleteArmed ? 'bg-(--status-error) text-white' : 'bg-(--surface-card) text-(--status-error)'
-              }`}
+              onClick={() => {
+                setErr(null)
+                setAsking(true)
+              }}
+              className="flex-none cursor-pointer rounded-[7px] border border-[rgba(220,75,75,.4)] bg-(--surface-card) px-[11px] py-[6px] font-sans text-[12px] font-semibold leading-normal text-(--status-error)"
             >
-              {deleteArmed ? t('editProfileForm.confirmDelete') : t('editProfileForm.delete')}
+              {t('editProfileForm.delete')}
             </button>
           </div>
         )}
-        {err && (
+        {err && !asking && (
           <div className="mt-3 font-sans text-[12px] font-normal leading-normal text-(--status-error)">{err}</div>
         )}
       </div>
@@ -233,6 +229,23 @@ export default function EditProfileModal({ onClose }: { onClose: () => void }) {
         </Button>
         <Button onClick={() => void submit()}>{busy ? t('editProfileForm.saving') : t('editProfileForm.save')}</Button>
       </div>
+      {asking && (
+        <ConfirmationDialog
+          title={t('editProfileForm.confirm.title')}
+          confirmLabel={t('editProfileForm.delete')}
+          busy={busy}
+          busyLabel={t('editProfileForm.deleting')}
+          error={err}
+          destructive
+          onConfirm={() => void removeAccount()}
+          onClose={() => {
+            setAsking(false)
+            setErr(null)
+          }}
+        >
+          {t('editProfileForm.confirm.body')}
+        </ConfirmationDialog>
+      )}
     </>
   )
 }

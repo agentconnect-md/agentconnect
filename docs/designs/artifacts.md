@@ -158,6 +158,7 @@ artifacts exist.
 | D48 | (2026-12-09) The owner and editors get one action, New session: it always opens a new web session with the producing agent, or one they pick, its composer filled in, and never reopens a session (amends P12). The session an artifact was created in is provenance and moves to Details; the Artifacts page's row menu drops Revisions and Open session (§11.3, §11.5, §11.7). **The action is amended by D49:** it is Open session and returns to the person's own last session                                                                                |
 | D49 | (2026-12-09) The owner and editors' one action is Open session, with the Sessions entry's icon. It returns the person to their own last session on the artifact: the web conversation of the newest revision they started, a task thread, sub-session or background work climbed to its conversation, while they own it and can continue it. Only with none does it start a new web session as D48's did. People expect to continue where they last worked on an artifact; there is no second action for a new session (amends D48 and P12; §11.7)                |
 | D50 | (2026-12-09) Only the three sharing changes a person cannot undo themselves ask first: making an item Anyone with the link, transferring ownership, and removing yourself. Each asks in one sentence, in the console's standard confirmation dialog stacked over the Share dialog; narrowing general access and removing someone else apply at once. Decided by the owner after reviewing the dialog; replaces the notices §8.3 required before Anyone with the link (§6.4, §8.3)                                                                                 |
+| D51 | (2026-12-09) Restore this revision applies at once, without a confirmation: every revision stays in the history, so the person can restore the one that was latest before. Only a change a person cannot undo themselves asks first, across the console (amends D46; §11.4)                                                                                                                                                                                                                                                                                       |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -1172,15 +1173,15 @@ keeps its composer:
 - A deliberately chosen older revision stays put and only notes that a newer one exists.
 - The standalone page follows the same way when a refresh reads a newer revision.
 - **Restore this revision (D46).** On an older revision the notice offers the owner and editors
-  "Restore this revision"; viewers see the revision and View latest only. A confirmation says the
-  content becomes the newest revision and every revision stays in the history. Confirming
-  publishes a new latest revision whose content is the shown one's, copied inside the bucket as
-  the fork made at the click is (§11.7): no bytes pass through the CP and no agent takes part. It
-  is checked against the manifest before it is ready, holds the organization total, and records the
-  restored revision's producing agent as its producer and the person as `initiatedBy`. Its base is
-  the latest revision the person saw, so a publish that got there first refuses it and the console
-  says which revision is now the latest (§5.6). Each confirmation carries an idempotency key, so a
-  repeated click returns the same revision. Afterwards the viewer shows the new latest revision.
+  "Restore this revision"; viewers see the revision and View latest only. It asks nothing, since
+  every revision stays in the history (D51): it publishes a new latest revision whose content is
+  the shown one's, copied inside the bucket as the fork made at the click is (§11.7): no bytes
+  pass through the CP and no agent takes part. It is checked against the manifest before it is
+  ready, holds the organization total, and records the restored revision's producing agent as its
+  producer and the person as `initiatedBy`. Its base is the latest revision the person saw, so a
+  publish that got there first refuses it and the console says which revision is now the latest
+  (§5.6). A restore carries an idempotency key, kept for a retry until one lands, so a repeated
+  click returns the same revision. Afterwards the viewer shows the new latest revision.
   It is not offered on notes, which only their notes run revises.
 - **On the wire.** `POST /orgs/:orgId/artifacts/:artifactId/revisions/:number/restore`
   (`restoreArtifactRevision`) with `baseRevision` and `idempotencyKey`; the reads carry
@@ -1216,7 +1217,7 @@ keeps its composer:
 | Viewer in the dock      | The right dock                                      | Header and info line; revision menu open; More menu; how the actions collapse at the dock's 380px minimum                                                                                                                                                                 |
 | Viewer in the left pane | The left pane, task thread kept in the dock         | As above, wide                                                                                                                                                                                                                                                            |
 | Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; a table, with the source switch for CSV and TSV; source; download-only file; loading; failed to load                                                                                      |
-| Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available, with Restore this revision and its confirmation for the owner and editors; a restore refused because a newer revision got there first; zipping a multi-file download                               |
+| Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available, with Restore this revision for the owner and editors; a restore refused because a newer revision got there first; zipping a multi-file download                                                    |
 | Standalone page         | An agent's link, Full screen, phone, Artifacts page | Desktop and phone; no access; revision aged out so the latest opened; deleted                                                                                                                                                                                             |
 | Share dialog            | The viewer; the Artifacts page; a folder            | The list with its role menus and an unlinked `<im>:<uid>` entry; the four general access tiers and their role; inherited entries greyed out with their folder; transfer ownership; copying; not allowed to share; the three one-sentence confirmations on top of it (D50) |
 | Share page              | `public` and `org` links                            | Artifact, "Latest revision", title and download; the user-generated-content banner with the source organization; revoked link, which is also what a revision link answers (D45); an `org` link opened by a non-member                                                     |

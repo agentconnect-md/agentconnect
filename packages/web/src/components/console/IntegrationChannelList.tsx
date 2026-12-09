@@ -524,7 +524,7 @@ export function rowMenuAction(
   row: Pick<IntegrationChannelRow, 'kind' | 'name'>,
   platform?: string,
   translate?: ChannelListTranslator
-): { leave: boolean; name: string; label: string; icon: string; hint: string; confirm: string } {
+): { leave: boolean; name: string; label: string; icon: string; hint: string } {
   const noun = rowNoun(row.kind, platform)
   const displayNoun = translate ? localNoun(translate, noun) : noun
   const displayNounPlural = translate ? localNoun(translate, noun, true) : roomPlural(noun)
@@ -537,10 +537,7 @@ export function rowMenuAction(
       icon: 'log-out',
       hint: translate
         ? translate('action.leaveHint', { noun: displayNoun, platform: platformName(platform) })
-        : `The bot leaves this ${noun} in ${platformName(platform)} and the row goes with it. Add it back to undo.`,
-      confirm: translate
-        ? translate('action.leaveConfirm', { name, noun: displayNoun, platform: platformName(platform) })
-        : `Have the bot leave ${name}? It leaves the ${noun} in ${platformName(platform)} and stops receiving anything there. Add it back to undo.`
+        : `The bot leaves this ${noun} in ${platformName(platform)} and the row goes with it. Add it back to undo.`
     }
   }
   const custom = channelListSemantics(platform).cannotLeaveRowHint
@@ -560,8 +557,7 @@ export function rowMenuAction(
     name,
     label: translate ? translate('action.removeLabel') : 'Remove from this list',
     icon: 'x',
-    hint: translate ? translate('action.onlyStopsShowing', { rest }) : `Only stops showing it here. ${rest}`,
-    confirm: translate ? translate('action.removeConfirm', { name, rest }) : `Remove ${name} from this list? ${rest}`
+    hint: translate ? translate('action.onlyStopsShowing', { rest }) : `Only stops showing it here. ${rest}`
   }
 }
 
@@ -621,7 +617,8 @@ function RowAction({
   const translate: ChannelListTranslator = (key, values) => t(key as never, values as never)
   const action = rowMenuAction(channel, platform, translate)
   const run = () => {
-    if (busy || !window.confirm(action.confirm)) return
+    // Either way out can be undone (add the bot back, or the row returns), so it applies at once.
+    if (busy) return
     setBusy(true)
     void (action.leave ? onLeave() : onForget()).finally(() => setBusy(false))
   }
@@ -969,9 +966,7 @@ export function IntegrationChannelList({
    */
   const spaceAction = (g: SpaceGroup): ReactNode => {
     if (!integrationId || channelListSemantics(platform).leave !== 'space' || !g.key) return undefined
-    const noun = roomNoun(platform)
-    const displayNoun = localNoun(translate, noun)
-    const displayNounPlural = localNoun(translate, noun, true)
+    const displayNounPlural = localNoun(translate, roomNoun(platform), true)
     const server = g.label ?? translate('space.thisServer')
     return (
       <button
@@ -979,19 +974,8 @@ export function IntegrationChannelList({
         title={translate('space.leaveTitle', { space: server, noun: displayNounPlural })}
         aria-label={translate('space.leaveAria', { space: g.label ?? g.key })}
         onClick={() =>
+          // Re-inviting the bot undoes it, so it applies at once.
           void act(async () => {
-            if (
-              !window.confirm(
-                translate('space.leaveConfirm', {
-                  space: server,
-                  platform: platformName(platform),
-                  noun: displayNoun,
-                  nounPlural: displayNounPlural
-                })
-              )
-            ) {
-              return
-            }
             await leaveConversation(integrationId, { kind: 'space', spaceId: g.key })
           })
         }

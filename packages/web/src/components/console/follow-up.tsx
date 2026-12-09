@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import { useFormatter, useTimeZone, useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import {
   fetchAssistantSubsession,
   type AssistantFollowUpCheckDto,
@@ -36,13 +37,56 @@ export function followUpNextKey(followUp: AssistantFollowUpDto): 'nextCheck' | '
 
 /** The words that end a follow-up, by what it does: a reminder is cancelled and posts nothing, one that comes back once will not, a watched one stops checking. */
 export function followUpEndKeys(followUp: AssistantFollowUpDto): {
-  prompt: 'endConfirm' | 'endConfirmComesBack' | 'cancelReminderConfirm'
+  title: 'endTitle' | 'cancelReminderTitle'
+  body: 'endBody' | 'endBodyComesBack' | 'cancelReminderBody'
   confirm: 'end' | 'cancelReminder'
+  busy: 'ending' | 'cancellingReminder'
   ended: 'ended' | 'reminderCancelled'
 } {
   if (followUp.once === 'remind')
-    return { prompt: 'cancelReminderConfirm', confirm: 'cancelReminder', ended: 'reminderCancelled' }
-  return { prompt: followUp.once === 'do' ? 'endConfirmComesBack' : 'endConfirm', confirm: 'end', ended: 'ended' }
+    return {
+      title: 'cancelReminderTitle',
+      body: 'cancelReminderBody',
+      confirm: 'cancelReminder',
+      busy: 'cancellingReminder',
+      ended: 'reminderCancelled'
+    }
+  return {
+    title: 'endTitle',
+    body: followUp.once === 'do' ? 'endBodyComesBack' : 'endBody',
+    confirm: 'end',
+    busy: 'ending',
+    ended: 'ended'
+  }
+}
+
+/** Asks before a follow-up ends, since an ended one can't be resumed. */
+export function EndFollowUpDialog({
+  followUp,
+  busy,
+  onConfirm,
+  onClose
+}: {
+  followUp: AssistantFollowUpDto
+  busy: boolean
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  const tf = useTranslations('Common.followUp')
+  const keys = followUpEndKeys(followUp)
+  return (
+    <ConfirmationDialog
+      title={tf(keys.title)}
+      confirmLabel={tf(keys.confirm)}
+      busy={busy}
+      busyLabel={tf(keys.busy)}
+      destructive
+      onConfirm={onConfirm}
+      onClose={onClose}
+    >
+      {tf(keys.body)}
+    </ConfirmationDialog>
+  )
 }
 
 /** A follow-up runs only while it checks; any other task while it is open. */

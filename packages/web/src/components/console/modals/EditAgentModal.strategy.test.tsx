@@ -354,13 +354,18 @@ it('removes a live secret only after its removal is confirmed, and sends it as n
   )
   const remove = () => host!.querySelector<HTMLButtonElement>('[aria-label="Remove live secret GRAFANA_TOKEN"]')!
   await vi.waitFor(() => expect(remove()).not.toBeNull())
+  // The confirmation is the innermost dialog naming the secret, nested in the modal's layer.
+  const asking = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
+      .filter((d) => d.textContent?.includes('Remove GRAFANA_TOKEN?'))
+      .at(-1)
   const pick = (text: string) =>
-    [...host!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text)!
+    [...asking()!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text)!
   // A first click only asks, and says a process that already loaded it keeps the value until restarted.
   await act(async () => remove().click())
-  expect(host!.querySelector('[role="alertdialog"]')!.textContent).toContain('keeps the value until it is restarted')
-  await act(async () => pick('Keep it').click())
-  expect(host!.querySelector('[role="alertdialog"]')).toBeNull()
+  expect(asking()!.textContent).toContain('keeps the value until it is restarted')
+  await act(async () => pick('Cancel').click())
+  expect(asking()).toBeUndefined()
   expect(host!.querySelector('[data-live-secrets]')!.textContent).toContain('GRAFANA_TOKEN')
   await act(async () => remove().click())
   await act(async () => pick('Remove').click())

@@ -85,38 +85,31 @@ describe('Restore this revision (artifacts.md D46)', () => {
     }
   })
 
-  it('confirms first, restores on the latest seen, and shows the new latest', async () => {
+  // Every revision stays in the history, so a restore applies on the first press.
+  it('restores on the latest seen at once, and shows the new latest', async () => {
     api.restore.mockResolvedValue({ id: ID, latestRevision: 4, restoredRevision: 4 })
     await render()
     await click(button('Restore this revision'))
-    expect(api.restore).not.toHaveBeenCalled()
-    const confirm = container.querySelector('[data-artifact-restore-confirm]')!
-    expect(confirm.textContent).toContain('Restore revision 1?')
-    expect(confirm.textContent).toContain('after r3')
-    await click(button('Restore'))
     expect(api.restore).toHaveBeenCalledWith(ID, 1, {
       baseRevision: 3,
       idempotencyKey: expect.stringMatching(/^restore-/)
     })
     expect(onRestored).toHaveBeenCalledWith(4)
-    expect(container.querySelector('[data-artifact-restore-confirm]')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 
-  it('asks for a new confirmation after a stale restore, with a new key and the new base', async () => {
+  it('starts a new request after a stale restore, with a new key and the new base', async () => {
     api.restore.mockRejectedValueOnce(
       new ApiError('stale', 409, 'ARTIFACT_STALE_BASE', { details: { latest: { revision: 5 } } })
     )
     await render()
     await click(button('Restore this revision'))
-    await click(button('Restore'))
     expect(container.querySelector('[role="alert"]')!.textContent).toBe(
       'Revision 5 was published in the meantime. Review it before restoring.'
     )
-    expect(container.querySelector('[data-artifact-restore-confirm]')).toBeNull()
     await render({ latest: 5 })
-    await click(button('Restore this revision'))
     api.restore.mockResolvedValueOnce({ id: ID, latestRevision: 6, restoredRevision: 6 })
-    await click(button('Restore'))
+    await click(button('Restore this revision'))
     const [first, second] = api.restore.mock.calls.map((call) => call[2])
     expect(second.baseRevision).toBe(5)
     expect(second.idempotencyKey).not.toBe(first.idempotencyKey)
@@ -127,13 +120,10 @@ describe('Restore this revision (artifacts.md D46)', () => {
     api.restore.mockRejectedValue(new ApiError('copy', 503, 'ARTIFACT_RESTORE_COPY_FAILED'))
     await render()
     await click(button('Restore this revision'))
-    await click(button('Restore'))
     expect(container.querySelector('[role="alert"]')!.textContent).toBe('Couldn’t restore this revision. Try again.')
     await render({ latest: 5 })
-    await click(button('Restore'))
+    await click(button('Restore this revision'))
     expect(api.restore.mock.calls[1]).toEqual(api.restore.mock.calls[0])
     expect(onRestored).not.toHaveBeenCalled()
-    await click(button('Cancel'))
-    expect(container.querySelector('[data-artifact-restore-confirm]')).toBeNull()
   })
 })

@@ -1,15 +1,11 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-// Edit-organization dialog (design: `isEditWorkspaceModal`). REAL: PATCH
-// /orgs/:id (owner-only server-side; the Settings page only offers the button
-// to owners). Edits the ACTIVE org's URL name (slug) and display name, and hosts
-// the delete-organization danger zone
-// (two-click confirm; the CP refuses while the org still has daemons, and
-// everything else cascades).
+// Edits the active org's URL name and display name (PATCH /orgs/:id, owner-only) and deletes it, which the CP refuses while daemons remain.
 
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { ApiError } from '@/lib/api'
 import { useOrgs, orgColor, orgUrlPrefix } from '@/lib/org-context'
 
@@ -21,7 +17,7 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
   const [slug, setSlug] = useState(activeOrg?.slug ?? '')
   const [name, setName] = useState(activeOrg?.name ?? '')
   const [busy, setBusy] = useState(false)
-  const [deleteArmed, setDeleteArmed] = useState(false)
+  const [asking, setAsking] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
   if (!activeOrg) return null
@@ -45,7 +41,6 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
 
   const remove = async () => {
     if (busy) return
-    if (!deleteArmed) return setDeleteArmed(true) // first click arms
     setBusy(true)
     setErr(null)
     try {
@@ -54,7 +49,6 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setErr(t('hasDaemons'))
       else setErr(e instanceof Error ? e.message : String(e))
-      setDeleteArmed(false)
       setBusy(false)
     }
   }
@@ -119,15 +113,16 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
           <button
-            onClick={() => void remove()}
-            className={`flex-none cursor-pointer rounded-[7px] border border-[rgba(220,75,75,.4)] px-[11px] py-[6px] font-sans text-[12px] font-semibold leading-normal ${
-              deleteArmed ? 'bg-(--status-error) text-white' : 'bg-(--surface-card) text-(--status-error)'
-            }`}
+            onClick={() => {
+              setErr(null)
+              setAsking(true)
+            }}
+            className="flex-none cursor-pointer rounded-[7px] border border-[rgba(220,75,75,.4)] bg-(--surface-card) px-[11px] py-[6px] font-sans text-[12px] font-semibold leading-normal text-(--status-error)"
           >
-            {deleteArmed ? t('confirmDelete') : t('delete')}
+            {t('delete')}
           </button>
         </div>
-        {err && (
+        {err && !asking && (
           <div className="mt-3 font-sans text-[12px] font-normal leading-normal text-(--status-error)">{err}</div>
         )}
       </div>
@@ -138,6 +133,23 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
         </Button>
         <Button onClick={() => void submit()}>{busy ? t('saving') : t('save')}</Button>
       </div>
+      {asking && (
+        <ConfirmationDialog
+          title={t('confirm.title', { name: activeOrg.name ?? activeOrg.slug })}
+          confirmLabel={t('delete')}
+          busy={busy}
+          busyLabel={t('deleting')}
+          error={err}
+          destructive
+          onConfirm={() => void remove()}
+          onClose={() => {
+            setAsking(false)
+            setErr(null)
+          }}
+        >
+          {t('confirm.body')}
+        </ConfirmationDialog>
+      )}
     </>
   )
 }

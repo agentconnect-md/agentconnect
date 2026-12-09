@@ -322,7 +322,8 @@ describe('MemoryLayerBrowser tree', () => {
 
 describe('MemoryLayerBrowser unreadable layers', () => {
   const panel = () => host.querySelector<HTMLElement>('[data-memory-hidden-layer]')
-  const dialog = () => host.querySelector<HTMLElement>('[role="dialog"]')
+  // The confirmation portals to the body, outside the panel.
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
 
   it('names an unreadable layer without reading it, and clears it only after the confirmation', async () => {
     await render()
