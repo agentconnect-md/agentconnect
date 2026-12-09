@@ -24,6 +24,7 @@ import { readRegularFileSync, RegularFileError } from '../fs/regular-file.js'
 import { looksLikePlaceholder } from '../credential-proxy/placeholder.js'
 import { restoreProxiedDeepSeekKey, restoreProxiedFileKeys, restoreProxiedOmpKeys } from './proxied-key-restore.js'
 import { isDeepSeekRuntime } from './model-provider-config.js'
+import { probePackageCacheDir } from '../paths.js'
 import type { RuntimeDef } from '../config/config-schema.js'
 import type { RuntimeStateLocation } from './probe.js'
 
@@ -425,20 +426,20 @@ function inheritedEnvironment(source: NodeJS.ProcessEnv): Record<string, string>
   return out
 }
 
-/** Launcher caches a disposable probe HOME keeps on the HOST: npx/uvx otherwise rebuild
- *  their whole install tree per sweep (~210s for a 700-package harness), and dsh-acp
- *  otherwise re-downloads its ~200 MB standalone runtime archive on every sweep; the bytes
- *  are content-addressed packages, not user state. Probe launches only — see the
- *  `hostPackageCache` option in prepareRuntimeLaunch for why an agent must not get it. */
+/** Launcher caches a disposable probe HOME keeps across sweeps, or each rebuilds an install tree or re-fetches dsh-acp's runtime archive; probe launches only (see `hostPackageCache` in prepareRuntimeLaunch). */
 export function hostPackageCacheEnv(
   command: string | undefined,
   hostEnv: NodeJS.ProcessEnv = process.env,
   runtimeId?: string,
-  runtime?: RuntimeDef
+  runtime?: RuntimeDef,
+  daemonRoot?: string
 ): Record<string, string> {
   const env: Record<string, string> = {}
   if (command === 'npx') {
-    env.npm_config_cache = hostEnv.npm_config_cache || hostEnv.NPM_CONFIG_CACHE || join(hostHomeDir(hostEnv), '.npm')
+    // A daemon's own cache, so the sweep can drop the per-version trees a registry bump leaves behind.
+    env.npm_config_cache = daemonRoot
+      ? probePackageCacheDir(daemonRoot)
+      : hostEnv.npm_config_cache || hostEnv.NPM_CONFIG_CACHE || join(hostHomeDir(hostEnv), '.npm')
   } else if (command === 'uvx') {
     const cacheHome = hostEnv.XDG_CACHE_HOME || join(hostHomeDir(hostEnv), '.cache')
     env.UV_CACHE_DIR = hostEnv.UV_CACHE_DIR || join(cacheHome, 'uv')

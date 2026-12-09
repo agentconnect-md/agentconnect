@@ -35,6 +35,11 @@ export function runtimeStoreDir(root: string): string {
   return join(root, 'runtimes')
 }
 
+/** The npm cache runtime probes run `npx` against: this daemon's alone, so it can prune what no runtime names. */
+export function probePackageCacheDir(root: string): string {
+  return join(root, 'probe-npm-cache')
+}
+
 export function registryPath(root: string): string {
   return join(root, 'acp_registry.json')
 }

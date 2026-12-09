@@ -28,6 +28,7 @@ import {
   rewriteOmpApiKeys
 } from '../src/runtimes/omp-credentials.js'
 import { discoverSeededRuntimeCredentials } from '../src/runtimes/runtime-seeded-credentials.js'
+import { probePackageCacheDir } from '../src/paths.js'
 import { fifoWriter, killFifoWriters, mkfifo } from './fifo-support.js'
 import { ompOAuth, writeOmpDatabase } from './runtime-key-files-support.js'
 
@@ -986,6 +987,20 @@ describe('hostPackageCacheEnv', () => {
   it('honors an ambient npm cache override', () => {
     expect(hostPackageCacheEnv('npx', { HOME: '/host', NPM_CONFIG_CACHE: '/shared/npm' })).toEqual({
       npm_config_cache: '/shared/npm'
+    })
+  })
+
+  it("pins npx at the daemon's own probe cache when the daemon root is known, over any shared one", () => {
+    // Two daemons on one host would otherwise share, and prune, one cache.
+    const root = join('/srv', 'daemon-root')
+    expect(hostPackageCacheEnv('npx', { HOME: '/host' }, undefined, undefined, root)).toEqual({
+      npm_config_cache: probePackageCacheDir(root)
+    })
+    expect(
+      hostPackageCacheEnv('npx', { HOME: '/host', NPM_CONFIG_CACHE: '/shared/npm' }, undefined, undefined, root)
+    ).toEqual({ npm_config_cache: probePackageCacheDir(root) })
+    expect(hostPackageCacheEnv('uvx', { HOME: '/host' }, undefined, undefined, root)).toEqual({
+      UV_CACHE_DIR: join('/host', '.cache', 'uv')
     })
   })
 
