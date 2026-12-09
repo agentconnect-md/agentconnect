@@ -1,6 +1,6 @@
 'use client'
 
-// The standalone page's Details popover (artifacts.md §11.3), drawn as a session header's: the session it was created in, who can see it, the revision's time, its live links.
+// The standalone page's Details popover (artifacts.md §11.3), drawn as a session header's: the session it was created in, who can open it, the revision's time.
 import { useId, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -9,8 +9,7 @@ import { useHeaderPopover } from '@/components/console/header-popover'
 import type { ArtifactDto } from '@/lib/artifact'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
-import { ArtifactLinksSummary, useArtifactLinks } from './ArtifactLinks'
-import { useAudienceLabel } from './ArtifactViewer'
+import { useAccessLabel } from './ArtifactShareDialog'
 
 const HEADER_ICON_BTN =
   'flex h-[26px] w-[26px] flex-none cursor-pointer items-center justify-center rounded-[6px] border-0 bg-transparent text-(--text-tertiary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary) focus-visible:outline-none focus-visible:shadow-(--focus-ring)'
@@ -18,10 +17,9 @@ const HEADER_ICON_BTN =
 export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto; revision: number }) {
   const t = useTranslations('Artifacts.viewer')
   const format = useFormatter()
-  const audienceLabel = useAudienceLabel()
+  const access = useAccessLabel(artifact)
   const { agents } = useConsoleData()
   const { orgPath } = useOrgs()
-  const links = useArtifactLinks(artifact.id)
   const { ref, open, setPresence, toggleTap } = useHeaderPopover()
   const panelId = useId()
   const summary = artifact.revisions.find((r) => r.number === revision)
@@ -42,7 +40,7 @@ export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto;
   // The header shows the card of an agent the console knows; any other is named here.
   if (summary && !agents.some((a) => a.id === summary.producedBy.agentId))
     rows.push({ key: 'agent', icon: 'bot', label: t('detailAgent'), value: summary.producedBy.name })
-  rows.push({ key: 'access', icon: 'users', label: t('detailAccess'), value: audienceLabel(artifact.audience) })
+  rows.push({ key: 'access', icon: 'users', label: t('detailAccess'), value: access })
   if (summary) {
     const at = new Date(summary.createdAt)
     rows.push({
@@ -53,13 +51,6 @@ export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto;
       title: format.dateTime(at, { dateStyle: 'medium', timeStyle: 'short' })
     })
   }
-  if (links.length > 0)
-    rows.push({
-      key: 'links',
-      icon: 'link',
-      label: t('detailLinks'),
-      value: <ArtifactLinksSummary artifactId={artifact.id} />
-    })
 
   return (
     // The transparent padding bridges trigger and panel for the hover.

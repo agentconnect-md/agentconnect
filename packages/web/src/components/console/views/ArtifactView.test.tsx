@@ -8,14 +8,15 @@ import { SWRConfig, useSWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArtifactDto } from '@/lib/artifact'
 
-const api = vi.hoisted(() => ({ getArtifact: vi.fn(), getArtifactRevision: vi.fn() }))
+const api = vi.hoisted(() => ({ getArtifact: vi.fn(), getArtifactRevision: vi.fn(), listArtifactShares: vi.fn() }))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
 const pg = vi.hoisted(() => ({ open: vi.fn(), setInput: vi.fn() }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getArtifact: api.getArtifact,
-  getArtifactRevision: api.getArtifactRevision
+  getArtifactRevision: api.getArtifactRevision,
+  listArtifactShares: api.listArtifactShares
 }))
 vi.mock('@/lib/artifact-download', () => ({
   memberFileUrl: (_id: string, revision: number) => ({ revision }),
@@ -41,7 +42,7 @@ vi.mock('@/components/marks', async (importOriginal) => ({
   AgentIconView: () => <span data-agent-icon="" />
 }))
 vi.mock('@/lib/org-context', () => ({
-  useOrgs: () => ({ activeOrg: { id: 'org-1' }, orgPath: (path: string) => `/acme${path}` })
+  useOrgs: () => ({ activeOrg: { id: 'org-1', name: 'Acme' }, orgPath: (path: string) => `/acme${path}` })
 }))
 vi.mock('@/components/console/Shell', () => ({ useCrumbSlot: () => ({ register: () => undefined }) }))
 vi.mock('@/components/console/search-open', () => ({ useSearchOpen: () => () => undefined }))
@@ -144,6 +145,7 @@ beforeEach(() => {
       files: [{ path: 'notes.txt', sha256: '0'.repeat(64), bytes: 10, mediaType: 'text/plain' }]
     }
   }))
+  api.listArtifactShares.mockReset().mockResolvedValue([])
   nav.replace.mockReset()
   nav.push.mockReset()
   pg.open.mockReset().mockReturnValue(`pg_${AGENT}_new`)
@@ -207,9 +209,23 @@ describe('ArtifactView', () => {
       await act(async () => details.click())
       expect(details.getAttribute('aria-expanded')).toBe('true')
       expect(panel.classList.contains('visible')).toBe(true)
-      expect(detail('access')?.textContent).toContain('Everyone')
+      expect(detail('access')?.textContent).toContain('Everyone in Acme')
       expect(detail('updated')).not.toBeNull()
       expect(detail('agent')).toBeNull()
+    })
+
+    it('names Anyone with the link from general access, not the pre-sharing audience, with no separate Links row', async () => {
+      api.getArtifact.mockResolvedValue({
+        ...ARTIFACT,
+        audience: { visibility: 'private', externalProvider: null, editorsAgentId: null },
+        sharing: { ...ARTIFACT.sharing, generalAccess: { tier: 'link', role: 'viewer', listed: false } }
+      })
+      api.listArtifactShares.mockResolvedValue([
+        { id: 'share-1', artifactId: ID, kind: 'latest', revision: null, audience: 'public', live: true, legacy: false }
+      ])
+      await renderView('')
+      expect(detail('access')?.textContent).toContain('Anyone with the link')
+      expect(detail('access')?.textContent).not.toContain('Private')
       expect(detail('links')).toBeNull()
     })
 

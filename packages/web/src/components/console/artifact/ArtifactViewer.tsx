@@ -5,14 +5,11 @@ import { useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
 import { useFormatter, useTranslations } from 'next-intl'
-import { isCodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { Button, Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
 import { getArtifactRevision } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
-import { CODE_HOST_PROJECTION } from '@/lib/code-hosts'
-import { platformLabel } from '@/lib/platform-labels'
 import {
   ARTIFACT_KIND_ICON,
   artifactKind,
@@ -23,26 +20,9 @@ import {
 import { memberFileUrl } from '@/lib/artifact-download'
 import { ArtifactBody, ArtifactBodyNotice } from './ArtifactBody'
 import { ArtifactForkOf } from './ArtifactForkOf'
-import { ArtifactLinksSummary } from './ArtifactLinks'
 import { RestoreRevision } from './ArtifactRestore'
-import { ArtifactShareDialog } from './ArtifactShareDialog'
+import { ArtifactShareDialog, useAccessLabel } from './ArtifactShareDialog'
 import { useArtifactDownload } from './useArtifactDownload'
-
-/** Who can see the artifact, in the session audience's own words. */
-export function useAudienceLabel(): (audience: ArtifactDto['audience']) => string {
-  const t = useTranslations('Sessions.visibility')
-  const ta = useTranslations('Artifacts.viewer')
-  return (audience) => {
-    if (audience.visibility === 'private') return t('private')
-    if (audience.visibility === 'org') return t('everyone')
-    if (audience.visibility === 'editors') return t('editors')
-    const provider = audience.externalProvider
-    const name =
-      (provider && platformLabel(provider)?.name) ||
-      (provider && isCodeHostProvider(provider) ? CODE_HOST_PROJECTION[provider].label : ta('externalProvider'))
-    return t('externalMembers', { provider: name })
-  }
-}
 
 // A framing page's header actions, drawn like the session header's icon buttons.
 const HEADER_ICON_BTN =
@@ -166,7 +146,7 @@ export function ArtifactViewer({
 }) {
   const t = useTranslations('Artifacts.viewer')
   const format = useFormatter()
-  const audienceLabel = useAudienceLabel()
+  const access = useAccessLabel(artifact)
   const { activeOrg } = useOrgs()
   const summary = artifact.revisions.find((r) => r.number === revision)
   const read = useSWR(
@@ -229,13 +209,12 @@ export function ArtifactViewer({
         <span className="truncate">{summary.producedBy.name}</span>
       </span>
       <span aria-hidden>·</span>
-      <span>{audienceLabel(artifact.audience)}</span>
+      <span data-artifact-access="">{access}</span>
       <ArtifactForkOf forkedFrom={artifact.forkedFrom} lead />
       <span aria-hidden>·</span>
       <span title={format.dateTime(new Date(summary.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}>
         {t('updated', { time: format.relativeTime(new Date(summary.createdAt), { now: Date.now() }) })}
       </span>
-      <ArtifactLinksSummary artifactId={artifact.id} lead />
     </>
   )
 

@@ -100,6 +100,7 @@ export interface ArtifactSharing {
 export interface ArtifactDto {
   id: string
   title: string
+  /** For older clients only: who can open it is `sharing.generalAccess` and the folders above (artifacts.md §6.2). */
   audience: { visibility: ArtifactVisibility; externalProvider: string | null; editorsAgentId: string | null }
   owner: ArtifactPerson | null
   viewerIsOwner: boolean
