@@ -1,4 +1,4 @@
-// Artifact sharing interfaces (artifacts.md §6.1–§6.4, §8.3, D39): the list, general access, the editors switch and transfer, against real Postgres.
+// Artifact sharing interfaces (artifacts.md §6.1–§6.4, §8.3, D39, D42–D44): the list, general access, the retired editors switch and transfer, against real Postgres.
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
@@ -59,7 +59,7 @@ const latestShares = (artifactId: string) =>
   prisma.artifactShare.findMany({ where: { artifactId, kind: 'latest' }, orderBy: { createdAt: 'asc' } })
 
 describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
-  it('follows §6.1’s table for the list, general access, the editors switch and transfer', async () => {
+  it('follows §6.1’s table for the list, general access and transfer: only the owner shares (D42)', async () => {
     const { dana, erin, vic, olga, artifactId, as, put } = await fixtures()
     const entry = (identity: string) => ({ principal: { kind: 'identity', identity }, role: 'viewer' })
     const access = (userId: string) => put(userId, 'access', entry('slack:T0EXAMPLE:U0EXAMPLE'))
@@ -69,36 +69,34 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
         url: `${ORG}/artifacts/${artifactId}/access?key=${encodeURIComponent('identity:slack:T0EXAMPLE:U0EXAMPLE')}`
       })
     const general = (userId: string) => put(userId, 'general-access', { tier: 'restricted' })
-    const editorsShare = (userId: string, enabled: boolean) => put(userId, 'editors-can-share', { enabled })
     const transfer = (userId: string, to: string) =>
       as(userId).inject({ method: 'POST', url: `${ORG}/artifacts/${artifactId}/transfer`, payload: { userId: to } })
     const codes = async (userId: string) => [
       (await access(userId)).statusCode,
       (await remove(userId)).statusCode,
-      (await general(userId)).statusCode,
-      (await editorsShare(userId, true)).statusCode
+      (await general(userId)).statusCode
     ]
 
     // The owner does everything.
-    expect(await codes(dana)).toEqual([200, 200, 200, 200])
-    // An editor shares while editors can share, never switches it.
-    expect(await codes(erin)).toEqual([200, 200, 200, 403])
-    expect((await editorsShare(dana, false)).statusCode).toBe(200)
-    expect(await codes(erin)).toEqual([403, 403, 403, 403])
+    expect(await codes(dana)).toEqual([200, 200, 200])
+    // An editor never shares, even where an old row still says editors could.
+    expect(await codes(erin)).toEqual([403, 403, 403])
     expect((await access(erin)).json()).toMatchObject({ code: 'ARTIFACT_SHARE_FORBIDDEN' })
+    await prisma.artifact.update({ where: { id: artifactId }, data: { editorsCanShare: true } })
+    expect(await codes(erin)).toEqual([403, 403, 403])
     // A viewer only views.
-    expect(await codes(vic)).toEqual([403, 403, 403, 403])
+    expect(await codes(vic)).toEqual([403, 403, 403])
     expect((await transfer(vic, erin)).statusCode).toBe(403)
     expect((await transfer(erin, erin)).statusCode).toBe(403)
     expect((await transfer(erin, erin)).json()).toMatchObject({ code: 'ARTIFACT_TRANSFER_FORBIDDEN' })
     // A member with no access, and an organization owner who cannot view a member's Restricted artifact: it does not exist.
     for (const userId of [olga, DEFAULT_OWNER_ID]) {
-      expect(await codes(userId)).toEqual([404, 404, 404, 404])
+      expect(await codes(userId)).toEqual([404, 404, 404])
       expect((await transfer(userId, erin)).statusCode).toBe(404)
     }
     // An organization owner who can view it is a viewer there: no sharing and no transfer while the owner is a member.
     expect((await put(dana, 'general-access', { tier: 'organization', role: 'viewer' })).statusCode).toBe(200)
-    expect(await codes(DEFAULT_OWNER_ID)).toEqual([403, 403, 403, 403])
+    expect(await codes(DEFAULT_OWNER_ID)).toEqual([403, 403, 403])
     expect((await transfer(DEFAULT_OWNER_ID, erin)).statusCode).toBe(403)
 
     // `getArtifact` says the same through the caller's role and permissions.
@@ -110,7 +108,7 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
       role: 'owner',
       share: true,
       transferOwnership: true,
-      setEditorsCanShare: true,
+      setEditorsCanShare: false,
       delete: true,
       moderateLinks: true,
       sharePublic: true
@@ -118,13 +116,20 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
     expect(await permissions(erin)).toMatchObject({
       role: 'editor',
       rename: true,
+      move: true,
       share: false,
       transferOwnership: false,
       setEditorsCanShare: false,
       delete: false,
       moderateLinks: false
     })
-    expect(await permissions(vic)).toMatchObject({ role: 'viewer', rename: false, share: false, delete: false })
+    expect(await permissions(vic)).toMatchObject({
+      role: 'viewer',
+      rename: false,
+      move: false,
+      share: false,
+      delete: false
+    })
     expect(await permissions(DEFAULT_OWNER_ID)).toMatchObject({
       role: 'viewer',
       share: false,
@@ -134,20 +139,10 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
     })
   })
 
-  it('reads the owner, general access, the switch and every kind of entry', async () => {
-    const { dana, erin, artifactId, agent, put, as } = await fixtures()
-    const scope = await prisma.externalScope.create({
-      data: {
-        orgId: DEFAULT_ORG_ID,
-        provider: 'slack',
-        realmKey: 'T-EXAMPLE',
-        resourceKind: 'channel',
-        resourceKey: `C-${randomUUID()}`
-      }
-    })
-    const group = { kind: 'conversation', provider: 'slack', scopeId: scope.id }
-    expect((await put(dana, 'access', { principal: group, role: 'editor' })).statusCode).toBe(200)
-    expect((await put(dana, 'access', { principal: { kind: 'organization' }, role: 'viewer' })).statusCode).toBe(200)
+  it('reads the owner, general access, the retired switch and every kind of entry', async () => {
+    const { dana, erin, vic, artifactId, agent, put, as } = await fixtures()
+    // A row written before D42 still reads as editors not sharing.
+    await prisma.artifact.update({ where: { id: artifactId }, data: { editorsCanShare: true } })
     const chat = { kind: 'identity', identity: 'slack:T0EXAMPLE:U0EXAMPLE' }
     expect((await put(dana, 'access', { principal: chat, role: 'viewer' })).statusCode).toBe(200)
     // An agent's editors come only from migration; an existing entry's role can still change.
@@ -174,7 +169,7 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
     expect(body.sharing).toMatchObject({
       owner: { userId: dana, platform: null },
       generalAccess: { tier: 'restricted', role: 'viewer', listed: false },
-      editorsCanShare: true,
+      editorsCanShare: false,
       conversation: null
     })
     const byKey = new Map(body.sharing.entries.map((e: { key: string }) => [e.key, e]))
@@ -186,8 +181,15 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
         person: { userId: erin, email: expect.stringContaining('@example.test') }
       }
     })
-    expect(byKey.get(`conversation:slack:${scope.id}`)).toMatchObject({ role: 'editor', principal: group })
-    expect(byKey.get('organization')).toMatchObject({ role: 'viewer', principal: { kind: 'organization' } })
+    // Only people and an agent's editors are on the list; the organization and a conversation never are (D44).
+    expect([...byKey.keys()].sort()).toEqual(
+      [
+        `identity:user:${erin}`,
+        `identity:user:${vic}`,
+        'identity:slack:T0EXAMPLE:U0EXAMPLE',
+        `agent-editors:${agent.id}`
+      ].sort()
+    )
     expect(byKey.get('identity:slack:T0EXAMPLE:U0EXAMPLE')).toMatchObject({
       role: 'viewer',
       principal: { ...chat, person: { userId: null, platform: 'slack' } }
@@ -214,10 +216,39 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
     expect(await reasonFor({ kind: 'identity', identity: `user:${outsider.id}` })).toBe('not-a-member')
     expect(await reasonFor({ kind: 'identity', identity: 'slack:U0EXAMPLE' })).toBe('identity-shape')
     expect(await reasonFor({ kind: 'identity', identity: 'slack:T0EXAMPLE: U0' })).toBe('identity-shape')
-    expect(await reasonFor({ kind: 'conversation', provider: 'slack', scopeId: randomUUID() })).toBe(
-      'unknown-conversation'
-    )
     expect(await reasonFor({ kind: 'identity', identity: 'feishu:cn:cli_example:on_example' })).toBe(200)
+  })
+
+  it('refuses the organization and a conversation on the list: they are General access choices (D44)', async () => {
+    const { dana, artifactId, put } = await fixtures()
+    const scope = await prisma.externalScope.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        provider: 'slack',
+        realmKey: 'T-EXAMPLE',
+        resourceKind: 'channel',
+        resourceKey: `C-${randomUUID()}`
+      }
+    })
+    await prisma.artifact.update({
+      where: { id: artifactId },
+      data: { visibility: 'external', externalProvider: 'slack', externalScopeId: scope.id }
+    })
+    for (const principal of [
+      { kind: 'organization' },
+      { kind: 'conversation', provider: 'slack', scopeId: scope.id },
+      { kind: 'conversation', provider: 'slack', scopeId: randomUUID() }
+    ]) {
+      const res = await put(dana, 'access', { principal, role: 'editor' })
+      expect(res.statusCode).toBe(400)
+      expect(res.json()).toMatchObject({
+        code: 'ARTIFACT_ACCESS_PRINCIPAL_INVALID',
+        details: { reason: 'general-access-only' }
+      })
+    }
+    const after = await row(artifactId)
+    expect(after.access.map((entry) => entry.principal)).toEqual(['identity', 'identity'])
+    expect(after.generalAccess).toBe('restricted')
   })
 
   it('sets Anyone in the conversation only on an artifact created in one, and keeps listed for the organization', async () => {
@@ -246,18 +277,78 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
     })
     const org = await put(dana, 'general-access', { tier: 'organization', role: 'editor', listed: true })
     expect(org.json().sharing.generalAccess).toEqual({ tier: 'organization', role: 'editor', listed: true })
+    // Nothing is unlisted (D43): asking for it still lists the organization tier.
+    const unlisted = await put(dana, 'general-access', { tier: 'organization', role: 'viewer', listed: false })
+    expect(unlisted.json().sharing.generalAccess).toEqual({ tier: 'organization', role: 'viewer', listed: true })
+    expect((await row(artifactId)).listed).toBe(true)
     const restricted = await put(dana, 'general-access', { tier: 'restricted', role: 'editor' })
     expect(restricted.json().sharing.generalAccess).toEqual({ tier: 'restricted', role: 'viewer', listed: false })
   })
 
-  it('answers 204 to an editor who removes their own access', async () => {
+  it('refuses an editor who removes their own access: editors never change the list (D42)', async () => {
     const { erin, artifactId, as } = await fixtures()
     const res = await as(erin).inject({
       method: 'DELETE',
       url: `${ORG}/artifacts/${artifactId}/access?key=${encodeURIComponent(`identity:user:${erin}`)}`
     })
-    expect(res.statusCode).toBe(204)
-    expect((await as(erin).inject({ method: 'GET', url: `${ORG}/artifacts/${artifactId}` })).statusCode).toBe(404)
+    expect(res.statusCode).toBe(403)
+    expect((await as(erin).inject({ method: 'GET', url: `${ORG}/artifacts/${artifactId}` })).json().role).toBe('editor')
+  })
+})
+
+describe('the retired editors-can-share switch (artifacts.md D42)', () => {
+  it('answers the body and changes nothing for false, refuses true, and hides the artifact from non-viewers', async () => {
+    const { dana, erin, vic, olga, artifactId, put } = await fixtures()
+    const before = await row(artifactId)
+    for (const userId of [dana, erin, vic]) {
+      const off = await put(userId, 'editors-can-share', { enabled: false })
+      expect(off.statusCode).toBe(200)
+      expect(off.json()).toMatchObject({ id: artifactId, sharing: { editorsCanShare: false } })
+      const on = await put(userId, 'editors-can-share', { enabled: true })
+      expect(on.statusCode).toBe(409)
+      expect(on.json()).toMatchObject({ code: 'ARTIFACT_EDITORS_CANNOT_SHARE' })
+    }
+    for (const userId of [olga, DEFAULT_OWNER_ID]) {
+      expect((await put(userId, 'editors-can-share', { enabled: false })).statusCode).toBe(404)
+      expect((await put(userId, 'editors-can-share', { enabled: true })).statusCode).toBe(404)
+    }
+    const after = await row(artifactId)
+    expect({ editorsCanShare: after.editorsCanShare, updatedAt: after.updatedAt }).toEqual({
+      editorsCanShare: false,
+      updatedAt: before.updatedAt
+    })
+  })
+
+  it('does the same for a folder', async () => {
+    const { dana, erin, olga, as } = await fixtures()
+    const created = await as(dana).inject({
+      method: 'POST',
+      url: `${ORG}/artifact-folders`,
+      payload: { name: 'Plans' }
+    })
+    expect(created.statusCode).toBe(201)
+    const folderId = created.json().id as string
+    const shared = await as(dana).inject({
+      method: 'PUT',
+      url: `${ORG}/artifact-folders/${folderId}/access`,
+      payload: { principal: { kind: 'identity', identity: `user:${erin}` }, role: 'editor' }
+    })
+    expect(shared.statusCode).toBe(200)
+    const set = (userId: string, enabled: boolean) =>
+      as(userId).inject({
+        method: 'PUT',
+        url: `${ORG}/artifact-folders/${folderId}/editors-can-share`,
+        payload: { enabled }
+      })
+    for (const userId of [dana, erin]) {
+      const off = await set(userId, false)
+      expect(off.statusCode).toBe(200)
+      expect(off.json()).toMatchObject({ id: folderId, sharing: { editorsCanShare: false } })
+      expect((await set(userId, true)).json()).toMatchObject({ statusCode: 409, code: 'ARTIFACT_EDITORS_CANNOT_SHARE' })
+    }
+    expect((await set(olga, false)).statusCode).toBe(404)
+    expect((await set(olga, true)).statusCode).toBe(404)
+    expect((await prisma.artifactFolder.findUniqueOrThrow({ where: { id: folderId } })).editorsCanShare).toBe(false)
   })
 })
 
@@ -331,9 +422,9 @@ describe('Anyone with the link and the latest link (artifacts.md §8.3)', () => 
     expect(again.json().updatedAt).toBe(link.json().updatedAt)
     expect(await latestShares(artifactId)).toHaveLength(1)
 
-    // Leaving it turns the link off; the unlisted organization tier stays as asked.
+    // Leaving it turns the link off; the organization tier is always listed (D43).
     const org = await put(dana, 'general-access', { tier: 'organization', role: 'viewer', listed: false })
-    expect(org.json().sharing.generalAccess).toEqual({ tier: 'organization', role: 'viewer', listed: false })
+    expect(org.json().sharing.generalAccess).toEqual({ tier: 'organization', role: 'viewer', listed: true })
     expect((await row(artifactId)).generalAccess).toBe('organization')
     expect((await latestShares(artifactId))[0]!.revokedAt).not.toBeNull()
     expect((await as(DEFAULT_OWNER_ID).inject({ method: 'GET', url: `${ORG}/artifact-shares` })).json().shares).toEqual(

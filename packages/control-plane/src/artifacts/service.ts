@@ -193,7 +193,7 @@ const shareForbidden = () =>
   new ArtifactRefusal(
     'share-forbidden',
     'SCOPE_DENIED',
-    'the person who started this turn may not share this artifact: only its owner, or an editor while its owner lets editors share'
+    'the person who started this turn may not share this artifact: only its owner shares it'
   )
 /** The source of a fork made at the click was deleted, or its revision removed, before the fork was ready (D13). */
 const sourceGone = () =>
@@ -305,7 +305,12 @@ export function accessSummary(artifact: ArtifactRecord, ownerName: string | null
   return {
     owner: owner === null ? 'none' : owner.startsWith('user:') ? 'member' : 'unlinked',
     ...(ownerName ? { ownerName: ownerName.slice(0, 256) } : {}),
-    generalAccess: { tier: artifact.generalAccess, role: artifact.generalAccessRole, listed: artifact.listed },
+    generalAccess: {
+      tier: artifact.generalAccess,
+      role: artifact.generalAccessRole,
+      // D43: the organization tier is always listed.
+      listed: artifact.generalAccess === 'organization'
+    },
     ...(artifact.generalAccess === 'conversation' && artifact.externalProvider
       ? { conversationProvider: artifact.externalProvider }
       : {}),
@@ -384,7 +389,7 @@ export function defaultSharing(session: SessionMetaRecord, person: Pick<TurnPers
     generalAccess: 'restricted',
     generalAccessRole: 'viewer',
     listed: false,
-    editorsCanShare: true,
+    editorsCanShare: false,
     entries: []
   }
   if (person.trigger?.headless) return restricted

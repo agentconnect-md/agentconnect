@@ -343,8 +343,14 @@ export function artifactRoutes(deps: HttpDeps) {
       agents: EditLookups['agents']
     ) => ({
       owner,
-      generalAccess: { tier: artifact.generalAccess, role: artifact.generalAccessRole, listed: artifact.listed },
-      editorsCanShare: artifact.editorsCanShare,
+      // D42: the organization tier is always on the Artifacts page; older clients still read `listed`.
+      generalAccess: {
+        tier: artifact.generalAccess,
+        role: artifact.generalAccessRole,
+        listed: artifact.generalAccess === 'organization'
+      },
+      // D42: editors never share; older clients still read the field.
+      editorsCanShare: false,
       conversation:
         artifact.externalProvider !== null && artifact.externalScopeId !== null
           ? { provider: artifact.externalProvider, scopeId: artifact.externalScopeId }
@@ -704,19 +710,19 @@ export function artifactRoutes(deps: HttpDeps) {
         if (result.state !== 'set') return reply.code(404).send(s.notFound)
         return s.answer(req, reply, result.object)
       },
+      // D42: the switch is gone and always off; turning it off is a no-op kept for older clients, turning it on is refused.
       setEditorsCanShare: async (req: FastifyRequest, reply: FastifyReply, id: string, enabled: boolean) => {
         const found = await s.load(req, id)
-        if (!found) return reply.code(404).send(s.notFound)
-        const { object, viewer, canView } = found
-        if (!can(ArtifactPermission.SetEditorsCanShare, object, viewer)) {
-          return refuse(reply, canView, undefined, s.noun)
+        if (!found || !found.canView) return reply.code(404).send(s.notFound)
+        if (enabled) {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_EDITORS_CANNOT_SHARE',
+            message: 'editors never change who has access; only the owner shares'
+          })
         }
-        const changed = await s.changeSharing(orgOf(req), object.id, (state) => ({
-          ...state,
-          editorsCanShare: enabled
-        }))
-        if (!changed) return reply.code(404).send(s.notFound)
-        return s.answer(req, reply, changed)
+        return s.answer(req, reply, found.object)
       },
       transfer: async (req: FastifyRequest, reply: FastifyReply, id: string, userId: string) => {
         const found = await s.load(req, id)
@@ -815,14 +821,10 @@ export function artifactRoutes(deps: HttpDeps) {
           const userId = principal.identity.slice('user:'.length)
           return userId && (await deps.repos.user.activeMember(orgOf(req), userId)) ? null : 'not-a-member'
         }
+        // D44: the organization and the conversation are General access choices, never list rows.
         case 'organization':
-          return null
-        case 'conversation': {
-          const [scope] = await deps.repos.session.getExternalScopes([principal.scopeId])
-          const exists =
-            scope?.orgId === orgOf(req) && scope.provider === principal.provider && scope.revokedAt === null
-          return exists ? null : 'unknown-conversation'
-        }
+        case 'conversation':
+          return 'general-access-only'
         case 'agentEditors': {
           const key = principalKey(principal)
           return artifact.accessEntries.some((entry) => principalKey(entry.principal) === key)
@@ -1093,7 +1095,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Rename an artifact or change its audience',
           description:
-            'Sets the title, moves the audience between `private` and `org`, or both, and answers `getArtifact`’s body. Renaming is for the owner and editors; moving the audience is for whoever may share (the owner, or an editor while editors can share), and moves general access with it: `org` makes the organization editors, `private` makes it Restricted (artifacts.md §4.1, §6.1). Existing shares are left as they are. An audience copied from an `external` or `editors` session cannot be changed: 409 `ARTIFACT_AUDIENCE_FIXED`, and nothing is applied. 403 `ARTIFACT_UPDATE_FORBIDDEN` for anyone else who can view the artifact, for each change they may not make; 404 when the caller cannot view it; 409 `ARTIFACT_CHANGED` when its owner or audience changed while the request was decided, to be retried.',
+            'Sets the title, moves the audience between `private` and `org`, or both, and answers `getArtifact`’s body. Renaming is for the owner and editors; moving the audience is for the owner, who alone shares (D42), and moves general access with it: `org` makes the organization editors, `private` makes it Restricted (artifacts.md §4.1, §6.1). Existing shares are left as they are. An audience copied from an `external` or `editors` session cannot be changed: 409 `ARTIFACT_AUDIENCE_FIXED`, and nothing is applied. 403 `ARTIFACT_UPDATE_FORBIDDEN` for anyone else who can view the artifact, for each change they may not make; 404 when the caller cannot view it; 409 `ARTIFACT_CHANGED` when its owner or audience changed while the request was decided, to be retried.',
           operationId: 'updateArtifact',
           params: ArtifactParams,
           body: UpdateArtifactBody,
@@ -1134,6 +1136,8 @@ export function artifactRoutes(deps: HttpDeps) {
                 sharingAfterAudienceWrite(state, audience)
               )
             : updated
+        // General access is one choice (D44): leaving Anyone with the link turns its link off.
+        if (changed && audience !== undefined) await deps.artifactShares.turnOffLatest(orgOf(req), artifact.id)
         if (!changed) {
           if (!(await deps.repos.artifact.get(orgOf(req), artifact.id))) return reply.code(404).send(notFound)
           return reply.code(409).send({
@@ -1478,7 +1482,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Add a person or group to an artifact, or change their role',
           description:
-            'Adds an entry to the artifact’s People with access list with `role`, or updates an existing entry’s role. The principal is an identity (`user:<id>` for an organization member, or `<platform>:<workspace>:<uid>` for a chat identity that takes effect once linked, validated by shape only), the whole organization, or one conversation scope of the organization. An agent’s editors cannot be added; only an existing entry’s role can be changed. Available to the owner, or to an editor while editors can share. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID` with `details.reason` (`owner`, `not-a-member`, `identity-shape`, `unknown-conversation`, `agent-editors-fixed`), 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, or 404 when the caller cannot view the artifact.',
+            'Adds an entry to the artifact’s People with access list with `role`, or updates an existing entry’s role. The principal is an identity (`user:<id>` for an organization member, or `<platform>:<workspace>:<uid>` for a chat identity that takes effect once linked, validated by shape only), an existing agent’s-editors entry’s role can be changed; the organization and the conversation are General access choices, not list entries (D44). Available to the owner only (editors never share, D42). Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID` with `details.reason` (`owner`, `not-a-member`, `identity-shape`, `general-access-only`, `agent-editors-fixed`), 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, or 404 when the caller cannot view the artifact.',
           operationId: 'setArtifactAccess',
           params: ArtifactParams,
           body: SetArtifactAccessBody,
@@ -1498,7 +1502,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Remove a person or group from an artifact',
           description:
-            'Removes the People with access entry named by `key` (as listed under `sharing.entries` in `getArtifact`); removing an entry that is not present succeeds idempotently. The owner is not on the list and stays the owner. Available to the owner, or to an editor while editors can share. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, or 404 when the caller cannot view the artifact.',
+            'Removes the People with access entry named by `key` (as listed under `sharing.entries` in `getArtifact`); removing an entry that is not present succeeds idempotently. The owner is not on the list and stays the owner. Available to the owner only (editors never share, D42). Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, or 404 when the caller cannot view the artifact.',
           operationId: 'removeArtifactAccess',
           params: ArtifactParams,
           querystring: RemoveArtifactAccessQuery,
@@ -1518,7 +1522,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Set an artifact’s general access',
           description:
-            'Sets general access to `restricted`, `conversation` (anyone in the conversation the artifact was created in), `organization`, or `link` (anyone with the link), along with the role for the last three; `listed` (on the Artifacts page) applies to `organization` only. Setting `link` turns the artifact’s `latest` link on as `public` (or switches it to `public`) at its previous address; leaving `link` turns that link off, and any tier other than `organization` also turns off an org-only `latest` link created by an older client. Available to the owner, or to an editor while editors can share. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, 404 when the caller cannot view the artifact, or 409 `ARTIFACT_NO_CONVERSATION` for `conversation` on an artifact not created in a conversation.',
+            'Sets general access to `restricted`, `conversation` (anyone in the conversation the artifact was created in), `organization`, or `link` (anyone with the link), along with the role for the last three; `listed` (on the Artifacts page) applies to `organization` only. Setting `link` turns the artifact’s `latest` link on as `public` (or switches it to `public`) at its previous address; leaving `link` turns that link off, and any tier other than `organization` also turns off an org-only `latest` link created by an older client. Available to the owner only (editors never share, D42). Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, 404 when the caller cannot view the artifact, or 409 `ARTIFACT_NO_CONVERSATION` for `conversation` on an artifact not created in a conversation.',
           operationId: 'setArtifactGeneralAccess',
           params: ArtifactParams,
           body: SetArtifactGeneralAccessBody,
@@ -1536,9 +1540,10 @@ export function artifactRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Artifacts],
-          summary: 'Let editors share an artifact, or stop them',
+          summary: 'Editors can share (always off)',
           description:
-            'Toggles "Editors can change permissions and share". While enabled, editors can change People with access, general access, and links just as the owner can. Available only to the owner, or to organization owners standing in for a missing owner. Returns the `getArtifact` body. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, or 404 when the caller cannot view the artifact.',
+            'Kept for older clients. Editors never change People with access or general access, and only the owner shares (artifacts.md D42), so "Editors can change permissions and share" is always off: `enabled: false` answers `getArtifact`’s body and changes nothing, `enabled: true` answers 409 `ARTIFACT_EDITORS_CANNOT_SHARE`. 404 when the caller cannot view the artifact.',
+          deprecated: true,
           operationId: 'setArtifactEditorsCanShare',
           params: ArtifactParams,
           body: SetArtifactEditorsCanShareBody,
@@ -1578,7 +1583,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Turn on or get an artifact link',
           description:
-            'Returns the artifact’s `latest` link, which opens the newest ready revision whenever it is opened, or with `revision` that revision’s own link, which stays on it. An artifact has one link of each, so this returns the same link every time, address included: 200 when it was already live, with the audience it has, which this never changes (switch it through `updateArtifactShare`); 201 when this request turned it on, a new link or one that was off, with the requested audience and the same address it had before. Anyone who can view the artifact may get a live link; turning one on is for whoever may share (the owner, or an editor while editors can share; artifacts.md §6.1). Turning the `latest` link on moves general access with it: `public` is Anyone with the link, `org` the organization, unlisted (§8.3). 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not turn the link on with this audience; 404 when they cannot view it, or the revision does not exist or is no longer kept; 409 `ARTIFACT_REVISION_NOT_READY` while the revision is still uploading.',
+            'Returns the artifact’s `latest` link, which opens the newest ready revision whenever it is opened, or with `revision` that revision’s own link, which stays on it. An artifact has one link of each, so this returns the same link every time, address included: 200 when it was already live, with the audience it has, which this never changes (switch it through `updateArtifactShare`); 201 when this request turned it on, a new link or one that was off, with the requested audience and the same address it had before. Anyone who can view the artifact may get a live link; turning one on is for the owner, who alone shares (artifacts.md §6.1, D42). Turning the `latest` link on moves general access with it: `public` is Anyone with the link, `org` the organization, unlisted (§8.3). 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not turn the link on with this audience; 404 when they cannot view it, or the revision does not exist or is no longer kept; 409 `ARTIFACT_REVISION_NOT_READY` while the revision is still uploading.',
           operationId: 'createArtifactShare',
           params: ArtifactParams,
           body: CreateArtifactShareBody,
@@ -1763,7 +1768,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Move an artifact into a folder or out of one',
           description:
-            'Puts the artifact in `folderId`, or with null back at its owner’s top level, and answers who loses access: each People-with-access entry, general access tier and owner of a folder the artifact leaves that nothing on the artifact or at the destination still gives with at least that role, since what it got from a folder it leaves is gone (artifacts.md §6.1 rule 11). A move needs rights at both ends: the caller may move the artifact (its owner, or an editor while editors can share, a folder’s editors included) and edit the destination; nothing is moved otherwise and there are no shortcuts. `dryRun: true` checks the same and answers `losesAccess` without moving, for the console’s warning. Notes are never in folders. Returns `getArtifact`’s body after the move while the caller can still view the artifact. 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` `item` or `destination`; 404 when the caller cannot view the artifact, or `folder not found` when the destination does not exist or they cannot view it; 409 `ARTIFACT_NOTES_NOT_MOVABLE`.',
+            'Puts the artifact in `folderId`, or with null back at its owner’s top level, and answers who loses access: each People-with-access entry, general access tier and owner of a folder the artifact leaves that nothing on the artifact or at the destination still gives with at least that role, since what it got from a folder it leaves is gone (artifacts.md §6.1 rule 11). A move needs rights at both ends: the caller may move the artifact (its owner or an editor, a folder’s editors included) and edit the destination; nothing is moved otherwise and there are no shortcuts. `dryRun: true` checks the same and answers `losesAccess` without moving, for the console’s warning. Notes are never in folders. Returns `getArtifact`’s body after the move while the caller can still view the artifact. 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` `item` or `destination`; 404 when the caller cannot view the artifact, or `folder not found` when the destination does not exist or they cannot view it; 409 `ARTIFACT_NOTES_NOT_MOVABLE`.',
           operationId: 'moveArtifact',
           params: ArtifactParams,
           body: MoveArtifactBody,
@@ -1939,7 +1944,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Move a folder',
           description:
-            'Puts the folder, with everything in it, in `parentId`, or with null back at its owner’s top level, and answers who loses access as `moveArtifact` does: grants of folders it leaves that nothing on the folder or at the destination still gives (artifacts.md §6.1 rule 11). The same rights at both ends apply: the caller may move the folder (its owner, or an editor while editors can share) and edit the destination. `dryRun: true` checks everything and answers `losesAccess` without moving. Returns `getArtifactFolder`’s body after the move while the caller can still view it. 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` `item` or `destination`; 404 when the caller cannot view the folder or the destination; 409 `ARTIFACT_FOLDER_CYCLE` for the folder itself or a folder in it, `ARTIFACT_FOLDER_TOO_DEEP` past 20 levels.',
+            'Puts the folder, with everything in it, in `parentId`, or with null back at its owner’s top level, and answers who loses access as `moveArtifact` does: grants of folders it leaves that nothing on the folder or at the destination still gives (artifacts.md §6.1 rule 11). The same rights at both ends apply: the caller may move the folder (its owner or an editor) and edit the destination. `dryRun: true` checks everything and answers `losesAccess` without moving. Returns `getArtifactFolder`’s body after the move while the caller can still view it. 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` `item` or `destination`; 404 when the caller cannot view the folder or the destination; 409 `ARTIFACT_FOLDER_CYCLE` for the folder itself or a folder in it, `ARTIFACT_FOLDER_TOO_DEEP` past 20 levels.',
           operationId: 'moveArtifactFolder',
           params: ArtifactFolderParams,
           body: MoveArtifactFolderBody,
@@ -2072,9 +2077,10 @@ export function artifactRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Artifacts],
-          summary: 'Let editors share a folder, or stop them',
+          summary: 'Editors can share a folder (always off)',
           description:
-            '`setArtifactEditorsCanShare` for a folder: while off, its editors cannot change its list or general access or move it. What is in the folder keeps its own switch. Only the owner, or organization owners standing in for a missing owner. Returns `getArtifactFolder`’s body.',
+            '`setArtifactEditorsCanShare` for a folder, kept for older clients: always off (artifacts.md D42); `enabled: false` answers `getArtifactFolder`’s body and changes nothing, `enabled: true` answers 409 `ARTIFACT_EDITORS_CANNOT_SHARE`.',
+          deprecated: true,
           operationId: 'setArtifactFolderEditorsCanShare',
           params: ArtifactFolderParams,
           body: SetArtifactEditorsCanShareBody,

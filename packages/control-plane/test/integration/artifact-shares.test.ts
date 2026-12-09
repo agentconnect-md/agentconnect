@@ -117,13 +117,24 @@ async function fixtures() {
     initiator: { kind: 'console', userId: dana.userId },
     manifest: manifestOf(['index.html', '<p>v1</p>'], ['img/chart.png', 'png', 'image/png'])
   })
-  // As §16.1 migrates an organization-visible artifact: the organization · Editor, editors not sharing.
-  await prisma.artifact.update({
-    where: { id: orgArtifact.artifactId },
-    data: { generalAccessRole: 'editor', editorsCanShare: false }
-  })
+  // As §16.1 migrates an organization-visible artifact: the organization · Editor, and editors never share (D42).
+  await prisma.artifact.update({ where: { id: orgArtifact.artifactId }, data: { generalAccessRole: 'editor' } })
   return { h, dana, erin, privateArtifact, orgArtifact, org }
 }
+
+/** Puts `userId` on the artifact's list as an editor, so they keep it once a public latest link makes it Anyone with the link (D44). */
+const listEditor = (artifactId: string, userId: string) =>
+  prisma.artifactAccess.create({
+    data: {
+      id: randomUUID(),
+      orgId: DEFAULT_ORG_ID,
+      artifactId,
+      principal: 'identity',
+      identity: `user:${userId}`,
+      principalKey: `identity:user:${userId}`,
+      role: 'editor'
+    }
+  })
 
 const shares = (artifactId: string) => `${ORG}/artifacts/${artifactId}/shares`
 
@@ -204,7 +215,7 @@ describe('artifact link management', () => {
     expect(await patch(erin.userId, p, 'org')).toBe(404)
     expect(await revoke(erin.userId, p)).toBe(404)
 
-    // An `org` artifact migrates to the organization as editors with editor sharing off (§16.1): members edit, not share.
+    // An `org` artifact migrates to the organization as editors (§16.1): members edit, never share (D42).
     const o = orgArtifact.artifactId
     expect(await create(erin.userId, o, 'org')).toBe(403)
     expect(await list(erin.userId, o)).toBe(200)
@@ -228,14 +239,15 @@ describe('artifact link management', () => {
     expect(await patch(dana.userId, o, 'org')).toBe(200)
     const viewer = await member('viewer')
     expect(await create(viewer.userId, o, 'org')).toBe(403)
-    // Once its owner lets editors share, members turn links on and off too (§6.1 rule 5).
+    // A row stored with editors sharing before D42 still lets no editor turn links on or off.
     await prisma.artifact.update({ where: { id: o }, data: { editorsCanShare: true } })
-    expect(await create(erin.userId, o, 'public')).toBe(201)
-    expect(await revoke(erin.userId, o)).toBe(204)
+    expect(await create(erin.userId, o, 'public')).toBe(403)
+    expect(await revoke(erin.userId, o)).toBe(403)
   })
 
   it('returns the same link every time with its own audience, and stores the token only sealed', async () => {
     const { h, dana, erin, orgArtifact } = await fixtures()
+    await listEditor(orgArtifact.artifactId, erin.userId)
     const app = appAs(dana.userId, h.service)
     const created = await app.inject({
       method: 'POST',
@@ -417,12 +429,11 @@ describe('artifact link management', () => {
     const as = (userId: string) => appAs(userId, h.service)
     const turnOff = async (userId: string, id: string) =>
       (await as(userId).inject({ method: 'DELETE', url: `${shares(o)}/${id}` })).statusCode
-    await prisma.artifact.update({ where: { id: o }, data: { editorsCanShare: true } })
     const { id } = (
-      await as(erin.userId).inject({ method: 'POST', url: shares(o), payload: { audience: 'org' } })
+      await as(dana.userId).inject({ method: 'POST', url: shares(o), payload: { audience: 'org' } })
     ).json()
-    // Dana stops editors sharing: the link Erin turned on is no longer hers to turn off (§6.1).
-    await prisma.artifact.update({ where: { id: o }, data: { editorsCanShare: false } })
+    // A link an editor turned on while editors could share is not hers to turn off now that only the owner shares (D42).
+    await prisma.artifactShare.update({ where: { id }, data: { enabledByIdentity: `user:${erin.userId}` } })
     expect(await turnOff(erin.userId, id)).toBe(403)
     expect(await turnOff(DEFAULT_OWNER_ID, id)).toBe(204)
     expect(await turnOff(dana.userId, id)).toBe(204)
@@ -743,8 +754,10 @@ describe('artifact share reads', () => {
     const readOf = async (token: string) => (await app.inject({ method: 'POST', url: READ, payload: { token } })).json()
     expect(await readOf(latest.token)).toMatchObject({ kind: 'latest', revision: { number: 1, entry: 'index.html' } })
 
+    // The public latest link makes it Anyone with the link (D44), so its owner publishes the next revision.
     await publish(h, org.agent, org.sessionId, {
       artifactId: orgArtifact.artifactId,
+      initiator: { kind: 'console', userId: dana.userId },
       manifest: manifestOf(['report.md', '# v2', 'text/markdown'])
     })
     // The same latest address now opens revision 2.
@@ -820,6 +833,7 @@ describe('agent share tools', () => {
   it('returns the latest link or a revision’s link, the same each time, never changing a live link’s audience', async () => {
     const { h, dana, erin, orgArtifact, org } = await fixtures()
     const artifactId = orgArtifact.artifactId
+    await listEditor(artifactId, erin.userId)
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId }
 
     // Dana owns the artifact, so she may turn the latest link on as public.
@@ -879,7 +893,11 @@ describe('agent share tools', () => {
 
     // The list carries each live link with its kind; a latest link names the revision it opens now.
     const listed = (
-      await h.service.list(DEFAULT_ORG_ID, { agentId: org.agent.id, sessionId: org.sessionId })
+      await h.service.list(DEFAULT_ORG_ID, {
+        agentId: org.agent.id,
+        sessionId: org.sessionId,
+        initiator: console_(dana.userId)
+      })
     ).artifacts.find((a) => a.artifactId === artifactId)
     expect(listed?.shares?.map((s) => [s.shareId, s.kind, s.revision])).toEqual([
       [pinned.shareId, 'revision', 1],
@@ -912,20 +930,20 @@ describe('agent share tools', () => {
     // Repeating it answers the first time; the link answers 410, and sharing again brings the same address.
     expect((await unshare(latest.shareId, console_(dana.userId))).revokedAt).toBe(revoked.revokedAt)
     expect((await anyone.inject({ method: 'POST', url: READ, payload: { token } })).statusCode).toBe(410)
-    // Once Dana lets editors share, Erin turns it back on, at the same address.
+    // Erin cannot turn it back on even where an old row says editors share (D42); Dana does, at the same address.
     await prisma.artifact.update({ where: { id: artifactId }, data: { editorsCanShare: true } })
-    const back = await h.service.share(DEFAULT_ORG_ID, {
-      ...base,
-      kind: 'latest',
-      audience: 'org',
-      initiator: console_(erin.userId)
-    })
+    const latestAgain = { ...base, kind: 'latest' as const, audience: 'org' as const }
+    expect(
+      (await refusal(h.service.share(DEFAULT_ORG_ID, { ...latestAgain, initiator: console_(erin.userId) }))).reason
+    ).toBe('share-forbidden')
+    const back = await h.service.share(DEFAULT_ORG_ID, { ...latestAgain, initiator: console_(dana.userId) })
     expect(back).toMatchObject({ shareId: latest.shareId, linkPath: latest.linkPath, audience: 'org', turnedOn: true })
     expect((await refusal(unshare(randomUUID(), console_(dana.userId)))).reason).toBe('share-not-found')
   })
 
   it('resets a link for whoever may share, refuses a legacy link’s reset, and leaves turning it off to them too', async () => {
     const { h, dana, erin, orgArtifact, org } = await fixtures()
+    await listEditor(orgArtifact.artifactId, erin.userId)
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId: orgArtifact.artifactId }
     const shared = await h.service.share(DEFAULT_ORG_ID, {
       ...base,
@@ -1067,11 +1085,26 @@ describe('general access following the latest link (artifacts.md §8.3)', () => 
     const { h, dana, privateArtifact } = await fixtures()
     const p = privateArtifact.artifactId
     const app = appAs(dana.userId, h.service)
-    const { id } = (await app.inject({ method: 'POST', url: shares(p), payload: { audience: 'org' } })).json()
-    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).generalAccess).toBe('organization')
+    const { id } = (await app.inject({ method: 'POST', url: shares(p), payload: { audience: 'public' } })).json()
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).generalAccess).toBe('link')
     expect((await app.inject({ method: 'DELETE', url: `${shares(p)}/${id}` })).statusCode).toBe(204)
     // The turn-on request's follow-up arriving late reads the link as it is now: off, so access stays Restricted.
     await generalAccessFollowsLatestLink(new PgArtifactRepo(prisma))(DEFAULT_ORG_ID, p)
     expect((await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).generalAccess).toBe('restricted')
+  })
+
+  it('keeps the organization tier an org latest link gave once the link is off: it is General access (D44)', async () => {
+    const { h, dana, privateArtifact } = await fixtures()
+    const p = privateArtifact.artifactId
+    const app = appAs(dana.userId, h.service)
+    const { id } = (await app.inject({ method: 'POST', url: shares(p), payload: { audience: 'org' } })).json()
+    expect(await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).toMatchObject({
+      generalAccess: 'organization',
+      generalAccessRole: 'viewer'
+    })
+    expect(await prisma.artifactAccess.count({ where: { artifactId: p } })).toBe(0)
+    expect((await app.inject({ method: 'DELETE', url: `${shares(p)}/${id}` })).statusCode).toBe(204)
+    await generalAccessFollowsLatestLink(new PgArtifactRepo(prisma))(DEFAULT_ORG_ID, p)
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).generalAccess).toBe('organization')
   })
 })

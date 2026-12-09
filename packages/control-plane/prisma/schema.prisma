@@ -5618,7 +5618,7 @@ model Artifact {
   // The organization tier's "Listed on the Artifacts page" switch (§6.2).
   listed               Boolean               @default(false)
   // "Editors can change permissions and share", which only the owner switches (§6.1 rule 5).
-  editorsCanShare      Boolean               @default(true)
+  editorsCanShare      Boolean               @default(false)
   // The folder it is in (artifacts.md §15); null is its owner's top level, where a deleted folder leaves it.
   folderId             String?               @db.Uuid
   createdAt            DateTime              @default(now()) @db.Timestamptz(3)
@@ -5652,7 +5652,7 @@ model ArtifactFolder {
   generalAccess     ArtifactGeneralAccess @default(restricted)
   generalAccessRole ArtifactRole          @default(viewer)
   listed            Boolean               @default(false)
-  editorsCanShare   Boolean               @default(true)
+  editorsCanShare   Boolean               @default(false)
   // The conversation Anyone in the conversation refers to; only a folder an agent creates in a channel has one (§15).
   externalProvider  String?
   externalScopeId   String?               @db.Uuid

@@ -86,7 +86,7 @@ const sharing = (patch: Partial<ArtifactSharing>): ArtifactSharing => ({
   generalAccess: 'restricted',
   generalAccessRole: 'viewer',
   listed: false,
-  editorsCanShare: true,
+  editorsCanShare: false,
   externalProvider: null,
   externalScopeId: null,
   entries: [],
@@ -211,22 +211,22 @@ describe('artifactCan (artifacts.md §6.1, D39, D40)', () => {
   const allowed = (artifact: ArtifactSharing, viewer: ViewerName) =>
     Object.values(ArtifactPermission).filter((p: Permission) => artifactCan(p, artifact, viewers[viewer]))
 
-  it('gives the owner everything', () => {
-    expect(allowed(bobEditor(true), 'alice')).toEqual(Object.values(ArtifactPermission))
+  it('gives the owner everything but the retired editors-can-share switch (D42)', () => {
+    expect(allowed(bobEditor(false), 'alice')).toEqual(
+      Object.values(ArtifactPermission).filter((p) => p !== ArtifactPermission.SetEditorsCanShare)
+    )
   })
 
-  it('lets an editor change, rename, share and move while editors can share', () => {
-    expect(allowed(bobEditor(true), 'bob')).toEqual([
-      'view',
-      'fork',
-      'update',
-      'rename',
-      'add-to',
-      'share',
-      'move',
-      'moderate-link'
-    ])
-    expect(allowed(bobEditor(false), 'bob')).toEqual(['view', 'fork', 'update', 'rename', 'add-to'])
+  it('lets an editor change, rename and move but never share, whatever a stored switch says (D42)', () => {
+    const editor = ['view', 'fork', 'update', 'rename', 'add-to', 'move']
+    expect(allowed(bobEditor(false), 'bob')).toEqual(editor)
+    expect(allowed(bobEditor(true), 'bob')).toEqual(editor)
+  })
+
+  it('lets nobody switch editors-can-share on, the owner and organization owners included (D42)', () => {
+    for (const viewer of VIEWERS) {
+      expect(artifactCan(ArtifactPermission.SetEditorsCanShare, bobEditor(true), viewers[viewer])).toBe(false)
+    }
   })
 
   it('lets a viewer view and fork only', () => {
@@ -344,11 +344,20 @@ describe('folders (artifacts.md §6.1 rules 8 to 12, §15)', () => {
     expect(moveRefusal(inVeraFolder(), null, viewers.bob)).toBeNull()
     expect(moveRefusal(inVeraFolder(), bobsFolder, viewers.bob)).toBeNull()
     expect(moveRefusal(inVeraFolder(), viewOnly, viewers.bob)).toBe('destination')
-    // "Editors can share" off on the item stops editors, the folder's owner included, from moving it.
-    expect(moveRefusal(inVeraFolder({ editorsCanShare: false }), null, viewers.bob)).toBe('item')
-    expect(moveRefusal(inVeraFolder({ editorsCanShare: false }), null, viewers.vera)).toBe('item')
-    expect(moveRefusal(inVeraFolder({ editorsCanShare: false }), bobsFolder, viewers.alice)).toBe('destination')
+    // Any editor moves, the folder's owner included, though no editor shares (D42).
+    expect(moveRefusal(inVeraFolder(), null, viewers.vera)).toBeNull()
+    expect(artifactCan(ArtifactPermission.Share, inVeraFolder(), viewers.bob)).toBe(false)
+    expect(artifactCan(ArtifactPermission.Share, inVeraFolder(), viewers.vera)).toBe(false)
+    expect(moveRefusal(inVeraFolder(), bobsFolder, viewers.alice)).toBe('destination')
     expect(moveRefusal(sharing({ generalAccess: 'organization' }), null, viewers.bob)).toBe('item')
+  })
+
+  it('lists every organization-tier item under Organization, whatever its stored listed says (D43)', () => {
+    for (const listed of [true, false]) {
+      expect(artifactInPlace('org', sharing({ generalAccess: 'organization', listed }), viewers.bob)).toBe(true)
+      expect(artifactInPlace('org', sharing({ generalAccess: 'link', listed }), viewers.bob)).toBe(false)
+    }
+    expect(artifactInPlace('org', sharing({ generalAccess: 'organization' }), viewers.mallory)).toBe(false)
   })
 })
 
@@ -362,68 +371,51 @@ describe('migratedSharing (artifacts.md §16.1)', () => {
   })
   const org = legacy({ visibility: 'org' })
   const external = legacy({ visibility: 'external', externalProvider: 'slack', externalScopeId: S1 })
-  const channel = { principal: { kind: 'conversation', provider: 'slack', scopeId: S1 }, role: 'editor' } as const
-  const wholeOrg = { principal: { kind: 'organization' }, role: 'editor' } as const
+  const off = { listed: false, editorsCanShare: false }
 
-  it('maps each audience', () => {
+  it('maps each audience, with both switches off (D42, D43)', () => {
     expect(migratedSharing(legacy({}), null)).toEqual({
       generalAccess: 'restricted',
       generalAccessRole: 'viewer',
-      listed: false,
-      editorsCanShare: true,
+      ...off,
       entries: []
     })
     expect(migratedSharing(org, null)).toEqual({
       generalAccess: 'organization',
       generalAccessRole: 'editor',
-      listed: true,
-      editorsCanShare: false,
+      ...off,
       entries: []
     })
     expect(migratedSharing(external, null)).toEqual({
       generalAccess: 'conversation',
       generalAccessRole: 'editor',
-      listed: false,
-      editorsCanShare: false,
+      ...off,
       entries: []
     })
+    expect(migratedSharing(legacy({ visibility: 'external' }), null)).toMatchObject({ generalAccess: 'restricted' })
     expect(migratedSharing(legacy({ visibility: 'editors', editorsAgentId: A1 }), null)).toEqual({
       generalAccess: 'restricted',
       generalAccessRole: 'viewer',
-      listed: false,
-      editorsCanShare: true,
+      ...off,
       entries: [{ principal: { kind: 'agentEditors', agentId: A1 }, role: 'editor' }]
     })
   })
 
-  it('makes a live public latest link Anyone with the link · Viewer, moving a wider audience onto the list', () => {
-    expect(migratedSharing(legacy({}), 'public')).toMatchObject({ generalAccess: 'link', entries: [] })
-    expect(migratedSharing(org, 'public')).toEqual({
-      generalAccess: 'link',
-      generalAccessRole: 'viewer',
-      listed: false,
-      editorsCanShare: false,
-      entries: [wholeOrg]
-    })
-    expect(migratedSharing(external, 'public')).toMatchObject({ generalAccess: 'link', entries: [channel] })
+  it('makes a live public latest link Anyone with the link · Viewer, adding no group to the list (D44)', () => {
+    const link = { generalAccess: 'link', generalAccessRole: 'viewer', ...off, entries: [] }
+    expect(migratedSharing(legacy({}), 'public')).toEqual(link)
+    expect(migratedSharing(org, 'public')).toEqual(link)
+    expect(migratedSharing(external, 'public')).toEqual(link)
+    expect(migratedSharing(legacy({ visibility: 'editors', editorsAgentId: A1 }), 'public').entries).toEqual([
+      { principal: { kind: 'agentEditors', agentId: A1 }, role: 'editor' }
+    ])
   })
 
-  it('merges a live org latest link by the rules below §16.1’s table', () => {
-    expect(migratedSharing(legacy({}), 'org')).toEqual({
-      generalAccess: 'organization',
-      generalAccessRole: 'viewer',
-      listed: false,
-      editorsCanShare: true,
-      entries: []
-    })
+  it('makes a live org latest link the organization tier, adding no group to the list (D44)', () => {
+    const orgTier = { generalAccess: 'organization', generalAccessRole: 'viewer', ...off, entries: [] }
+    expect(migratedSharing(legacy({}), 'org')).toEqual(orgTier)
     expect(migratedSharing(org, 'org')).toEqual(migratedSharing(org, null))
-    expect(migratedSharing(external, 'org')).toEqual({
-      generalAccess: 'organization',
-      generalAccessRole: 'viewer',
-      listed: false,
-      editorsCanShare: false,
-      entries: [channel]
-    })
+    expect(migratedSharing(external, 'org')).toEqual(orgTier)
   })
 })
 
@@ -432,7 +424,7 @@ describe('older clients’ writes (artifacts.md §4.1 Compatibility)', () => {
     generalAccess: 'restricted',
     generalAccessRole: 'viewer',
     listed: false,
-    editorsCanShare: true,
+    editorsCanShare: false,
     entries: [],
     externalProvider: null,
     externalScopeId: null,
@@ -446,46 +438,50 @@ describe('older clients’ writes (artifacts.md §4.1 Compatibility)', () => {
     externalScopeId: S1
   })
 
-  it('makes a public latest link Anyone with the link · Viewer and keeps the editors it widens past', () => {
-    expect(sharingAfterLatestLink(orgEditors, 'public')).toMatchObject({
+  it('makes a public latest link Anyone with the link · Viewer, putting no group on the list (D44)', () => {
+    expect(sharingAfterLatestLink(orgEditors, 'public')).toEqual({
+      ...orgEditors,
       generalAccess: 'link',
-      generalAccessRole: 'viewer',
-      entries: [{ principal: { kind: 'organization' }, role: 'editor' }]
+      generalAccessRole: 'viewer'
     })
-    expect(sharingAfterLatestLink(channelEditors, 'public').entries).toEqual([
-      { principal: { kind: 'conversation', provider: 'slack', scopeId: S1 }, role: 'editor' }
-    ])
+    expect(sharingAfterLatestLink(channelEditors, 'public')).toMatchObject({ generalAccess: 'link', entries: [] })
     expect(sharingAfterLatestLink(state(), 'public')).toMatchObject({ generalAccess: 'link', entries: [] })
-    // A viewer tier is kept too: the link gives a member nothing by the artifact's id (artifactRoleOf).
-    expect(sharingAfterLatestLink(state({ generalAccess: 'organization' }), 'public').entries).toEqual([
-      { principal: { kind: 'organization' }, role: 'viewer' }
-    ])
+    const linked = state({ generalAccess: 'link', generalAccessRole: 'editor' })
+    expect(sharingAfterLatestLink(linked, 'public')).toBe(linked)
   })
 
-  it('makes an org latest link the unlisted organization tier, and turning a link off narrows only what it gave', () => {
+  it('makes an org latest link the organization tier, and turning a link off narrows only Anyone with the link', () => {
     const viaOrgLink = sharingAfterLatestLink(state(), 'org')
-    expect(viaOrgLink).toMatchObject({ generalAccess: 'organization', generalAccessRole: 'viewer', listed: false })
-    expect(sharingAfterLatestLink(viaOrgLink, null).generalAccess).toBe('restricted')
+    expect(viaOrgLink).toMatchObject({ generalAccess: 'organization', generalAccessRole: 'viewer', entries: [] })
+    expect(sharingAfterLatestLink(orgEditors, 'org')).toBe(orgEditors)
+    // The organization tier stays when the link goes: it is General access, not the link (D44).
+    expect(sharingAfterLatestLink(viaOrgLink, null)).toEqual(viaOrgLink)
     expect(sharingAfterLatestLink(sharingAfterLatestLink(orgEditors, 'public'), null)).toMatchObject({
       generalAccess: 'restricted',
-      entries: [{ principal: { kind: 'organization' }, role: 'editor' }]
+      generalAccessRole: 'viewer',
+      entries: []
     })
     expect(sharingAfterLatestLink(orgEditors, null)).toEqual(orgEditors)
+    expect(sharingAfterLatestLink(channelEditors, null)).toEqual(channelEditors)
   })
 
-  it('maps an audience write: org is members as editors, private is Restricted', () => {
+  it('maps an audience write as one choice: org is the organization · Editor, private is Restricted (D44)', () => {
     expect(sharingAfterAudienceWrite(state(), 'org')).toMatchObject({
       generalAccess: 'organization',
       generalAccessRole: 'editor',
-      listed: true,
-      editorsCanShare: false
+      entries: []
     })
-    expect(sharingAfterAudienceWrite(orgEditors, 'private').generalAccess).toBe('restricted')
+    expect(sharingAfterAudienceWrite(orgEditors, 'private')).toMatchObject({
+      generalAccess: 'restricted',
+      generalAccessRole: 'viewer'
+    })
     const linked = sharingAfterLatestLink(state(), 'public')
-    expect(sharingAfterAudienceWrite(linked, 'org').entries).toEqual([
-      { principal: { kind: 'organization' }, role: 'editor' }
-    ])
-    expect(sharingAfterAudienceWrite(sharingAfterAudienceWrite(linked, 'org'), 'private').entries).toEqual([])
+    expect(sharingAfterAudienceWrite(linked, 'org')).toMatchObject({
+      generalAccess: 'organization',
+      generalAccessRole: 'editor',
+      entries: []
+    })
+    expect(sharingAfterAudienceWrite(linked, 'private')).toMatchObject({ generalAccess: 'restricted', entries: [] })
   })
 
   it('never lowers an entry’s role when adding it again', () => {
@@ -499,7 +495,7 @@ describe('the share dialog’s writes (artifacts.md §6.2, §6.4)', () => {
     generalAccess: 'organization',
     generalAccessRole: 'editor',
     listed: true,
-    editorsCanShare: true,
+    editorsCanShare: false,
     entries: [],
     externalProvider: null,
     externalScopeId: null
@@ -514,7 +510,7 @@ describe('the share dialog’s writes (artifacts.md §6.2, §6.4)', () => {
     expect(withoutEntry([ana], 'organization')).toEqual([ana])
   })
 
-  it('sets general access as asked: no role for Restricted, listed only for the organization', () => {
+  it('sets general access as asked: no role for Restricted, the organization always listed (D43)', () => {
     expect(withGeneralAccess(base, { tier: 'restricted', role: 'editor', listed: true })).toMatchObject({
       generalAccess: 'restricted',
       generalAccessRole: 'viewer',
@@ -528,7 +524,7 @@ describe('the share dialog’s writes (artifacts.md §6.2, §6.4)', () => {
     expect(withGeneralAccess(base, { tier: 'organization', role: 'viewer', listed: false })).toMatchObject({
       generalAccess: 'organization',
       generalAccessRole: 'viewer',
-      listed: false
+      listed: true
     })
   })
 

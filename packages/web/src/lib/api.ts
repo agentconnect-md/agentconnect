@@ -3765,11 +3765,6 @@ export function setArtifactGeneralAccess(
   return apiPut<ArtifactDto | undefined>(`${artifactBase(artifactId)}/general-access`, input)
 }
 
-/** The owner's "Editors can change permissions and share" switch. */
-export function setArtifactEditorsCanShare(artifactId: string, enabled: boolean): Promise<ArtifactDto | undefined> {
-  return apiPut<ArtifactDto | undefined>(`${artifactBase(artifactId)}/editors-can-share`, { enabled })
-}
-
 /** Makes a member already on the list the owner; the old owner stays on it as an editor. */
 export function transferArtifactOwnership(artifactId: string, userId: string): Promise<ArtifactDto | undefined> {
   return apiPost<ArtifactDto | undefined>(`${artifactBase(artifactId)}/transfer`, { userId })
@@ -3836,13 +3831,6 @@ export function setArtifactFolderGeneralAccess(
   input: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole; listed: boolean }
 ): Promise<ArtifactFolderDto | undefined> {
   return apiPut<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/general-access`, input)
-}
-
-export function setArtifactFolderEditorsCanShare(
-  folderId: string,
-  enabled: boolean
-): Promise<ArtifactFolderDto | undefined> {
-  return apiPut<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/editors-can-share`, { enabled })
 }
 
 export function transferArtifactFolderOwnership(
