@@ -298,6 +298,8 @@ a finding must show more than that.
   it, and an update lands only on an entry whose every revision this agent published without review.
 - **Credentials never enter logs, telemetry, span names, error responses or transcripts**
   (`high-availability.md`, `observability` package). Plaintext keys are shown exactly once when minted.
+  The Control Plane's and the relay's request logs and inbound HTTP spans carry the request path,
+  never its query string, where OAuth callbacks put one-time codes and state.
 - **Credential confinement**: the Slack signing secret never reaches a daemon; the Feishu app secret
   never reaches a relay; the mail sending token stays on the relay, which sends a reply only as the
   assignment's own address, only to people a relay-minted ticket for the thread names (a started
