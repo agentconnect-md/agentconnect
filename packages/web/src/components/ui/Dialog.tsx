@@ -20,6 +20,17 @@ const OverlayRootContext = createContext<HTMLElement | null>(null)
 // Each open dialog's openers, nearest first: a step that replaced another dialog inherits the opener that outlives both.
 const openers = new WeakMap<HTMLElement, HTMLElement[]>()
 
+// The title inside a hand-written head: the first element holding text of its own, past the buttons, the `flex-none` tile or avatar, and any subtitle.
+function headTitle(element: Element | null): Element | null {
+  const ownText = Array.from(element?.childNodes ?? []).some(
+    (child) => child.nodeType === 3 && child.textContent?.trim()
+  )
+  if (!element || ownText) return element
+  const parts = Array.from(element.children).filter((part) => part.tagName !== 'BUTTON' && part.textContent?.trim())
+  const block = parts.find((part) => part.classList.contains('flex-1'))
+  return headTitle(block ?? parts.find((part) => !part.classList.contains('flex-none')) ?? null)
+}
+
 /** Where a focus-taking overlay portals: the modal layer it sits in, whose focus trap or `inert` backdrop would cut it off from `document.body`. */
 export function useOverlayRoot(): HTMLElement | null {
   const node = useContext(OverlayRootContext)
@@ -70,8 +81,7 @@ export function Dialog({
     if (!node || named) return
     const name = () => {
       if (document.getElementById(titleId)) return
-      const parts = Array.from(node.querySelector('.modalhead')?.children ?? [])
-      const title = parts.find((part) => part.tagName !== 'BUTTON' && part.textContent?.trim())
+      const title = headTitle(node.querySelector('.modalhead'))
       if (title && !title.id) title.id = titleId
     }
     name()

@@ -70,6 +70,39 @@ describe('Dialog', () => {
     expect(name()).toBe('Add repository')
   })
 
+  it('names a hand-written head by its title alone, not its avatar or subtitle', () => {
+    const name = () => document.getElementById(dialog().getAttribute('aria-labelledby')!)?.textContent
+    render(
+      <Dialog onClose={() => {}} key="avatar">
+        <div className="modalhead">
+          <span className="flex-none">D</span>
+          <span className="flex-1">Edit organization</span>
+          <button aria-label="Close" />
+        </div>
+      </Dialog>
+    )
+    expect(name()).toBe('Edit organization')
+    render(
+      <Dialog onClose={() => {}} key="subtitle">
+        <div className="modalhead">
+          <div className="flex-1">
+            <div>
+              Edit <span>cloud-1</span>
+            </div>
+            <div>Workspace and repository access</div>
+          </div>
+        </div>
+      </Dialog>
+    )
+    expect(name()).toBe('Edit cloud-1')
+    render(
+      <Dialog onClose={() => {}} key="bare">
+        <div className="modalhead">Tools</div>
+      </Dialog>
+    )
+    expect(name()).toBe('Tools')
+  })
+
   it('hands focus back to the opener that is still there after one step replaced another', async () => {
     const step = (name: string) => (
       <Dialog onClose={() => {}} key={name}>
