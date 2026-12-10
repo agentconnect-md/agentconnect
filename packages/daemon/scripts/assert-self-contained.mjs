@@ -56,6 +56,39 @@ if (leaked.length > 0) {
   process.exit(1)
 }
 
+// The published package ships dist alone, so a module looked up at run time is absent; dependencies probe for these inside try/catch and work without them.
+const optionalLookups = new Set([
+  'bufferutil',
+  'encoding',
+  'macos-temperature-sensor',
+  'osx-temperature-sensor',
+  'pg-native',
+  'utf-8-validate',
+  'zlib-sync'
+])
+const distDir = fileURLToPath(new URL('../dist/', import.meta.url))
+const runtimeLookups = readdirSync(distDir)
+  .filter((name) => name.endsWith('.js'))
+  .flatMap((name) =>
+    [...readFileSync(join(distDir, name), 'utf8').matchAll(/__require(?:\$\d+)?(?:\(\)\)?)?\(\s*["']([^"']+)["']/g)]
+      .map((match) => match[1])
+      .filter((spec) => !nodeBuiltins.has(spec) && !optionalLookups.has(spec))
+      .map((spec) => `${spec} (in ${name})`)
+  )
+if (runtimeLookups.length > 0) {
+  console.error(
+    '✗ daemon bundle is not self-contained — it looks these modules up at run time:\n' +
+      [...new Set(runtimeLookups)]
+        .sort()
+        .map((s) => `    ${s}`)
+        .join('\n') +
+      '\n  tsdown left them out, so the published package cannot load them. If an inlined dependency reaches\n' +
+      '  one through its own require helper, inline it (inlineDependencyRuntimeRequires in tsdown.config.ts).\n' +
+      '  Add a module to optionalLookups only when the code that asks for it works without it.\n'
+  )
+  process.exit(1)
+}
+
 const skillsCli = new URL('../dist/skills/dist/cli.js', import.meta.url)
 if (!existsSync(skillsCli)) {
   console.error('✗ daemon bundle is missing the separately bundled skills CLI')

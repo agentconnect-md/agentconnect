@@ -17,6 +17,19 @@ const skillsCliEntry = join(dirname(skillsPackageJson), 'dist', 'cli.mjs')
 // (like every node: builtin) rolldown externalizes automatically.
 const nativeExternals = ['bufferutil', 'utf-8-validate']
 
+// A rolldown-built dependency loads its externals through createRequire, which no bundler follows; make those calls a plain require so they are inlined.
+const runtimeHelperImport = /import\s*\{\s*__require\s*\}\s*from\s*["'][^"']*_rolldown\/runtime\.m?js["']/
+const inlineDependencyRuntimeRequires = {
+  name: 'inline-dependency-runtime-requires',
+  transform: {
+    filter: { id: /node_modules/, code: '__require(' },
+    handler(code: string) {
+      if (!runtimeHelperImport.test(code)) return null
+      return { code: code.replace(/\b__require\(/g, 'require('), map: null }
+    }
+  }
+}
+
 // Ship the daemon as a ~self-contained bundle: alwaysBundle inlines EVERY import
 // (incl. deps kept in package.json "dependencies" and the workspace-only
 // @agentconnect.md/message + protocol), and neverBundle keeps the native modules
@@ -53,6 +66,7 @@ export default defineConfig({
   // (the package is type:module) so bin/main/exports paths stay stable.
   fixedExtension: false,
   deps: { alwaysBundle: [/.*/], neverBundle: nativeExternals },
+  plugins: [inlineDependencyRuntimeRequires],
   // createRequire-based `require` + __dirname/__filename so bundled CommonJS deps
   // (commander, ws, @slack/bolt, …) that call require() work in ESM output.
   shims: true,
