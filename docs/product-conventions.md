@@ -1059,6 +1059,10 @@ with “From <folder>” and follow the existing rules; only lowering those name
 “Change it on the folder.” An inherited public choice copies the granting folder’s link to
 this item; that token cannot bypass a Restricted or member-only override. Explicit public
 children remain visible through their own current public source. See D53 in the artifact design.
+The D53 migration resets old nested items to inheritance, except fixed notes and choices backed
+by a matching live independent latest link. Root settings, owners and named People remain.
+This owner-approved one-time reset can replace an old manual Private or conversation choice;
+subsequent explicit overrides and no-op moves follow the normal rules.
 The viewer's info line and the conversation card name each live link's kind and audience,
 never its address. A share page names "Latest revision (rN)", and reloads itself when the link
 moves on while it is open; a link that was fixed to one revision answers "This link has been

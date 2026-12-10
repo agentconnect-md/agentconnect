@@ -721,12 +721,13 @@ and [thread rules](https://github.com/discord/discord-api-docs/blob/main/develop
 require checking the actual channel and parent; an open server is insufficient. A non-discoverable
 server with a separately circulated invite is deliberately not guessed public.
 
-These are creation defaults, not a synchronization job. Existing records are not made public;
+These are creation defaults, not a synchronization job. They do not reclassify existing records;
 a later public/private channel transition affects newly created root items only. Previously
 published items keep their explicit choice, including an owner's Restricted override, until
 that owner changes it or a real move clears it. Folder changes continue to propagate only to
-items with no override. Mobile can read the same effective tier; consuming the optional
-name and inherited `linkPath` requires a mobile display update outside this Web change.
+items with no override. The separate one-time nested-item migration is described in §16.1.
+Mobile can read the same effective tier; consuming the optional name and inherited `linkPath`
+requires a mobile display update outside this Web change.
 
 - A new artifact or folder placed in a folder inherits that folder’s General access instead
   of taking the session default. Notes retain their fixed sharing rules.
@@ -1706,25 +1707,27 @@ owner asked not to preserve history further ("there are no serious artifacts yet
 made before D27 included. Their addresses answer 410 ("This link has been revoked"); the person
 who needs that version restores it (D46) and shares the artifact.
 
-**Amended on 2026-12-10 (D53).** `20270314000000_artifact_general_access_override`
-marks every existing stored tier/role as explicit and copies its creation provider/scope into
-the effective scope fields. It does not guess which old settings were intentional. Owners and
-named entries are untouched. Existing items no longer receive additional ancestor General
-access, so an existing Restricted child is private to its named/ownership grants and is no
-longer exposed by a public ancestor token. Existing standalone links still follow their own
-stored choice. New nested items inherit; a real move clears the old setting. A no-op is never
-used as an implicit migration or reset.
+**Amended on 2026-12-10 (D53, owner-approved migration B).**
+`20270314000000_artifact_general_access_override` resets existing nested artifacts and folders
+to inherit their parent, then materializes the nearest retained source's exact tier, role,
+provider and scope through the whole tree. Root items keep their settings. Ownership, named
+People grants and their timestamps do not change. Notes retain their fixed sharing rules.
 
-**Migration decision pending:** the current implementation keeps all existing settings explicit;
-this is a conservative proposal, not an inference that every owner intentionally set them.
-Old rows have no override marker, and a same-value owner write left no durable trace. The
-product owner must decide this historical-data policy before merge. Under this proposal,
-existing public folder links retain children with their own live public sources along fully
-public paths, but stop exposing other existing children. Organization/conversation folders
-likewise stop granting their General access to existing children. Owners and named recipients
-keep access. Adopting inheritance requires a real move; a same-parent move never resets it.
-Release notes must state the selected policy. No migration may infer intent from a tier
-ranking or silently broaden a different conversation scope.
+A nested item keeps an explicit choice when it has a current, unrevoked, non-legacy `latest`
+link matching its stored General access: public/link for artifacts or folders, or an old
+members-only/organization link for an artifact. Its token, role and link metadata remain
+unchanged. Revoked or fixed-revision links and links inconsistent with the current tier are
+not evidence of a retained choice; any remaining standalone links on reset items are revoked.
+Public folder traversal also accepts independently public descendants through their own live
+sources, provided every intermediate folder is public (§8.3).
+
+Old rows have no reliable manual-setting marker: a same-value owner write left no durable
+trace. The owner explicitly chose this one-time reset rather than attempting to reconstruct
+missing history. It may replace an old manual Restricted choice or a different conversation
+scope with the folder's audience. No tier ranking is used. After migration, parent changes
+flow through reset items; a new owner override, including Restricted, stops that propagation.
+Real moves clear overrides again, while same-parent moves remain no-ops. Release notes must
+state this historical-data reset and the preserved-link exceptions.
 
 Sharing changes and tree mutations serialize under the organization’s folder-tree lock, then
 materialize the effective tier, role, scope and source on inheriting descendants in the same
