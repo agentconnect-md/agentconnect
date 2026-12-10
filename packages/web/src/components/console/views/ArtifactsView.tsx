@@ -4,7 +4,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useSWRConfig } from 'swr'
+import useSWR, { useSWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -334,9 +334,13 @@ function ArtifactListBody({
   const [dialog, setDialog] = useState<Dialog>(null)
   const editor = useArtifactEdit()
   const editLabel = useArtifactEditLabel()
+  const { data: listVersion = 0, mutate: bumpListVersion } = useSWR<number>(
+    consoleKeys.orgArtifactListVersion(activeOrg?.id),
+    null
+  )
   const list = usePagedRows<OrgArtifactDto>(
-    (cursor) => consoleKeys.orgArtifacts(activeOrg?.id, filterKey, cursor),
-    async ([, orgId, , key, cursor]) => {
+    (cursor) => consoleKeys.orgArtifacts(activeOrg?.id, filterKey, listVersion, cursor),
+    async ([, orgId, , key, , cursor]) => {
       const page = await listArtifacts(parseArtifactFilterKey(key ?? ''), {
         orgId,
         limit: ARTIFACTS_PAGE_SIZE,
@@ -365,11 +369,14 @@ function ArtifactListBody({
     }
   )
   const open = filters.folderId ? folder.data : undefined
-  const refresh = () => {
-    void list.mutate()
+  const refreshFolders = () => {
     void folders.mutate()
     // A folder's name, place or sharing shows in its breadcrumbs and in what Share dialogs inherit.
     void mutate((key) => Array.isArray(key) && (key[2] === 'artifact-folder' || key[2] === 'artifact-folder-chain'))
+  }
+  const refresh = () => {
+    void list.mutate()
+    refreshFolders()
   }
   const pageHref = (next: ArtifactsPageFilters) => {
     const query = artifactsPageQuery(next)
@@ -648,7 +655,18 @@ function ArtifactListBody({
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === 'move' && <MoveDialog item={dialog.subject} onDone={refresh} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'move' && (
+        <MoveDialog
+          item={dialog.subject}
+          onDone={() => {
+            if (dialog.subject.kind === 'folder') return refresh()
+            // A move changes artifact lists in other locations and filters, including lists that are unmounted.
+            void bumpListVersion((version = 0) => version + 1, { revalidate: false })
+            refreshFolders()
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </>
   )
 }
