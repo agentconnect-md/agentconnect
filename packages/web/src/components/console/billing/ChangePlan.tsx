@@ -717,13 +717,13 @@ export function ChangePlanDialog({
                             )
                           })}
                     </span>
-                    <span className="grid w-full gap-1 border-t border-(--border-subtle) pt-2 text-[11px] leading-4 text-(--text-secondary)">
+                    <span className="grid w-full content-start gap-1 border-t border-(--border-subtle) pt-2 text-[11px] leading-4 text-(--text-secondary)">
                       <span>{custom ? t('customCredits') : creditText(x.options.map((o) => o.grantMicro))}</span>
                       <span>{historyText(x.options[0]!.retentionDays)}</span>
                       {line?.includes && <span>{t('features.includes', { plan: line.includes })}</span>}
                       {line?.added.map((f) => (
                         <span key={f} data-plan-feature={f} className="flex items-center gap-1.5 text-(--text-primary)">
-                          <Icon name="check" size={12} color="var(--status-online-text)" className="flex-none" />
+                          <Icon name="check" size={12} color="var(--status-online)" className="flex-none" />
                           {t(`features.${f}`)}
                         </span>
                       ))}
