@@ -35,6 +35,7 @@ import { AgentIconView } from '@/components/marks'
 import type { AgentIcon } from '@/lib/agent-icon'
 import { SEARCH_PAGES, navVisible, type ConsolePage } from './nav'
 import { useNavHolds } from './useNavHolds'
+import { isImeKey } from '@/lib/ime'
 
 type SearchKind = 'agent' | 'daemon' | 'schedule' | 'decision' | 'session' | 'page' | 'setting'
 
@@ -438,6 +439,7 @@ export function GlobalSearch({
   }, [])
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(e)) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       if (flat.length) setSel((selClamped + 1) % flat.length)

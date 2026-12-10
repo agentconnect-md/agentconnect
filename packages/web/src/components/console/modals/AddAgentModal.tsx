@@ -127,6 +127,7 @@ import { useGiteaRepositories } from '@/lib/use-gitea-repositories'
 import { useGitlabProjects } from '@/lib/use-gitlab-projects'
 import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { useSavedModelSource } from '@/lib/use-saved-model-source'
+import { isImeKey } from '@/lib/ime'
 
 type WsMode = WorkspaceMode
 
@@ -1215,7 +1216,7 @@ export default function AddAgentModal({
                     onClose={() => setGhRepoOpen(false)}
                     onQueryChange={setGhQ}
                     onSearchKeyDown={(event) => {
-                      if (event.key === 'Enter') {
+                      if (event.key === 'Enter' && !isImeKey(event)) {
                         event.preventDefault()
                         submitGithubRepoSearch()
                       }

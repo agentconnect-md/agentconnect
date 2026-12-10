@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import type { DaemonRow } from '@/lib/data'
 import { Button, Icon } from '@/components/ui'
+import { isImeKey } from '@/lib/ime'
 
 // Type-to-confirm delete of an OFFLINE daemon. Removing it from the control plane
 // drops its keys + unplaces its agents; the daemon binary keeps running on the host
@@ -68,7 +69,7 @@ export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonR
             placeholder={daemon.name}
             onChange={(e) => setConfirm(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void onDelete()
+              if (e.key === 'Enter' && !isImeKey(e)) void onDelete()
             }}
             className="dsinput-field mono h-[42px]"
           />

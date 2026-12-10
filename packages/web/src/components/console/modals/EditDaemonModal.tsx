@@ -7,6 +7,7 @@ import { useConsoleData } from '@/lib/data-context'
 import { Button, Icon } from '@/components/ui'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { SessionRetentionFields } from '@/components/console/SessionRetentionField'
+import { isImeKey } from '@/lib/ime'
 
 // The daemon's rename + retention + sharing editor: name and both retention windows PATCH (canEdit), visibility rides /sharing (canManageSharing); unchanged fields skip their write.
 export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow; onClose: () => void }) {
@@ -64,7 +65,7 @@ export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow
             disabled={!daemon.canEdit}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void save()
+              if (e.key === 'Enter' && !isImeKey(e)) void save()
             }}
           />
         </div>

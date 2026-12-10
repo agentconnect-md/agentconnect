@@ -8,6 +8,7 @@ import { addTrustedActor, fetchTrustedActors, removeTrustedActor, type TrustedAc
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
+import { isImeKey } from '@/lib/ime'
 
 const HOST_NAME: Record<CodeHostProvider, string> = {
   github: 'GitHub',
@@ -76,7 +77,7 @@ export function TrustedUsersField({
     }
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && !isImeKey(event)) {
       event.preventDefault()
       void add()
     }

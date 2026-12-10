@@ -42,6 +42,7 @@ import {
   formatFileMtime,
   formatFileSize
 } from '@/components/console/FileBrowser'
+import { isImeKey } from '@/lib/ime'
 
 // Loaded lazily like the file preview so react-markdown never ships in the main console bundle.
 const MarkdownView = dynamic(() => import('@/components/console/MarkdownView'), {
@@ -811,7 +812,7 @@ function Entries({ agentId, channelKey, canEdit, sandboxed = false, overview }: 
             disabled={busy || saving}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !isImeKey(e)) {
                 e.preventDefault()
                 void search()
               }

@@ -16,6 +16,7 @@ import {
 import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useOrgs } from '@/lib/org-context'
+import { isImeKey } from '@/lib/ime'
 
 /** What the CP already gave the provisioned row — skip the /sharing write when the
  *  operator leaves it alone. */
@@ -291,7 +292,7 @@ export default function AddDaemonModal({
             placeholder={(connected && row?.name) || 'edge-1'}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && connected) void finish()
+              if (e.key === 'Enter' && connected && !isImeKey(e)) void finish()
             }}
           />
         </div>

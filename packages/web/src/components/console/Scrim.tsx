@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, type MouseEventHandler, type ReactNode } from 'react'
+import { isImeKey } from '@/lib/ime'
 
 type Layer = { dismiss: () => void }
 
@@ -9,7 +10,7 @@ const layers: Layer[] = []
 
 function onKeyDown(event: KeyboardEvent) {
   // An open menu inside the dialog claims Escape by preventing it; an IME uses it to cancel composition.
-  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+  if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event)) return
   const top = layers.at(-1)
   if (!top) return
   event.preventDefault()

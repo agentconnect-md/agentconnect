@@ -85,6 +85,7 @@ import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { agentStrategyValue, HOST_STRATEGY, strategyModelSource, strategyUsesImage } from '@/lib/execution-strategy'
 import { memberDisplayName, openCoordinatorConversation } from '@/lib/api'
 import { opensCoordinator, prewarmAgentOnOpen, prewarmsOnOpen } from '@/components/console/playground/coordinator'
+import { isImeKey } from '@/lib/ime'
 
 // Design composer selectors: agent/model are "pills" (rounded, with a leading
 // mark), effort/permission are plain "chips". Full literal strings so Tailwind's
@@ -677,7 +678,7 @@ export default function HomeView() {
               if (mention.handleKeyDown(e)) return
               // Enter sends, except during IME composition (candidate-confirming Enter)
               // or with Shift (newline).
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e)) {
                 e.preventDefault()
                 send()
               }

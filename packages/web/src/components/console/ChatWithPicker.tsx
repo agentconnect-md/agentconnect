@@ -7,6 +7,7 @@ import { AgentIconView } from '@/components/marks'
 import { ShareAvatar } from '@/components/console/VisibilityField'
 import { memberDisplayName, type MemberDto } from '@/lib/api'
 import type { Agent } from '@/lib/data'
+import { isImeKey } from '@/lib/ime'
 
 export interface PickerAgent {
   id: string
@@ -104,7 +105,7 @@ export function ChatWithPicker({
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing) return
+    if (isImeKey(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
