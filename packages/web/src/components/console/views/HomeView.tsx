@@ -829,7 +829,6 @@ export default function HomeView() {
             )}
           </div>
           <SendButton
-            className="h-[30px] w-[30px] [&>span]:size-[30px] [&>span]:rounded-sm disabled:[&>span]:bg-(--surface-active) disabled:[&>span]:text-(--text-tertiary) [&_svg]:size-[14px]"
             label={t('composer.send')}
             disabled={
               (!input.trim() && !image && !readyFiles.length) ||
