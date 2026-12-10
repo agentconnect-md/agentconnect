@@ -1154,8 +1154,13 @@ keeps its composer:
   rule 9), never the old `audience` field. No live link is named beside it: a live link always
   follows the tier (§8.3), so naming it again only repeats the tier (2026-12-09).
 - The standalone page is laid out like a session's, as the notes page is (notes.md §7.3): one
-  header bar with the title, a fork's source as a chip, the producing agent's card, Open session
+  header bar with breadcrumbs, a fork's source as a chip, the producing agent's card, Open session
   (§11.7), the revision menu, Details, Share and Download, borderless as the session header's.
+  The breadcrumbs are the way back to the list: the place it is listed under (My artifacts when
+  the person owns its folder, or the artifact itself at the top level, else Shared with me,
+  §11.5), then the folders down to its own as the folder's path gives them (§15), each linking
+  to its list, then the title. A folder the person cannot view is not named, so an artifact in
+  one shows only its place.
   Details holds the info line: first, Created in, a link to the session the artifact was created
   in while that session exists and the person can open it (`getArtifact`'s
   `originSessionVisible`); then who can open it, as on the info line, the update time, and the

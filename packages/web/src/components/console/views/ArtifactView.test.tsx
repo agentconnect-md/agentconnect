@@ -8,7 +8,12 @@ import { SWRConfig, useSWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArtifactDto } from '@/lib/artifact'
 
-const api = vi.hoisted(() => ({ getArtifact: vi.fn(), getArtifactRevision: vi.fn(), listArtifactShares: vi.fn() }))
+const api = vi.hoisted(() => ({
+  getArtifact: vi.fn(),
+  getArtifactRevision: vi.fn(),
+  getArtifactFolder: vi.fn(),
+  listArtifactShares: vi.fn()
+}))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
 const pg = vi.hoisted(() => ({ open: vi.fn(), setInput: vi.fn() }))
 
@@ -16,6 +21,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getArtifact: api.getArtifact,
   getArtifactRevision: api.getArtifactRevision,
+  getArtifactFolder: api.getArtifactFolder,
   listArtifactShares: api.listArtifactShares
 }))
 vi.mock('@/lib/artifact-download', () => ({
@@ -146,6 +152,7 @@ beforeEach(() => {
     }
   }))
   api.listArtifactShares.mockReset().mockResolvedValue([])
+  api.getArtifactFolder.mockReset()
   nav.replace.mockReset()
   nav.push.mockReset()
   pg.open.mockReset().mockReturnValue(`pg_${AGENT}_new`)
@@ -259,6 +266,63 @@ describe('ArtifactView', () => {
       const fork = header().querySelector('[data-artifact-fork-of="visible"]')!
       expect(fork.textContent).toBe('Fork of Launch plan')
       expect(fork.querySelector('a')!.getAttribute('href')).toBe('/acme/artifacts/5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f')
+    })
+
+    describe('the place and folders before the title', () => {
+      const REPORTS = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f'
+      const Q4 = '2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a'
+      const crumbs = () =>
+        [...header().querySelectorAll('[data-artifact-breadcrumbs] a')].map((a) => [
+          a.textContent,
+          a.getAttribute('href')
+        ])
+
+      it('names My artifacts for the person’s own artifact at the top level', async () => {
+        await renderView('')
+        expect(crumbs()).toEqual([['My artifacts', '/acme/artifacts']])
+        expect(header().querySelector('h1')!.textContent).toBe('Release notes')
+        expect(api.getArtifactFolder).not.toHaveBeenCalled()
+      })
+
+      it('names Shared with me for someone else’s, and no folder the person cannot view', async () => {
+        api.getArtifact.mockResolvedValue({ ...ARTIFACT, viewerIsOwner: false, role: 'viewer', folder: null })
+        await renderView('')
+        expect(crumbs()).toEqual([['Shared with me', '/acme/artifacts?place=shared']])
+      })
+
+      it('links each folder down to its own, under the place the folder is listed in', async () => {
+        api.getArtifact.mockResolvedValue({ ...ARTIFACT, folder: { id: Q4, name: 'Q4' } })
+        const folder = (id: string, name: string, path: { id: string; name: string }[]) => ({
+          id,
+          name,
+          path,
+          owner: null,
+          viewerIsOwner: false,
+          role: 'editor',
+          sharing: ARTIFACT.sharing,
+          kind: null
+        })
+        api.getArtifactFolder.mockImplementation(async (id: string) =>
+          id === Q4 ? folder(Q4, 'Q4', [{ id: REPORTS, name: 'Reports' }]) : folder(REPORTS, 'Reports', [])
+        )
+        await renderView('')
+        expect(api.getArtifactFolder).toHaveBeenCalledWith(Q4)
+        expect(crumbs()).toEqual([
+          ['Shared with me', '/acme/artifacts?place=shared'],
+          ['Reports', `/acme/artifacts?folder=${REPORTS}`],
+          ['Q4', `/acme/artifacts?folder=${Q4}`]
+        ])
+      })
+
+      it('keeps its own folder when the folder’s read fails', async () => {
+        api.getArtifact.mockResolvedValue({ ...ARTIFACT, folder: { id: Q4, name: 'Q4' } })
+        api.getArtifactFolder.mockRejectedValue(new ApiError('folder not found', 404))
+        await renderView('')
+        expect(crumbs()).toEqual([
+          ['My artifacts', '/acme/artifacts'],
+          ['Q4', `/acme/artifacts?folder=${Q4}`]
+        ])
+      })
     })
   })
 
