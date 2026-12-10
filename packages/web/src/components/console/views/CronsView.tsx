@@ -193,8 +193,18 @@ function CronRow({ c }: { c: CronDto }) {
     }
   }
 
+  const open = () => router.push(orgPath(`/crons/${c.id}`))
   return (
-    <div className={`row click ${GRID}`} onClick={() => router.push(orgPath(`/crons/${c.id}`))}>
+    <div
+      role="link"
+      tabIndex={0}
+      className={`row click ${GRID}`}
+      onClick={open}
+      // The row's own Enter only: the toggle inside keeps its keys.
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) open()
+      }}
+    >
       <div className="min-w-0">
         <div
           className={`font-sans text-[13px] font-semibold leading-normal ${
