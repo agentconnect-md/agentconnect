@@ -6,7 +6,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SWRConfig, useSWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ArtifactDto } from '@/lib/artifact'
+import type { ArtifactDto, ArtifactRevisionDto } from '@/lib/artifact'
 
 const api = vi.hoisted(() => ({ getArtifact: vi.fn(), getArtifactRevision: vi.fn(), listArtifactShares: vi.fn() }))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
@@ -106,6 +106,16 @@ const ARTIFACT: ArtifactDto = {
 let container: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
 async function settle() {
   for (let i = 0; i < 6; i++)
     await act(async () => {
@@ -124,7 +134,7 @@ async function renderView(search: string) {
   nav.search = search
   await act(async () => {
     root.render(
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, shouldRetryOnError: false }}>
         <ArtifactView />
         <GrabSwr />
       </SWRConfig>
@@ -172,6 +182,90 @@ describe('requestedRevision', () => {
 })
 
 describe('ArtifactView', () => {
+  it('keeps a delayed manifest read loading until the content arrives', async () => {
+    const pending = deferred<ArtifactRevisionDto>()
+    const revision = await api.getArtifactRevision(ID, 3)
+    api.getArtifactRevision.mockReturnValue(pending.promise)
+    await renderView('')
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('couldn’t be loaded')
+    await act(async () => pending.resolve(revision))
+    await settle()
+    expect(container.querySelector('pre code')!.textContent).toBe('body of r3')
+    expect(container.textContent).not.toContain('couldn’t be loaded')
+  })
+
+  it.each(['metadata', 'manifest'] as const)(
+    'replaces a settled %s error with loading during a retry',
+    async (stage) => {
+      const revision = await api.getArtifactRevision(ID, 3)
+      const fetcher = stage === 'metadata' ? api.getArtifact : api.getArtifactRevision
+      const key =
+        stage === 'metadata' ? consoleKeys.artifact('org-1', ID) : consoleKeys.artifactRevision('org-1', ID, 3)
+      fetcher.mockRejectedValue(new ApiError('unavailable', 503))
+      await renderView('')
+      expect(container.textContent).toContain('couldn’t be loaded')
+
+      const pending = deferred<ArtifactDto | ArtifactRevisionDto>()
+      fetcher.mockReturnValue(pending.promise)
+      let retry: Promise<unknown>
+      await act(async () => {
+        retry = swr!.mutate(key)
+      })
+      await settle()
+      expect(container.querySelector(stage === 'metadata' ? '.loadfill' : '[aria-busy="true"]')).not.toBeNull()
+      expect(container.textContent).not.toContain('couldn’t be loaded')
+
+      await act(async () => {
+        pending.resolve(stage === 'metadata' ? ARTIFACT : revision)
+        await retry
+      })
+      await settle()
+      expect(container.querySelector('pre code')!.textContent).toBe('body of r3')
+      expect(container.textContent).not.toContain('couldn’t be loaded')
+    }
+  )
+
+  it('shows a genuine manifest failure again when a retry also fails', async () => {
+    api.getArtifactRevision.mockRejectedValue(new ApiError('unavailable', 503))
+    await renderView('')
+    const pending = deferred<ArtifactRevisionDto>()
+    api.getArtifactRevision.mockReturnValue(pending.promise)
+    let retry: Promise<unknown>
+    await act(async () => {
+      retry = swr!.mutate(consoleKeys.artifactRevision('org-1', ID, 3))
+    })
+    await settle()
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('couldn’t be loaded')
+    await act(async () => {
+      pending.reject(new ApiError('still unavailable', 503))
+      await retry
+    })
+    await settle()
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain('couldn’t be loaded')
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull()
+  })
+
+  it('keeps a loaded revision visible during a failed background refresh', async () => {
+    await renderView('')
+    const pending = deferred<ArtifactRevisionDto>()
+    api.getArtifactRevision.mockReturnValue(pending.promise)
+    let retry: Promise<unknown>
+    await act(async () => {
+      retry = swr!.mutate(consoleKeys.artifactRevision('org-1', ID, 3))
+    })
+    await settle()
+    expect(container.querySelector('pre code')!.textContent).toBe('body of r3')
+    await act(async () => {
+      pending.reject(new ApiError('unavailable', 503))
+      await retry
+    })
+    await settle()
+    expect(container.querySelector('pre code')!.textContent).toBe('body of r3')
+    expect(container.textContent).not.toContain('couldn’t be loaded')
+  })
+
   it('opens the latest revision without a revision in the URL', async () => {
     await renderView('')
     expect(api.getArtifactRevision).toHaveBeenCalledWith(ID, 3)

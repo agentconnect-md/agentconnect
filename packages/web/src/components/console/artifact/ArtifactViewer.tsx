@@ -230,7 +230,7 @@ export function ArtifactViewer({
       fileUrl={fileUrl}
       notes={artifact.notes}
     />
-  ) : read.error ? (
+  ) : read.error && !read.isValidating ? (
     <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
       {t('loadFailed')}
     </ArtifactBodyNotice>

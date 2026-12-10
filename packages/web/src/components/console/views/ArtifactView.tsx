@@ -98,6 +98,8 @@ export default function ArtifactView({
     )
 
   if (!artifact) {
+    // SWR retains the previous error during a retry; only a settled read should display it.
+    if (read.isValidating) return <LoadingState fill />
     // A deleted artifact and one outside the viewer's audience answer the same 404, so the copy names neither.
     if (read.error instanceof ApiError && read.error.status === 404)
       return (

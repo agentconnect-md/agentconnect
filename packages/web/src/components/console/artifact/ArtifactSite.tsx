@@ -159,17 +159,20 @@ function SiteFallback({
   notice: string | null
 }) {
   const t = useTranslations('Artifacts.viewer')
-  const [html, setHtml] = useState<string | null | 'failed'>(null)
+  const request = useMemo(() => ({ server, entry }), [server, entry])
+  const [loaded, setLoaded] = useState<{ request: typeof request; html: string | null }>({ request, html: null })
+  const html = loaded.request === request ? loaded.html : null
   useEffect(() => {
     let live = true
-    server.file(entry).then(
-      (bytes) => live && setHtml(new TextDecoder().decode(bytes)),
-      () => live && setHtml('failed')
+    setLoaded({ request, html: null })
+    request.server.file(request.entry).then(
+      (bytes) => live && setLoaded({ request, html: new TextDecoder().decode(bytes) }),
+      () => live && setLoaded({ request, html: 'failed' })
     )
     return () => {
       live = false
     }
-  }, [server, entry])
+  }, [request])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {notice || download ? (
