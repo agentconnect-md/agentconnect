@@ -49,6 +49,12 @@ export function FilterOpt({
   )
 }
 
+// A breadcrumb that opens the menu: the current page's label in plain text with a chevron.
+const CRUMB =
+  '-ml-[6px] flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent py-[3px] pr-[5px] pl-[6px] font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors hover:bg-(--surface-hover)'
+const CRUMB_ON =
+  '-ml-[6px] flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-(--surface-hover) py-[3px] pr-[5px] pl-[6px] font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors'
+
 /** A button showing the selection's face and label, and a menu of options (optionally grouped), searchable by default. */
 export function FilterSelect({
   value,
@@ -59,7 +65,8 @@ export function FilterSelect({
   placeholder,
   ariaLabel,
   testId,
-  searchable = true
+  searchable = true,
+  crumb = false
 }: {
   value: string
   onChange: (v: string) => void
@@ -72,6 +79,8 @@ export function FilterSelect({
   testId?: string
   /** A short list leaves the search box out. */
   searchable?: boolean
+  /** Drawn as a breadcrumb instead of a bordered button. */
+  crumb?: boolean
 }) {
   const t = useTranslations('Common.filterMenu')
   const [open, setOpen] = useState(false)
@@ -104,17 +113,30 @@ export function FilterSelect({
     if (!open) setQuery('')
   }, [open])
   return (
-    <div className="relative">
-      <button
-        type="button"
-        className={open ? 'selbtn on' : 'selbtn'}
-        aria-expanded={open}
-        data-filter={testId}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{selected?.face}</span>
-        <span className={`lbl ${mono ? 'font-mono' : ''}`}>{selected?.label}</span>
-      </button>
+    <div className={crumb ? 'relative min-w-0' : 'relative'}>
+      {crumb ? (
+        <button
+          type="button"
+          className={open ? CRUMB_ON : CRUMB}
+          aria-expanded={open}
+          data-filter={testId}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span className="min-w-0 truncate">{selected?.label}</span>
+          <Icon name="chevron-down" size={13} color="var(--text-tertiary)" className="flex-none" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={open ? 'selbtn on' : 'selbtn'}
+          aria-expanded={open}
+          data-filter={testId}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{selected?.face}</span>
+          <span className={`lbl ${mono ? 'font-mono' : ''}`}>{selected?.label}</span>
+        </button>
+      )}
       {open && (
         <>
           <div className="fscrim" onClick={() => setOpen(false)} />
