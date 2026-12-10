@@ -555,7 +555,6 @@ function ComposerSendButton({
   return (
     <SendButton
       stop={stop}
-      className={`h-[30px] w-[30px] [&>span]:size-[30px] enabled:hover:[&>span]:bg-(--brand-hover) ${stop ? 'rounded-full' : 'rounded-sm disabled:[&>span]:bg-(--surface-active) disabled:[&>span]:text-(--text-tertiary) [&>span]:rounded-sm [&_svg]:size-[14px]'}`}
       label={stop ? t('stopResponse') : t('sendMessage')}
       onClick={() => (stop ? onStop() : onSend())}
       disabled={!stop && (imagePreparing || mentionJoining || (!hasText && !hasImage))}
