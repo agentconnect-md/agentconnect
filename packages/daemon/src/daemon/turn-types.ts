@@ -149,6 +149,8 @@ export interface ReportTask {
 
 /** Daemon-private trusted metadata for an agent-originated delivery: caller identity and the hop/origin chain, never model-derived. */
 export interface CallMeta {
+  // A coordinator input whose result is returned durably to this exact message's source.
+  coordinatorTaskInput?: boolean
   /** Trusted caller agentId (the agent that invoked `messageAgent`). */
   callFrom: string
   /** Depth of this agent-call chain; inbound platform/user turns are 0. */

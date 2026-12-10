@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chatReducer } from '@microsoft/agent-host-protocol'
+import { chatReducer, MessageKind } from '@microsoft/agent-host-protocol'
 import type { ChatState, SessionState } from '@microsoft/agent-host-protocol'
 import { ahpAnswer, ahpSteps, ahpToolTitle, ahpUsageFields } from './view'
 const chat = (parts: unknown[]): ChatState =>
@@ -16,6 +16,23 @@ const chat = (parts: unknown[]): ChatState =>
     }
   }) as unknown as ChatState
 describe('standard AHP view', () => {
+  it('renders live task replies as attributed agent text and preserves imported provenance', () => {
+    const taskReply = { taskId: 'task-1', messageId: 'msg-result', inReplyTo: 'msg-input' }
+    const state = chat([])
+    state.activeTurn!.message = {
+      text: 'Build passed',
+      origin: { kind: MessageKind.Agent },
+      _meta: { 'agentconnect.md': { taskReply } }
+    }
+    expect(ahpSteps(state, 'agent')[0]).toMatchObject({ kind: 'done', text: 'Build passed', taskReply })
+    const history = chat([{ kind: 'markdown', id: 'saved', content: 'Build passed' }])
+    history.activeTurn!.message._meta = {
+      'agentconnect.md': { taskReply },
+      'agentconnect.md.history': { kind: 'text' }
+    }
+    expect(ahpSteps(history, 'agent')[1]).toMatchObject({ kind: 'done', taskReply })
+  })
+
   it('preserves reply and reasoning boundaries and projects tool identity', () => {
     const state = chat([
       { kind: 'markdown', id: 'one', content: 'One' },

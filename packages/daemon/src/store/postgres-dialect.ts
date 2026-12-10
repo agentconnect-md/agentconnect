@@ -403,6 +403,7 @@ export const canonicalColumns = [
   'recipientAgentId',
   'inReplyTo',
   'replyState',
+  'explicitText',
   'replyFailed',
   'hopCount',
   'senderKey',

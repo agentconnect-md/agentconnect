@@ -290,6 +290,7 @@ type WebchatPost = {
   image?: Omit<SharedImageState, 'download'>
   /** A coordinator's link to a task, drawn as the task's card. */
   taskLink?: TaskLinkFacts
+  taskReply?: import('@agentconnect.md/protocol').TaskReplyFacts
   /** The thread it is posted in. */
   thread?: string
 }
@@ -1858,6 +1859,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
                             ...(participantName(id, agentId) ? { who: participantName(id, agentId) } : {}),
                             text: post.text,
                             ...(post.taskLink ? { taskLink: post.taskLink } : {}),
+                            ...(post.taskReply ? { taskReply: post.taskReply } : {}),
                             ...(post.thread ? { thread: post.thread } : {})
                           })
                         ]

@@ -25,6 +25,7 @@ import type {
 import { fmtCost, fmtCountCompact } from '@/lib/api'
 import type { McpAppCard, McpAppOutcome, WebchatFileAttachment } from '@agentconnect.md/protocol'
 import { filesMarker } from '@/lib/webchat-file'
+import { TaskReplyFacts } from '@agentconnect.md/protocol/user-turn-body'
 
 const text = (value: StringOrMarkdown | undefined): string =>
   typeof value === 'string' ? value : (value?.markdown ?? '')
@@ -116,6 +117,10 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
   const turns = [...chat.turns, ...(chat.activeTurn ? [chat.activeTurn] : [])]
   for (const turn of turns) {
     const base = { turnId: turn.id, agentId, observedAtMs: Date.parse(turn.startedAt ?? '') || undefined }
+    const taskReply = TaskReplyFacts.safeParse(
+      (turn.message._meta?.['agentconnect.md'] as { taskReply?: unknown } | undefined)?.taskReply
+    )
+    const imported = turn.message._meta?.['agentconnect.md.history'] !== undefined
     const files =
       (turn.message._meta?.['agentconnect.md'] as { files?: WebchatFileAttachment[] } | undefined)?.files ?? []
     const marker = filesMarker(files)
@@ -125,7 +130,8 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
     )
     steps.push({
       ...base,
-      kind: 'msg',
+      kind: taskReply.success && !imported ? 'done' : 'msg',
+      ...(taskReply.success && !imported ? { taskReply: taskReply.data } : {}),
       text: marker ? `${turn.message.text}\n${marker}`.trim() : turn.message.text,
       ...(previews.length ? { images: previews } : {}),
       turnComplete: 'state' in turn,
@@ -147,7 +153,8 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
           ...base,
           kind: part.kind === 'markdown' ? 'done' : 'plan',
           segmentId: part.id,
-          text: part.content
+          text: part.content,
+          ...(taskReply.success && imported ? { taskReply: taskReply.data } : {})
         })
       else if (part.kind === 'error') steps.push({ ...base, kind: 'notice', text: part.error.message, standing: true })
       else if (part.kind === 'systemNotification') {

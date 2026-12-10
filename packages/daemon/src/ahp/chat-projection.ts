@@ -80,7 +80,11 @@ export class AhpChatProjection {
         type: ActionType.ChatTurnStarted,
         turnId: event.turnId,
         startedAt: new Date(event.at).toISOString(),
-        message: { text: event.text, origin: { kind: event.origin === 'agent' ? MessageKind.Agent : MessageKind.User } }
+        message: {
+          text: event.text,
+          origin: { kind: event.origin === 'agent' ? MessageKind.Agent : MessageKind.User },
+          ...(event.taskReply ? { _meta: { 'agentconnect.md': { taskReply: event.taskReply } } } : {})
+        }
       })
       return
     }

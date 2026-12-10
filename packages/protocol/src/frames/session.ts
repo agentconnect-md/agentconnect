@@ -178,6 +178,7 @@ export {
   LinearTurnFacts,
   SessionMessageTurnFacts,
   TaskLinkFacts,
+  TaskReplyFacts,
   UserTurnBody
 } from '../user-turn-body.js'
 

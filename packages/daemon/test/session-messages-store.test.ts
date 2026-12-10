@@ -39,6 +39,27 @@ async function session(store: LocalStore, agent: string, sessionId: string, thre
 }
 
 describe('the session-message record', () => {
+  it('keeps the first task result through retries and claims its external publication once', async () => {
+    const store = await openTestStore()
+    try {
+      const messages = store.sessionMessages
+      await messages.noteExplicitTaskReply('msg-input', 'agent-a', 'Working')
+      expect(await messages.pendingTaskReplies('agent-a')).toEqual([])
+      expect(await messages.explicitTaskReply('msg-input')).toBe('Working')
+      await messages.queueTaskReply('msg-input', 'agent-a', 'first-result')
+      await messages.queueTaskReply('msg-input', 'agent-a', 'duplicate-result')
+      expect(await messages.pendingTaskReplies('agent-a')).toEqual([{ messageId: 'msg-input', report: 'first-result' }])
+      expect(await messages.pendingTaskReplies('agent-b')).toEqual([])
+      expect(await messages.claimTaskReplyPublication('msg-result', 'agent-a')).toBe(true)
+      expect(await messages.claimTaskReplyPublication('msg-result', 'agent-a')).toBe(false)
+      await messages.deleteForAgent('agent-a')
+      expect(await messages.pendingTaskReplies('agent-a')).toEqual([])
+      expect(await messages.explicitTaskReply('msg-input')).toBeUndefined()
+    } finally {
+      await store.close()
+    }
+  })
+
   it.skipIf(usingPostgresStore())(
     'upgrades delivery targets from v75 and retains a sent target across a restart',
     async () => {
@@ -149,7 +170,9 @@ describe('the session-message record', () => {
       await store.setSessionReplyTarget(key('agent-a'), 'C-LATER', '2.2')
       expect(await store.getSession(key('agent-a'))).toMatchObject({ replyChannel: 'C-LATER', replyThread: '2.2' })
       // Purging A drops what A received, what A sent, and what anyone received from A.
+      await messages.queueTaskReply('msg-to-b', 'agent-b', 'saved-result')
       expect(await store.deleteSession(key('agent-a'))).toBe(true)
+      expect(await messages.pendingTaskReplies('agent-b')).toEqual([])
       expect(await messages.received('msg-to-a')).toBeUndefined()
       expect(await messages.received('msg-to-b')).toBeUndefined()
       expect(await messages.sent('msg-to-b')).toBeUndefined()

@@ -1996,6 +1996,13 @@ patrol running at the upgrade finishes as that follow-up's check.
 
 ## Tasks
 
+Every task input handed over by a coordinator requests a reply, including the first input and
+later messages to an existing task. Each result returns to the coordinator session and message
+that requested it, even when other tasks or messages are outstanding. The coordinator shows the
+result in the requesting conversation; if it does not write an answer itself, the task's result
+is shown when that coordinator turn ends. The visible answer carries structured task provenance
+in live delivery and saved history. Replayed inputs and results are not shown twice.
+
 A task is work that runs in the background in a context of its own and belongs to one
 conversation, which it reports to: a delegated task, a follow-up (see "Assistant-mode follow-ups") or
 an approved proposal (see "Assistant-mode proposals"). What the agent's runtime itself reports

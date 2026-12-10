@@ -6248,6 +6248,11 @@ export class LocalStore {
         .prepare('DELETE FROM assistant_subsession_thread WHERE agentId = ? AND childSessionKey = ?')
         .run(rec.agentId, key)
       // A purged session neither answers nor is answered: its messages go with it (send-message-guide.md §9.3).
+      await tx
+        .prepare(
+          'DELETE FROM task_reply_outbox WHERE messageId IN (SELECT messageId FROM session_message WHERE recipientKey = ? OR sourceSessionId = ?)'
+        )
+        .run(key, outward ?? null)
       await tx.prepare('DELETE FROM session_message WHERE recipientKey = ?').run(key)
       await tx.prepare('DELETE FROM session_message_sent WHERE senderKey = ?').run(key)
       if (outward) await tx.prepare('DELETE FROM session_message WHERE sourceSessionId = ?').run(outward)
@@ -7165,6 +7170,15 @@ export class LocalStore {
          WHERE orgId = ? AND channel = ? AND ts = ? AND kind = 'text'`
       )
       .get(orgId, channel, ts)) as { sender: string; text: string; postId: string | null } | undefined
+  }
+
+  // Find an already published task result by its stable post identity before replaying its output.
+  async transcriptPostStamp(channel: string, postId: string, sender: string): Promise<string | undefined> {
+    const orgId = await this.transcriptOrg(channel, undefined, undefined, sender)
+    const row = (await this.db
+      .prepare("SELECT ts FROM transcript WHERE orgId = ? AND channel = ? AND postId = ? AND kind = 'text' LIMIT 1")
+      .get(orgId, channel, postId)) as { ts: string } | undefined
+    return row?.ts
   }
 
   async appendTranscript(e: TranscriptEntry): Promise<void> {

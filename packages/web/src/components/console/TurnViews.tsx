@@ -14,7 +14,7 @@ import { MessageText } from '@/components/console/MessageText'
 import { SharedFileChip } from '@/components/console/SharedFileChip'
 import { ArtifactCard } from '@/components/console/artifact/ArtifactCard'
 import { SharedImageCard } from '@/components/console/SharedImageCard'
-import { SessionMessageCaption, UserTurnDetails } from '@/components/console/UserTurnDetails'
+import { SessionMessageCaption, TaskReplyCaption, UserTurnDetails } from '@/components/console/UserTurnDetails'
 import type { McpAppRpc, SessionMessageTurnFacts } from '@agentconnect.md/protocol'
 import type { McpAppCardProps } from '@/components/console/McpAppCard'
 import { Avatar, Icon } from '@/components/ui'
@@ -557,6 +557,7 @@ function SaidStep({
       ) : (
         <>
           {st.sessionMessage && <SessionMessageCaption facts={st.sessionMessage} />}
+          {st.taskReply && <TaskReplyCaption facts={st.taskReply} />}
           {st.sessionMessage && st.text && (
             <DeliveredMessage facts={st.sessionMessage}>
               <div className="whitespace-pre-wrap">
