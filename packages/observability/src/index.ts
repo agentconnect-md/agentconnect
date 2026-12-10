@@ -144,7 +144,7 @@ export interface StartOpenTelemetryOptions {
   env?: NodeJS.ProcessEnv
   /** Instrumentation only this service has — Prisma, for the control plane. */
   extraInstrumentations?: readonly Instrumentation[]
-  /** The service's own path rule, applied to inbound span paths as to its request log. */
+  /** The service's own path rule, applied to inbound span paths as to its request log; it must not throw, or a span keeps the raw URL. */
   redactPath?: RedactPath
 }
 
