@@ -23,7 +23,9 @@ import {
   ATTR_DEPLOYMENT_ENVIRONMENT_NAME,
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_NAMESPACE,
-  ATTR_SERVICE_VERSION
+  ATTR_SERVICE_VERSION,
+  ATTR_URL_PATH,
+  ATTR_URL_QUERY
 } from '@opentelemetry/semantic-conventions'
 
 export interface OpenTelemetryHandle {
@@ -102,8 +104,16 @@ export function undiciClientSpanName(request: Pick<UndiciRequest, 'origin' | 'pa
   return `${/^[A-Z]{3,10}$/.test(method) ? method : 'HTTP'} ${url.host}${route}`
 }
 
+/** An inbound URL without its query, where callbacks carry one-time OAuth codes and state. */
+function pathWithoutQuery(url: string): string {
+  const end = url.search(/[?#]/)
+  return end === -1 ? url : url.slice(0, end)
+}
+
 const fastifyInstrumentation = new FastifyOtelInstrumentation({
-  ignorePaths: ({ url }: { url: string }) => url === '/health' || url === '/livez' || url === '/readyz'
+  ignorePaths: ({ url }: { url: string }) => url === '/health' || url === '/livez' || url === '/readyz',
+  // Fastify's `request.url` keeps the query, and the request span copies it into `url.path`.
+  requestHook: (span, request) => span.setAttribute(ATTR_URL_PATH, pathWithoutQuery(request.url))
 })
 
 let fastifyPluginEnabled = false
@@ -146,7 +156,8 @@ export function startOpenTelemetry({
     serviceName: resolvedName,
     logRecordProcessors: [],
     instrumentations: [
-      new HttpInstrumentation(),
+      // Inbound server spans carry the path only: an undefined value drops the `url.query` attribute.
+      new HttpInstrumentation({ startIncomingSpanHook: () => ({ [ATTR_URL_QUERY]: undefined }) }),
       new UndiciInstrumentation({
         ignoreRequestHook: shouldIgnoreUndiciRequest,
         requestHook: (span, request) => {
