@@ -1194,7 +1194,7 @@
         "mergeForbidden": "只有能在此会话中发送消息的成员才能合并其拉取请求。",
         "mergeConfirm": {
           "title": "合并此拉取请求？",
-          "body": "它会以 squash 方式合并到 {base}，且无法撤销。",
+          "body": "将以 squash 方式合并到 {base}，且无法撤销。",
           "merging": "合并中…"
         }
       },
@@ -3356,7 +3356,7 @@
           "liveHint": "实时：命令需要时由 Agent 的 shell 加载，Agent 可以读取这个值。",
           "removeLive": "移除实时密钥 {name}",
           "removeLiveAction": "移除",
-          "removeLiveTitle": "要移除 {name} 吗？",
+          "removeLiveTitle": "移除 {name}？",
           "removeLiveBody": "此后 Agent 运行的命令将无法加载它。已经加载过它的进程（例如正在运行的服务）会保留该值，直到重启。"
         }
       },
@@ -4020,7 +4020,7 @@
         "memorySaved": "记忆已保存。",
         "memoryDeleted": "记忆已删除。继承的记忆现在可能会显示出来。",
         "createUnconfirmed": "未找到已保存的记忆。之前的请求可能仍在处理中，再次保存前请先检查草稿。",
-        "deleteTitle": "确定删除“{name}”吗？",
+        "deleteTitle": "删除“{name}”？",
         "deleteBody": "此操作无法撤销。",
         "deleting": "删除中…"
       },
@@ -4521,7 +4521,7 @@
         "authorization_denied": "授权被拒绝。",
         "exchange_failed": "授权服务器拒绝了这次登录，请重新连接。",
         "no_refresh_token": "服务器没有签发 refresh token，连接会在一小时内失效。",
-        "superseded": "这次登录已被更新的登录或断开操作取代。",
+        "superseded": "此次登录已被新的登录或断开操作取代。",
         "close": "关闭"
       }
     },
@@ -9031,7 +9031,7 @@
         "public": {
           "title": "分享给任何拥有链接的人？",
           "body": "对方无需登录即可打开。",
-          "fromConversation": "访问范围将超出 {name}，且无需登录。",
+          "fromConversation": "不再限于 {name} 的成员，任何人无需登录即可打开。",
           "action": "分享"
         },
         "transfer": {

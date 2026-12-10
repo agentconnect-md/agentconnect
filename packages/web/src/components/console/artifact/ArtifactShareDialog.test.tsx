@@ -452,7 +452,9 @@ describe('general access (artifacts.md §6.2)', () => {
       await click(menu('tier'))
       expect(document.querySelector('[data-share-choice="conversation"]')?.textContent).toContain(`Anyone in ${label}`)
       await click(document.querySelector('[data-share-choice="link"]'))
-      expect(confirmation()?.textContent).toContain(`Access will extend beyond ${label}, without sign-in.`)
+      expect(confirmation()?.textContent).toContain(
+        `People outside ${label} will be able to open it without signing in.`
+      )
     }
   )
 
