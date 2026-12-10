@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, type RefCallback } from 'react'
 import { isImeKey } from './ime'
 
-const ITEMS = 'button:not(:disabled), a[href], [role^="menuitem"]:not([aria-disabled="true"])'
+const ITEMS = 'button, a[href], [role^="menuitem"]'
+const DISABLED = ':disabled, [aria-disabled="true"]'
 const TYPING = 'input, textarea, select, [contenteditable]'
 
-/** The controls of an open menu a keyboard can land on, in document order. */
+/** The enabled controls of an open menu a keyboard can land on, in document order. */
 export function menuItems(menu: HTMLElement): HTMLElement[] {
-  return Array.from(menu.querySelectorAll<HTMLElement>(ITEMS))
+  return Array.from(menu.querySelectorAll<HTMLElement>(ITEMS)).filter((item) => !item.matches(DISABLED))
 }
 
 /** Moves focus to the menu's checked item, else its first control, unless focus is already inside it or the user is typing in a field. */

@@ -20,7 +20,12 @@ function Kebab({ search = false, checked = false }: { search?: boolean; checked?
         <div ref={menuRef} data-menu="">
           {search && <input />}
           <button>Edit</button>
-          <button disabled>Restart</button>
+          <button role="menuitemradio" disabled>
+            Restart
+          </button>
+          <button role="menuitem" aria-disabled="true">
+            Archive
+          </button>
           <a href="/logs" role="menuitemradio" aria-checked={checked}>
             Logs
           </a>
@@ -54,7 +59,7 @@ afterEach(() => {
 })
 
 describe('useMenuKeys', () => {
-  it('enters the menu at its first control and roves past a disabled one, wrapping at both ends', () => {
+  it('enters the menu at its first control and roves past disabled items that carry a menu role, wrapping at both ends', () => {
     act(() => root.render(<Kebab />))
     open()
     expect(focused()).toBe('Edit')
