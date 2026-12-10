@@ -1,5 +1,5 @@
 // The MCP provider OAuth popup lands on this page, which hands the outcome to the console that opened it.
-export const MCP_OAUTH_RETURN_PATH = '/mcp-oauth'
+export const MCP_OAUTH_RETURN_PATH = '/oauth/mcp'
 export const MCP_OAUTH_MESSAGE = 'mcp-provider-oauth'
 
 // The CP's closed `McpOauthResultCode` set (control-plane mcp-oauth/service.ts).

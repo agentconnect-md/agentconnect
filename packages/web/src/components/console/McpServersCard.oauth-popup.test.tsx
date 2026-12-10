@@ -68,7 +68,7 @@ describe('McpServersCard OAuth popup', () => {
     mocks.start.mockResolvedValue({ url: 'https://cp.example.test/v1/mcp-providers/oauth/begin?state=s' })
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     await act(async () => connectButton().click())
-    expect(mocks.start).toHaveBeenCalledWith('mail', { returnPath: '/mcp-oauth' })
+    expect(mocks.start).toHaveBeenCalledWith('mail', { returnPath: '/oauth/mcp' })
     expect(open.mock.calls[0]?.[0]).toBe('https://cp.example.test/v1/mcp-providers/oauth/begin?state=s')
   })
 

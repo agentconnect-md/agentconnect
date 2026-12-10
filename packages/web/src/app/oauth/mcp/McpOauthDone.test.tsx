@@ -22,7 +22,7 @@ afterEach(async () => {
 })
 
 async function land(search: string) {
-  window.history.replaceState(null, '', `/mcp-oauth${search}`)
+  window.history.replaceState(null, '', `/oauth/mcp${search}`)
   await act(async () => root.render(<McpOauthDone />))
 }
 
