@@ -103,6 +103,7 @@ import { oauthConsentRoutes } from './oauth/consent.js'
 import { oauthMetadataRoutes } from './oauth/metadata.js'
 import { oauthRoutes } from './oauth/routes.js'
 import { API_V1_PREFIX } from './version.js'
+import { withRequestLogWithoutQuery } from './request-log.js'
 import type { CpRouteScope } from '../platforms/provider.js'
 import { controlPlaneOtelFastifyPlugin } from '../observability.js'
 import { releaseTag } from '../package-version.js'
@@ -110,8 +111,8 @@ import { releaseTag } from '../package-version.js'
 export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {}): FastifyInstance {
   // Opaque entry refs must reach schema validation instead of failing the router's shorter default limit.
   const app = Fastify({
-    logger: false,
     ...opts,
+    logger: withRequestLogWithoutQuery(opts.logger ?? false),
     routerOptions: {
       ...opts.routerOptions,
       maxParamLength: Math.max(opts.routerOptions?.maxParamLength ?? 100, MEMORY_ENTRY_REF_MAX_LENGTH)
