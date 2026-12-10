@@ -515,9 +515,9 @@ describe('a coordinator task that makes its own code channel, through the daemon
     expect(booted.create).toHaveBeenCalledWith(
       expect.objectContaining({ origin_channel_id: 'C1', origin_message_ts: '1.1' })
     )
-    // The task answered in its thread, and the coordinator posted nothing there.
+    // The task answered in its thread and returned the requested result to the coordinator.
     expect(booted.taskPosts).toEqual([{ channel: 'C1', thread: '1.1', text: 'on it' }])
-    expect(booted.coordinatorPosts).toEqual([])
+    expect(booted.coordinatorPosts).toEqual([{ channel: 'C1', thread: '1.1', text: 'on it' }])
     const index = d.store.assistantSubsessions
     expect(await index.threadsOf('bot-a', taskKey)).toEqual([
       expect.objectContaining({ channel: 'C1', thread: '1.1' }),
@@ -622,8 +622,8 @@ describe('a coordinator task that makes its own code channel, through the daemon
     const booted = await boot()
     const { d, taskKey } = booted
     await booted.delegate()
-    // A run answering in the asker's own thread reports nothing.
-    expect(booted.coordinatorTurns).toHaveLength(1)
+    // The coordinator's original handoff has already returned its result.
+    expect(booted.coordinatorTurns).toHaveLength(2)
     // A summary the task wrote before it moved, which it did not update as it finished.
     await d.store.assistantSubsessions.setSummary('bot-a', taskKey, {
       summary: 'In progress: the fix is pushed; next, open the PR.',
@@ -632,9 +632,9 @@ describe('a coordinator task that makes its own code channel, through the daemon
     booted.live.taskReply = 'Done: PR #12 is open and green.'
     booted.live.replyToReport = 'The flaky test is fixed in PR #12.'
     await booted.route(inChannel('1.5', 'fix the flaky test, with a PR'))
-    await vi.waitFor(() => expect(booted.coordinatorTurns).toHaveLength(2), WAIT)
+    await vi.waitFor(() => expect(booted.coordinatorTurns).toHaveLength(3), WAIT)
     await booted.idle()
-    const reported = booted.coordinatorTurns[1]!
+    const reported = booted.coordinatorTurns[2]!
     expect(reported).toContain(`kind="delegated task" title="Flaky test">`)
     expect(reported).toMatch(/<report id="[^"]+" task="[^"]+"/)
     // The run's own final reply, the channel linked, and the stale summary only after it.
@@ -644,6 +644,7 @@ describe('a coordinator task that makes its own code channel, through the daemon
         'Its summary: In progress: the fix is pushed; next, open the PR.'
     )
     expect(booted.coordinatorPosts).toEqual([
+      { channel: 'C1', thread: '1.1', text: 'on it' },
       { channel: 'C1', thread: '1.1', text: 'The flaky test is fixed in PR #12.' }
     ])
     await booted.daemon.stop()
@@ -662,7 +663,7 @@ describe('a coordinator task that makes its own code channel, through the daemon
       'The task already told the thread, so I am not posting anything more.\n\nAC_NO_RESPONSE'
     await booted.route(inChannel('1.5', 'fix the flaky test, with a PR'))
     // The post seeded no turn of the task's own session, so its run in the channel was still reported.
-    await vi.waitFor(() => expect(booted.coordinatorTurns).toHaveLength(2), WAIT)
+    await vi.waitFor(() => expect(booted.coordinatorTurns).toHaveLength(3), WAIT)
     await booted.idle()
     const [told, refused] = booted.toolResults.slice(-2)
     expect(told).toMatchObject({ ok: true, post: { channel: 'C1', thread: '1.1' } })
@@ -671,8 +672,11 @@ describe('a coordinator task that makes its own code channel, through the daemon
     // The task's ordinary reply still reaches the channel its turn delivers to.
     expect(booted.taskPosts.at(-1)).toEqual({ channel: 'C2', thread: 'C2', text: 'on it' })
     // Only the task's own words reached the origin thread; the report turn's prose and sentinel posted nothing.
-    expect(booted.coordinatorTurns[1]).toContain('[task run] Task "Flaky test" ended a run in its channel')
-    expect(booted.coordinatorPosts).toEqual([{ channel: 'C1', thread: '1.1', text: 'Done. The fix is in PR #12.' }])
+    expect(booted.coordinatorTurns[2]).toContain('[task run] Task "Flaky test" ended a run in its channel')
+    expect(booted.coordinatorPosts).toEqual([
+      { channel: 'C1', thread: '1.1', text: 'on it' },
+      { channel: 'C1', thread: '1.1', text: 'Done. The fix is in PR #12.' }
+    ])
     await booted.daemon.stop()
   })
 
@@ -697,7 +701,7 @@ describe('a coordinator task that makes its own code channel, through the daemon
     })
     booted.live.replyToReport = 'The flaky test is fixed in PR #12.'
     await booted.route(inChannel('1.5', 'fix the flaky test, with a PR'))
-    await vi.waitFor(() => expect(booted.coordinatorTurns).toHaveLength(2), WAIT)
+    await vi.waitFor(() => expect(booted.coordinatorTurns).toHaveLength(3), WAIT)
     await booted.idle()
     // No rejection: the task's own session ran the copy and answered in the channel.
     expect(booted.taskPosts.map((post) => post.text)).not.toContainEqual(expect.stringContaining('another source'))
@@ -715,8 +719,9 @@ describe('a coordinator task that makes its own code channel, through the daemon
       'conversationKind'
     ] as const)
       expect(after[field]).toBe(before[field])
-    expect(booted.coordinatorTurns[1]).toContain('[task run] Task "Flaky test" ended a run in its channel')
+    expect(booted.coordinatorTurns[2]).toContain('[task run] Task "Flaky test" ended a run in its channel')
     expect(booted.coordinatorPosts).toEqual([
+      { channel: 'C1', thread: '1.1', text: 'on it' },
       { channel: 'C1', thread: '1.1', text: 'The flaky test is fixed in PR #12.' }
     ])
     await booted.daemon.stop()

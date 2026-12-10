@@ -625,6 +625,9 @@ posts the result itself. Both paths preserve `UserTurnBody.taskReply` and `Webch
 `inReplyTo`. The console shows a task-result caption on live posts and saved rows. Webchat uses
 the result's stable post identity to suppress replay. External platform publication claims are
 durable before sending; an uncertain send is not repeated automatically.
+Conversation history omits the internal report input once it has task-reply provenance; the
+coordinator's published reply is the visible record. A Webchat root handed into a task's existing
+thread receives its result in that thread while retaining its own request correlation.
 The AHP projection retains the same facts under `message._meta['agentconnect.md'].taskReply`
 for live turns and imported history.
 

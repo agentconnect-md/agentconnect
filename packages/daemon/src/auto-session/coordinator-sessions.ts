@@ -265,7 +265,10 @@ export class CoordinatorSessions {
       recipientAgentId: agentId,
       kind: 'taskInput',
       replyChannel: original.msg.channel,
-      replyThread: answerThreadOf(original.msg) ?? null,
+      replyThread:
+        msg.platform === 'webchat' && msg.channel === original.msg.channel && msg.thread
+          ? msg.thread
+          : (answerThreadOf(original.msg) ?? null),
       now: this.host.now()
     })
     const input = renderedSessionMessageInput(

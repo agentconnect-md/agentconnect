@@ -784,8 +784,9 @@ const THREADS_AGENTS_TOOK_PART_IN_SQL = `SELECT t.thread FROM transcript t
 // A coordinator's own post in a thread (`UserTurnBody.threadPost`): a message of the thread, not output of its turn (webchat-threads.md §6).
 const THREAD_POST_SQL = `(transcript.kind = 'text' AND COALESCE(transcript.body, '') LIKE '%"threadPost":true%')`
 
-// A look-back item (`SessionMessageTurnFacts.lookBack`, assistant-mode.md §5.20): coordinator input only, never a row of a conversation view.
-const LOOK_BACK_ROW_SQL = `(transcript.kind = 'text' AND COALESCE(transcript.body, '') LIKE '%"lookBack":true%')`
+// Internal coordinator inputs stay available to its model; conversation views show the published task reply instead.
+const COORDINATOR_INPUT_ROW_SQL = `(transcript.kind = 'text' AND (COALESCE(transcript.body, '') LIKE '%"lookBack":true%'
+  OR (COALESCE(transcript.body, '') LIKE '%"taskReply":{%' AND COALESCE(transcript.body, '') LIKE '%"sessionMessage":{%')))`
 
 // A row of the reading session's own turns in a thread other than its coordinate, which its page shows instead (§6.1). Binds (coordinate, agentId, sessionKey).
 const OWN_TURN_IN_THREAD_SQL = `(transcript.thread <> ? AND transcript.sender = ?
@@ -4660,7 +4661,7 @@ export class LocalStore {
             `SELECT * FROM transcript WHERE orgId = ? AND channel = ? AND seq < ?
                AND ${SESSION_ROW_SCOPE_SQL}
                AND ${AGENT_DELIVERY_SCOPE_SQL}
-               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${roots}
+               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY seq DESC LIMIT ?`
           )
           .all(partition, scope.transcriptChannel, beforeSeq, ...session, ...agent, ...hiddenToolTitles, limit + 1)
@@ -4669,7 +4670,7 @@ export class LocalStore {
             `SELECT * FROM transcript WHERE orgId = ? AND channel = ?
                AND ${SESSION_ROW_SCOPE_SQL}
                AND ${AGENT_DELIVERY_SCOPE_SQL}
-               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${roots}
+               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY seq DESC LIMIT ?`
           )
           .all(
@@ -4712,7 +4713,7 @@ export class LocalStore {
                AND (eventTimeUs < ? OR (eventTimeUs = ? AND seq < ?))
                AND ${SESSION_ROW_SCOPE_SQL}
                AND ${AGENT_DELIVERY_SCOPE_SQL}
-               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${roots}
+               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY eventTimeUs DESC, seq DESC LIMIT ?`
           )
           .all(
@@ -4731,7 +4732,7 @@ export class LocalStore {
             `SELECT * FROM transcript WHERE orgId = ? AND channel = ?
                AND ${SESSION_ROW_SCOPE_SQL}
                AND ${AGENT_DELIVERY_SCOPE_SQL}
-               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${roots}
+               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY eventTimeUs DESC, seq DESC LIMIT ?`
           )
           .all(
@@ -4763,7 +4764,7 @@ export class LocalStore {
          WHERE orgId = ? AND channel = ? AND revision > ?
            AND ${SESSION_ROW_SCOPE_SQL}
            AND ${AGENT_DELIVERY_SCOPE_SQL}
-           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${rootsViewSql(view)}
+           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${rootsViewSql(view)}
          ORDER BY revision ASC LIMIT ?`
       )
       .all(
@@ -4842,7 +4843,7 @@ export class LocalStore {
     const partition = this.orgForRead(scope.agentId, scope.orgId)
     const replies = `orgId = ? AND channel = ? AND kind = 'text'
             AND (handedTo IS NOT NULL OR NOT (COALESCE(ts, '') = transcript.thread OR COALESCE(postId, '') = transcript.thread))
-            AND NOT ${OWN_TURN_IN_THREAD_SQL} AND NOT ${LOOK_BACK_ROW_SQL}`
+            AND NOT ${OWN_TURN_IN_THREAD_SQL} AND NOT ${COORDINATOR_INPUT_ROW_SQL}`
     const own = [scope.coordinate, scope.agentId, scope.sessionKey]
     const marks = rootIds.map(() => '?').join(', ')
     const counts = (await this.db
@@ -4927,7 +4928,7 @@ export class LocalStore {
       .prepare(
         `SELECT * FROM transcript WHERE orgId = ? AND channel = ?${beforeSeq !== null ? ' AND seq < ?' : ''}
            AND ${THREAD_RECORD_SQL}
-           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}
+           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY seq DESC LIMIT ?`
       )
       .all(
@@ -4955,7 +4956,7 @@ export class LocalStore {
           before !== null ? ' AND (eventTimeUs < ? OR (eventTimeUs = ? AND seq < ?))' : ''
         }
            AND ${THREAD_RECORD_SQL}
-           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}
+           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY eventTimeUs DESC, seq DESC LIMIT ?`
       )
       .all(
@@ -4981,7 +4982,7 @@ export class LocalStore {
       .prepare(
         `SELECT * FROM transcript WHERE orgId = ? AND channel = ? AND revision > ?
            AND ${THREAD_RECORD_SQL}
-           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}
+           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY revision ASC LIMIT ?`
       )
       .all(
