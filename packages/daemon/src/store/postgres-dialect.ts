@@ -404,6 +404,7 @@ export const canonicalColumns = [
   'inReplyTo',
   'replyState',
   'explicitText',
+  'replyAdapterExt',
   'replyFailed',
   'hopCount',
   'senderKey',

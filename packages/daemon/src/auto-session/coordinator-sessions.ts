@@ -276,6 +276,8 @@ export class CoordinatorSessions {
       msg.turnBody?.prompt ?? msg.text,
       { text: msg.text }
     )
+    if (original.msg.adapterExt)
+      await store.sessionMessages.noteTaskReplyAdapter(messageId, agentId, JSON.stringify(original.msg.adapterExt))
     await this.host.dispatch(
       agentId,
       { ...msg, ...input, turnBody: { ...msg.turnBody, ...input.turnBody } },

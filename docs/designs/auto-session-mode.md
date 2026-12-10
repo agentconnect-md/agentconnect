@@ -615,6 +615,8 @@ Coordinator handoffs always carry `needsReply: true`, `messageKind: taskInput`, 
 steered into an earlier request. Their sent-message records retain the originating session and
 reply thread. The final result (or failure/no-result notice) is kept in a daemon-local outbox
 before the input is retired, then admitted with a stable report receipt and `inReplyTo`.
+Provider-specific reply coordinates are retained per input, so passive-only transports can
+answer the original platform message even when several requests are outstanding.
 Explicit progress leaves the input open. Completion suppresses an identical answer already
 delivered explicitly, or an empty final response after an explicit answer.
 Results do not themselves request replies and cannot be delegated as new tasks.

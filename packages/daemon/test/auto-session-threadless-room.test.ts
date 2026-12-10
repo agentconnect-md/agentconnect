@@ -120,12 +120,12 @@ async function boot(platform: Platform, script: Record<string, Step>) {
       const prompt = blocks.map((block) => block.text ?? '').join('\n')
       const ids = [...prompt.matchAll(/<message id="(msg-[^"]+)"/g)].map((match) => match[1]!)
       if (ids.length > 0) batches.push(prompt)
-      if (ids.length === 0) {
+      if (ids.length === 0 && !prompt.includes('<report id=')) {
         tasks.push(prompt)
         say(sessionId, `task answer ${tasks.length}`)
         return 'end_turn'
       }
-      decided.push(ids)
+      if (ids.length > 0) decided.push(ids)
       for (const id of ids) {
         const step = script[id]
         if (step?.call) {
@@ -259,7 +259,10 @@ for (const platform of ['wecom', 'qq'] as const) {
           WAIT
         )
         // The coordinator's own reply is a message in the group.
-        await vi.waitFor(() => expect(wecom.proactive).toEqual(['Good morning!']), WAIT)
+        await vi.waitFor(
+          () => expect(wecom.proactive).toEqual(['task answer 1', 'task answer 2', 'Good morning!']),
+          WAIT
+        )
       } else {
         // Each answer is a passive reply to the message it answers, the coordinator's own included.
         const replies = () =>
@@ -271,6 +274,8 @@ for (const platform of ['wecom', 'qq'] as const) {
           () =>
             expect(replies()).toEqual([
               [path, 'm1', 'task answer 1'],
+              [path, 'm1', 'task answer 1'],
+              [path, 'm2', 'task answer 2'],
               [path, 'm2', 'task answer 2'],
               [path, 'm3', 'Good morning!']
             ]),
@@ -286,8 +291,14 @@ for (const platform of ['wecom', 'qq'] as const) {
           agentId: 'bot-a'
         },
         null
-      )) as { sender: string; thread: string; text: string }[]
-      expect(coordinatorRows.filter((row) => row.sender === 'bot-a').map((row) => [row.thread, row.text])).toEqual([
+      )) as { sender: string; thread: string; text: string; body?: string }[]
+      expect(
+        coordinatorRows
+          .filter((row) => row.sender === 'bot-a' && (!row.body || !JSON.parse(row.body).sessionMessage))
+          .map((row) => [row.thread, row.text])
+      ).toEqual([
+        ['m1', 'task answer 1'],
+        ['m2', 'task answer 2'],
         ['m3', 'Good morning!']
       ])
     })

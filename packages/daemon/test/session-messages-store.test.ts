@@ -43,9 +43,11 @@ describe('the session-message record', () => {
     const store = await openTestStore()
     try {
       const messages = store.sessionMessages
+      await messages.noteTaskReplyAdapter('msg-input', 'agent-a', '{"example":{"replyId":"request-1"}}')
       await messages.noteExplicitTaskReply('msg-input', 'agent-a', 'Working')
       expect(await messages.pendingTaskReplies('agent-a')).toEqual([])
       expect(await messages.explicitTaskReply('msg-input')).toBe('Working')
+      expect(await messages.taskReplyAdapter('msg-input')).toBe('{"example":{"replyId":"request-1"}}')
       await messages.queueTaskReply('msg-input', 'agent-a', 'first-result')
       await messages.queueTaskReply('msg-input', 'agent-a', 'duplicate-result')
       expect(await messages.pendingTaskReplies('agent-a')).toEqual([{ messageId: 'msg-input', report: 'first-result' }])

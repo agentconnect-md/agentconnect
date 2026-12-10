@@ -149,6 +149,7 @@ describe('coordinator task results', () => {
     }
     vi.spyOn(collab, 'deliverDaemonReport').mockImplementation(deliver)
     const input = async (id: string, source: string, thread: string): Promise<CallMeta> => {
+      await store.sessionMessages.noteTaskReplyAdapter(id, agentId, JSON.stringify({ example: { replyId: id } }))
       await store.sessionMessages.recordSent({
         messageId: id,
         senderAgentId: agentId,
@@ -192,6 +193,7 @@ describe('coordinator task results', () => {
       expect(await store.sessionMessages.pendingTaskReplies(agentId)).toHaveLength(1)
       expect((await store.sessionMessages.received(second.messageId!))?.replyState).toBe('open')
       expect(reports[0]).toMatchObject({
+        replyAdapterExt: { example: { replyId: 'msg-first' } },
         parentSessionId: 'coordinator-first',
         replyThread: 'root-first',
         text: 'First result',
@@ -213,6 +215,7 @@ describe('coordinator task results', () => {
       expect(reports).toHaveLength(2)
       await complete(second, 'failed')
       expect(reports[2]).toMatchObject({
+        replyAdapterExt: { example: { replyId: 'msg-second' } },
         parentSessionId: 'coordinator-second',
         replyThread: 'root-second',
         text: 'The task failed.',

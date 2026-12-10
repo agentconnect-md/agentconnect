@@ -156,6 +156,7 @@ export interface DaemonReportCaller {
 export interface DaemonReport {
   // A coordinator result answers one input and carries its task provenance to the visible post.
   taskReply?: import('@agentconnect.md/protocol').TaskReplyFacts
+  replyAdapterExt?: NormalizedMessage['adapterExt']
   agentId: string
   /** The sub-session the report speaks for. */
   caller: DaemonReportCaller
@@ -1175,6 +1176,7 @@ export class CollabCoordinator {
       ...input,
       // Session-only, never a live conversation post (#966).
       parentReport: true,
+      ...(report.replyAdapterExt ? { adapterExt: report.replyAdapterExt } : {}),
       mentionedBots: botUserId ? [botUserId] : [],
       isDm: false
     }
@@ -2295,7 +2297,9 @@ export class CollabCoordinator {
         ? output || 'The task finished without a result.'
         : `The task ${end.outcome === 'failed' ? 'failed' : 'was interrupted'}${end.reason ? `: ${end.reason}` : '.'}`
     const messageId = submissionMessageId(end.agentId, end.key, `result:${input.messageId}`)
+    const adapter = await store.sessionMessages.taskReplyAdapter(input.messageId)
     const report: DaemonReport = {
+      ...(adapter ? { replyAdapterExt: JSON.parse(adapter) as NormalizedMessage['adapterExt'] } : {}),
       agentId: end.agentId,
       caller: {
         platform: end.msg.platform,
@@ -2906,6 +2910,8 @@ export class CollabCoordinator {
       }
       if (answered.kind === 'taskInput' && isCoordinatorCoordinate(local.thread) && messageId) {
         const task = await store.assistantSubsessions.get(req.callerAgentId, callerKey)
+        const adapter = await store.sessionMessages.taskReplyAdapter(inReplyTo)
+        if (adapter) normalized.adapterExt = JSON.parse(adapter) as NormalizedMessage['adapterExt']
         normalized.turnBody = {
           ...normalized.turnBody,
           taskReply: {

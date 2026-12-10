@@ -55,7 +55,8 @@ export const SESSION_MESSAGE_SCHEMA = `
         messageId TEXT PRIMARY KEY,
         agentId TEXT NOT NULL,
         report TEXT,
-        explicitText TEXT
+        explicitText TEXT,
+        replyAdapterExt TEXT
       );
       CREATE TABLE IF NOT EXISTS task_reply_publication (
         messageId TEXT PRIMARY KEY,
@@ -150,6 +151,20 @@ export function newSessionMessageId(): string {
 
 export class SessionMessages {
   constructor(private readonly db: SessionMessageDatabase) {}
+
+  // Preserve provider reply coordinates for each input, including platforms that can only answer passively.
+  async noteTaskReplyAdapter(messageId: string, agentId: string, adapter: string): Promise<void> {
+    await this.db.query(
+      'INSERT INTO task_reply_outbox (messageId, agentId, replyAdapterExt) VALUES (?, ?, ?) ON CONFLICT (messageId) DO NOTHING',
+      [messageId, agentId, adapter]
+    )
+  }
+
+  async taskReplyAdapter(messageId: string): Promise<string | undefined> {
+    const row = (await this.db.query('SELECT replyAdapterExt FROM task_reply_outbox WHERE messageId = ?', [messageId]))
+      .rows[0] as { replyAdapterExt?: string } | undefined
+    return row?.replyAdapterExt ?? undefined
+  }
 
   // Keep the first completion until its durable destination admission succeeds.
   async queueTaskReply(messageId: string, agentId: string, report: string): Promise<void> {
