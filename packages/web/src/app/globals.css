@@ -1314,6 +1314,9 @@
     align-items: center;
     justify-content: center;
     padding: 32px;
+    /* A scroll container, so a wheel or swipe over the backdrop stops here instead of scrolling the page behind. */
+    overflow: hidden;
+    overscroll-behavior: contain;
   }
   .modal {
     background: var(--surface-card);
@@ -1337,6 +1340,7 @@
   .modalbody {
     padding: 20px;
     overflow: auto;
+    overscroll-behavior: contain;
   }
   .modalfoot {
     display: flex;
