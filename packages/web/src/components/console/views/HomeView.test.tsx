@@ -874,6 +874,25 @@ describe('HomeView coordinator entry', () => {
     await sendText('hello')
     expect(mocks.openCoordinator).not.toHaveBeenCalled()
   })
+
+  it('holds the draft and attachments steady while opening the coordinator', async () => {
+    mocks.agents = [agent()]
+    mocks.daemons = [autoDaemon()]
+    let opened!: (entry: { conversationId: string }) => void
+    mocks.openCoordinator.mockImplementationOnce(() => new Promise((resolve) => (opened = resolve)))
+    await render()
+    await sendText('hello')
+    expect(host.querySelector('textarea')!.disabled).toBe(true)
+    expect(host.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(true)
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Attach a file"]')!.disabled).toBe(true)
+    await sendText('hello')
+    expect(mocks.openCoordinator).toHaveBeenCalledTimes(1)
+    expect(mocks.pgSend).not.toHaveBeenCalled()
+    expect(host.querySelector('textarea')!.value).toBe('hello')
+    await act(async () => opened({ conversationId: 'conv-co' }))
+    expect(mocks.pgSend).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('textarea')!.value).toBe('')
+  })
 })
 
 describe('HomeView people', () => {

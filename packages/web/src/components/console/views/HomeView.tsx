@@ -414,6 +414,7 @@ export default function HomeView() {
   }
 
   const onAttachFiles = (selected: File[]): void => {
+    if (coordinatorPending.current) return
     if (imageInputRef.current) imageInputRef.current.value = ''
     if (!selected.length || !agent) return
     const transfer = uploadPreviewsCapable(agentCapabilitySource(agent, daemons, memberSets)?.caps?.features)
@@ -475,6 +476,7 @@ export default function HomeView() {
       coordinatorPending.current = true
       setCoordinatorOpening(true)
       setCoordinatorFailed(false)
+      setMenu(null)
       void sendToCoordinator(agent, activeOrg.id, text, image, readyFiles)
         .then(clearComposer)
         .catch(() => setCoordinatorFailed(true))
@@ -652,13 +654,17 @@ export default function HomeView() {
           type="file"
           multiple
           hidden
+          disabled={coordinatorOpening}
           onChange={(event) => onAttachFiles(Array.from(event.target.files ?? []))}
         />
         <AttachmentCards
           className="px-[15px] pt-3"
           cards={composerCards(files, image)}
-          onRemove={(key) =>
-            key === INLINE_IMAGE_KEY ? setImage(undefined) : setFiles((cur) => cur.filter((f) => f.key !== key))
+          onRemove={
+            coordinatorOpening
+              ? undefined
+              : (key) =>
+                  key === INLINE_IMAGE_KEY ? setImage(undefined) : setFiles((cur) => cur.filter((f) => f.key !== key))
           }
         />
         <div className="relative">
@@ -728,7 +734,7 @@ export default function HomeView() {
               aria-haspopup="menu"
               aria-expanded={menu === 'attach'}
               title={t('composer.attachFile')}
-              disabled={imagePreparing}
+              disabled={imagePreparing || coordinatorOpening}
               onClick={() => setMenu((cur) => (cur === 'attach' ? null : 'attach'))}
             >
               {imagePreparing ? <Spinner size={14} /> : <Icon name="paperclip" size={15} />}
@@ -768,7 +774,9 @@ export default function HomeView() {
                   pickedIds={peopleIds}
                   open={menu === 'agent'}
                   className="max-desktop:static"
-                  onOpenChange={(o) => setMenu(o ? 'agent' : null)}
+                  onOpenChange={(o) => {
+                    if (!coordinatorPending.current) setMenu(o ? 'agent' : null)
+                  }}
                   onSwitch={(id) => {
                     setAgentId(id)
                     setMemberIds([])
