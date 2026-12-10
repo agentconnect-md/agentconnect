@@ -60,6 +60,7 @@ import {
   strategyRuntimeModels
 } from '@/lib/execution-strategy'
 import { useStrategyNames } from '@/components/console/ExecutionStrategyField'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 export default function DaemonDetailView() {
   const t = useTranslations('Daemons.detail')
@@ -74,6 +75,7 @@ export default function DaemonDetailView() {
   const { openModal } = useModal()
   const isMobile = useIsMobile()
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setMenuOpen(false))
   // Group membership is admitted HERE, on the machine whose runtime authority moves
   // (daemon-groups.md §2, §3) — the group's own page only reads it.
   const [groupBusy, setGroupBusy] = useState(false)
@@ -674,13 +676,18 @@ export default function DaemonDetailView() {
         {/* No menu at all when the caller may do none of it (a pool member is nobody's to
             edit, restart or detach) — an empty popover is worse than a missing button. */}
         <div className={daemon.canEdit || canRestart ? 'relative flex-none' : 'hidden'}>
-          <button className="iconbtn" onClick={() => setMenuOpen((v) => !v)} title={t('actions.daemonActions')}>
+          <button
+            className="iconbtn"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+            title={t('actions.daemonActions')}
+          >
             <Icon name="ellipsis" size={16} />
           </button>
           {menuOpen && (
             <>
               <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-              <div className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
+              <div ref={menuRef} className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
                 <DaemonApprovalAction daemon={daemon} menu />
                 {daemon.canEdit && (
                   <button

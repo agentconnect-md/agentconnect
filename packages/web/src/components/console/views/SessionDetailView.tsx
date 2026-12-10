@@ -277,6 +277,7 @@ import type { FmtStep } from '@/components/console/transcript-steps'
 import { buildTurns, turnTimeMs, type SessionParticipant, type Turn } from '@/components/console/session-turns'
 import { BotTurnView, UserTurnView, lastSpokenSentence } from '@/components/console/TurnViews'
 import { isImeKey } from '@/lib/ime'
+import { useMenuKeys } from '@/lib/menu-keys'
 type ComposerMenuKey = 'permission' | 'model' | 'effort' | 'addAgent'
 
 // Session composer chips (mirrors HomeView); effort and approval live in the model picker.
@@ -1179,6 +1180,7 @@ export default function SessionDetailView() {
   const [imageError, setImageError] = useState<string | null>(null)
   const [fillOpenError, setFillOpenError] = useState<string | null>(null)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
+  const attachMenuRef = useMenuKeys(() => setAttachMenuOpen(false))
   const [composerMenuOpen, setComposerMenuOpen] = useState<ComposerMenuKey | null>(null)
   // Mirrors ComposerTextarea's mention.joining (isolated from this component
   // to keep typing cheap) — true while a picked @mention's mid-conversation
@@ -4812,6 +4814,7 @@ export default function SessionDetailView() {
                             onClick={() => setAttachMenuOpen(false)}
                           ></div>
                           <div
+                            ref={attachMenuRef}
                             role="menu"
                             className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[166px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
                           >

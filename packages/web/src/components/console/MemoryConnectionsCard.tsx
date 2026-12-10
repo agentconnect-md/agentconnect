@@ -35,6 +35,7 @@ import {
   type SettingsValues
 } from '@/components/console/memory-config-schema'
 import { Dialog } from '@/components/ui/Dialog'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 type CardTranslator = ReturnType<typeof useTranslations<'Knowledge.memoryConnections'>>
 type DialogTranslator = ReturnType<typeof useTranslations<'Knowledge.memoryConnections.dialog'>>
@@ -383,6 +384,7 @@ function ConnectionRow({
   const t = useTranslations('Knowledge.memoryConnections')
   const { orgPath } = useOrgs()
   const [actionsOpen, setActionsOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setActionsOpen(false))
   const detailId = `memory-connection-${connection.id}`
   const isRemote = installation?.transport === 'streamable-http'
   const location = isRemote
@@ -454,6 +456,7 @@ function ConnectionRow({
               <button
                 className="iconbtn"
                 disabled={busy}
+                aria-expanded={actionsOpen}
                 onClick={() => setActionsOpen((value) => !value)}
                 title={t('connectionActions')}
                 aria-label={t('connectionActions')}
@@ -463,7 +466,7 @@ function ConnectionRow({
               {actionsOpen && (
                 <>
                   <div onClick={() => setActionsOpen(false)} className="fixed inset-0 z-[45]" />
-                  <div className="dmenu" onClick={(event) => event.stopPropagation()}>
+                  <div ref={menuRef} className="dmenu" onClick={(event) => event.stopPropagation()}>
                     {isRemote && (
                       <button
                         className="dmi"

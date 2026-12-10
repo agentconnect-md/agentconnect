@@ -23,6 +23,7 @@ import { ArtifactForkOf } from './ArtifactForkOf'
 import { RestoreRevision } from './ArtifactRestore'
 import { ArtifactShareDialog, useAccessLabel } from './ArtifactShareDialog'
 import { useArtifactDownload } from './useArtifactDownload'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 // A framing page's header actions, drawn like the session header's icon buttons.
 const HEADER_ICON_BTN =
@@ -43,6 +44,7 @@ function RevisionMenu({
   const t = useTranslations('Artifacts.viewer')
   const format = useFormatter()
   const [open, setOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setOpen(false))
   return (
     <div className="relative flex-none">
       <button
@@ -60,6 +62,7 @@ function RevisionMenu({
         <>
           <div onClick={() => setOpen(false)} className="fixed inset-0 z-45" />
           <div
+            ref={menuRef}
             role="menu"
             className="dmenu max-h-[360px] min-w-[260px] overflow-auto max-desktop:right-auto max-desktop:left-0"
           >

@@ -30,6 +30,7 @@ import { ComputerAgentAccessCard } from '@/components/console/ComputerAgentAcces
 import { ComputerViewerCard, shownDesktop } from '@/components/console/ComputerViewer'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 type Confirm = 'revoke' | 'delete' | 'reset' | null
 
@@ -99,6 +100,7 @@ function ComputerDetail({
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const [editingVisibility, setEditingVisibility] = useState(false)
   const showActivity = computer.canEditPolicy
   const asked = search?.get('tab')
@@ -281,7 +283,7 @@ function ComputerDetail({
               {menuOpen && (
                 <>
                   <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-                  <div className="dmenu right-0" role="menu" onClick={(e) => e.stopPropagation()}>
+                  <div ref={menuRef} className="dmenu right-0" role="menu" onClick={(e) => e.stopPropagation()}>
                     {canReset && (
                       <>
                         <button role="menuitem" className="dmi" onClick={pick(() => setConfirm('reset'))}>

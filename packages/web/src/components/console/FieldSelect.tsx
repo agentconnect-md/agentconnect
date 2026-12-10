@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 
@@ -118,7 +118,7 @@ export function FieldSelect<T extends string>({
   )
 }
 
-/** The open menu: focuses the current option, then arrows/Home/End move focus and Enter/Space pick natively. */
+/** The open menu: the flyout focuses the current option and roves with the arrows; Enter/Space pick natively and Tab dismisses. */
 function FieldSelectMenu<T extends string>({
   options,
   value,
@@ -130,43 +130,14 @@ function FieldSelectMenu<T extends string>({
   onPick: (value: T) => void
   onDismiss: () => void
 }) {
-  const listRef = useRef<HTMLDivElement>(null)
-  const items = () => [
-    ...(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)') ?? [])
-  ]
-
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const all = items()
-      ;(all.find((b) => b.getAttribute('aria-checked') === 'true') ?? all[0])?.focus()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [])
-
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const all = items()
-    const at = all.indexOf(document.activeElement as HTMLButtonElement)
-    const next =
-      event.key === 'ArrowDown'
-        ? (at + 1) % all.length
-        : event.key === 'ArrowUp'
-          ? (at - 1 + all.length) % all.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? all.length - 1
-              : null
-    if (next !== null) {
-      event.preventDefault()
-      all[next]?.focus()
-    } else if (event.key === 'Tab') {
-      event.preventDefault()
-      onDismiss()
-    }
+    if (event.key !== 'Tab') return
+    event.preventDefault()
+    onDismiss()
   }
 
   return (
-    <div ref={listRef} onKeyDown={onKeyDown}>
+    <div onKeyDown={onKeyDown}>
       {options.map((o) => (
         <button
           key={o.value}

@@ -42,6 +42,7 @@ import {
   strategyMembers
 } from '@/lib/execution-strategy'
 import { useOrgs } from '@/lib/org-context'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 export default function GroupDetailView() {
   const t = useTranslations('Daemons.groupDetail')
@@ -53,6 +54,7 @@ export default function GroupDetailView() {
   const { daemons, agents, agentsLoading, daemonsLoading, memberSets, memberSetsLoading } = useConsoleData()
   const { openModal } = useModal()
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const [runtimeTab, setRuntimeTab] = useState<string>(HOST_STRATEGY)
   const [showHostMissing, setShowHostMissing] = useState(false)
 
@@ -194,6 +196,7 @@ export default function GroupDetailView() {
                 className="iconbtn"
                 aria-label={t('groupActions')}
                 title={t('groupActions')}
+                aria-expanded={menuOpen}
                 onClick={() => setMenuOpen((v) => !v)}
               >
                 <Icon name="ellipsis" size={16} />
@@ -201,7 +204,7 @@ export default function GroupDetailView() {
               {menuOpen && (
                 <>
                   <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-                  <div className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
+                  <div ref={menuRef} className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
                     <button
                       className="dmi danger"
                       onClick={() => {
