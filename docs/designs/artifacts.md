@@ -1198,11 +1198,16 @@ keeps its composer:
 
 ### 11.5 The Artifacts page
 
-- The Artifacts page is My Drive (§15). It has no side rail: the first menu of the filter row
+- The Artifacts page is My Drive (§15). It has no side rail: the first breadcrumb above the list
   picks one of two places, **My artifacts** (the folder tree I own and my top-level artifacts)
   and **Shared with me** (what I do not own and am on the list of, a conversation or group I am
   in can see, or the whole organization can see; D47). Organization owners also pick **Public
   links** there, the publicly shared links they moderate.
+- A place's top level and a folder share one location bar above the list (2026-12-09): the
+  breadcrumbs, then the open folder's menu and New folder at its end, with the agent and type
+  filters in the row below, so opening a folder only lengthens the breadcrumbs. At the top level
+  the place is the only crumb and opens the place menu; in a folder it links back to the top
+  level. On the phone the filter sheet picks the place.
 - Columns: title, type, producing agent, owner, last update, size. The type shows the type
   filter's icon, the agent its mark as in the Sessions list, and each person their avatar as in
   the Share dialog; an ownerless item names the organization, with its icon. There is no Shared
