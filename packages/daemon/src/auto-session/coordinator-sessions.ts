@@ -1,6 +1,9 @@
 // The coordinator session's outcomes (auto-session-mode.md §4.2–§4.5, §5.1): open a threaded task, hand a message to one, reply, or fall back.
 import { z } from 'zod'
 import type { TaskLinkFacts } from '@agentconnect.md/protocol'
+import type { CallMeta } from '../daemon/turn-types.js'
+import { renderedSessionMessageInput, submissionMessageId } from '../collab/session-message.js'
+import { isCoordinatorCoordinate } from '../session/append-coordinate.js'
 import type { NormalizedMessage } from '../messages/normalized.js'
 import type { SessionContext } from '../mcp/ops/context.js'
 import { parseArgs, requiredString, ToolArgumentError } from '../mcp/ops/args.js'
@@ -37,7 +40,7 @@ export interface CoordinatorSessionsHost {
   store(): LocalStore
   now(): number
   /** Admit a message into the session its coordinates key; the turn runs on its own. */
-  dispatch(agentId: string, msg: NormalizedMessage, integrationId?: string): void
+  dispatch(agentId: string, msg: NormalizedMessage, integrationId?: string, callMeta?: CallMeta): void | Promise<void>
   /** Post the agent's own text in a message's thread, answering the post's platform id where it has one; `taskLink` marks a webchat post as a link to that task (§10). */
   post(
     agentId: string,
@@ -55,7 +58,7 @@ export interface CoordinatorSessionsHost {
   /** Tell the Control Plane which session owns each of these tasks now, which locks a task's visibility (§6.2). */
   reportTaskOwners(agentId: string, keys: readonly string[]): Promise<void>
   /** Send a look-back item's task back to work with the coordinator's note (assistant-mode.md §5.20). */
-  sendBack?(agentId: string, taskKey: string, note: string | undefined): Promise<void>
+  sendBack?(agentId: string, taskKey: string, note: string | undefined, original: DeliveredMessage): Promise<void>
   /** A look-back item settled otherwise than leaving it, kept on its task's row (§5.20). */
   lookBackSettled?(agentId: string, taskKey: string, outcome: 'reminded' | 'sent back'): Promise<void>
   /** A person muted the task's thread, on a platform where a stop mutes (§5.20). */
@@ -226,6 +229,75 @@ export class CoordinatorSessions {
 
   constructor(private readonly host: CoordinatorSessionsHost) {}
 
+  // Every coordinator handoff is a distinct reply obligation, including a task's later inputs.
+  async dispatchTask(
+    agentId: string,
+    taskKey: string,
+    msg: NormalizedMessage,
+    original: DeliveredMessage,
+    continuation: Pick<CallMeta, 'externalOrigin' | 'conversationContinuation'> = {}
+  ): Promise<void> {
+    const store = this.host.store()
+    const task = await store.assistantSubsessions.get(agentId, taskKey)
+    if (!task) throw new Error('The task no longer exists; nothing was sent')
+    const sourceKey = isCoordinatorCoordinate(original.msg.sessionThread)
+      ? sessionKey(
+          original.msg.platform,
+          original.msg.channel,
+          original.msg.sessionThread!,
+          agentId,
+          original.msg.transportScope
+        )
+      : task.parentSessionKey
+    const parent = (await store.getSession(sourceKey)) ?? {
+      key: sourceKey,
+      platform: original.msg.platform,
+      channel: original.msg.channel,
+      thread: original.msg.sessionThread
+    }
+    const sourceSessionId = await store.ensureOutwardSessionId(parent.key, agentId, this.host.now())
+    const messageId = submissionMessageId(agentId, parent.key, `${taskKey}:${original.id}`)
+    await store.sessionMessages.recordSent({
+      messageId,
+      senderKey: parent.key,
+      senderAgentId: agentId,
+      senderSessionId: sourceSessionId,
+      recipientAgentId: agentId,
+      kind: 'taskInput',
+      replyChannel: original.msg.channel,
+      replyThread:
+        msg.platform === 'webchat' && msg.channel === original.msg.channel && msg.thread
+          ? msg.thread
+          : (answerThreadOf(original.msg) ?? null),
+      now: this.host.now()
+    })
+    const input = renderedSessionMessageInput(
+      { messageId, kind: 'taskInput', sourceAgentId: agentId, sourceSessionId, replyRequested: true },
+      msg.turnBody?.prompt ?? msg.text,
+      { text: msg.text }
+    )
+    if (original.msg.adapterExt)
+      await store.sessionMessages.noteTaskReplyAdapter(messageId, agentId, JSON.stringify(original.msg.adapterExt))
+    await this.host.dispatch(
+      agentId,
+      { ...msg, ...input, turnBody: { ...msg.turnBody, ...input.turnBody } },
+      original.integrationId,
+      {
+        ...continuation,
+        callFrom: agentId,
+        hopCount: 0,
+        deliveryId: messageId,
+        messageId,
+        messageKind: 'taskInput',
+        originSessionId: sourceSessionId,
+        originCoords: { platform: parent.platform, channel: parent.channel, thread: parent.thread },
+        needsReply: true,
+        platformOrigin: true,
+        coordinatorTaskInput: true
+      }
+    )
+  }
+
   /** Open a coordinator turn on its batch, each channel message marked as being decided until the turn ends, whatever its outcome (§4.3, §4.4); a report is no platform message to mark. */
   beginTurn(key: string, agentId: string, messages: DeliveredMessage[]): void {
     const clears = messages
@@ -287,7 +359,7 @@ export class CoordinatorSessions {
         }
         case 'messageTask': {
           if (lookBack) {
-            const taskKey = await this.sendBack(ctx.agentId, call.messageId, call.taskId, lookBack.task, call.message)
+            const taskKey = await this.sendBack(ctx.agentId, held.message, call.taskId, lookBack.task, call.message)
             this.turns.settle(key, call.messageId, 'route')
             return { ok: true, taskId: taskKey, note: 'The task goes back to work and answers in its own thread.' }
           }
@@ -335,11 +407,12 @@ export class CoordinatorSessions {
   /** A look-back item's `messageTask`: only the task the item speaks for goes back to work (assistant-mode.md §5.20). */
   private async sendBack(
     agentId: string,
-    messageId: string,
+    original: DeliveredMessage,
     taskId: string,
     itemTask: string,
     note: string | undefined
   ): Promise<string> {
+    const messageId = original.id
     const index = this.host.store().assistantSubsessions
     const named = (await index.resolve(agentId, taskId)) ?? taskId
     if (named !== itemTask)
@@ -350,7 +423,7 @@ export class CoordinatorSessions {
     const row = await index.get(agentId, itemTask)
     if (!row || row.mode === 'watch' || !this.host.sendBack)
       throw new Error(`sendMessage: the task ${messageId} looks back at is no longer open; nothing was sent`)
-    await this.host.sendBack(agentId, itemTask, note?.trim() || undefined)
+    await this.host.sendBack(agentId, itemTask, note?.trim() || undefined, original)
     await this.lookBackSettled(agentId, itemTask, 'sent back')
     return itemTask
   }
@@ -456,10 +529,11 @@ export class CoordinatorSessions {
     // A thread whose session already ran becomes a task now; a new session reports its owner with its first turn.
     await this.host.reportTaskOwners(agentId, [taskKey])
     // On the task's thread, which a top-level message whose platform gives it none (a console message's copy) lacks.
-    this.host.dispatch(
+    await this.dispatchTask(
       agentId,
+      taskKey,
       messageForTask({ ...msg, thread }, { title, ...(background ? { background } : {}) }),
-      message.integrationId
+      message
     )
     return taskKey
   }
@@ -552,10 +626,11 @@ export class CoordinatorSessions {
       sinceRound: 1,
       now
     })
-    this.host.dispatch(
+    await this.dispatchTask(
       agentId,
+      taskKey,
       messageForPageTask(msg, at, { title, ...(background ? { background } : {}) }),
-      message.integrationId
+      message
     )
     await this.postTaskLink(agentId, message, taskKey, title, 'opened')
     return taskKey
@@ -625,7 +700,7 @@ export class CoordinatorSessions {
       // Its thread stays the coordinator's: the task answers in the channel it holds, which the thread links to.
       const session = await this.sessionOf(row.childSessionKey, threads)
       const moved = messageForRoomTask(msg, room, session, background ? { background } : {})
-      this.host.dispatch(agentId, moved, message.integrationId)
+      await this.dispatchTask(agentId, row.childSessionKey, moved, message)
       await this.postTaskLink(agentId, message, row.childSessionKey, row.title, 'handed', this.roomLink(message, room))
       return { taskKey: row.childSessionKey, moved: true }
     }
@@ -708,14 +783,15 @@ export class CoordinatorSessions {
     if (page === undefined && postlessWebchat(message.msg))
       throw new Error(`sendMessage: ${taskKey} has no page this message can move to`)
     if (page !== undefined) {
-      this.host.dispatch(
+      await this.dispatchTask(
         agentId,
+        taskKey,
         messageForPageTask(
           message.msg,
           { channel: a2aCoordChannel(agentId), sessionThread: page },
           background ? { background } : {}
         ),
-        message.integrationId
+        message
       )
       const title = (await store.assistantSubsessions.get(agentId, taskKey))?.title
       await this.postTaskLink(agentId, message, taskKey, title, 'handed')
@@ -724,8 +800,9 @@ export class CoordinatorSessions {
     const sessionThread =
       (await store.getSession(taskKey))?.thread ??
       (await store.assistantSubsessions.threadsOf(agentId, taskKey))[0]?.thread
-    this.host.dispatch(
+    await this.dispatchTask(
       agentId,
+      taskKey,
       messageForTask(
         { ...message.msg, thread: answerIn ?? replyThreadOf(message.msg) },
         {
@@ -733,7 +810,7 @@ export class CoordinatorSessions {
           ...(background ? { background } : {})
         }
       ),
-      message.integrationId
+      message
     )
   }
 
@@ -817,6 +894,10 @@ export class CoordinatorSessions {
     // A stopped turn was stopped on purpose: nothing it left undecided is acted on.
     if (!settled || ended === 'stopped') return
     for (const message of settled.undecided) {
+      if (message.msg.turnBody?.taskReply) {
+        await this.answer(key, agentId, message, message.msg.text)
+        continue
+      }
       if (!message.mentionsYou) continue
       await this.fallBack(key, agentId, message).catch((err: unknown) =>
         this.host.warn(`coordinator ${key}: fallback for ${message.id} failed (${String(err)})`)

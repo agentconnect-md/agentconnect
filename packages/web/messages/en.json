@@ -779,6 +779,7 @@
       "awaitsReply": "Awaits reply",
       "notes": "Guidance the agent received",
       "messageCaption": {
+        "taskReply": "Result from task: {task}",
         "call": "Message from {agent}",
         "reply": "Reply from {agent}"
       }

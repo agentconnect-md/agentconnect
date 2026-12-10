@@ -562,14 +562,20 @@ describe('the coordinator’s outcomes', () => {
       lastDeliveredTs: null,
       updatedAt: 1
     })
-    const dispatched: { msg: NormalizedMessage; integrationId?: string }[] = []
+    const dispatched: {
+      msg: NormalizedMessage
+      integrationId?: string
+      callMeta?: import('../src/daemon/turn-types.js').CallMeta
+    }[] = []
     const posted: { msg: NormalizedMessage; text: string }[] = []
     const triaging: string[] = []
     const reported: string[] = []
     const sessions = new CoordinatorSessions({
       store: () => store,
       now: () => 1_000,
-      dispatch: (_agentId, msg, integrationId) => dispatched.push({ msg, ...(integrationId ? { integrationId } : {}) }),
+      dispatch: (_agentId, msg, integrationId, callMeta) => {
+        dispatched.push({ msg, callMeta, ...(integrationId ? { integrationId } : {}) })
+      },
       post: async (_agentId, _integrationId, msg, text) => {
         posted.push({ msg, text })
         return undefined
@@ -625,6 +631,15 @@ describe('the coordinator’s outcomes', () => {
       await store.assistantSubsessions.taskOfThread('bot-a', { platform: 'slack', channel: 'C1', thread: '1.1' })
     ).toBe(taskKey)
     expect(dispatched).toHaveLength(1)
+    expect(dispatched[0]!.callMeta).toMatchObject({
+      needsReply: true,
+      messageKind: 'taskInput',
+      coordinatorTaskInput: true
+    })
+    expect(await store.sessionMessages.sent(dispatched[0]!.callMeta!.messageId!)).toMatchObject({
+      senderKey: coordinatorKey,
+      replyThread: '1.1'
+    })
     const { msg, integrationId } = dispatched[0]!
     expect(integrationId).toBe('int-bot-a')
     // §5.1: the original message as it arrived, its sender and attachments included.
@@ -639,6 +654,11 @@ describe('the coordinator’s outcomes', () => {
     expect(msg.sessionThread).toBeUndefined()
     expect(msg.headless).toBeUndefined()
     expect(msg.turnBody?.prompt).toContain('it fails on main only')
+    expect(msg.turnBody?.sessionMessage).toMatchObject({
+      messageId: dispatched[0]!.callMeta!.messageId,
+      replyRequested: true,
+      kind: 'taskInput'
+    })
     await expect(
       sessions.decide(ctx, { action: 'replyToMessage', messageId: 'msg-1.1', message: 'hi' })
     ).rejects.toThrow(/already has an outcome/)
@@ -784,6 +804,39 @@ describe('the coordinator’s outcomes', () => {
       await store.assistantSubsessions.taskOfThread('bot-a', { platform: 'slack', channel: 'C1', thread: '2.1' })
     ).toBe(taskKey.taskId)
     expect(dispatched[1]!.msg).toMatchObject({ thread: '2.1', sessionThread: '1.1', text: 'also this' })
+    expect(dispatched[1]!.callMeta).toMatchObject({
+      needsReply: true,
+      messageKind: 'taskInput',
+      coordinatorTaskInput: true
+    })
+    expect(dispatched[1]!.callMeta!.messageId).not.toBe(dispatched[0]!.callMeta!.messageId)
+    expect(await store.sessionMessages.sent(dispatched[1]!.callMeta!.messageId!)).toMatchObject({
+      senderKey: coordinatorKey,
+      replyThread: '2.1'
+    })
+  })
+
+  it('surfaces an ignored task result with its provenance, without starting another task', async () => {
+    const { sessions, ctx, dispatched, posted } = await setup()
+    const taskReply = { taskId: 'task-1', messageId: 'msg-result', inReplyTo: 'msg-request', title: 'Check build' }
+    const report = deliveredMessage(
+      {
+        ...slack('9.9'),
+        source: 'agent',
+        sessionThread: COORDINATOR,
+        parentReport: true,
+        text: 'Build passed',
+        turnBody: { taskReply }
+      },
+      'int-bot-a'
+    )
+    sessions.beginTurn(coordinatorKey, 'bot-a', [report])
+    await sessions.decide(ctx, { action: 'ignoreMessage', messageId: report.id, reason: 'already handled' })
+    await sessions.settleTurn(coordinatorKey, 'bot-a', 'answered')
+    await sessions.settleTurn(coordinatorKey, 'bot-a', 'answered')
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatchObject({ text: 'Build passed', msg: { turnBody: { taskReply } } })
+    expect(dispatched).toEqual([])
   })
 
   it('opens and hands tasks a top-level message with no thread of its own on its id, as a console message’s copy arrives', async () => {
@@ -1678,7 +1731,7 @@ describe('auto conversations route to the coordinator', () => {
     void d.dispatch('bot-a', at(slack('2.1', { text: 'lunch?' })), 'int-bot-a')
     await vi.waitFor(() => expect(d.serialQueue.size).toBe(1), WAIT)
     release()
-    await vi.waitFor(() => expect(prompts).toHaveLength(3), WAIT)
+    await vi.waitFor(() => expect(prompts.some((text) => text.includes('<report id='))).toBe(true), WAIT)
     const taskKey = sessionKey('slack', 'C1', '1.1', 'bot-a', scope)
     expect(
       await d.store.assistantSubsessions.taskOfThread('bot-a', {
@@ -1688,10 +1741,12 @@ describe('auto conversations route to the coordinator', () => {
         thread: '1.1'
       })
     ).toBe(taskKey)
-    // The task reads the message as an ordinary turn; the coordinator decides the queued one in its own.
-    expect(prompts.some((text) => text.includes('[U1] fix the build'))).toBe(true)
+    // The task receives a reply obligation; its result returns beside the coordinator's queued message.
+    expect(
+      prompts.some((text) => text.includes('fix the build') && text.includes('a reply does not end your work'))
+    ).toBe(true)
     expect(prompts.some((text) => text.includes('<message id="msg-2.1"'))).toBe(true)
-    expect(host.prompt).toHaveBeenCalledTimes(3)
+    expect(host.prompt.mock.calls.length).toBeGreaterThanOrEqual(3)
     await daemon.stop()
   })
 
@@ -1745,7 +1800,7 @@ describe('a coordinator driven through every outcome (auto-session-mode.md §4.2
       const prompt = blocks.map((block) => block.text ?? '').join('\n')
       const ids = [...prompt.matchAll(/<message id="(msg-[^"]+)"/g)].map((match) => match[1]!)
       if (ids.length > 0) decided.push(ids)
-      if (ids.length === 0) {
+      if (ids.length === 0 && !prompt.includes('<report id=')) {
         tasks.push(prompt)
         say(`task answer ${tasks.length}`)
         return 'end_turn'
@@ -1812,7 +1867,7 @@ describe('a coordinator driven through every outcome (auto-session-mode.md §4.2
     await send('5.1', { ...mention, text: '<@U_FAKE_BOT> thoughts?' })
     await vi.waitFor(() => expect(taskPosts).toHaveLength(3), WAIT)
     await send('6.1', { text: 'thanks, that helped' })
-    await vi.waitFor(() => expect(coordinatorPosts).toHaveLength(2), WAIT)
+    await vi.waitFor(() => expect(coordinatorPosts).toHaveLength(5), WAIT)
     await idle()
 
     const firstTask = sessionKey('slack', 'C1', '1.1', 'bot-a', scope)
@@ -1824,7 +1879,10 @@ describe('a coordinator driven through every outcome (auto-session-mode.md §4.2
     expect(tasks[2]).toContain('thoughts?')
     // The final text of 3.1 is its reply; what was written after 3.2's ignoreMessage and 4.1's sentinel was posted nowhere.
     expect(coordinatorPosts).toEqual([
+      { thread: '1.1', text: 'task answer 1' },
+      { thread: '2.1', text: 'task answer 2' },
       { thread: '3.1', text: 'Good morning!' },
+      { thread: '5.1', text: 'task answer 3' },
       { thread: '6.1', text: 'Glad it helped.' }
     ])
     const index = d.store.assistantSubsessions
@@ -2092,7 +2150,11 @@ describe('feedback and commands under auto (auto-session-mode.md §4.4, §8)', (
   it('lets a turn still running on the coordinator a root !new retired list, hand to and open tasks', async () => {
     const { daemon, d, route } = await boot(async () => 'end_turn')
     const { replies } = watch(d)
-    d.dispatch = vi.fn(async () => null)
+    d.dispatch = vi.fn(async (...args: unknown[]) => {
+      const opts = args[5] as { onAdmission?: (result: { accepted: boolean }) => void } | undefined
+      opts?.onAdmission?.({ accepted: true })
+      return null
+    })
     const { taskKey, coordinatorKey } = await threadedTask(d, '1.1')
     const scope = d.transportScopeForIntegrationIds(['int-bot-a'])
     const retired = await d.store.currentAppendCoordinate('bot-a', 'C1', scope, 'coordinator')

@@ -1390,6 +1390,7 @@ export interface SessionStep {
   postId?: string
   /** A coordinator's post that links to a task, which the transcript draws as the task's card. */
   taskLink?: TaskLinkFacts
+  taskReply?: import('@agentconnect.md/protocol').TaskReplyFacts
   /** The coordinator-conversation thread this live step is in, its root's postId; absent at the root (webchat-threads.md §6). */
   thread?: string
   /** The agent's in-band question — present only on an `elicit` step. `outcome` is absent

@@ -151,7 +151,9 @@ const SEND_MESSAGE_DESCRIPTION =
   'the message thread, or answers a report where it belongs. A message you make no call for is answered by the text that ' +
   'ends your turn, so leave a message unanswered with ignoreMessage, not with this tool. Each message takes ' +
   'at most one of these calls. Two actions name no message: "postMessage" posts message in channel, at its root or in ' +
-  'thread, and "callAgent" asks the agent toAgent with message; its answer reaches you later as a report.'
+  'thread, and "callAgent" asks the agent toAgent with message; its answer reaches you later as a report. ' +
+  'Every task handoff requests a result automatically. Answer a returned task result with replyToMessage to put it ' +
+  'in context; if you leave it unanswered, its result is shown when this turn ends.'
 
 const LIST_TASKS_DESCRIPTION =
   'List open work, the most recently changed first. "here" holds your own tasks in this conversation: taskId, title, ' +

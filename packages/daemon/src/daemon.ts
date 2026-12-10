@@ -233,6 +233,7 @@ import {
   WebchatPromptSuggestion,
   type TaskInitiator,
   type TaskLinkFacts,
+  type TaskReplyFacts,
   type UserTurnBody,
   parseSessionFileName,
   sessionFileName,
@@ -2533,15 +2534,27 @@ export class Daemon {
   private readonly coordinators = new CoordinatorSessions({
     store: () => this.store,
     now: () => this.clock.now(),
-    dispatch: (agentId, msg, integrationId) => {
+    dispatch: async (agentId, msg, integrationId, callMeta) => {
       // Its own inbox row beside the coordinator's, which the coordinator's turn still holds.
       const taskKey = sessionKey(msg.platform, sessionChannelOf(msg), sessionThreadOf(msg), agentId, msg.transportScope)
-      const deliveryId = `${stableMessageId(msg)}\u001f${taskKey}`
+      const deliveryId = callMeta?.deliveryId ?? `${stableMessageId(msg)}\u001f${taskKey}`
       // A webchat task has no browser turn: it posts its answer in its thread (webchat-threads.md §4).
       const webchat = this.webchatTransport.webchatThreadContext(msg)
-      void this.dispatch(agentId, msg, integrationId, webchat, undefined, { deliveryId }).catch((err) =>
+      let settleAdmission!: (result: { accepted: boolean; reason?: string }) => void
+      const admitted = new Promise<{ accepted: boolean; reason?: string }>((resolve) => {
+        settleAdmission = resolve
+      })
+      void this.dispatch(agentId, msg, integrationId, webchat, callMeta, {
+        deliveryId,
+        requireDurable: true,
+        receiptId: `coordinator-task:${deliveryId}`,
+        onAdmission: settleAdmission
+      }).catch((err) => {
         this.log.warn(`coordinator: handing ${msg.msgId} to its task failed: ${formatErr(err)}`)
-      )
+        settleAdmission({ accepted: false, reason: 'error' })
+      })
+      const result = await admitted
+      if (!result.accepted) throw new Error(`The task input was not admitted (${result.reason ?? 'unknown'})`)
     },
     post: (agentId, integrationId, msg, text, taskLink) =>
       this.postCoordinatorReply(agentId, integrationId, msg, text, taskLink),
@@ -2555,7 +2568,7 @@ export class Daemon {
     reportTaskOwners: async (agentId, keys) => await this.reportTaskOwners(agentId, keys),
     threadLink: (integrationId, at) =>
       sessionThreadUrlFor(at, integrationId === undefined ? undefined : this.linkConnForIntegration(integrationId)),
-    sendBack: (agentId, taskKey, note) => this.sendTaskBackToWork(agentId, taskKey, note),
+    sendBack: (agentId, taskKey, note, original) => this.sendTaskBackToWork(agentId, taskKey, note, original),
     lookBackSettled: async (agentId, taskKey, outcome) => {
       await this.store.assistantSubsessions.noteLookBackOutcome(agentId, taskKey, outcome, this.clock.now())
     },
@@ -13992,7 +14005,12 @@ export class Daemon {
   }
 
   /** A look sends a task back to work: a daemon-framed message in its session that asks as the person it was opened for, else as no one (§5.20). */
-  private async sendTaskBackToWork(agentId: string, taskKey: string, note: string | undefined): Promise<void> {
+  private async sendTaskBackToWork(
+    agentId: string,
+    taskKey: string,
+    note: string | undefined,
+    original: import('./auto-session/coordinator-turns.js').DeliveredMessage
+  ): Promise<void> {
     const rec = await this.store.getSession(taskKey)
     if (!rec || rec.agentId !== agentId)
       throw new Error('sendMessage: that task has no conversation left to go on in; nothing was sent')
@@ -14020,31 +14038,16 @@ export class Daemon {
       lookBackWake: { askers: opener ? { people: [opener], nobody: false } : { people: [], nobody: true } }
     }
     const externalOrigin = this.externalAudienceForSessionRecord(rec)
-    const callMeta: CallMeta = {
-      callFrom: agentId,
-      hopCount: 0,
-      deliveryId,
-      conversationContinuation: true,
-      ...(externalOrigin ? { externalOrigin } : {})
-    }
-    // Awaited only to its admission: the task's turn runs on its own, after the coordinator's call returns.
-    const admitted = await new Promise<{ accepted: boolean; reason?: string }>((resolve) => {
-      void this.dispatch(
-        agentId,
-        msg,
-        integrationId,
-        this.webchatTransport.webchatWakeContext(rec.platform, rec.channel),
-        callMeta,
-        { requireDurable: true, deliveryId, onAdmission: (result) => resolve(result) }
-      ).catch((err) => {
-        this.log.warn(`look back: sending ${taskKey} back to work failed: ${formatErr(err)}`)
-        resolve({ accepted: false, reason: 'error' })
-      })
-    })
-    if (!admitted.accepted)
-      throw new Error(
-        `sendMessage: the task could not take the message now (${admitted.reason ?? 'refused'}); nothing was sent`
-      )
+    await this.coordinators.dispatchTask(
+      agentId,
+      taskKey,
+      msg,
+      { ...original, integrationId },
+      {
+        conversationContinuation: true,
+        ...(externalOrigin ? { externalOrigin } : {})
+      }
+    )
   }
 
   /** A person's message reached an assistant-mode task's threads: its look-back counts start over, and the message it was opened for names its opener (§5.20). */
@@ -18260,6 +18263,25 @@ export class Daemon {
     )
   }
 
+  // Persist the result before deleting its triggering inbox row; replayed turns still owe their result.
+  private async completeCoordinatorTaskInput(
+    entry: QueueEntry,
+    key: string,
+    ended: TurnAcknowledgementEnd
+  ): Promise<void> {
+    await this.collab.completeCoordinatorTaskInput(
+      {
+        agentId: entry.agentId,
+        key,
+        msg: entry.msg,
+        outcome: ended === 'rerun' ? 'interrupted' : ended,
+        replayed: ended === 'rerun' || this.retainsInboxRow(entry, ended === 'failed'),
+        ...(entry.cancelledReason ? { reason: entry.cancelledReason } : {})
+      },
+      entry.callMeta
+    )
+  }
+
   /** A threaded task's turn ended: it is idle until its threads speak again (auto-session-mode.md §6.2); a run it ended in a room it holds reports (§6.8). */
   private async settleThreadedTaskTurn(entry: QueueEntry, key: string, ended: TurnAcknowledgementEnd): Promise<void> {
     if (isAppendCoordinate(sessionThreadOf(entry.msg))) return
@@ -18284,7 +18306,8 @@ export class Daemon {
         reason: entry.cancelledReason,
         replayed: ended === 'rerun' || this.retainsInboxRow(entry, ended === 'failed')
       })
-    if (entry.msg.sessionChannel === undefined || !wholeRoomThread(entry.msg)) return
+    if (entry.callMeta?.coordinatorTaskInput || entry.msg.sessionChannel === undefined || !wholeRoomThread(entry.msg))
+      return
     // Taken whether or not this turn reports, so a later run never carries this turn's output.
     const output = this.collab.takeFinalOutput(key)
     // A stopped run was stopped there on purpose, and the run goes on while its room's messages are queued.
@@ -18409,8 +18432,9 @@ export class Daemon {
     text: string,
     taskLink?: TaskLinkFacts
   ): Promise<string | undefined> {
+    const taskReply = msg.turnBody?.taskReply
     if (msg.platform === 'webchat') {
-      await this.postWebchatAgentMessage(agentId, msg, text, taskLink)
+      await this.postWebchatAgentMessage(agentId, msg, text, taskLink, taskReply)
       return undefined
     }
     const gateway: MessageGateway | undefined =
@@ -18420,18 +18444,25 @@ export class Daemon {
     if (!gateway) {
       // No send gateway: the platform's out-of-turn post answers the message, a QQ passive reply or a Linear activity in its AgentSession (§6.10).
       const conn = integrationId === undefined ? undefined : this.anyConnForIntegration(integrationId)
+      if (taskReply) {
+        if (!conn) throw new Error('the conversation is not connected right now; nothing was posted')
+        if (!(await this.store.sessionMessages.claimTaskReplyPublication(taskReply.messageId, agentId)))
+          return undefined
+      }
       const replied = this.chromeNotice(msg.platform, conn, msg, thread, text)
       if (!replied) throw new Error('the conversation is not connected right now; nothing was posted')
       await replied
       // Such a reply names no post, so its record takes a stamp of its own.
       const session = { channel: msg.channel, transportScope: msg.transportScope, key }
-      await this.recordAgentPost(agentId, session, monotonicTs(), thread, text)
+      await this.recordAgentPost(agentId, session, monotonicTs(), thread, text, taskReply)
       return undefined
     }
     // This post is the coordinator's response, so it carries the attribution footer a turn's reply does.
     const rec = await this.store.getSession(key)
     const footer = rec ? await this.sessionAttributionBlocks(agentId, rec, integrationId) : undefined
     const identity = this.agentPostIdentity(agentId)
+    if (taskReply && !(await this.store.sessionMessages.claimTaskReplyPublication(taskReply.messageId, agentId)))
+      return undefined
     const posted = footer
       ? await (gateway as SlackConnection).postMessage(msg.channel, text, thread, {
           ...identity,
@@ -18443,7 +18474,8 @@ export class Daemon {
       { channel: msg.channel, transportScope: msg.transportScope, key },
       posted,
       thread,
-      text
+      text,
+      taskReply
     )
     return posted
   }
@@ -18454,7 +18486,8 @@ export class Daemon {
     session: { channel: string; transportScope?: string | null | undefined; key: string },
     posted: string | undefined,
     thread: string | undefined,
-    text: string
+    text: string,
+    taskReply?: TaskReplyFacts
   ): Promise<void> {
     if (posted === undefined) return
     try {
@@ -18470,7 +18503,14 @@ export class Daemon {
         kind: 'text',
         text,
         // A post in a thread is a message of that thread, not output of the turn: it counts as a reply there and leaves the roots view (webchat-threads.md §5.3).
-        ...(thread !== undefined ? { body: JSON.stringify({ threadPost: true } satisfies UserTurnBody) } : {})
+        ...(thread !== undefined || taskReply
+          ? {
+              body: JSON.stringify({
+                ...(thread !== undefined ? { threadPost: true } : {}),
+                ...(taskReply ? { taskReply } : {})
+              } satisfies UserTurnBody)
+            }
+          : {})
       })
     } catch (err) {
       this.log.warn(`agent ${agentId}: its post ${posted} was not recorded: ${formatErr(err)}`)
@@ -18502,15 +18542,24 @@ export class Daemon {
     > &
       Partial<Pick<NormalizedMessage, 'transcriptTs' | 'transcriptPostId'>>,
     text: string,
-    taskLink?: TaskLinkFacts
+    taskLink?: TaskLinkFacts,
+    taskReply?: TaskReplyFacts
   ): Promise<string> {
     const conversationId = msg.channel
     if (!UUID_RE.test(conversationId))
       throw new Error('the conversation is no webchat conversation; nothing was posted')
-    const postId = randomUUID()
+    const postId = taskReply
+      ? createHash('sha256')
+          .update(`task-reply:${conversationId}:${taskReply.messageId}`)
+          .digest('hex')
+          .slice(0, 32)
+          .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5')
+      : randomUUID()
     // Only a root's postId names a thread; a report's coordinate of any other shape answers at the root.
     const answered = answerThreadOf(msg)
     const thread = answered !== undefined && UUID_RE.test(answered) ? answered : undefined
+    const previous = taskReply ? await this.store.transcriptPostStamp(conversationId, postId, agentId) : undefined
+    if (previous !== undefined) return postId
     const at = await chatTurnOutput.appendChatTextRow(
       this.store,
       transcriptChannelKey(conversationId, undefined),
@@ -18524,10 +18573,11 @@ export class Daemon {
           sessionKey: sessionKey(msg.platform, conversationId, sessionThreadOf(msg), agentId, msg.transportScope)
         },
         text,
-        ...(taskLink || thread
+        ...(taskLink || thread || taskReply
           ? {
               body: JSON.stringify({
                 ...(taskLink ? { taskLink } : {}),
+                ...(taskReply ? { taskReply } : {}),
                 ...(thread ? { threadPost: true } : {})
               } satisfies UserTurnBody)
             }
@@ -18544,6 +18594,7 @@ export class Daemon {
         text,
         at: Number(at),
         ...(taskLink ? { taskLink } : {}),
+        ...(taskReply ? { taskReply } : {}),
         ...(thread ? { thread } : {})
       },
       initiator: 'agent'
@@ -21841,9 +21892,9 @@ export class Daemon {
     return quoted ? quotedSourceBlock({ quoted }, { replayed }) : undefined
   }
 
-  /** An activation whose row a fence already folded into a prompt for this session: settle it
-   *  as coalesced instead of queueing it. Returns false when nothing absorbed this message. */
+  // Settle an activation already included in a prompt, except an input that owes its own task result.
   private async coalesceLateAdmission(key: string, entry: QueueEntry): Promise<boolean> {
+    if (entry.callMeta?.coordinatorTaskInput) return false
     if (this.readOnlyWhileHeadless(key, entry.msg)) return false
     if (!this.claimAbsorbedContext(key, transcriptCoords(entry.msg).ts)) return false
     this.noteFoldedMessage(key, entry)
@@ -21912,12 +21963,9 @@ export class Daemon {
     })
   }
 
-  /** Steer an arrival into the live turn for its session key over `_session/steering` (#1847)
-   *  instead of queueing it. True when the runtime took it: the entry is settled exactly like a
-   *  coalesced one and its row is marked absorbed so neither fence regenerates for it. False —
-   *  no eligible live prompt, no capability, budget spent, the runtime declined, or the RPC
-   *  failed — leaves the caller on today's queue path. */
+  // Steer an eligible arrival into its live turn; a refused steer stays queued.
   private async steerIntoLiveTurn(key: string, entry: QueueEntry): Promise<boolean> {
+    if (entry.callMeta?.coordinatorTaskInput) return false
     if (!this.cfg.features.sessionSteering || !steerEligibleEntry(entry)) return false
     const target = selectSteerTarget(this.pending.values(), key, MAX_STEERS_PER_TURN, entry.msg)
     if (!target) return false
@@ -21962,9 +22010,7 @@ export class Daemon {
     return true
   }
 
-  /** Start/regeneration fence queue mutation. The caller has already decided that
-   * these exact provider events are represented in a prompt that will be initiated
-   * synchronously before yielding back to ingress. */
+  // Coalesce events represented by the next prompt, preserving each coordinator input's own result.
   private async coalesceQueuedContext(
     key: string,
     sessionId: string,
@@ -21979,7 +22025,11 @@ export class Daemon {
     const kept: QueueEntry[] = []
     let count = 0
     for (const entry of queue) {
-      if (!eventTs.has(transcriptCoords(entry.msg).ts) || answerWouldBeHidden(live, entry.msg)) {
+      if (
+        entry.callMeta?.coordinatorTaskInput ||
+        !eventTs.has(transcriptCoords(entry.msg).ts) ||
+        answerWouldBeHidden(live, entry.msg)
+      ) {
         kept.push(entry)
         continue
       }
@@ -23347,6 +23397,8 @@ export class Daemon {
 
   /** A queued parent report dropped without a handoff never arrives, so the child's link must say it failed. */
   private async noteDroppedParentReport(key: string, entry: QueueEntry): Promise<void> {
+    if (entry.callMeta?.coordinatorTaskInput && !entry.inboxHandedOff)
+      await this.completeCoordinatorTaskInput(entry, key, 'interrupted')
     if (!entry.msg.parentReport || entry.inboxHandedOff) return
     await this.collab
       .markDroppedParentReport(key, entry.callMeta)
@@ -24421,8 +24473,8 @@ export class Daemon {
           if (!this.draining) {
             if (entry.hookContext)
               await this.emitHookCompletion(entry.hookContext, 'failed', { reason: 'dropped' }, entry)
-            await this.removeInbox(entry)
             await this.noteDroppedParentReport(key, entry)
+            await this.removeInbox(entry)
           }
           entry.resolve(null)
           const rest = this.serialQueue.get(key) ?? []
@@ -24431,8 +24483,8 @@ export class Daemon {
             this.terminateQueuedSink(e)
             if (!this.draining) {
               if (e.hookContext) await this.emitHookCompletion(e.hookContext, 'failed', { reason: 'dropped' }, e)
-              await this.removeInbox(e)
               await this.noteDroppedParentReport(key, e)
+              await this.removeInbox(e)
             }
             e.resolve(null)
           }
@@ -24462,6 +24514,7 @@ export class Daemon {
               releaseDispatch()
             }
             // A completed turn never replays, even in a shutdown drain; a cold turn that shutdown aborted keeps its row.
+            await this.completeCoordinatorTaskInput(entry, key, ended)
             if (!this.retainsInboxRow(entry, false)) await this.removeInbox(entry)
             if (isSubsessionCoordinate(sessionThreadOf(entry.msg)))
               await this.settleSubsessionTurn(entry, key, ended === 'completed' ? 'completed' : 'interrupted')
@@ -24476,6 +24529,7 @@ export class Daemon {
             entry.resolve(null)
           }
         } catch (err) {
+          await this.completeCoordinatorTaskInput(entry, key, 'failed')
           // A shutdown drain's throw is the deadline-cancel of an admitted turn, whose row startup replay recovers.
           if (!this.retainsInboxRow(entry, true)) await this.removeInbox(entry)
           if (isSubsessionCoordinate(sessionThreadOf(entry.msg))) await this.settleSubsessionTurn(entry, key, 'failed')
@@ -24499,8 +24553,8 @@ export class Daemon {
             this.terminateQueuedSink(e, failStop.message)
             if (!this.draining) {
               if (e.hookContext) await this.emitHookCompletion(e.hookContext, 'failed', { reason: 'fail_stop' }, e)
-              await this.removeInbox(e)
               await this.noteDroppedParentReport(key, e)
+              await this.removeInbox(e)
             }
             e.reject(failStop)
           }
@@ -25904,6 +25958,7 @@ export class Daemon {
           at: this.clock.now(),
           kind: 'started',
           text: this.maskAgentSecrets(agentId, entry.msg.text),
+          ...(entry.msg.turnBody?.taskReply ? { taskReply: entry.msg.turnBody.taskReply } : {}),
           origin: original.initiator === 'agent' ? 'agent' : 'user'
         })
         turn.webchat = {

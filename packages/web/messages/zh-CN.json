@@ -779,6 +779,7 @@
       "awaitsReply": "等待回复",
       "notes": "Agent 收到的提示",
       "messageCaption": {
+        "taskReply": "任务结果：{task}",
         "call": "来自 {agent} 的消息",
         "reply": "{agent} 的回复"
       }

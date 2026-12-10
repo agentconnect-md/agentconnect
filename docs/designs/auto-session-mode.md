@@ -596,19 +596,42 @@ thread participation record of [channel-session-mode.md](channel-session-mode.md
 
 The rules follow from whether a thread is attached; there is no separate switch.
 
-| Aspect           | Threaded task                                                                        | Background task                                |
-| ---------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| Coordinate       | Platform threads, one or more, or a room of its own (§6.8)                           | `subsession:<id>`, never posts to the platform |
-| Who talks to it  | Anyone in its threads; the parent through `messageTask`                              | The parent only                                |
-| Where results go | Into its threads; a run ended in a channel it holds is reported to the parent (§6.8) | Reported to the parent each round (today)      |
-| Permission cards | In its own thread                                                                    | As today                                       |
-| Concurrency cap  | Not counted in `maxConcurrentSubsessions`                                            | Counted                                        |
-| Owner            | The sender of the message it opened for; later messages keep it                      | The parent's owner                             |
+| Aspect           | Threaded task                                                                                  | Background task                                |
+| ---------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Coordinate       | Platform threads, one or more, or a room of its own (§6.8)                                     | `subsession:<id>`, never posts to the platform |
+| Who talks to it  | Anyone in its threads; the parent through `messageTask`                                        | The parent only                                |
+| Where results go | Into its threads and, for every coordinator input, back to its originating coordinator request | Reported to the parent each round (today)      |
+| Permission cards | In its own thread                                                                              | As today                                       |
+| Concurrency cap  | Not counted in `maxConcurrentSubsessions`                                                      | Counted                                        |
+| Owner            | The sender of the message it opened for; later messages keep it                                | The parent's owner                             |
 
 Both kinds inherit the parent's visibility and refuse changes to it. A background task follows
 its parent both ways: tightening the parent tightens it, and widening widens it
 ([session-visibility.md](session-visibility.md) §4.5). A webchat coordinator's task is the
 exception (§10).
+
+Coordinator handoffs always carry `needsReply: true`, `messageKind: taskInput`, and a stable
+`messageId`. Follow-up handoffs use new message IDs and run in separate turns rather than being
+steered into an earlier request. Their sent-message records retain the originating session and
+reply thread. The final result (or failure/no-result notice) is kept in a daemon-local outbox
+before the input is retired, then admitted with a stable report receipt and `inReplyTo`.
+Provider-specific reply coordinates are retained per input, so passive-only transports can
+answer the original platform message even when several requests are outstanding.
+Explicit progress leaves the input open. Completion suppresses an identical answer already
+delivered explicitly, or an empty final response after an explicit answer.
+Results do not themselves request replies and cannot be delegated as new tasks.
+
+The coordinator may answer a task result with `replyToMessage`; otherwise its turn-end fallback
+posts the result itself. Both paths preserve `UserTurnBody.taskReply` and `WebchatPost.taskReply`:
+`taskId` (the task key), optional outward `sessionId` and `title`, result `messageId`, and request
+`inReplyTo`. The console shows a task-result caption on live posts and saved rows. Webchat uses
+the result's stable post identity to suppress replay. External platform publication claims are
+durable before sending; an uncertain send is not repeated automatically.
+Conversation history omits the internal report input once it has task-reply provenance; the
+coordinator's published reply is the visible record. A Webchat root handed into a task's existing
+thread receives its result in that thread while retaining its own request correlation.
+The AHP projection retains the same facts under `message._meta['agentconnect.md'].taskReply`
+for live turns and imported history.
 
 `maxConcurrentSubsessions` bounds the tasks an agent opens by its own decision. On a daemon whose
 Auto switch is off, a session's `delegateTask` opens a background task with no person's message
@@ -754,8 +777,8 @@ place; a channel is a workspace the task earns.
   The coordinator may relay it with `replyToMessage` in the thread that requested the channel,
   recorded when the channel was attached, or leave it. A task opened in thread A that makes its
   channel for work requested in thread B therefore reports to B. Older attachments without that
-  record retain the task's recorded report thread. A task answering in the asker's own thread reports
-  nothing, as before. A task running in the channel may also tell its origin thread itself with
+  record retain the task's recorded report thread. A coordinator handoff also returns its result
+  when the task answers in the asker's own thread (§6.2). A task running in the channel may also tell its origin thread itself with
   `postMessage`, since its turn's own reply goes to the channel: `sendMessage` refuses only the thread
   the turn is delivering to as the conversation it already answers, not the thread the session is
   keyed on. Such a post seeds no session, the task's own being that thread's.
@@ -894,8 +917,8 @@ without cards run it as before. The follow-up form runs no task and is unchanged
 - **Afterwards** it rests as any threaded task does (§6.5). A reply in its thread reaches it as an
   ordinary turn under its sender's own permission. The approval covered the first turn's work and
   nothing later: approving already grants only what asking in the place gets.
-- **It reports nothing.** A task that answers in its own thread reports nothing (§6.8), so the
-  coordinator has no result to relay. The work board and `readTask` carry its state.
+- **Its approved turn reports nothing.** That turn was opened by approval, not by a coordinator
+  input (§6.2). The work board and `readTask` carry its state; later coordinator inputs return results.
 - **The cap.** Like every threaded task it is outside `maxConcurrentSubsessions` (§6.2), so a full
   cap no longer refuses the approval. Each one starts on a person's approval.
 - **The card** settles as "Approved by …" with where the task answers: this thread, or a link to
@@ -1312,7 +1335,7 @@ already running takes the change on its next turn, with no `!new`.
   - `delegateTask` with a `messageId` opens the task on a background coordinate of its own
     (`subsession:<id>`, off the conversation's channel, as a background task of a webchat session
     is) and attaches the message's id as a thread from the first round. The task therefore follows
-    the threaded rules: it never reports to the coordinator and is outside the concurrency cap. It
+    the threaded rules: it returns each coordinator input's result (§6.2) and is outside the concurrency cap. It
     receives the original message, records the coordinator as its parent, and is told that its
     person reads it on its page.
   - The coordinator posts a link card: an agent post with a Markdown link, titled with the task's

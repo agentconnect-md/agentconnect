@@ -45,7 +45,7 @@ import { codeHostReplySnapshot, sessionReplyRoute, sessionWakeFields } from '../
 import type { CodeHostReplyTarget } from '../codehost/reply-target.js'
 import { isPlatformMemberId } from '../platforms/member-id.js'
 import { threadKeyForPost } from '../platforms/thread-keys.js'
-import { sessionThreadOf, wakeThreadFields, type NormalizedMessage } from '../messages/normalized.js'
+import { sessionChannelOf, sessionThreadOf, wakeThreadFields, type NormalizedMessage } from '../messages/normalized.js'
 import type { AssistantSubsession } from '../store/assistant-subsessions.js'
 import { newSessionMessageId, type ReceivedSessionMessage, type SessionMessageKind } from '../store/session-messages.js'
 import {
@@ -154,6 +154,9 @@ export interface DaemonReportCaller {
 
 /** One daemon-authored report — a check's, a task's, or a sub-session's failure report — into the place its sub-session belongs to. */
 export interface DaemonReport {
+  // A coordinator result answers one input and carries its task provenance to the visible post.
+  taskReply?: import('@agentconnect.md/protocol').TaskReplyFacts
+  replyAdapterExt?: NormalizedMessage['adapterExt']
   agentId: string
   /** The sub-session the report speaks for. */
   caller: DaemonReportCaller
@@ -946,6 +949,7 @@ export class CollabCoordinator {
     for (const agentId of agentIds) {
       if (this.host.draining()) return
       if (!this.host.servesAgent(agentId)) continue
+      await this.resendTaskReplies(agentId)
       for (const row of await index.listReporting(agentId))
         await this.sendSubsessionEndReport(agentId, row.childSessionKey)
     }
@@ -1093,7 +1097,7 @@ export class CollabCoordinator {
     }
     const replierSessionId = callerRec
       ? await store.ensureOutwardSessionId(callerKey, agentId, this.host.clock().now())
-      : undefined
+      : report.taskReply?.sessionId
     const externalOrigin = await this.host.externalOriginForSession(agentId, callerKey)
     const reportOf = report.lookBack
       ? await this.lookBackTaskOf(agentId, callerKey, report.lookBack)
@@ -1133,6 +1137,7 @@ export class CollabCoordinator {
     if (messageId !== undefined) {
       callMeta.messageId = messageId
       callMeta.messageKind = 'report'
+      if (report.taskReply) callMeta.inReplyTo = report.taskReply.inReplyTo
       await this.noteSent({
         messageId,
         senderKey: callerKey,
@@ -1156,6 +1161,7 @@ export class CollabCoordinator {
       }
     )
     if (report.lookBack && input.turnBody?.sessionMessage) input.turnBody.sessionMessage.lookBack = true
+    if (report.taskReply) input.turnBody = { ...input.turnBody, taskReply: report.taskReply }
     const msg: NormalizedMessage = {
       msgId: `agentcall:${parent.channel}:${deliveryId}`,
       traceId: deliveryId,
@@ -1170,6 +1176,7 @@ export class CollabCoordinator {
       ...input,
       // Session-only, never a live conversation post (#966).
       parentReport: true,
+      ...(report.replyAdapterExt ? { adapterExt: report.replyAdapterExt } : {}),
       mentionedBots: botUserId ? [botUserId] : [],
       isDm: false
     }
@@ -2195,6 +2202,11 @@ export class CollabCoordinator {
     callMeta: CallMeta | undefined,
     p: { reply: { text: string }; outputSuppressed?: string | undefined }
   ): Promise<void> {
+    if (callMeta?.coordinatorTaskInput) {
+      const text = p.outputSuppressed ? '' : p.reply.text.trim()
+      this.subsessionFinalOutputs.set(childKey, { text: isNoResponseBody(text) ? '' : text })
+      return
+    }
     const delegated = isDelegationCoordinate(sessionThreadOf(msg))
     // send-message-guide.md §8.5: a delegated sub-session's output rides its round-end report instead, a held room's run its run report.
     if (delegated || (msg.sessionChannel !== undefined && wholeRoomThread(msg))) {
@@ -2261,6 +2273,70 @@ export class CollabCoordinator {
       .catch((err) => this.host.log().error(`inferred parent reply dispatch failed for ${childKey}: ${formatErr(err)}`))
     // §5.7: a sub-session's turn end waits for this report before deciding whether one is still owed.
     if (isSubsessionCoordinate(msg.thread)) this.subsessionInferences.set(childKey, delivery)
+  }
+
+  // Complete each coordinator input separately, before the input's inbox row can be removed.
+  async completeCoordinatorTaskInput(end: SubsessionTurnEnd, callMeta: CallMeta | undefined): Promise<boolean> {
+    if (!callMeta?.coordinatorTaskInput || !callMeta.messageId || end.replayed) return false
+    const store = this.host.store()
+    const input = await store.sessionMessages.received(callMeta.messageId)
+    if (!input || input.recipientKey !== end.key) return false
+    if (input.replyState !== 'open') return true
+    const sent = await store.sessionMessages.sent(input.messageId)
+    const task = await store.assistantSubsessions.get(end.agentId, end.key)
+    const sessionId = await store.ensureOutwardSessionId(end.key, end.agentId, this.host.clock().now())
+    const output = this.takeFinalOutput(end.key)
+    const explicit = await store.sessionMessages.explicitTaskReply(input.messageId)
+    if (end.outcome === 'completed' && explicit !== undefined && (!output || output.trim() === explicit.trim())) {
+      await store.sessionMessages.settle(input.messageId, 'replied', this.host.clock().now())
+      await store.sessionMessages.removeTaskReply(input.messageId)
+      return true
+    }
+    const text =
+      end.outcome === 'completed'
+        ? output || 'The task finished without a result.'
+        : `The task ${end.outcome === 'failed' ? 'failed' : 'was interrupted'}${end.reason ? `: ${end.reason}` : '.'}`
+    const messageId = submissionMessageId(end.agentId, end.key, `result:${input.messageId}`)
+    const adapter = await store.sessionMessages.taskReplyAdapter(input.messageId)
+    const report: DaemonReport = {
+      ...(adapter ? { replyAdapterExt: JSON.parse(adapter) as NormalizedMessage['adapterExt'] } : {}),
+      agentId: end.agentId,
+      caller: {
+        platform: end.msg.platform,
+        channel: sessionChannelOf(end.msg),
+        thread: sessionThreadOf(end.msg),
+        ...(end.msg.transportScope ? { transportScope: end.msg.transportScope } : {})
+      },
+      parentSessionId: input.sourceSessionId,
+      toOwner: true,
+      ownerSessionKey: sent?.senderKey,
+      text,
+      shown: { text },
+      reportId: `task-reply:${input.messageId}`,
+      messageId,
+      hopCount: callMeta.hopCount,
+      replyThread: sent?.replyThread,
+      taskReply: {
+        taskId: end.key,
+        sessionId,
+        ...(task?.title ? { title: task.title } : {}),
+        messageId,
+        inReplyTo: input.messageId
+      }
+    }
+    await store.sessionMessages.queueTaskReply(input.messageId, end.agentId, JSON.stringify(report))
+    await this.resendTaskReplies(end.agentId)
+    return true
+  }
+
+  private async resendTaskReplies(agentId: string): Promise<void> {
+    const messages = this.host.store().sessionMessages
+    for (const pending of await messages.pendingTaskReplies(agentId)) {
+      const result = await this.deliverDaemonReport(JSON.parse(pending.report) as DaemonReport)
+      if (!result.admitted) continue
+      await messages.settle(pending.messageId, 'replied', this.host.clock().now())
+      await messages.removeTaskReply(pending.messageId)
+    }
   }
 
   private async markChildParentReply(
@@ -2722,8 +2798,8 @@ export class CollabCoordinator {
     const callerRec = await store.getSession(callerKey)
     const route = messageSourceRoute(answered)
     const replyTarget = route.codeHostReplyTarget
-    // A task's explicit reply settles nothing; its round's report does (§9.5).
-    const settles = !isDelegationCoordinate(req.callerThread)
+    // A task's progress or question does not settle the work its input requested.
+    const settles = !isDelegationCoordinate(req.callerThread) && answered.kind !== 'taskInput'
     const failed = async (
       reason: NonNullable<ReplyToSessionResult['reason']>,
       targetSession?: string
@@ -2788,6 +2864,8 @@ export class CollabCoordinator {
       })
     const delivered = async (targetSession: string): Promise<ReplyToSessionResult> => {
       await this.markChildParentReply(callerKey, answered.sourceSessionId, 'queued-for-parent', inReplyTo)
+      if (answered.kind === 'taskInput' && local && isCoordinatorCoordinate(local.thread))
+        await store.sessionMessages.noteExplicitTaskReply(inReplyTo, req.callerAgentId, req.text)
       // §9.5: the first delivered reply settles the message's obligation; later ones are still delivered.
       if (settles)
         await store.sessionMessages.settle(inReplyTo, 'replied', this.host.clock().now()).catch(() => undefined)
@@ -2829,6 +2907,21 @@ export class CollabCoordinator {
           : resolved?.botUserId
             ? [resolved.botUserId]
             : []
+      }
+      if (answered.kind === 'taskInput' && isCoordinatorCoordinate(local.thread) && messageId) {
+        const task = await store.assistantSubsessions.get(req.callerAgentId, callerKey)
+        const adapter = await store.sessionMessages.taskReplyAdapter(inReplyTo)
+        if (adapter) normalized.adapterExt = JSON.parse(adapter) as NormalizedMessage['adapterExt']
+        normalized.turnBody = {
+          ...normalized.turnBody,
+          taskReply: {
+            taskId: callerKey,
+            ...(replierSessionId ? { sessionId: replierSessionId } : {}),
+            ...(task?.title ? { title: task.title } : {}),
+            messageId,
+            inReplyTo
+          }
+        }
       }
       let settleAdmission!: (result: { accepted: boolean; reason?: string }) => void
       const admitted = new Promise<{ accepted: boolean; reason?: string }>((resolve) => {

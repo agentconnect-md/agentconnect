@@ -51,6 +51,17 @@ export interface SentSessionMessage {
 }
 
 export const SESSION_MESSAGE_SCHEMA = `
+      CREATE TABLE IF NOT EXISTS task_reply_outbox (
+        messageId TEXT PRIMARY KEY,
+        agentId TEXT NOT NULL,
+        report TEXT,
+        explicitText TEXT,
+        replyAdapterExt TEXT
+      );
+      CREATE TABLE IF NOT EXISTS task_reply_publication (
+        messageId TEXT PRIMARY KEY,
+        agentId TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS session_message (
         messageId TEXT PRIMARY KEY,
         recipientKey TEXT NOT NULL,
@@ -140,6 +151,63 @@ export function newSessionMessageId(): string {
 
 export class SessionMessages {
   constructor(private readonly db: SessionMessageDatabase) {}
+
+  // Preserve provider reply coordinates for each input, including platforms that can only answer passively.
+  async noteTaskReplyAdapter(messageId: string, agentId: string, adapter: string): Promise<void> {
+    await this.db.query(
+      'INSERT INTO task_reply_outbox (messageId, agentId, replyAdapterExt) VALUES (?, ?, ?) ON CONFLICT (messageId) DO NOTHING',
+      [messageId, agentId, adapter]
+    )
+  }
+
+  async taskReplyAdapter(messageId: string): Promise<string | undefined> {
+    const row = (await this.db.query('SELECT replyAdapterExt FROM task_reply_outbox WHERE messageId = ?', [messageId]))
+      .rows[0] as { replyAdapterExt?: string } | undefined
+    return row?.replyAdapterExt ?? undefined
+  }
+
+  // Keep the first completion until its durable destination admission succeeds.
+  async queueTaskReply(messageId: string, agentId: string, report: string): Promise<void> {
+    await this.db.query(
+      'INSERT INTO task_reply_outbox (messageId, agentId, report) VALUES (?, ?, ?) ON CONFLICT (messageId) DO UPDATE SET report = COALESCE(task_reply_outbox.report, excluded.report)',
+      [messageId, agentId, report]
+    )
+  }
+
+  async pendingTaskReplies(agentId: string): Promise<{ messageId: string; report: string }[]> {
+    return (
+      await this.db.query('SELECT messageId, report FROM task_reply_outbox WHERE agentId = ? AND report IS NOT NULL', [
+        agentId
+      ])
+    ).rows as { messageId: string; report: string }[]
+  }
+
+  async removeTaskReply(messageId: string): Promise<void> {
+    await this.db.query('DELETE FROM task_reply_outbox WHERE messageId = ?', [messageId])
+  }
+
+  // Progress does not settle an input; a matching final answer need not repeat an explicit reply.
+  async noteExplicitTaskReply(messageId: string, agentId: string, text: string): Promise<void> {
+    await this.db.query(
+      'INSERT INTO task_reply_outbox (messageId, agentId, explicitText) VALUES (?, ?, ?) ON CONFLICT (messageId) DO UPDATE SET explicitText = excluded.explicitText',
+      [messageId, agentId, text]
+    )
+  }
+
+  async explicitTaskReply(messageId: string): Promise<string | undefined> {
+    const row = (await this.db.query('SELECT explicitText FROM task_reply_outbox WHERE messageId = ?', [messageId]))
+      .rows[0] as { explicitText?: string } | undefined
+    return row?.explicitText ?? undefined
+  }
+
+  // External posts have no atomic transcript commit: an uncertain attempt is never repeated.
+  async claimTaskReplyPublication(messageId: string, agentId: string): Promise<boolean> {
+    const result = await this.db.query(
+      'INSERT OR IGNORE INTO task_reply_publication (messageId, agentId) VALUES (?, ?)',
+      [messageId, agentId]
+    )
+    return result.changes > 0
+  }
 
   /** Record a received message once; a replay for the same recipient is a duplicate, one for another a conflict. */
   async recordReceived(
@@ -266,6 +334,8 @@ export class SessionMessages {
   }
 
   async deleteForAgent(agentId: string): Promise<void> {
+    await this.db.query('DELETE FROM task_reply_outbox WHERE agentId = ?', [agentId])
+    await this.db.query('DELETE FROM task_reply_publication WHERE agentId = ?', [agentId])
     await this.db.query('DELETE FROM session_message WHERE recipientAgentId = ? OR sourceAgentId = ?', [
       agentId,
       agentId

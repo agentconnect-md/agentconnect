@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { MCP_APP_CONTEXT_MAX_CHARS, NativeMcpUi } from '../mcp-app.js'
 import { COMPUTER_FILL_CARD_OUTCOMES, ComputerFillCard } from '../computer-form-fill.js'
-import { MESSAGE_ATTACHMENTS_MAX, TaskLinkFacts } from '../user-turn-body.js'
+import { MESSAGE_ATTACHMENTS_MAX, TaskLinkFacts, TaskReplyFacts } from '../user-turn-body.js'
 
 // The MCP Apps constants live in the `./mcp-app` leaf so the console can value-import them; the barrel still re-exports them.
 export * from '../mcp-app.js'
@@ -237,6 +237,7 @@ export const WebchatPost = z
     image: SharedImage.optional(),
     // A coordinator's link to a task, which the console draws as a card opening the task's thread.
     taskLink: TaskLinkFacts.optional(),
+    taskReply: TaskReplyFacts.optional(),
     // The root `postId` of the thread this post is a reply in; absent ⇒ a root.
     thread: WebchatThreadId.optional()
   })

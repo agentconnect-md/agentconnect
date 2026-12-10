@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { MessageKind, ResponsePartKind, TurnState, type Turn } from '@microsoft/agent-host-protocol'
 import { AHP_MAX_MESSAGE_BYTES, ToolBody } from '@agentconnect.md/protocol'
 import { z } from 'zod'
+import { UserTurnBody } from '@agentconnect.md/protocol/user-turn-body'
 import { hasNativeMessageOrder } from '../platforms/message-ordering.js'
 import { transcriptChannelKey, type LocalStore, type TranscriptRow } from '../store/local-store.js'
 
@@ -68,6 +69,14 @@ function importRecord(row: TranscriptRow, mask: (value: string) => string): Turn
         : undefined
   const id = postId ? `history:post:${postId}` : `history:row:${row.seq}`
   let text = row.text
+  let taskReply: import('@agentconnect.md/protocol').TaskReplyFacts | undefined
+  if (row.kind === 'text' && row.body) {
+    try {
+      taskReply = UserTurnBody.parse(JSON.parse(mask(row.body))).taskReply
+    } catch {
+      /* Keep readable text when optional provenance is corrupt. */
+    }
+  }
   if (row.kind === 'tool' && row.body) {
     try {
       const parsed = ToolBody.safeParse(JSON.parse(row.body))
@@ -87,6 +96,7 @@ function importRecord(row: TranscriptRow, mask: (value: string) => string): Turn
       text: `Historical ${row.kind} record`,
       origin: { kind: MessageKind.SystemNotification },
       _meta: {
+        ...(taskReply ? { 'agentconnect.md': { taskReply } } : {}),
         'agentconnect.md.history': {
           originalOutcome: 'unknown',
           kind: row.kind,

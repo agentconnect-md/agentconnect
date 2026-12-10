@@ -113,6 +113,16 @@ export const SessionMessageTurnFacts = z.object({
 })
 export type SessionMessageTurnFacts = z.infer<typeof SessionMessageTurnFacts>
 
+// Trusted provenance of a task result, retained on the coordinator's visible answer.
+export const TaskReplyFacts = z.object({
+  taskId: z.string().min(1),
+  sessionId: z.string().optional(),
+  title: z.string().optional(),
+  messageId: z.string().min(1),
+  inReplyTo: z.string().min(1)
+})
+export type TaskReplyFacts = z.infer<typeof TaskReplyFacts>
+
 /** The task a coordinator's post links to (auto-session-mode.md §10): the console draws it as a card that opens the task's thread. */
 export const TaskLinkFacts = z.object({
   /** The task's outward session id. */
@@ -139,6 +149,7 @@ export const UserTurnBody = z.object({
   sessionMessage: SessionMessageTurnFacts.optional(),
   /** On a coordinator's own post: the task it links to. */
   taskLink: TaskLinkFacts.optional(),
+  taskReply: TaskReplyFacts.optional(),
   /** On a coordinator's own post in a thread: a message of that thread, not output of the turn that posted it (webchat-threads.md §6). */
   threadPost: z.literal(true).optional(),
   /** On the note that wakes a session for a follow-up that comes back: the follow-up it names. */
