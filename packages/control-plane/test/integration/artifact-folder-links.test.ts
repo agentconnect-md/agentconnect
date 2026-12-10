@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
-import { agentAndSession, harness, makeUser, manifestOf, publish } from '../fixtures/artifacts.js'
+import { agentAndSession, channelSession, harness, makeUser, manifestOf, publish } from '../fixtures/artifacts.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -74,6 +74,99 @@ async function fixtures() {
 }
 
 describe('public General access overrides and moves', () => {
+  it('keeps explicitly public legacy children visible using their current link, without admitting Restricted or member-only children', async () => {
+    const { h, dana, call, read, readArtifact, folderOf, artifactIn, tier, address } = await fixtures()
+    const root = await folderOf(dana, 'Public')
+    const visible = await artifactIn(dana, root, 'Public child')
+    const restricted = await artifactIn(dana, root, 'Restricted child')
+    const organization = await artifactIn(dana, root, 'Members only')
+    const { agent } = await agentAndSession({ ownerIdentity: `user:${dana}` })
+    const scoped: string[] = []
+    for (let i = 0; i < 2; i++) {
+      const { sessionId } = await channelSession(agent.id, { ownerIdentity: `user:${dana}` })
+      const { artifactId } = await publish(h, agent, sessionId, { initiator: { kind: 'console', userId: dana } })
+      await call(dana, 'POST', `/artifacts/${artifactId}/move`, { folderId: root })
+      expect(
+        (await call(dana, 'PUT', `/artifacts/${artifactId}/general-access`, { tier: 'conversation' })).statusCode
+      ).toBe(200)
+      scoped.push(artifactId)
+    }
+    // Pre-migration children have explicit stored choices and no inherited source.
+    await prisma.artifact.updateMany({
+      where: { id: { in: [visible, restricted, organization] } },
+      data: { generalAccessOverride: true, generalAccessSourceId: null }
+    })
+    await tier(dana, root, { tier: 'link' })
+    await call(dana, 'PUT', `/artifacts/${visible}/general-access`, { tier: 'link' })
+    await call(dana, 'PUT', `/artifacts/${organization}/general-access`, { tier: 'organization' })
+    const { token } = await address(dana, root)
+    const standalone = (await call(dana, 'GET', `/artifacts/${visible}/shares`)).json().shares[0]
+    const listed = async () => (await read('read', { token })).json().artifacts.map((a: { id: string }) => a.id)
+    const check = async (id: string, status: number) => {
+      expect((await read('artifact', { token, artifactId: id })).statusCode).toBe(status)
+      expect((await read('file', { token, artifactId: id, path: 'index.html' })).statusCode).toBe(status)
+      expect((await read('files', { token, artifactId: id, paths: ['index.html'] })).statusCode).toBe(status)
+    }
+    expect(await listed()).toEqual([visible])
+    await check(visible, 200)
+    await check(restricted, 404)
+    await check(organization, 404)
+    for (const id of scoped) await check(id, 404)
+    const reset = await call(dana, 'POST', `/artifacts/${visible}/shares/${standalone.id}/reset`)
+    expect(reset.statusCode).toBe(200)
+    expect((await readArtifact(standalone.token)).statusCode).toBe(410)
+    expect((await readArtifact(reset.json().token)).statusCode).toBe(200)
+    await check(visible, 200)
+    // Revocation is authoritative even before the separate General access coupling catches up.
+    await prisma.artifactShare.update({ where: { id: standalone.id }, data: { revokedAt: new Date() } })
+    expect(await listed()).toEqual([])
+    await check(visible, 404)
+    await call(dana, 'PUT', `/artifacts/${visible}/general-access`, { tier: 'link' })
+    await check(visible, 200)
+    await call(dana, 'PUT', `/artifacts/${visible}/general-access`, { tier: 'restricted' })
+    expect(await listed()).toEqual([])
+    await check(visible, 404)
+  })
+
+  it('checks an independent public folder source and every intermediate path on listing, reading and signing', async () => {
+    const { dana, call, read, folderOf, artifactIn, tier, address } = await fixtures()
+    const root = await folderOf(dana, 'Public root')
+    const child = await folderOf(dana, 'Independent public folder', root)
+    const inherited = await artifactIn(dana, child, 'Inherited from child')
+    await tier(dana, root, { tier: 'link' })
+    await tier(dana, child, { tier: 'link' })
+    const { token } = await address(dana, root)
+    const source = await address(dana, child)
+    const check = async (status: number) => {
+      expect((await read('read', { token, folderId: child })).statusCode).toBe(status)
+      expect((await read('artifact', { token, artifactId: inherited })).statusCode).toBe(status)
+      expect((await read('file', { token, artifactId: inherited, path: 'index.html' })).statusCode).toBe(status)
+    }
+    expect((await read('read', { token })).json().folders.map((f: { id: string }) => f.id)).toEqual([child])
+    await check(200)
+    const reset = await call(dana, 'POST', `/artifact-folders/${child}/shares/${source.id}/reset`)
+    expect((await read('read', { token: source.token })).statusCode).toBe(410)
+    expect((await read('read', { token: reset.json().token })).statusCode).toBe(200)
+    await check(200)
+    await prisma.artifactShare.update({ where: { id: source.id }, data: { revokedAt: new Date() } })
+    expect((await read('read', { token })).json().folders).toEqual([])
+    await check(404)
+    await tier(dana, child, { tier: 'link' })
+    await check(200)
+    const hidden = await folderOf(dana, 'Private intermediate', root)
+    await tier(dana, hidden, { tier: 'restricted' })
+    await call(dana, 'POST', `/artifact-folders/${child}/move`, { parentId: hidden })
+    await tier(dana, child, { tier: 'link' })
+    expect((await read('read', { token: (await address(dana, child)).token })).statusCode).toBe(200)
+    const rootPage = await read('read', { token })
+    expect(rootPage.json().folders).toEqual([])
+    expect(rootPage.body).not.toContain('Private intermediate')
+    await check(404)
+    await call(dana, 'POST', `/artifact-folders/${child}/move`, { parentId: null })
+    await tier(dana, child, { tier: 'link' })
+    await check(404)
+  })
+
   it('does not expose an overridden item or issue signed files through its ancestor token', async () => {
     const { dana, call, read, folderOf, artifactIn, tier, address } = await fixtures()
     const root = await folderOf(dana, 'Public')
@@ -248,7 +341,7 @@ describe('a folder’s share page (§15)', () => {
   })
 
   it('pages subfolders first, then artifacts', async () => {
-    const { dana, read, folderOf, artifactIn, tier, address } = await fixtures()
+    const { dana, call, read, folderOf, artifactIn, tier, address } = await fixtures()
     const root = await folderOf(dana, 'Launch')
     const subfolders = await Promise.all(
       Array.from({ length: 49 }, (_, i) => folderOf(dana, `F${String(i).padStart(2, '0')}`, root))
@@ -256,6 +349,12 @@ describe('a folder’s share page (§15)', () => {
     const first = await artifactIn(dana, root, 'First')
     const second = await artifactIn(dana, root, 'Second')
     expect((await tier(dana, root, { tier: 'link', role: 'viewer' })).statusCode).toBe(200)
+    await tier(dana, subfolders[0]!, { tier: 'link' })
+    await call(dana, 'PUT', `/artifacts/${second}/general-access`, { tier: 'link' })
+    const hidden = await folderOf(dana, 'A hidden folder before the cursor', root)
+    await tier(dana, hidden, { tier: 'restricted' })
+    const hiddenArtifact = await artifactIn(dana, root, 'A newer hidden artifact')
+    await call(dana, 'PUT', `/artifacts/${hiddenArtifact}/general-access`, { tier: 'restricted' })
     const { token } = await address(dana, root)
     const one = (await read('read', { token })).json()
     expect(one.folders).toHaveLength(49)

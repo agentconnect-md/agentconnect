@@ -1,6 +1,7 @@
 // PgArtifactFolderRepo — folders of artifacts and the tree's closure (artifacts.md §4.1, §15).
 import { randomUUID } from 'node:crypto'
 import { holdArtifactTree, refreshGeneralAccess } from './artifact-general-access.js'
+import { publicFolderTree } from './artifact-public-access.js'
 import { Prisma } from '../../generated/prisma/client.js'
 import type { ArtifactViewer } from '../../authorization/artifact-policy.js'
 import {
@@ -228,12 +229,16 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
     publicRootId: string
   ): Promise<ArtifactFolderRecord[]> {
     const { cursor } = page
+    const allowed = await this.db.$queryRaw<Array<{ id: string }>>`${publicFolderTree(orgId, publicRootId)}
+      SELECT f."id" FROM "artifact_folder" f JOIN public_folders p ON f."id" = p."id"
+      WHERE f."parentId" = ${parentId}::uuid
+      ${cursor ? Prisma.sql`AND (f."name", f."id") > (${cursor.name}, ${cursor.id}::uuid)` : Prisma.empty}
+      ORDER BY f."name", f."id" LIMIT ${page.limit}`
     const rows = await this.db.artifactFolder.findMany({
       where: {
         orgId,
         parentId,
-        generalAccess: 'link',
-        generalAccessSourceId: publicRootId,
+        id: { in: allowed.map((row) => row.id) },
         ...(cursor ? { OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }] } : {})
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -241,6 +246,12 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
       include: WITH_FOLDER
     })
     return rows.map(toFolder)
+  }
+
+  async getPublicDescendant(orgId: string, publicRootId: string, id: string): Promise<ArtifactFolderRecord | null> {
+    const rows = await this.db.$queryRaw<Array<{ id: string }>>`${publicFolderTree(orgId, publicRootId)}
+      SELECT "id" FROM public_folders WHERE "id" = ${id}::uuid`
+    return rows.length ? this.get(orgId, id) : null
   }
 
   async changeSharing(

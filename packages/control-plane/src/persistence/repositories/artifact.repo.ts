@@ -1,6 +1,7 @@
 // PgArtifactRepo — artifacts and their revisions (artifacts.md §4); metadata only, the bytes live in the transfer bucket.
 import { randomUUID } from 'node:crypto'
 import { holdArtifactTree, refreshArtifactGeneralAccess } from './artifact-general-access.js'
+import { publicArtifacts } from './artifact-public-access.js'
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
 import type {
   ArtifactAccess,
@@ -1339,7 +1340,18 @@ export class PgArtifactRepo implements ArtifactRepo {
     page: ArtifactPageQuery,
     publicRootId: string
   ): Promise<ArtifactRecord[]> {
-    return this.page({ orgId, folderId, generalAccess: 'link', generalAccessSourceId: publicRootId }, page)
+    const cursor = page.cursor
+    const rows = await this.db.$queryRaw<Array<{ id: string }>>`${publicArtifacts(orgId, publicRootId)}
+      SELECT "id" FROM public_artifacts WHERE "folderId" = ${folderId}::uuid
+      ${cursor ? Prisma.sql`AND ("updatedAt", "id") < (${cursor.updatedAt}, ${cursor.id}::uuid)` : Prisma.empty}
+      ORDER BY "updatedAt" DESC, "id" DESC LIMIT ${page.limit}`
+    return this.page({ orgId, id: { in: rows.map((row) => row.id) } }, page)
+  }
+
+  async getPublicInFolder(orgId: string, publicRootId: string, id: string): Promise<ArtifactRecord | null> {
+    const rows = await this.db.$queryRaw<Array<{ id: string }>>`${publicArtifacts(orgId, publicRootId)}
+      SELECT "id" FROM public_artifacts WHERE "id" = ${id}::uuid`
+    return rows.length ? this.get(orgId, id) : null
   }
 
   async listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {

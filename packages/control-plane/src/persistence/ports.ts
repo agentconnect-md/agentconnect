@@ -1360,13 +1360,15 @@ export interface ArtifactRepo {
   ): Promise<ArtifactRecord[]>
   /** The notes of one source, with or without a ready revision (notes.md §5). */
   findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
-  /** Ready artifacts directly in `folderId` inheriting `publicRootId`'s public General access, newest first. */
+  /** Ready public artifacts directly in `folderId`, reached through a public path from `publicRootId`, newest first. */
   listInFolder(
     orgId: string,
     folderId: string,
     page: ArtifactPageQuery,
     publicRootId: string
   ): Promise<ArtifactRecord[]>
+  /** A ready artifact with its own live public source and a public folder path from the root. */
+  getPublicInFolder(orgId: string, publicRootId: string, id: string): Promise<ArtifactRecord | null>
   /** Artifacts with a ready revision published in `sessionId`, unfiltered by audience; the caller checks each. */
   listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
 }
@@ -1465,13 +1467,15 @@ export interface ArtifactFolderRepo {
     change: (state: SharingState, link: 'public' | null) => SharingState,
     byIdentity?: string
   ): Promise<ArtifactFolderRecord | null>
-  /** The folders directly in `parentId`, by name, whoever can view them: what a folder's public page lists (§15). */
+  /** Public folders directly in `parentId`, with a public path from the root, by name (§15). */
   listChildren(
     orgId: string,
     parentId: string,
     page: { limit: number; cursor?: ArtifactFolderCursor },
     publicRootId: string
   ): Promise<ArtifactFolderRecord[]>
+  /** A folder with a live public source at every segment from the public root. */
+  getPublicDescendant(orgId: string, publicRootId: string, id: string): Promise<ArtifactFolderRecord | null>
   transferOwnership(
     orgId: string,
     id: string,

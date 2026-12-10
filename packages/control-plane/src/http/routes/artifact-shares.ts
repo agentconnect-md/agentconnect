@@ -63,10 +63,6 @@ function decodeFolderPageCursor(cursor: string): FolderPageCursor | null {
   }
 }
 
-/** Whether `folder` is the shared folder or one in it, as far as the chain a role reads goes (§15). */
-const inFolder = (rootId: string, folder: Pick<ArtifactFolderRecord, 'id' | 'folders'>) =>
-  folder.id === rootId || folder.folders.some((above) => above.id === rootId)
-
 const notEnabled = {
   error: 'Conflict',
   statusCode: 409,
@@ -211,7 +207,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       return { share: resolved.share, root: resolved.folder }
     }
 
-    /** A descendant inheriting this folder's public General access, with its newest ready revision. */
+    /** A descendant with its own current public source and an entirely public path, with its newest ready revision. */
     const openFolderArtifact = async (
       reply: FastifyReply,
       token: string,
@@ -223,14 +219,8 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
     } | null> => {
       const opened = await openFolder(reply, token)
       if (!opened) return null
-      const artifact = await deps.repos.artifact.get(opened.share.orgId, artifactId)
-      const inside =
-        artifact &&
-        artifact.latestRevision > 0 &&
-        artifact.generalAccess === 'link' &&
-        artifact.generalAccessSourceId === opened.root.id &&
-        artifact.folders.some((f) => f.id === opened.root.id)
-      const revision = inside
+      const artifact = await deps.repos.artifact.getPublicInFolder(opened.share.orgId, opened.root.id, artifactId)
+      const revision = artifact
         ? await deps.repos.artifact.getRevision(opened.share.orgId, artifact.id, artifact.latestRevision)
         : null
       if (!artifact || revision?.state !== 'ready') {
@@ -248,7 +238,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open a shared folder',
           description:
-            'Returns what a folder’s public link shows: the shared folder (or, with `folderId`, a subfolder inside it), its path from the shared folder down, the organization’s display name, and one page of contents — subfolders by name first, then artifacts most recently updated first, each with its newest ready revision. Only descendants inheriting General access from this shared folder open through its link; explicit overrides are excluded, without exposing owners, access lists, sessions, or conversations. Requires no credentials; the token is sent in the request body. Pass `nextCursor` back as `cursor` with the same `folderId` for additional pages. Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact link, or a folder outside the shared folder; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or the folder is no longer Anyone with the link; 400 for an invalid cursor; and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+            'Returns what a folder’s public link shows: the shared folder (or, with `folderId`, a subfolder inside it), its path from the shared folder down, the organization’s display name, and one page of contents — subfolders by name first, then artifacts most recently updated first, each with its newest ready revision. Descendants open only through a current live public source, inherited or explicitly their own, with every intermediate folder also public. Restricted or member-only overrides block traversal. Owners, access lists, sessions and conversations are not exposed. Requires no credentials; the token is sent in the request body. Pass `nextCursor` back as `cursor` with the same `folderId` for additional pages. Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact link, or a folder outside the shared folder; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or the folder is no longer Anyone with the link; 400 for an invalid cursor; and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
           operationId: 'readSharedArtifactFolder',
           body: SharedArtifactFolderBody,
           response: { 200: SharedArtifactFolderDto, 400: ErrorDto, ...READ_ROUTE_RESPONSES }
@@ -259,13 +249,10 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         if (!opened) return reply
         const { share, root } = opened
         const orgId = share.orgId
-        const folder = req.body.folderId ? await deps.repos.artifactFolder.get(orgId, req.body.folderId) : root
-        if (
-          !folder ||
-          !inFolder(root.id, folder) ||
-          (folder.id !== root.id && (folder.generalAccess !== 'link' || folder.generalAccessSourceId !== root.id))
-        )
-          return reply.code(404).send(notFound)
+        const folder = req.body.folderId
+          ? await deps.repos.artifactFolder.getPublicDescendant(orgId, root.id, req.body.folderId)
+          : root
+        if (!folder) return reply.code(404).send(notFound)
         const cursor = req.body.cursor ? decodeFolderPageCursor(req.body.cursor) : undefined
         if (cursor === null) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: 'invalid cursor' })

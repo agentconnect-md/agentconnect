@@ -482,9 +482,10 @@ a finding must show more than that.
   writes serialize before row locks and propagate effective fields atomically, so member list/get,
   agent reads and signing share the same authorization facts. A real move resets the moved item's
   choice, revokes its standalone links and removes access through the old folder token; a same-parent
-  move preserves it. Public folder token routes list/read/sign only descendants whose effective
-  source is that folder. Inherited public copy uses that source's token, which grants the source's
-  whole inheriting subtree; explicit overrides are excluded. Already signed URLs expire normally.
+  move preserves it. Public folder token routes list/read/sign descendants only when their current
+  effective public source has a live link and every intermediate folder is public. Explicit public
+  children use their own source; Restricted or member-only overrides block traversal. Inherited
+  public copy uses its source's token. Already signed URLs expire normally.
 - **Artifact public defaults and metadata** (D54): Artifact conversation names require independent effective-scope membership authorization;
   named file grants alone do not disclose channel metadata. New public defaults are selected
   from trusted daemon platform metadata, never agent arguments: private channels/threads and

@@ -1012,8 +1012,9 @@ A folder that is Anyone with the link has a public page at `/share/folders/<toke
 ([artifacts.md](designs/artifacts.md) §15), needing no sign-in and never indexed. Under the
 same user-generated-content notice as an artifact's share page, it shows the folder's name, the
 organization and when it was shared, then its folders by name and its artifacts most recently
-updated first. Everything in the folder opens through its link, whatever its own general access,
-as in Google Drive: a folder in it opens with its path back to the shared folder, and an artifact
+updated first. An item opens only while its effective public source has a live link, either
+inherited or explicitly its own; every intermediate folder must also be public. A folder in
+it opens with its path back to the shared folder, and an artifact
 opens in the share page's viewer with its newest revision and a way back to its folder, with
 Download and no Fork. It shows no owner, list, session or conversation. Turning the link off, or
 leaving Anyone with the link, stops the page at once; a reset gives it a new address and the old
@@ -1056,7 +1057,8 @@ the destination or becomes Restricted at root; a same-parent move changes nothin
 and direct People with access entries stay. Named grants inherited from folders still appear
 with “From <folder>” and follow the existing rules; only lowering those named grants says
 “Change it on the folder.” An inherited public choice copies the granting folder’s link to
-this item; that token cannot open an overridden item. See D53 in the artifact design.
+this item; that token cannot bypass a Restricted or member-only override. Explicit public
+children remain visible through their own current public source. See D53 in the artifact design.
 The viewer's info line and the conversation card name each live link's kind and audience,
 never its address. A share page names "Latest revision (rN)", and reloads itself when the link
 moves on while it is open; a link that was fixed to one revision answers "This link has been

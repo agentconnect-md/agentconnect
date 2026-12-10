@@ -1049,8 +1049,10 @@ it is the only link: no link stays on one revision.
   address an existing public `latest` link already had. Copy link gives this public address
   under Anyone with the link and the console address under every other tier (§6.4). An inherited
   public choice uses the granting folder’s token with `?artifact=<id>` or `?folder=<id>`; it
-  creates no independent link. Explicit overrides are excluded from that folder token’s
-  listings, reads and file signing, even if they have their own public link. A real move revokes
+  creates no independent link. A public folder also lists and opens an explicitly public child
+  through that child's own live public source. Every intermediate folder must independently
+  qualify as public; a Restricted, organization or conversation override blocks traversal.
+  Listing, reads and file signing check the same current links and path. A real move revokes
   the moved item’s standalone links and removes access through its former folder’s token.
 - **No link to one revision (D45).** Revisions are viewed and restored (§11.4), never shared on
   their own. Asking for a revision's link is refused: 410 `ARTIFACT_REVISION_LINKS_REMOVED` from
@@ -1618,10 +1620,10 @@ here.
 | Deleting a folder: the folder and what in it is yours go to the trash together; other people's files go back to their owners                                       | No      | **Different:** with no trash, deleting a folder deletes only the folder itself; none of the artifacts in it is deleted, and each goes back to its owner's top level |
 | An owner leaves the organization: an administrator can transfer their files to someone else in bulk                                                                | Yes     | Kept as today (D21): organization owners act as owner and can transfer it to someone else                                                                           |
 | Nesting has no limit (there is a very deep technical cap)                                                                                                          | No      | Copied: no product limit on depth, only a protective cap of 20 levels                                                                                               |
-| A folder whose general access is Anyone with the link: whoever holds the link can open the folder and everything in it, with the chosen role                       | Yes     | Copied: it opens the folder's share page, with the list, subfolders, viewing and download                                                                           |
+| A folder whose general access is Anyone with the link: whoever holds the link can open the folder and everything in it, with the chosen role                       | Yes     | D53 differs: each descendant and intermediate folder needs its own effective public source; a private override blocks traversal                                     |
 | Shared with me: files and folders others shared with you, and files shared by link that you opened                                                                 | Yes     | The first half copied; "opened by link" is not recorded or listed                                                                                                   |
 | Shortcuts, stars, folder colours (only for yourself), descriptions, search inside a folder                                                                         | Yes     | **None copied.** An artifact is in only one folder; the existing filters work inside a folder                                                                       |
-| A folder's "Limited access" (not inheriting from above), access expiry                                                                                             | Yes     | Not copied                                                                                                                                                          |
+| A folder's "Limited access" (not inheriting from above), access expiry                                                                                             | Yes     | D53 supports General access overrides only; named grants retain their existing inheritance, and expiry is not copied                                                |
 
 \* The help page states this for moves into a shared drive; moves between folders in My Drive
 are handled the same way.
@@ -1713,13 +1715,16 @@ longer exposed by a public ancestor token. Existing standalone links still follo
 stored choice. New nested items inherit; a real move clears the old setting. A no-op is never
 used as an implicit migration or reset.
 
-**Deployment notice:** immediately after this migration, existing public folder links show
-none of their pre-migration contents, including children with their own public links. Those
-children are explicit settings, not inheritors of the folder token. Organization/conversation
-folders likewise stop granting their General access to existing children. Their owners and
-named recipients keep access. Release notes must call out this change: owners can share an
-item explicitly, or make a real move out and back when it should inherit the folder instead.
-The migration never infers intent from a tier ranking or silently broadens a different scope.
+**Migration decision pending:** the current implementation keeps all existing settings explicit;
+this is a conservative proposal, not an inference that every owner intentionally set them.
+Old rows have no override marker, and a same-value owner write left no durable trace. The
+product owner must decide this historical-data policy before merge. Under this proposal,
+existing public folder links retain children with their own live public sources along fully
+public paths, but stop exposing other existing children. Organization/conversation folders
+likewise stop granting their General access to existing children. Owners and named recipients
+keep access. Adopting inheritance requires a real move; a same-parent move never resets it.
+Release notes must state the selected policy. No migration may infer intent from a tier
+ranking or silently broaden a different conversation scope.
 
 Sharing changes and tree mutations serialize under the organization’s folder-tree lock, then
 materialize the effective tier, role, scope and source on inheriting descendants in the same
