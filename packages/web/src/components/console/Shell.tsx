@@ -74,6 +74,7 @@ import { NAV_GROUPS, NAV_LABEL_KEYS, SECTIONS, navVisible } from './nav'
 import { useNavHolds } from './useNavHolds'
 import { HELP_LINK_DEFAULTS, helpDocsBase, helpSupportUrl } from '@/lib/help-links'
 import { DaemonApprovalCount } from './DaemonApproval'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 // A section's own page owns the list app bar (menu button, no back) on mobile; anything
 // nested under it is a "push" screen (back-button app bar). `/conversations/:key` is the
@@ -483,6 +484,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
   const goCreateOrg = () => router.push('/welcome?new=1')
   // Rail-footer help popover + the shortcuts modal it can open.
   const [helpMenu, setHelpMenu] = useState(false)
+  const helpMenuRef = useMenuKeys(() => setHelpMenu(false))
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [connectAiOpen, setConnectAiOpen] = useState(false)
   const [githubNotice, setGithubNotice] = useState<GithubCallbackNotice | null>(null)
@@ -870,6 +872,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                 <div className="railhelp relative mr-[2px] flex-none">
                   <button
                     type="button"
+                    aria-expanded={helpMenu}
                     onClick={() => setHelpMenu((v) => !v)}
                     className="railiconbtn"
                     title={t('help.menu')}
@@ -880,7 +883,10 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                   {helpMenu && (
                     <>
                       <div className="fixed inset-0 z-45" onClick={() => setHelpMenu(false)} />
-                      <div className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-max rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)">
+                      <div
+                        ref={helpMenuRef}
+                        className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-max rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)"
+                      >
                         {/* The desktop way back to a skipped checklist, both auth modes — the
                           pill has no other desktop re-entry point. Owner-only, like the
                           checklist itself. */}
@@ -1183,9 +1189,11 @@ function UserMenu({
 }) {
   const t = useTranslations('Shell')
   const [open, setOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setOpen(false))
   return (
     <div className="relative">
       <button
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="cursor-pointer border-0 bg-transparent p-0 leading-[0]"
         title={t('actions.yourProfile')}
@@ -1195,7 +1203,7 @@ function UserMenu({
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="usermenu">
+          <div ref={menuRef} className="usermenu">
             <div className="usermenu-head">
               <Avatar src={display.picture} initials={display.initials} size={34} fontSize={12} />
               <div className="min-w-0">

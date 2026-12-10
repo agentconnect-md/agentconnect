@@ -237,6 +237,7 @@ import { CODE_HOST_PROJECTION, codeHostRecord } from '@/lib/code-hosts'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
 import { EscapeLayer } from '@/components/console/Scrim'
 import { AgentKnowledgeCard } from '@/components/console/AgentKnowledgeCard'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'tools' | 'activity'
 const HOOK_REFRESH_MS = 30_000
@@ -1096,6 +1097,7 @@ function AgentDetail() {
   // One open-state drives both agent-actions surfaces: the desktop kebab dropdown
   // and the mobile bottom sheet (only one is ever visible — CSS gates them).
   const [actionsOpen, setActionsOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setActionsOpen(false))
   const [actionSaving, setActionSaving] = useState(false)
   const [actionErr, setActionErr] = useState<string | null>(null)
   const openActions = () => {
@@ -1392,13 +1394,18 @@ function AgentDetail() {
             {t('actions.playground')}
           </Button>
           <div className="relative">
-            <button className="iconbtn" onClick={toggleActions} title={t('actions.agentActions')}>
+            <button
+              className="iconbtn"
+              aria-expanded={actionsOpen}
+              onClick={toggleActions}
+              title={t('actions.agentActions')}
+            >
               <Icon name="ellipsis" size={16} />
             </button>
             {actionsOpen && (
               <>
                 <div onClick={() => setActionsOpen(false)} className="fixed inset-0 z-[45]" />
-                <div className="dmenu" onClick={(e) => e.stopPropagation()}>
+                <div ref={menuRef} className="dmenu" onClick={(e) => e.stopPropagation()}>
                   {/* Edit lives on the General card now, not here. */}
                   <button className="dmi" onClick={() => void togglePause()} disabled={actionSaving}>
                     <Icon name={pauseActionIcon} size={15} />

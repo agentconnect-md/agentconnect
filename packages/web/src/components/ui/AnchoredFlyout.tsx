@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { enterMenu, roveMenuFocus } from '@/lib/menu-keys'
 import { useOverlayRoot } from './Dialog'
 
 export type AnchoredFlyoutStyle = Pick<CSSProperties, 'top' | 'bottom' | 'left' | 'width' | 'maxHeight'>
@@ -83,10 +84,11 @@ export function AnchoredFlyout({
   const open = style !== null
 
   const close = useCallback((restoreFocus = false) => {
+    const focusTrigger = () => triggerRef.current?.querySelector<HTMLElement>('button, [href]')?.focus()
+    // Focus still inside the closing menu would be dropped with it, so it goes back to the trigger at once.
+    if (menuRef.current?.contains(document.activeElement)) focusTrigger()
+    else if (restoreFocus) requestAnimationFrame(focusTrigger)
     setStyle(null)
-    if (restoreFocus) {
-      requestAnimationFrame(() => triggerRef.current?.querySelector<HTMLElement>('button, [href]')?.focus())
-    }
   }, [])
 
   const toggle = () => {
@@ -116,15 +118,26 @@ export function AnchoredFlyout({
       close()
     }
     const onResize = () => close()
+    // Bubble phase: a list that roves its own items has already claimed the key by then.
+    const onArrow = (event: KeyboardEvent) => {
+      if (role === 'menu' && menuRef.current) roveMenuFocus(menuRef.current, event)
+    }
     document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('keydown', onArrow)
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', onResize)
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('keydown', onArrow)
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', onResize)
     }
-  }, [close, open])
+  }, [close, open, role])
+
+  // A menu takes focus when it opens; its children's own effects ran first, so a list that focuses its checked item keeps it.
+  useEffect(() => {
+    if (open && role === 'menu' && menuRef.current) enterMenu(menuRef.current)
+  }, [open, role])
 
   const controls = { open, menuId, toggle, close }
   return (

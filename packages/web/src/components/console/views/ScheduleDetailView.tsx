@@ -31,6 +31,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { AgentIconView, LoadingState, PlatformMark } from '@/components/marks'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { ZoneSwitch } from '../ZoneSwitch'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 function fmtStarted(iso: string, timeZone?: string): string {
   const d = new Date(iso)
@@ -63,6 +64,7 @@ export default function ScheduleDetailView() {
   const isMobile = useIsMobile()
   const [busy, setBusy] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const [notice, setNotice] = useState<string | null>(null)
   const clock = useScheduleTimeZone()
   const runStyle = {
@@ -466,13 +468,18 @@ export default function ScheduleDetailView() {
             {t('runNow')}
           </Button>
           <div className="relative flex-none">
-            <button className="iconbtn" onClick={() => setMenuOpen((v) => !v)} title={t('scheduleActions')}>
+            <button
+              className="iconbtn"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+              title={t('scheduleActions')}
+            >
               <Icon name="ellipsis" size={16} />
             </button>
             {menuOpen && (
               <>
                 <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-                <div className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
+                <div ref={menuRef} className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
                   <button
                     className="dmi"
                     onClick={() => {

@@ -34,6 +34,7 @@ import ProviderKeysSection from '../ProviderKeysSection'
 import { SectionHeader } from '../SectionHeader'
 import { useTranslations } from 'next-intl'
 import { isImeKey } from '@/lib/ime'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 export default function DaemonsView() {
   const t = useTranslations('Daemons')
@@ -218,6 +219,7 @@ function GroupCard({ group, daemons }: { group: MemberSetRow; daemons: DaemonRow
   const { orgPath, activeOrg } = useOrgs()
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const s = status(groupFleetStatus(group, daemons))
   const members = daemons.filter((d) => group.memberDaemonIds.includes(d.daemonId))
   const serving = members.filter((d) => d.status === 'online').length
@@ -283,6 +285,7 @@ function GroupCard({ group, daemons }: { group: MemberSetRow; daemons: DaemonRow
             className="iconbtn h-7 w-7"
             aria-label={t('groupActions')}
             title={t('groupActions')}
+            aria-expanded={menuOpen}
             onClick={() => setMenuOpen((v) => !v)}
           >
             <Icon name="ellipsis" size={16} />
@@ -290,7 +293,7 @@ function GroupCard({ group, daemons }: { group: MemberSetRow; daemons: DaemonRow
           {menuOpen && (
             <>
               <div className="fixed inset-0 z-[49]" onClick={() => setMenuOpen(false)} />
-              <span className="dmenu top-8">
+              <span ref={menuRef} className="dmenu top-8">
                 <button
                   className="dmi"
                   onClick={() => {
@@ -556,6 +559,7 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
   const [draft, setDraft] = useState(m.name)
   const [saving, setSaving] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setMenuOpen(false))
 
   const s = status(presentedDaemonStatus(m))
   const online = m.status === 'online'
@@ -765,6 +769,7 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
             e.stopPropagation()
             setMenuOpen((v) => !v)
           }}
+          aria-expanded={menuOpen}
           title={t('daemonActions')}
         >
           <Icon name="ellipsis" size={16} />
@@ -778,7 +783,7 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
               }}
               className="fixed inset-0 z-[45]"
             />
-            <div className="dmenu" onClick={(e) => e.stopPropagation()}>
+            <div ref={menuRef} className="dmenu" onClick={(e) => e.stopPropagation()}>
               <DaemonApprovalAction daemon={m} menu />
               {m.canEdit && (
                 <button

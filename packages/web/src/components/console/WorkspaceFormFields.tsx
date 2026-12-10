@@ -665,7 +665,20 @@ function RepositoryPickerField({
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{label}</span>
-      <div ref={triggerRef} className="inp min-w-0 cursor-pointer gap-2" title={value || undefined} onClick={onToggle}>
+      <div
+        ref={triggerRef}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onKeyDown={(event) => {
+          if ((event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget) return
+          event.preventDefault()
+          onToggle()
+        }}
+        className="inp min-w-0 cursor-pointer gap-2"
+        title={value || undefined}
+        onClick={onToggle}
+      >
         <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
           {value ? (
             <>
@@ -1394,7 +1407,18 @@ export function WorkspaceBranchField({
         </div>
       ) : branches && branches.length > 0 ? (
         <>
-          <div className="inp min-w-0 cursor-pointer" onClick={onToggle}>
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            onKeyDown={(event) => {
+              if ((event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget) return
+              event.preventDefault()
+              onToggle()
+            }}
+            className="inp min-w-0 cursor-pointer"
+            onClick={onToggle}
+          >
             <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
               <Icon name="git-branch" size={16} color="var(--text-tertiary)" className="flex-none" />
               <span

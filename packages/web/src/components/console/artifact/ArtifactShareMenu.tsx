@@ -1,7 +1,7 @@
 'use client'
 
 // The Share dialog's dropdowns (artifacts.md §6.4): a role or general access choice, then actions such as Transfer ownership and Remove.
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
+import { useId, useRef, type KeyboardEvent } from 'react'
 import { Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { Spinner } from '@/components/marks'
@@ -132,38 +132,13 @@ function ShareMenuItems<T extends string>({
   onAction: (action: ShareMenuAction) => void
   onDismiss: () => void
 }) {
-  const listRef = useRef<HTMLDivElement>(null)
-  const items = () => [...(listRef.current?.querySelectorAll<HTMLButtonElement>('[data-share-menu-item]') ?? [])]
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const all = items()
-      ;(all.find((b) => b.getAttribute('aria-checked') === 'true') ?? all[0])?.focus()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [])
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const all = items()
-    const at = all.indexOf(document.activeElement as HTMLButtonElement)
-    const next =
-      event.key === 'ArrowDown'
-        ? (at + 1) % all.length
-        : event.key === 'ArrowUp'
-          ? (at - 1 + all.length) % all.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? all.length - 1
-              : null
-    if (next !== null) {
-      event.preventDefault()
-      all[next]?.focus()
-    } else if (event.key === 'Tab') {
-      event.preventDefault()
-      onDismiss()
-    }
+    if (event.key !== 'Tab') return
+    event.preventDefault()
+    onDismiss()
   }
   return (
-    <div ref={listRef} onKeyDown={onKeyDown}>
+    <div onKeyDown={onKeyDown}>
       {choices.map((choice) => {
         const on = choice.value === value
         return (
