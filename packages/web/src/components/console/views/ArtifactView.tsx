@@ -24,8 +24,10 @@ import { ArtifactViewer, type ArtifactViewerParts } from '@/components/console/a
 import { ArtifactEditHeaderButton } from '@/components/console/artifact/ArtifactEdit'
 import { ArtifactDetails } from '@/components/console/artifact/ArtifactDetails'
 import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
-import { ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
+import { type ArtifactCrumb, ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
+import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
+import { artifactFolderPath, artifactLocation, artifactsPageQuery, clearedArtifactFilters } from '@/lib/artifacts-page'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 
 /** `frame` replaces the page's own header column with a containing page's (the notes page). */
@@ -35,6 +37,7 @@ export default function ArtifactView({
   frame?: (artifact: ArtifactDto, parts: ArtifactViewerParts) => ReactNode
 } = {}) {
   const t = useTranslations('Artifacts.page')
+  const tm = useTranslations('Artifacts.manage')
   const { id } = useParams<{ id: string }>()
   const search = useSearchParams()
   const pathname = usePathname()
@@ -48,6 +51,8 @@ export default function ArtifactView({
     { shouldRetryOnError: (err) => !(err instanceof ApiError && (err.status === 404 || err.status === 409)) }
   )
   const artifact = read.data
+  // The folder's path for the header's crumbs; a containing page's frame draws its own header.
+  const folder = useArtifactFolder(frame ? null : (artifact?.folder?.id ?? null))
   const requested = requestedRevision(search.get('revision'))
   const select = useCallback(
     (revision: number) => {
@@ -134,12 +139,23 @@ export default function ArtifactView({
 
   const { shown, missing } = shownRevision(artifact, requested)
   const producer = artifact.revisions.find((r) => r.number === shown)?.producedBy.agentId
+  const location = artifactLocation(artifact, folder.data)
+  const placeQuery = artifactsPageQuery(clearedArtifactFilters(location.place))
+  const crumbs: ArtifactCrumb[] = [
+    {
+      id: 'place',
+      label: tm(`places.${location.place}`),
+      href: orgPath(placeQuery ? `/artifacts?${placeQuery}` : '/artifacts')
+    },
+    ...location.folders.map((f) => ({ id: f.id, label: f.name, href: orgPath(artifactFolderPath(f.id)) }))
+  ]
   const page = (parts: ArtifactViewerParts) =>
     frame ? (
       frame(artifact, parts)
     ) : (
       <ArtifactPageColumn
         title={artifact.title}
+        crumbs={crumbs}
         chip={
           artifact.forkedFrom ? (
             <span className={HEADER_CHIP}>

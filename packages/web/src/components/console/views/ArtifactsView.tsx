@@ -4,7 +4,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import useSWR, { useSWRConfig } from 'swr'
+import { useSWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -25,6 +25,7 @@ import {
 } from '@/components/console/artifact/ArtifactFolderDialogs'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
 import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
+import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
 import {
   DeleteArtifactDialog,
   RenameArtifactDialog,
@@ -35,7 +36,6 @@ import {
 } from '@/components/console/artifact/ArtifactManageDialogs'
 import {
   ApiError,
-  getArtifactFolder,
   listArtifactFolders,
   listArtifacts,
   listOrgArtifactFolderShares,
@@ -132,19 +132,7 @@ function usePagedRows<T extends { id: string }>(
   }
 }
 
-/** The open folder's read, for its breadcrumbs, its actions and the place it belongs to. */
-function useOpenFolder(folderId: string | null) {
-  const { activeOrg } = useOrgs()
-  return useSWR(
-    folderId ? consoleKeys.artifactFolder(activeOrg?.id, folderId) : null,
-    ([, , , id]) => getArtifactFolder(id),
-    {
-      revalidateOnFocus: false,
-      shouldRetryOnError: (err) => !(err instanceof ApiError && [403, 404, 409].includes(err.status))
-    }
-  )
-}
-type OpenFolder = ReturnType<typeof useOpenFolder>
+type OpenFolder = ReturnType<typeof useArtifactFolder>
 
 export default function ArtifactsView() {
   const params = useSearchParams()
@@ -156,7 +144,7 @@ export default function ArtifactsView() {
   const tab: ArtifactsPageTab = isOrgOwner ? readArtifactsTab(params) : 'artifacts'
   const read = readArtifactFilters(params)
   // The open folder; a link without a place names the place from the folder (§15).
-  const folder = useOpenFolder(tab === 'artifacts' && enabled ? read.folderId : null)
+  const folder = useArtifactFolder(tab === 'artifacts' && enabled ? read.folderId : null)
   const filters: ArtifactsPageFilters = {
     ...read,
     place: folderPlace(params.get('place') === null ? null : read.place, folder.data)
