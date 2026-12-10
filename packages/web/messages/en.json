@@ -4511,6 +4511,17 @@
         "action": "Open Tools & Skills",
         "resolvedTitle": "Connection warning cleared",
         "resolvedMessage": "“{name}” no longer needs your attention."
+      },
+      "oauthResult": {
+        "connected": "Connected. You can close this window.",
+        "state_invalid": "This sign-in expired or was already used. Connect again.",
+        "browser_mismatch": "This sign-in finished in a different browser. Connect again from this one.",
+        "issuer_mismatch": "The response came from an unexpected authorization server. Connect again.",
+        "authorization_denied": "Access was declined.",
+        "exchange_failed": "The authorization server rejected the sign-in. Connect again.",
+        "no_refresh_token": "The server issued no refresh token, so the connection would stop working within the hour.",
+        "superseded": "A newer sign-in or a disconnect replaced this one.",
+        "close": "Close"
       }
     },
     "skills": {

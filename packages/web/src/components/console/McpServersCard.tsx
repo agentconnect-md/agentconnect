@@ -14,7 +14,7 @@
 // create — never retrievable afterward. Self-contained (own create/edit/delete
 // dialogs in a scrim, like the API-keys card).
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import useSWR from 'swr'
 import { CompactToggleField } from '@/components/console/CompactToggleField'
 import { useConsoleData } from '@/lib/data-context'
@@ -30,6 +30,7 @@ import {
   type ConnectorAuthDefinition
 } from '@/lib/api'
 import { credentialFieldsFor, initialAuthType, type CredentialField } from '@/lib/connectors'
+import { MCP_OAUTH_MESSAGE, MCP_OAUTH_RETURN_PATH, isMcpOauthResult } from '@/lib/mcp-provider-oauth'
 import { VisibilityField, VisibilityValue, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { ProviderMark, ToolTile, ToolTileGrid, useConnectorIcons } from '@/components/console/ToolTile'
 import { ConnectorsModal } from '@/components/console/ConnectorsModal'
@@ -41,8 +42,10 @@ import { Dialog } from '@/components/ui/Dialog'
 
 export function McpServersCard({ canWrite }: { canWrite: boolean }) {
   const t = useTranslations('Tools')
-  const { mcpProviders, mcpProvidersLoading, connectorsEnabled } = useConsoleData()
+  const tResult = useTranslations('Tools.mcp.oauthResult')
+  const { mcpProviders, mcpProvidersLoading, connectorsEnabled, refresh } = useConsoleData()
   const [creating, setCreating] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
   const [editing, setEditing] = useState<McpProviderDto | null>(null)
   const [deleting, setDeleting] = useState<McpProviderDto | null>(null)
   const [addingConnectors, setAddingConnectors] = useState(false)
@@ -53,6 +56,19 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
   // to decorate — custom providers keep the generic plug glyph.
   const hasConnectorRows = mcpProviders.some((p) => p.kind === 'open_connector' && p.service)
   const iconByService = useConnectorIcons(connectorsEnabled && hasConnectorRows)
+
+  // The authorization popup reports its outcome from MCP_OAUTH_RETURN_PATH before it closes.
+  useEffect(() => {
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.data?.type !== MCP_OAUTH_MESSAGE) return
+      const result: unknown = event.data.result
+      if (!isMcpOauthResult(result)) return
+      refresh()
+      setNotice(result === 'connected' ? null : tResult(result))
+    }
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [refresh, tResult])
 
   const empty = (
     <div className="px-4 py-7 text-center">
@@ -136,6 +152,15 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
         )}
       </div>
 
+      {notice && (
+        <div className="flex items-center gap-2 border-b border-(--border-subtle) px-4 py-[9px]">
+          <span className="flex-1 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{notice}</span>
+          <button className="iconbtn h-6 w-6" title={tResult('close')} onClick={() => setNotice(null)}>
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+      )}
+
       {mcpProvidersLoading && mcpProviders.length === 0 ? (
         <LoadingState size={22} padding={20} />
       ) : mcpProviders.length === 0 ? (
@@ -150,6 +175,7 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
               canWrite={canWrite}
               onEdit={() => setEditing(p)}
               onDelete={() => setDeleting(p)}
+              onConnectFailed={setNotice}
             />
           ))}
         </ToolTileGrid>
@@ -192,13 +218,15 @@ function ProviderTile({
   iconUrl,
   canWrite,
   onEdit,
-  onDelete
+  onDelete,
+  onConnectFailed
 }: {
   p: McpProviderDto
   iconUrl?: string
   canWrite: boolean
   onEdit: () => void
   onDelete: () => void
+  onConnectFailed: (message: string) => void
 }) {
   const t = useTranslations('Tools')
   return (
@@ -219,7 +247,11 @@ function ProviderTile({
               <button
                 className="iconbtn h-6 w-6"
                 title={p.oauth?.status === 'reauth_required' ? t('mcp.reconnect') : t('mcp.connect')}
-                onClick={() => void beginProviderOauth(p.id)}
+                onClick={() =>
+                  void beginProviderOauth(p.id).catch((e: unknown) =>
+                    onConnectFailed(e instanceof Error ? e.message : String(e))
+                  )
+                }
               >
                 <Icon name="plug" size={12} />
               </button>
@@ -1067,17 +1099,13 @@ function ConnectorCredentialInput({
   )
 }
 
-/**
- * Open the CP's authorization funnel in a popup. The url runs on the CP's PUBLIC origin —
- * the browser hop that binds this window to the grant — and finally redirects back to the
- * console carrying `?mcpOauth=<outcome>`, so there is nothing to poll here.
- */
+/** Open the CP's authorization funnel in a popup, which ends on MCP_OAUTH_RETURN_PATH and posts its outcome back here. */
 async function beginProviderOauth(
   providerId: string,
   client: { clientId?: string; clientSecret?: string } = {}
 ): Promise<void> {
   const { url } = await startMcpProviderOauth(providerId, {
-    returnPath: `${window.location.pathname}${window.location.search}`,
+    returnPath: MCP_OAUTH_RETURN_PATH,
     ...client
   })
   window.open(url, 'mcp_provider_oauth', oauthPopupFeatures())

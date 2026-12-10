@@ -64,7 +64,8 @@ console “Connect”
        ├─ redeem the code (verifier + resource); refuse a grant with no refresh token
        ├─ commit status + expiry + sealed pair in ONE transaction
        └─ push rc/mcp-assign carrying `Authorization: Bearer <access token>`
-          → 302 back to the console with ?mcpOauth=<outcome>
+          → 302 to the console's /mcp-oauth?mcpOauth=<outcome>, which posts the outcome
+            to the console that opened the popup and closes
 
 thereafter: McpOauthRefresher renews before expiry → CAS commit → re-push rc/mcp-assign
 ```
