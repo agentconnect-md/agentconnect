@@ -68,6 +68,20 @@ describe('buildAuthorizeUrl', () => {
     })
   })
 
+  it('adds prompt=consent only when asked to', () => {
+    const request = {
+      metadata: AS,
+      clientId: 'c',
+      redirectUri: 'https://console.example.test/cb',
+      state: 's',
+      codeChallenge: 'c1',
+      scopes: ['files:read', 'offline_access'],
+      resource: 'https://mcp.example.test/mcp'
+    }
+    expect(new URL(buildAuthorizeUrl({ ...request, promptConsent: true })).searchParams.get('prompt')).toBe('consent')
+    expect(new URL(buildAuthorizeUrl(request)).searchParams.has('prompt')).toBe(false)
+  })
+
   it('omits scope entirely when none is known, rather than sending an empty one', () => {
     const url = new URL(
       buildAuthorizeUrl({

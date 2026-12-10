@@ -166,6 +166,16 @@ A grant arriving with **no refresh token is refused** at the callback rather tha
 would work for an hour and then fail with nothing able to repair it, and the operator would
 have no way to distinguish that from the server being down.
 
+Asking for one is therefore part of scope selection. The spec's order (the challenge's
+`scope`, else the resource's `scopes_supported`, else none) gains `offline_access` when the
+authorization server advertises it, and also when the server is an OpenID Provider (its
+metadata carries OIDC's required `id_token_signing_alg_values_supported`) that lists no
+scopes at all, since OIDC Core §11 defines the scope. That second case also sends
+`prompt=consent`, as §11 requires: such a provider may issue a refresh token only when the
+user consents, so a re-authorization after a disconnect would otherwise come back without
+one. A server that advertises `offline_access` keeps its request without a forced consent
+prompt (`offlineAccess` in `mcp-oauth/discovery.ts`).
+
 ## 7. Relay: containing an upstream auth failure
 
 The MCP proxy relayed an upstream `401` verbatim — `www-authenticate` was never in

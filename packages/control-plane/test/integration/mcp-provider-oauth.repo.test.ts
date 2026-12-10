@@ -44,6 +44,7 @@ const PREPARED: PrepareMcpProviderOauthInput = {
   clientSource: 'dynamic',
   issParameterSupported: true,
   clientSecretAuth: 'basic',
+  promptConsent: false,
   sealedClientSecret: 'client-secret-1'
 }
 
@@ -85,6 +86,13 @@ describe('PgMcpProviderOauthRepo', () => {
       accessToken: null,
       refreshToken: null
     })
+  })
+
+  it('records whether the authorization request asks for consent again, and a re-run replaces it', async () => {
+    const providerId = await makeProvider()
+    expect((await repo().prepare(ORG, providerId, { ...PREPARED, promptConsent: true })).promptConsent).toBe(true)
+    await repo().prepare(ORG, providerId, PREPARED)
+    expect((await repo().get(ORG, providerId))?.promptConsent).toBe(false)
   })
 
   it('publishes the pair and the connected status together', async () => {

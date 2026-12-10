@@ -28,6 +28,7 @@ function record(over: Partial<McpProviderOauthRecord> = {}): McpProviderOauthRec
     clientSource: 'dynamic',
     issParameterSupported: true,
     clientSecretAuth: 'basic',
+    promptConsent: false,
     status: 'connected',
     connectedByUserId: null,
     accessExpiresAt: new Date(NOW + 3600_000),

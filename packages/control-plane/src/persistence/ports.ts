@@ -9012,6 +9012,8 @@ export interface McpProviderOauthRecord {
   /** RFC 9207: when true, an authorization response that omits `iss` must be rejected. */
   issParameterSupported: boolean
   clientSecretAuth: McpOauthClientSecretAuth
+  /** The authorization request carries `prompt=consent` (OIDC Core §11, for an `offline_access` the server did not advertise). */
+  promptConsent: boolean
   status: McpProviderOauthStatus
   connectedByUserId: string | null
   accessExpiresAt: Date | null
@@ -9041,6 +9043,7 @@ export interface PrepareMcpProviderOauthInput {
   clientSource: McpOauthClientSource
   issParameterSupported: boolean
   clientSecretAuth: McpOauthClientSecretAuth
+  promptConsent: boolean
   sealedClientSecret?: string
 }
 

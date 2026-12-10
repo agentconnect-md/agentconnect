@@ -101,6 +101,7 @@ function fakeWorld(providerOver: Partial<McpProviderRecord> = {}) {
         clientSource: input.clientSource,
         issParameterSupported: input.issParameterSupported,
         clientSecretAuth: input.clientSecretAuth,
+        promptConsent: input.promptConsent,
         status: 'pending',
         connectedByUserId: null,
         accessExpiresAt: null,
@@ -217,6 +218,27 @@ describe('McpProviderOauthService — the happy funnel', () => {
     expect(authorize.searchParams.get('resource')).toBe(MCP_URL)
     expect(authorize.searchParams.get('redirect_uri')).toBe(CALLBACK)
     expect(authorize.searchParams.get('scope')).toBe('files:read')
+    expect(authorize.searchParams.get('prompt')).toBeNull()
+  })
+
+  it('asks an OpenID Provider that lists no scopes for offline_access, with consent, on every authorization', async () => {
+    const world = fakeWorld()
+    const { scopes_supported: _drop, ...noScopes } = AS_DOC
+    const { dial } = fakeDial({
+      'https://auth.example.test/.well-known/oauth-authorization-server': ok(200, {
+        ...noScopes,
+        id_token_signing_alg_values_supported: ['RS256']
+      })
+    })
+    const first = await walk(world, dial)
+    expect(first.authorize.searchParams.get('scope')).toBe('files:read offline_access')
+    expect(first.authorize.searchParams.get('prompt')).toBe('consent')
+    expect(world.read()?.promptConsent).toBe(true)
+    // A re-authorization after a disconnect asks again: such a server issues a refresh token only at consent.
+    await first.svc.disconnect(ORG, PROVIDER)
+    const again = await walk(world, dial)
+    expect(again.authorize.searchParams.get('prompt')).toBe('consent')
+    expect(again.result).toEqual({ redirectPath: '/tools', result: 'connected' })
   })
 
   it('redeems the code and commits the grant, then notifies the binding push', async () => {
