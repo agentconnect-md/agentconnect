@@ -11,18 +11,13 @@
  */
 import { pathOnlyRequestLog } from '@agentconnect.md/observability'
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
-import { relayOtelFastifyPlugin } from './observability.js'
+import { redactWebhookToken, relayOtelFastifyPlugin } from './observability.js'
 
 export interface RelayServerDeps {
   /** True once the relay↔CP link has registered and is heartbeating. */
   isReady: () => boolean
   /** The CP-assigned relayId, once registered (for the readiness body). */
   relayId: () => string | undefined
-}
-
-/** The generic-webhook token in `POST /webhooks/in/<token>` is the hook's only authenticator by default, so logs never show it. */
-export function redactWebhookToken(path: string): string {
-  return path.replace(/^(\/webhooks\/in\/)[^/?#]+/, '$1<redacted>')
 }
 
 const requestLog = pathOnlyRequestLog(redactWebhookToken)

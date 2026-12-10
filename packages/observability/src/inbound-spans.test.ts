@@ -10,6 +10,7 @@ import { otelFastifyPlugin, startOpenTelemetry, type OpenTelemetryHandle } from 
 
 const CODE = 'synthetic-oauth-code-7f3a'
 const STATE = 'synthetic-oauth-state-c91e'
+const TOKEN = 'synthetic-hook-token-52d8'
 
 const exporter = new InMemorySpanExporter()
 const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] })
@@ -38,7 +39,8 @@ beforeAll(async () => {
   trace.setGlobalTracerProvider(provider)
   telemetry = startOpenTelemetry({
     serviceName: 'observability-test',
-    env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.test' }
+    env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.test' },
+    redactPath: (path) => path.replace(/^\/hooks\/[^/]+/, '/hooks/<redacted>')
   })
   // The HTTP instrumentation patches the shared `http.Server` prototype on the next require.
   createRequire(import.meta.url)('http')
@@ -48,6 +50,7 @@ beforeAll(async () => {
   if (!plugin) throw new Error('the Fastify OpenTelemetry plugin did not start')
   await app.register(plugin)
   app.get('/oauth/callback', async (request) => ({ codeReceived: (request.query as { code?: string }).code === CODE }))
+  app.get('/hooks/:token', async () => ({ ok: true }))
   await app.listen({ host: '127.0.0.1', port: 0 })
   port = (app.server.address() as AddressInfo).port
 })
@@ -60,7 +63,11 @@ afterAll(async () => {
 })
 
 describe('inbound HTTP spans', () => {
-  it.each(['/oauth/callback', '/no-such-route'])('export %s without its query string', async (path) => {
+  it.each([
+    ['/oauth/callback', '/oauth/callback'],
+    ['/no-such-route', '/no-such-route'],
+    [`/hooks/${TOKEN}`, '/hooks/<redacted>']
+  ])('export %s as %s, without its query string', async (path, exportedPath) => {
     exporter.reset()
     const response = await get(`${path}?code=${CODE}&state=${STATE}&iss=https%3A%2F%2Fissuer.example.test`)
     if (path === '/oauth/callback') expect(response).toContain('"codeReceived":true')
@@ -69,15 +76,14 @@ describe('inbound HTTP spans', () => {
     const spans = exporter.getFinishedSpans()
 
     const server = spans.find((span) => span.kind === SpanKind.SERVER)
-    expect(server?.attributes[ATTR_URL_PATH]).toBe(path)
+    expect(server?.attributes[ATTR_URL_PATH]).toBe(exportedPath)
     expect(server?.attributes).not.toHaveProperty(ATTR_URL_QUERY)
     const request = spans.find((span) => span.name === 'request')
-    expect(request?.attributes[ATTR_URL_PATH]).toBe(path)
+    expect(request?.attributes[ATTR_URL_PATH]).toBe(exportedPath)
 
     const exported = JSON.stringify(
       spans.map((span) => ({ name: span.name, attributes: span.attributes, events: span.events }))
     )
-    expect(exported).not.toContain(CODE)
-    expect(exported).not.toContain(STATE)
+    for (const secret of [CODE, STATE, TOKEN]) expect(exported).not.toContain(secret)
   })
 })

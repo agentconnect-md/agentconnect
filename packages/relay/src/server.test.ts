@@ -1,7 +1,8 @@
 /** The request log keeps the path only, and the generic-webhook token in that path never reaches it either. */
 import { describe, it, expect } from 'vitest'
 import Fastify from 'fastify'
-import { buildRelayServer, redactWebhookToken } from './server.js'
+import { redactWebhookToken } from './observability.js'
+import { buildRelayServer } from './server.js'
 
 const deps = { isReady: () => true, relayId: () => 'relay-1' }
 

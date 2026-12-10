@@ -27,7 +27,7 @@ import {
   ATTR_URL_PATH,
   ATTR_URL_QUERY
 } from '@opentelemetry/semantic-conventions'
-import { pathWithoutQuery } from './request-log.js'
+import { pathWithoutQuery, type RedactPath } from './request-log.js'
 
 export { pathOnlyRequestLog, pathWithoutQuery, type RedactPath } from './request-log.js'
 
@@ -107,10 +107,22 @@ export function undiciClientSpanName(request: Pick<UndiciRequest, 'origin' | 'pa
   return `${/^[A-Z]{3,10}$/.test(method) ? method : 'HTTP'} ${url.host}${route}`
 }
 
+/** The running service's path rule, set by `startOpenTelemetry`. */
+let spanPathRule: RedactPath = (path) => path
+
+/** The HTTP instrumentation's own `url.path`, the parsed pathname, after the service's path rule. */
+function inboundSpanPath(url = '/'): string {
+  try {
+    return spanPathRule(new URL(url, 'http://localhost').pathname)
+  } catch {
+    return spanPathRule(pathWithoutQuery(url))
+  }
+}
+
 const fastifyInstrumentation = new FastifyOtelInstrumentation({
   ignorePaths: ({ url }: { url: string }) => url === '/health' || url === '/livez' || url === '/readyz',
   // Fastify's `request.url` keeps the query, and the request span copies it into `url.path`.
-  requestHook: (span, request) => span.setAttribute(ATTR_URL_PATH, pathWithoutQuery(request.url))
+  requestHook: (span, request) => span.setAttribute(ATTR_URL_PATH, spanPathRule(pathWithoutQuery(request.url)))
 })
 
 let fastifyPluginEnabled = false
@@ -132,15 +144,19 @@ export interface StartOpenTelemetryOptions {
   env?: NodeJS.ProcessEnv
   /** Instrumentation only this service has — Prisma, for the control plane. */
   extraInstrumentations?: readonly Instrumentation[]
+  /** The service's own path rule, applied to inbound span paths as to its request log. */
+  redactPath?: RedactPath
 }
 
 export function startOpenTelemetry({
   serviceName,
   serviceVersion,
   env = process.env,
-  extraInstrumentations = []
+  extraInstrumentations = [],
+  redactPath = (path) => path
 }: StartOpenTelemetryOptions): OpenTelemetryHandle {
   if (!shouldStartOpenTelemetry(env)) return noopTelemetry
+  spanPathRule = redactPath
 
   const resolvedName = env.OTEL_SERVICE_NAME || serviceName
   const sdk = new NodeSDK({
@@ -153,8 +169,13 @@ export function startOpenTelemetry({
     serviceName: resolvedName,
     logRecordProcessors: [],
     instrumentations: [
-      // Inbound server spans carry the path only: an undefined value drops the `url.query` attribute.
-      new HttpInstrumentation({ startIncomingSpanHook: () => ({ [ATTR_URL_QUERY]: undefined }) }),
+      // Inbound server spans carry the path only, after the service's rule; an undefined value drops `url.query`.
+      new HttpInstrumentation({
+        startIncomingSpanHook: (request) => ({
+          [ATTR_URL_QUERY]: undefined,
+          [ATTR_URL_PATH]: inboundSpanPath(request.url)
+        })
+      }),
       new UndiciInstrumentation({
         ignoreRequestHook: shouldIgnoreUndiciRequest,
         requestHook: (span, request) => {
