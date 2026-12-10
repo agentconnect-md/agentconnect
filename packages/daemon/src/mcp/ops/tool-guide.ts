@@ -398,9 +398,9 @@ export function artifactGuide(offered: boolean, foldersOffered = false): Record<
         'Someone outside the organization, a chat account not linked to an AgentConnect account, or a turn that ' +
         'cannot be tied to a person cannot change existing artifacts either; the refusal says why.',
       'Who can open an artifact is its general access: Restricted (its owner and the people on its list), Anyone in ' +
-        'the conversation (the members of the conversation it was created in, as viewers by default; the default ' +
-        'for one made in a channel), the organization, or Anyone with the link, which is public. A new artifact made ' +
-        'in a private conversation is Restricted.',
+        'the conversation (members of its effective scope, including an inherited folder scope), the organization, ' +
+        'or Anyone with the link, which is public. A confirmed open channel defaults new root artifacts to public ' +
+        'Viewer; unknown/private conversations keep the existing non-public default. An owner override always wins.',
       'A directory publishes every regular file in it (`.git` is left out) as one revision and needs `entry`, the ' +
         'file that opens first. Up to 200 files and 200 MB per revision. Empty files, links and special files are ' +
         'refused by name. The console opens the entry file alone, so make an HTML page self-contained.',
@@ -422,11 +422,11 @@ export function artifactGuide(offered: boolean, foldersOffered = false): Record<
         'so use it only when the person asks to delete it; only its owner or an organization owner may.',
       ...(foldersOffered
         ? [
-            'Folders work as in Google Drive: what is in a folder can be opened by everyone the folder is shared with, ' +
-              'and a folder whose general access is Anyone with the link opens publicly with everything in it. ' +
+            'Items inherit their folder’s General access until their owner overrides it, including Restricted. ' +
+              'A public folder link opens only descendants inheriting that folder’s General access. ' +
               'listArtifactFolders shows the folders the person can open and whether they can add to each ' +
-              '(`canAddTo`); createArtifactFolder makes one for them, which in a channel the conversation’s members ' +
-              'can open as viewers. Publish a new artifact into one with `folderId`: it stays the person’s and needs ' +
+              '(`canAddTo`); createArtifactFolder makes one for them, inheriting its parent when nested; a root folder ' +
+              'made in a confirmed open channel starts public at Viewer; other channels keep their scoped default. Publish a new artifact into one with `folderId`: it stays the person’s and needs ' +
               'their edit on the folder. When it cannot go in, it is published at their top level anyway and ' +
               '`folderNotice` says why; tell them. A new revision stays where the artifact is.'
           ]

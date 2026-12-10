@@ -172,6 +172,14 @@ describe('artifact frames', () => {
     }
   })
 
+  it('carries a trusted public conversation default only for a new artifact', () => {
+    expect(ArtifactPublishBeginReq.parse({ ...begin, publicConversation: true }).publicConversation).toBe(true)
+    expect(ArtifactPublishBeginReq.safeParse({ ...begin, publicConversation: false }).success).toBe(false)
+    expect(
+      ArtifactPublishBeginReq.safeParse({ ...begin, artifactId: ARTIFACT, publicConversation: true }).success
+    ).toBe(false)
+  })
+
   it('round-trips a publish begin through the envelope codec', () => {
     const decoded = decodeEnvelope(encode(buildEnvelope('artifact/publish/begin', begin)))
     expect(decoded.ok && decoded.frame.payload).toEqual(begin)

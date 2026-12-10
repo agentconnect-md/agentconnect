@@ -45,12 +45,10 @@ import {
   ARTIFACT_TRANSFER_TARGET_INVALID,
   copyLinkAddress,
   folderCopyLinkAddress,
-  generalAccessHeldByFolder,
   generalAccessTiers,
   inheritedFrom,
   lowersInherited,
   NOTHING_INHERITED,
-  openedBy,
   principalKey,
   principalOf,
   shareRows,
@@ -61,7 +59,7 @@ import { ARTIFACT_CHANGED, artifactFolderPath } from '@/lib/artifacts-page'
 import { CODE_HOST_PROJECTION } from '@/lib/code-hosts'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
-import { platformLabel } from '@/lib/platform-labels'
+import { chatRoomSigil, platformLabel } from '@/lib/platform-labels'
 import { useProfile } from '@/lib/profile'
 import { consoleKeys } from '@/lib/swr-keys'
 import { AddPeople, GroupMark, memberOption, type AddOption } from './ArtifactShareAdd'
@@ -112,7 +110,15 @@ function useFolderChain(folderId: string | null): ArtifactFolderDto[] {
 }
 const EMPTY_CHAIN: ArtifactFolderDto[] = []
 
-/** A general access tier in the dialog's words; Anyone in the conversation names the conversation's platform. */
+// A permitted recorded channel name uses the platform's existing room label; absent names keep the generic fallback.
+function conversationName(conversation: ArtifactSharing['conversation']): string | null {
+  const name = conversation?.displayName?.trim()
+  if (!name) return null
+  const sigil = chatRoomSigil(conversation!.provider)
+  return sigil && !name.startsWith(sigil) && !name.startsWith('@') ? `${sigil}${name}` : name
+}
+
+/** General access names its effective conversation when the control plane may disclose its name. */
 export function useTierLabel(): (
   tier: ArtifactGeneralAccessTier,
   conversation: ArtifactSharing['conversation']
@@ -125,7 +131,9 @@ export function useTierLabel(): (
       case 'restricted':
         return t('tier.restricted')
       case 'conversation':
-        return t('tier.conversation', { place: conversation ? providerName(conversation.provider) : '' })
+        return conversationName(conversation)
+          ? t('tier.namedConversation', { name: conversationName(conversation)! })
+          : t('tier.conversation', { place: conversation ? providerName(conversation.provider) : '' })
       case 'organization':
         return t('tier.organization', { org: orgName })
       case 'link':
@@ -134,13 +142,10 @@ export function useTierLabel(): (
   }
 }
 
-/** Who can open an artifact in the dialog's words: its general access, or a wider one a folder above gives. */
+/** The effective General access supplied by the control plane, without a second ancestor tier. */
 export function useAccessLabel(artifact: Pick<ArtifactDto, 'sharing' | 'folder'>): string {
   const tierLabel = useTierLabel()
-  const chain = useFolderChain(artifact.folder?.id ?? null)
-  const inherited = useMemo(() => (chain.length > 0 ? inheritedFrom(chain).generalAccess : null), [chain])
-  const { tier, conversation } = openedBy(artifact.sharing, inherited)
-  return tierLabel(tier, conversation)
+  return tierLabel(artifact.sharing.generalAccess.tier, artifact.sharing.conversation)
 }
 
 type GeneralAccess = ArtifactSharing['generalAccess']
@@ -290,15 +295,6 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
       true
     )
 
-  /** Lowering what a folder gives changes nothing here, so the dialog says where to change it (rule 9). */
-  const heldByFolder = (next: GeneralAccess): boolean => {
-    const from = inherited.generalAccess
-    if (!from || !generalAccessHeldByFolder(general, next, from)) return false
-    setConfirm(null)
-    setHeld({ key: 'general', folder: from.folder.name })
-    return true
-  }
-
   /** A tier from the menu: only Anyone with the link asks first; narrowing applies at once (D50). */
   const pickTier = (tier: ArtifactGeneralAccessTier) => {
     const next: GeneralAccess = {
@@ -309,13 +305,12 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
     }
     setError(null)
     setHeld(null)
-    if (heldByFolder(next)) return
     if (tier === 'link') setConfirm({ kind: 'public', next })
     else void applyAccess(next)
   }
   const pickTierRole = (role: ArtifactGrantRole) => {
     setHeld(null)
-    if (!heldByFolder({ ...general, role })) void applyAccess({ ...general, role })
+    void applyAccess({ tier: general.tier, role, listed: general.tier === 'organization' })
   }
   /** A role picked on a row a folder gives: higher goes on the list here, lower only on the folder (rule 9). */
   const pickInherited = (from: InheritedEntry, role: ArtifactGrantRole) => {
@@ -337,7 +332,9 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
       case 'restricted':
         return t('tierHint.restricted')
       case 'conversation':
-        return t('tierHint.conversation')
+        return conversationName(sharing.conversation)
+          ? t('tierHint.namedConversation', { name: conversationName(sharing.conversation)! })
+          : t('tierHint.conversation')
       case 'organization':
         return t('tierHint.organization', { org: orgName })
       case 'link':
@@ -532,7 +529,6 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
   }
   const ownerKey = owner?.userId ? principalKey({ kind: 'identity', identity: `user:${owner.userId}` }) : null
   const rows = shareRows(sharing.entries, inherited, ownerKey)
-  const fromFolder = inherited.generalAccess
 
   /** What each confirmation says, in one sentence (D50). */
   const asking = (
@@ -542,7 +538,10 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
       case 'public':
         return {
           title: t('confirm.public.title'),
-          body: t('confirm.public.body'),
+          body:
+            general.tier === 'conversation' && conversationName(sharing.conversation)
+              ? t('confirm.public.fromConversation', { name: conversationName(sharing.conversation)! })
+              : t('confirm.public.body'),
           action: t('confirm.public.action'),
           onConfirm: () => void applyAccess(ask.next)
         }
@@ -569,9 +568,14 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
     orgPath(isArtifact ? artifactPath(item.id) : artifactFolderPath(item.id)),
     window.location.origin
   ).href
-  const address = isArtifact
-    ? copyLinkAddress(general.tier, list.data, consoleAddress, window.location.origin)
-    : folderCopyLinkAddress(general.tier, folderLinks.data, consoleAddress, window.location.origin)
+  const address =
+    general.tier === 'link' && general.inherited
+      ? general.linkPath
+        ? new URL(general.linkPath, window.location.origin).href
+        : null
+      : isArtifact
+        ? copyLinkAddress(general.tier, list.data, consoleAddress, window.location.origin)
+        : folderCopyLinkAddress(general.tier, folderLinks.data, consoleAddress, window.location.origin)
   const linksRead = isArtifact ? list.data || list.error : folderLinks.data || folderLinks.error
   const errorAt = (where: ErrorPlace) =>
     error?.where === where ? (
@@ -678,23 +682,11 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
               )
             ) : null}
           </div>
-          {fromFolder ? (
-            <div data-share-inherited-general={fromFolder.tier} className="flex min-h-11 min-w-0 items-center gap-3">
-              <span className="flex min-w-0 flex-1 items-center gap-3 opacity-60">
-                <GroupMark icon={tierIcon(fromFolder.tier)} size={32} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
-                    {tierLabel(fromFolder.tier, fromFolder.conversation)}
-                  </span>
-                  <span className="block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)">
-                    {t('inherited', { folder: fromFolder.folder.name })}
-                  </span>
-                </span>
-              </span>
-              <span className={ROLE_TEXT}>{fromFolder.role === 'editor' ? t('role.editor') : t('role.viewer')}</span>
-            </div>
+          {general.inherited && general.sourceFolderId ? (
+            <p data-share-general-source="" className={`m-0 ${HINT}`}>
+              {t('inheritedGeneral')}
+            </p>
           ) : null}
-          {heldNote('general')}
           {errorAt('access')}
         </section>
         {list.error ? (

@@ -5585,46 +5585,51 @@ enum ArtifactRevisionState {
 
 // An agent-published deliverable (artifacts.md §4): metadata only, the bytes live in the transfer bucket.
 model Artifact {
-  id                   String                @id @db.Uuid
+  id                    String                @id @db.Uuid
   // No foreign keys: the rows outlive the organization, session, agent and scope so the reaper still finds the objects.
-  orgId                String
-  title                String                @db.Text
+  orgId                 String
+  title                 String                @db.Text
   // session-visibility.md §2 form; null means organization owners manage it (artifacts.md §6.1).
-  ownerIdentity        String?
+  ownerIdentity         String?
   // Copied from the session at creation and never followed (artifacts.md §6.2); private with no owner is organization owners only.
-  visibility           SessionVisibility
+  visibility            SessionVisibility
   // The copied source scope, set exactly when visibility is external (a CHECK in the migration).
-  externalProvider     String?
-  externalScopeId      String?               @db.Uuid
+  externalProvider      String?
+  externalScopeId       String?               @db.Uuid
   // The agent whose editors are the audience, set exactly when visibility is editors (a CHECK in the migration).
-  editorsAgentId       String?               @db.Uuid
+  editorsAgentId        String?               @db.Uuid
   // The session it was created in; a back link only, which may dangle after a purge.
-  originSessionId      String?
+  originSessionId       String?
   // The agent that produced revision 1, the one that may change it (artifacts.md §7.2); kept after that revision is pruned.
-  producedByAgentId    String?               @db.Uuid
+  producedByAgentId     String?               @db.Uuid
   // The newest ready revision's number; 0 until the first revision is ready.
-  latestRevision       Int                   @default(0)
+  latestRevision        Int                   @default(0)
   // The highest number ever allocated, so a removed unfinished revision's number and prefix are never reused (§5.6).
-  revisionCounter      Int                   @default(0)
+  revisionCounter       Int                   @default(0)
   // The artifact this one was forked from and the revision the fork was built on (artifacts.md §7.4); no foreign key, so it may dangle.
-  forkedFromArtifactId String?               @db.Uuid
-  forkedFromRevision   Int?
+  forkedFromArtifactId  String?               @db.Uuid
+  forkedFromRevision    Int?
   // Notes (notes.md §5): the agent, the bot's integration, the conversation and its kind; all null otherwise.
-  notesAgentId         String?               @db.Uuid
-  notesIntegrationId   String?               @db.Uuid
-  notesConversationId  String?
-  notesKind            String?
+  notesAgentId          String?               @db.Uuid
+  notesIntegrationId    String?               @db.Uuid
+  notesConversationId   String?
+  notesKind             String?
   // General access (artifacts.md §6.2): its tier and the role the last three tiers give.
-  generalAccess        ArtifactGeneralAccess @default(restricted)
-  generalAccessRole    ArtifactRole          @default(viewer)
-  // The organization tier's "Listed on the Artifacts page" switch (§6.2).
-  listed               Boolean               @default(false)
-  // "Editors can change permissions and share", which only the owner switches (§6.1 rule 5).
-  editorsCanShare      Boolean               @default(false)
+  generalAccess         ArtifactGeneralAccess @default(restricted)
+  generalAccessRole     ArtifactRole          @default(viewer)
+  // Effective General access is materialized; false follows the parent until an explicit owner write.
+  generalAccessOverride Boolean               @default(true)
+  generalAccessProvider String?
+  generalAccessScopeId  String?               @db.Uuid
+  generalAccessSourceId String?               @db.Uuid
+  // Compatibility field: always true for the organization tier (D43).
+  listed                Boolean               @default(false)
+  // Compatibility field: editors never share (D42).
+  editorsCanShare       Boolean               @default(false)
   // The folder it is in (artifacts.md §15); null is its owner's top level, where a deleted folder leaves it.
-  folderId             String?               @db.Uuid
-  createdAt            DateTime              @default(now()) @db.Timestamptz(3)
-  updatedAt            DateTime              @default(now()) @db.Timestamptz(3)
+  folderId              String?               @db.Uuid
+  createdAt             DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime              @default(now()) @db.Timestamptz(3)
 
   revisions ArtifactRevision[]
   shares    ArtifactShare[]
@@ -5644,24 +5649,29 @@ model Artifact {
 
 // A folder of artifacts (artifacts.md §4.1, §15): an owner, a list and general access like an artifact's, and a parent.
 model ArtifactFolder {
-  id                String                @id @db.Uuid
-  orgId             String
-  name              String                @db.Text
+  id                    String                @id @db.Uuid
+  orgId                 String
+  name                  String                @db.Text
   // As `artifact.ownerIdentity`; null means organization owners act as owner (D21).
-  ownerIdentity     String?
+  ownerIdentity         String?
   // The folder it is in; null is its owner's top level, where a deleted parent leaves it (§15).
-  parentId          String?               @db.Uuid
-  generalAccess     ArtifactGeneralAccess @default(restricted)
-  generalAccessRole ArtifactRole          @default(viewer)
-  listed            Boolean               @default(false)
-  editorsCanShare   Boolean               @default(false)
-  // The conversation Anyone in the conversation refers to; only a folder an agent creates in a channel has one (§15).
-  externalProvider  String?
-  externalScopeId   String?               @db.Uuid
+  parentId              String?               @db.Uuid
+  generalAccess         ArtifactGeneralAccess @default(restricted)
+  generalAccessRole     ArtifactRole          @default(viewer)
+  // Effective General access is materialized; false follows the parent until an explicit owner write.
+  generalAccessOverride Boolean               @default(true)
+  generalAccessProvider String?
+  generalAccessScopeId  String?               @db.Uuid
+  generalAccessSourceId String?               @db.Uuid
+  listed                Boolean               @default(false)
+  editorsCanShare       Boolean               @default(false)
+  // Creation conversation provenance; inherited General access has its own effective scope (D53).
+  externalProvider      String?
+  externalScopeId       String?               @db.Uuid
   // `notes` for the organization's one folder that notes are filed into (notes.md D12); null for every other folder.
-  kind              String?
-  createdAt         DateTime              @default(now()) @db.Timestamptz(3)
-  updatedAt         DateTime              @default(now()) @db.Timestamptz(3)
+  kind                  String?
+  createdAt             DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime              @default(now()) @db.Timestamptz(3)
 
   parent      ArtifactFolder?      @relation("ArtifactFolderTree", fields: [parentId], references: [id], onDelete: SetNull)
   children    ArtifactFolder[]     @relation("ArtifactFolderTree")
@@ -5673,10 +5683,10 @@ model ArtifactFolder {
   ancestry    ArtifactFolderPath[] @relation("ArtifactFolderPathDescendant")
   descendants ArtifactFolderPath[] @relation("ArtifactFolderPathAncestor")
 
+  @@unique([orgId, kind])
   @@index([orgId, parentId])
   @@index([orgId, ownerIdentity])
   @@index([orgId, externalProvider, externalScopeId])
-  @@unique([orgId, kind])
   @@map("artifact_folder")
 }
 

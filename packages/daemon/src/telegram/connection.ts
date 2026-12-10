@@ -841,9 +841,14 @@ export class TelegramConnection implements PlatformConnection {
 
   // ── MCP MessageGateway: read helpers backing the injected channel tools ──
 
-  async getChannelInfo(
-    channel: string
-  ): Promise<{ id: string; name?: string; isIm?: boolean; isPrivate?: boolean; user?: string }> {
+  async getChannelInfo(channel: string): Promise<{
+    id: string
+    name?: string
+    isIm?: boolean
+    isPrivate?: boolean
+    publiclyJoinable?: boolean
+    user?: string
+  }> {
     const c = await this.bot.api.getChat(channel)
     const privateName = [c.first_name, c.last_name].filter(Boolean).join(' ')
     return {
@@ -852,8 +857,14 @@ export class TelegramConnection implements PlatformConnection {
       isIm: c.type === 'private',
       // A private chat is the person's own: its id is theirs.
       ...(c.type === 'private' ? { user: String(c.id) } : {}),
-      // Only a group or channel with a public @username is open to anyone.
-      isPrivate: c.type === 'private' || !c.username
+      // getChat's typed supergroup/channel username is Telegram's public address, not a guessed input handle.
+      isPrivate: c.type === 'private' || !c.username,
+      publiclyJoinable:
+        (c.type === 'supergroup' || c.type === 'channel') &&
+        !!c.username &&
+        !('join_by_request' in c && c.join_by_request) &&
+        !('has_protected_content' in c && c.has_protected_content) &&
+        !('is_direct_messages' in c && c.is_direct_messages)
     }
   }
 

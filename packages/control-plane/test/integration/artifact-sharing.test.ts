@@ -277,13 +277,13 @@ describe('sharing interfaces: who may do what (artifacts.md §6.1)', () => {
       conversation: { provider: 'slack', scopeId: scope.id }
     })
     const org = await put(dana, 'general-access', { tier: 'organization', role: 'editor', listed: true })
-    expect(org.json().sharing.generalAccess).toEqual({ tier: 'organization', role: 'editor', listed: true })
+    expect(org.json().sharing.generalAccess).toMatchObject({ tier: 'organization', role: 'editor', listed: true })
     // Nothing is unlisted (D43): asking for it still lists the organization tier.
     const unlisted = await put(dana, 'general-access', { tier: 'organization', role: 'viewer', listed: false })
-    expect(unlisted.json().sharing.generalAccess).toEqual({ tier: 'organization', role: 'viewer', listed: true })
+    expect(unlisted.json().sharing.generalAccess).toMatchObject({ tier: 'organization', role: 'viewer', listed: true })
     expect((await row(artifactId)).listed).toBe(true)
     const restricted = await put(dana, 'general-access', { tier: 'restricted', role: 'editor' })
-    expect(restricted.json().sharing.generalAccess).toEqual({ tier: 'restricted', role: 'viewer', listed: false })
+    expect(restricted.json().sharing.generalAccess).toMatchObject({ tier: 'restricted', role: 'viewer', listed: false })
   })
 
   it('refuses an editor who removes their own access: editors never change the list (D42)', async () => {
@@ -425,7 +425,7 @@ describe('Anyone with the link and the latest link (artifacts.md §8.3)', () => 
 
     // Leaving it turns the link off; the organization tier is always listed (D43).
     const org = await put(dana, 'general-access', { tier: 'organization', role: 'viewer', listed: false })
-    expect(org.json().sharing.generalAccess).toEqual({ tier: 'organization', role: 'viewer', listed: true })
+    expect(org.json().sharing.generalAccess).toMatchObject({ tier: 'organization', role: 'viewer', listed: true })
     expect((await row(artifactId)).generalAccess).toBe('organization')
     expect((await latestShares(artifactId))[0]!.revokedAt).not.toBeNull()
     expect((await as(DEFAULT_OWNER_ID).inject({ method: 'GET', url: `${ORG}/artifact-shares` })).json().shares).toEqual(

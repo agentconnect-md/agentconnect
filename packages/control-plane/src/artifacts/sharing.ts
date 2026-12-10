@@ -30,11 +30,12 @@ function ownSharingOf(record: OwnSharingRecord, ownerIsMember?: boolean): OwnSha
     ownerIdentity: record.ownerIdentity,
     ownerIsMember: ownerIsMember ?? record.ownerIdentity?.startsWith('user:') === true,
     generalAccess: record.generalAccess,
+    generalAccessOverride: record.generalAccessOverride,
     generalAccessRole: record.generalAccessRole,
     listed: record.listed,
     editorsCanShare: record.editorsCanShare,
-    externalProvider: record.externalProvider,
-    externalScopeId: record.externalScopeId,
+    externalProvider: record.generalAccessProvider ?? record.externalProvider,
+    externalScopeId: record.generalAccessScopeId ?? record.externalScopeId,
     entries: record.accessEntries,
     ...(record.kind === 'notes' ? { fixed: true } : {})
   }
@@ -68,14 +69,15 @@ export interface LostGrant {
 /** A grant as a key and role, so a tier and the entry naming the same group cover each other. */
 function grantsOf(
   object: OwnSharingRecord,
-  asFolder: boolean
+  asFolder: boolean,
+  includeGeneral = true
 ): Array<{ key: string; role: ArtifactGrantRole | 'owner' }> {
   const grants: Array<{ key: string; role: ArtifactGrantRole | 'owner' }> = object.accessEntries.map((entry) => ({
     key: principalKey(entry.principal),
     role: entry.role
   }))
   const tier = tierKey(object)
-  if (tier) grants.push({ key: tier, role: object.generalAccessRole })
+  if (tier && includeGeneral) grants.push({ key: tier, role: object.generalAccessRole })
   if (object.ownerIdentity !== null) {
     grants.push({
       key: principalKey({ kind: 'identity', identity: object.ownerIdentity }),
@@ -92,8 +94,13 @@ function tierKey(object: OwnSharingRecord): string | null {
     case 'organization':
       return principalKey({ kind: 'organization' })
     case 'conversation':
-      return object.externalProvider !== null && object.externalScopeId !== null
-        ? principalKey({ kind: 'conversation', provider: object.externalProvider, scopeId: object.externalScopeId })
+      return (object.generalAccessProvider ?? object.externalProvider) !== null &&
+        (object.generalAccessScopeId ?? object.externalScopeId) !== null
+        ? principalKey({
+            kind: 'conversation',
+            provider: (object.generalAccessProvider ?? object.externalProvider)!,
+            scopeId: (object.generalAccessScopeId ?? object.externalScopeId)!
+          })
         : null
     case 'link':
       return 'link'
@@ -102,12 +109,13 @@ function tierKey(object: OwnSharingRecord): string | null {
 
 /** What moving `item` from under `from` to under `to` takes away: grants of folders left behind that neither the item nor `to` still give. */
 export function lostAccess(
-  item: OwnSharingRecord,
+  item: OwnSharingRecord & { id: string; title?: string; name?: string },
   from: readonly ArtifactFolderSharingRecord[],
   to: readonly ArtifactFolderSharingRecord[]
 ): LostGrant[] {
+  if (from[0]?.id === to[0]?.id) return []
   const staying = new Set(to.map((folder) => folder.id))
-  const kept = [...grantsOf(item, false), ...to.flatMap((folder) => grantsOf(folder, true))]
+  const kept = [...grantsOf(item, false, false), ...to.flatMap((folder, index) => grantsOf(folder, true, index === 0))]
   const covered = (key: string, role: ArtifactGrantRole) =>
     kept.some((grant) => grant.key === key && roleAtLeast(grant.role, role))
   const lost: LostGrant[] = []
@@ -122,16 +130,6 @@ export function lostAccess(
       tier: null,
       role: entry.role
     }))
-    const tier = tierKey(folder)
-    if (tier) {
-      candidates.push({
-        key: tier,
-        source: 'generalAccess',
-        principal: null,
-        tier: folder.generalAccess,
-        role: folder.generalAccessRole
-      })
-    }
     if (folder.ownerIdentity !== null) {
       const principal = { kind: 'identity', identity: folder.ownerIdentity } as const
       candidates.push({ key: principalKey(principal), source: 'owner', principal, tier: null, role: 'editor' })
@@ -142,21 +140,33 @@ export function lostAccess(
       lost.push({ folder: ref, ...grant })
     }
   }
+  const oldTier = tierKey(item)
+  if (oldTier && !covered(oldTier, item.generalAccessRole)) {
+    const source = from.find((folder) => folder.id === item.generalAccessSourceId)
+    lost.push({
+      folder: source ? { id: source.id, name: source.name } : { id: item.id, name: item.title ?? item.name ?? '' },
+      source: 'generalAccess',
+      principal: null,
+      tier: item.generalAccess,
+      role: item.generalAccessRole
+    })
+  }
   return lost
 }
 
 /** The conversation scopes and agents the record's general access and list name, and every folder above it's. */
 export function artifactAccessSubjects(record: SharedObjectRecord): ArtifactAccessSubject[] {
-  return [record, ...record.folders].flatMap(ownAccessSubjects)
+  return [...ownAccessSubjects(record), ...record.folders.flatMap((folder) => ownAccessSubjects(folder, false))]
 }
 
-function ownAccessSubjects(record: OwnSharingRecord): ArtifactAccessSubject[] {
+function ownAccessSubjects(record: OwnSharingRecord, includeGeneral = true): ArtifactAccessSubject[] {
   const subjects: ArtifactAccessSubject[] = []
-  if (record.generalAccess === 'conversation' && record.externalScopeId) {
+  const scopeId = record.generalAccessScopeId ?? record.externalScopeId
+  if (includeGeneral && record.generalAccess === 'conversation' && scopeId) {
     subjects.push({
       visibility: 'external',
-      externalProvider: record.externalProvider,
-      externalScopeId: record.externalScopeId
+      externalProvider: record.generalAccessProvider ?? record.externalProvider,
+      externalScopeId: scopeId
     })
   }
   for (const { principal } of record.accessEntries) {
@@ -188,13 +198,14 @@ export function derivedAudience(artifact: ArtifactRecord): {
   const groups = objects.flatMap((object) => object.accessEntries.map((entry) => entry.principal))
   // The old enum has no "these people": a list or a folder owner naming anyone reads as `org`, so an older client never shows it private.
   const wholeOrg =
-    objects.some((object) => object.generalAccess === 'organization') ||
+    artifact.generalAccess === 'organization' ||
     artifact.folders.some((folder) => folder.ownerIdentity !== artifact.ownerIdentity) ||
     groups.some((principal) => principal.kind === 'organization' || principal.kind === 'identity')
   if (wholeOrg) return { visibility: 'org', externalProvider: null, editorsAgentId: null }
   const conversation =
-    objects.find((object) => object.generalAccess === 'conversation' && object.externalProvider !== null)
-      ?.externalProvider ??
+    (artifact.generalAccess === 'conversation'
+      ? (artifact.generalAccessProvider ?? artifact.externalProvider)
+      : null) ??
     groups.find((principal) => principal.kind === 'conversation')?.provider ??
     null
   if (conversation !== null) return { visibility: 'external', externalProvider: conversation, editorsAgentId: null }

@@ -145,6 +145,41 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
 }
 
 describe('publishArtifact', () => {
+  it('returns the effective anonymous address while recording the normal artifact card', async () => {
+    const h = harness(
+      { 'a.md': 'hello' },
+      {
+        complete: async () => ({
+          ...published(),
+          publicLink: { linkPath: '/share/public-token', link: 'https://console.example.test/share/public-token' }
+        })
+      }
+    )
+    const result = await publishArtifact(ctx(), { path: 'a.md', title: 'A' }, h.deps)
+    expect(result).toMatchObject({ link: 'https://console.example.test/share/public-token' })
+    expect(h.cards).toHaveLength(1)
+  })
+
+  it('takes a new public default only from trusted daemon metadata, never model arguments or an update', async () => {
+    for (const confirmed of [false, true]) {
+      const h = harness({ 'a.md': 'hello' }, { publicConversation: async () => confirmed })
+      await publishArtifact(ctx(), { path: 'a.md', title: 'A', publicConversation: true }, h.deps)
+      expect(h.begins[0]?.publicConversation).toBe(confirmed ? true : undefined)
+      await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 1 }, h.deps)
+      expect(h.begins[1]?.publicConversation).toBeUndefined()
+    }
+    const unknown = harness(
+      { 'a.md': 'hello' },
+      {
+        publicConversation: async () => {
+          throw new Error('offline')
+        }
+      }
+    )
+    await publishArtifact(ctx(), { path: 'a.md', title: 'A' }, unknown.deps)
+    expect(unknown.begins[0]?.publicConversation).toBeUndefined()
+  })
+
   it('begins with the manifest, PUTs each file with its signed headers, completes, and records the card', async () => {
     const h = harness({ 'index.html': '<p>hi</p>', 'style.css': 'p{}' })
     const result = await publishArtifact(
@@ -1939,9 +1974,9 @@ describe('artifact folders (artifact-folders-v1, artifacts.md §15)', () => {
       rules: string[]
       examples: Array<{ arguments: Record<string, unknown> }>
     }
-    expect(guide.rules.some((rule) => rule.startsWith('Folders work as in Google Drive'))).toBe(true)
+    expect(guide.rules.some((rule) => rule.startsWith('Items inherit their folder'))).toBe(true)
     expect(guide.examples.some((example) => 'folderId' in example.arguments)).toBe(true)
     const plain = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
-    expect(plain.rules.some((rule) => rule.startsWith('Folders'))).toBe(false)
+    expect(plain.rules.some((rule) => rule.startsWith('Items inherit their folder'))).toBe(false)
   })
 })

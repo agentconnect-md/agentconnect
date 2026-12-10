@@ -90,9 +90,16 @@ export interface ArtifactAccessEntry {
 /** The artifact's owner, general access, the editors-can-share switch, its recorded conversation and People with access. */
 export interface ArtifactSharing {
   owner: ArtifactPerson | null
-  generalAccess: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole; listed: boolean }
+  generalAccess: {
+    tier: ArtifactGeneralAccessTier
+    role: ArtifactGrantRole
+    listed: boolean
+    inherited?: boolean
+    sourceFolderId?: string | null
+    linkPath?: string | null
+  }
   editorsCanShare: boolean
-  conversation: { provider: string; scopeId: string } | null
+  conversation: { provider: string; scopeId: string; displayName?: string | null } | null
   entries: ArtifactAccessEntry[]
 }
 

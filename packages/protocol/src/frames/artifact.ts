@@ -239,8 +239,12 @@ export const ArtifactFolderPlacement = z.discriminatedUnion('placed', [
 ])
 export type ArtifactFolderPlacement = z.infer<typeof ArtifactFolderPlacement>
 
+// Optional anonymous address; the existing console address remains available for older clients.
+const ArtifactPublicAddress = z.object({ linkPath: z.string().min(1).max(512), link: z.string().url().optional() })
+
 /** A folder as the agent sees it (artifacts.md §15): who can open it, the person's role and its console address. */
 export const ArtifactFolderSummary = z.object({
+  publicLink: ArtifactPublicAddress.optional(),
   folderId: z.string().uuid(),
   name: ArtifactTitle,
   /** The folder it is in, when the person can view it; absent at the top level or when they cannot. */
@@ -288,6 +292,7 @@ export type ArtifactForkedFrom = z.infer<typeof ArtifactForkedFrom>
 
 /** A ready revision as the publish result reports it. */
 export const ArtifactPublished = z.object({
+  publicLink: ArtifactPublicAddress.optional(),
   artifactId: z.string().uuid(),
   revision: z.number().int().positive(),
   title: ArtifactTitle,
@@ -340,9 +345,18 @@ export const ArtifactPublishBeginReq = z
     /** An update meant to stand in for the latest, with no base compared; an update with neither is one too, as older daemons send. */
     replace: z.literal(true).optional(),
     /** A new artifact's folder, which needs the person's edit on it; send only to a CP with `artifact-folders-v1` (§15). */
-    folderId: z.string().uuid().optional()
+    folderId: z.string().uuid().optional(),
+    /** Daemon-derived platform visibility verdict for a new item; never accepted from a model tool argument. */
+    publicConversation: z.literal(true).optional()
   })
   .superRefine((req, ctx) => {
+    if (req.publicConversation && req.artifactId !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'a conversation default applies only to a new artifact',
+        path: ['publicConversation']
+      })
+    }
     if (req.folderId !== undefined && req.artifactId !== undefined) {
       ctx.addIssue({ code: 'custom', message: 'a folder is chosen only for a new artifact', path: ['folderId'] })
     }
@@ -630,6 +644,8 @@ export const ArtifactFolderCreateReq = z.object({
   name: ArtifactTitle,
   /** A folder the person can edit; absent, their top level. */
   parentId: z.string().uuid().optional(),
+  /** Daemon-derived public-channel default; a destination folder takes precedence. */
+  publicConversation: z.literal(true).optional(),
   initiator: ArtifactInitiator.optional()
 })
 export type ArtifactFolderCreateReq = z.infer<typeof ArtifactFolderCreateReq>

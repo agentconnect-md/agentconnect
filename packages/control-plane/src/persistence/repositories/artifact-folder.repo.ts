@@ -1,5 +1,7 @@
 // PgArtifactFolderRepo — folders of artifacts and the tree's closure (artifacts.md §4.1, §15).
 import { randomUUID } from 'node:crypto'
+import { holdArtifactTree, refreshGeneralAccess } from './artifact-general-access.js'
+import { publicFolderTree } from './artifact-public-access.js'
 import { Prisma } from '../../generated/prisma/client.js'
 import type { ArtifactViewer } from '../../authorization/artifact-policy.js'
 import {
@@ -51,9 +53,7 @@ export function toFolder(row: ArtifactFolderRow): ArtifactFolderRecord {
 }
 
 /** Serializes the organization's tree changes, so a closure is never copied from a parent that is moving (§15). */
-export async function holdFolderTree(tx: PrismaLike, orgId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(['artifact-folder-tree', orgId])}, 0))`
-}
+export const holdFolderTree = holdArtifactTree
 
 /** A folder's level: 1 at the top, one more per folder above. */
 async function levelOf(tx: PrismaLike, folderId: string): Promise<number> {
@@ -99,6 +99,9 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
           name: folder.name,
           ownerIdentity: folder.ownerIdentity,
           parentId: folder.parentId,
+          generalAccessOverride: folder.parentId === null,
+          generalAccessProvider: folder.externalProvider,
+          generalAccessScopeId: folder.externalScopeId,
           externalProvider: folder.externalProvider,
           externalScopeId: folder.externalScopeId,
           ...(sharing
@@ -119,6 +122,7 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
         UNION ALL
         SELECT "ancestorId", ${id}::uuid, "depth" + 1 FROM "artifact_folder_path"
         WHERE "descendantId" = ${folder.parentId}::uuid`
+      await refreshGeneralAccess(tx, folder.orgId)
       return toFolder(await tx.artifactFolder.findUniqueOrThrow({ where: { id }, include: WITH_FOLDER }))
     })
   }
@@ -168,7 +172,11 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
         SELECT above."ancestorId", inside."descendantId", above."depth" + inside."depth" + 1
         FROM "artifact_folder_path" above CROSS JOIN "artifact_folder_path" inside
         WHERE above."descendantId" = ${parentId}::uuid AND inside."ancestorId" = ${id}::uuid`
-      await tx.artifactFolder.update({ where: { id }, data: { parentId, updatedAt: new Date() } })
+      await tx.artifactFolder.update({
+        where: { id },
+        data: { parentId, generalAccessOverride: false, updatedAt: new Date() }
+      })
+      await refreshGeneralAccess(tx, orgId)
       return current()
     })
   }
@@ -183,8 +191,11 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
         tx.artifactFolder.count({ where: { parentId: id } })
       ])
       // What was in it keeps its own subtree; the foreign keys put its direct content at the top level, and its rows cascade.
+      await tx.artifact.updateMany({ where: { folderId: id }, data: { generalAccessOverride: false } })
+      await tx.artifactFolder.updateMany({ where: { parentId: id }, data: { generalAccessOverride: false } })
       await detachSubtree(tx, id)
       await tx.artifactFolder.delete({ where: { id } })
+      await refreshGeneralAccess(tx, orgId)
       return { artifacts, folders }
     })
   }
@@ -214,13 +225,20 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
   async listChildren(
     orgId: string,
     parentId: string,
-    page: { limit: number; cursor?: ArtifactFolderCursor }
+    page: { limit: number; cursor?: ArtifactFolderCursor },
+    publicRootId: string
   ): Promise<ArtifactFolderRecord[]> {
     const { cursor } = page
+    const allowed = await this.db.$queryRaw<Array<{ id: string }>>`${publicFolderTree(orgId, publicRootId)}
+      SELECT f."id" FROM "artifact_folder" f JOIN public_folders p ON f."id" = p."id"
+      WHERE f."parentId" = ${parentId}::uuid
+      ${cursor ? Prisma.sql`AND (f."name", f."id") > (${cursor.name}, ${cursor.id}::uuid)` : Prisma.empty}
+      ORDER BY f."name", f."id" LIMIT ${page.limit}`
     const rows = await this.db.artifactFolder.findMany({
       where: {
         orgId,
         parentId,
+        id: { in: allowed.map((row) => row.id) },
         ...(cursor ? { OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }] } : {})
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -230,6 +248,12 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
     return rows.map(toFolder)
   }
 
+  async getPublicDescendant(orgId: string, publicRootId: string, id: string): Promise<ArtifactFolderRecord | null> {
+    const rows = await this.db.$queryRaw<Array<{ id: string }>>`${publicFolderTree(orgId, publicRootId)}
+      SELECT "id" FROM public_folders WHERE "id" = ${id}::uuid`
+    return rows.length ? this.get(orgId, id) : null
+  }
+
   async changeSharing(
     orgId: string,
     id: string,
@@ -237,6 +261,7 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
     byIdentity?: string
   ): Promise<ArtifactFolderRecord | null> {
     return withAmbientTx(this.db, async (tx) => {
+      await holdArtifactTree(tx, orgId)
       const row = await lockedFolder(tx, orgId, id)
       if (!row) return null
       // The public address as it stands now, read under the lock, as an artifact's `latest` link is (§8.3).
@@ -249,6 +274,10 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
         where: { id },
         include: WITH_FOLDER,
         data: {
+          generalAccessOverride: next.generalAccessOverride ?? true,
+          generalAccessProvider: next.externalProvider,
+          generalAccessScopeId: next.externalScopeId,
+          generalAccessSourceId: next.generalAccessOverride !== false ? null : row.generalAccessSourceId,
           generalAccess: next.generalAccess,
           generalAccessRole: next.generalAccessRole,
           listed: next.listed,
@@ -256,6 +285,7 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
           updatedAt: new Date()
         }
       })
+      await refreshGeneralAccess(tx, orgId)
       return toFolder(updated)
     })
   }

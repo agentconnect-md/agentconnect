@@ -128,7 +128,7 @@ describe('the info line names who can open it from general access (artifacts.md 
     expect(access()).toBe('Everyone in Acme')
   })
 
-  it('names the wider tier a folder above gives', async () => {
+  it('uses the effective value and respects a Private override without recomputing ancestor tiers', async () => {
     api.folder.mockResolvedValue({
       id: FOLDER,
       name: 'Launch',
@@ -136,7 +136,16 @@ describe('the info line names who can open it from general access (artifacts.md 
       sharing: sharing({ generalAccess: { tier: 'organization', role: 'viewer', listed: true } })
     } as unknown as ArtifactFolderDto)
     await render(artifact({ folder: { id: FOLDER, name: 'Launch' } }))
-    expect(api.folder).toHaveBeenCalledWith(FOLDER)
+    expect(access()).toBe('Restricted')
+    await render(
+      artifact({
+        folder: { id: FOLDER, name: 'Launch' },
+        sharing: sharing({
+          generalAccess: { tier: 'organization', role: 'viewer', listed: true, inherited: true, sourceFolderId: FOLDER }
+        })
+      })
+    )
     expect(access()).toBe('Everyone in Acme')
+    expect(api.folder).not.toHaveBeenCalled()
   })
 })
