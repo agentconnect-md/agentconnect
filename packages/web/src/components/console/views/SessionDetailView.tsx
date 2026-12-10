@@ -227,10 +227,9 @@ import { SessionViewer, viewerModeFromParam, type ViewerMode } from '@/component
 import {
   ArtifactOpenerProvider,
   ArtifactPlacementProvider,
-  type ArtifactOpener,
-  type ArtifactOpenOptions
+  type ArtifactOpener
 } from '@/components/console/artifact/artifact-opener'
-import { ArtifactArrivals, useArtifactAutoOpen } from '@/components/console/artifact/artifact-auto-open'
+import { ArtifactArrivals, useArtifactFollow } from '@/components/console/artifact/artifact-arrivals'
 import { SessionArtifactViewer } from '@/components/console/artifact/SessionArtifactViewer'
 import { ArtifactsPanel, artifactsTabStatus } from '@/components/console/dock/ArtifactsPanel'
 import { ArtifactsList } from '@/components/console/dock/ArtifactsList'
@@ -1856,7 +1855,7 @@ export default function SessionDetailView() {
   }, [setThreadParam])
   // Opens the artifact viewer opposite the card (artifacts.md §11.2), bringing the dock on screen as a task's thread does.
   const openArtifact = useCallback(
-    (target: ArtifactViewerTarget, placement: ArtifactPlacement, options?: ArtifactOpenOptions) => {
+    (target: ArtifactViewerTarget, placement: ArtifactPlacement) => {
       setArtifactViewer({
         artifactId: target.artifactId,
         ...(target.revision !== undefined ? { revision: target.revision } : {}),
@@ -1865,26 +1864,16 @@ export default function SessionDetailView() {
       })
       if (placement !== 'dock') return
       setDockTab('artifacts')
-      if (options?.reveal !== false) setDockReveal((n) => n + 1)
+      setDockReveal((n) => n + 1)
     },
     [setArtifactViewer]
   )
-  // An agent's publication opens the viewer by itself on a desktop (artifacts.md §11.2, D23).
-  const artifactAutoOpen = useArtifactAutoOpen({
-    scope: id,
-    orgId: activeOrg?.id,
-    viewer: artifactViewer,
-    fileOpen: viewerPath !== null,
-    open: openArtifact
-  })
-  const closeArtifact = (shown: ArtifactViewerState) => {
-    artifactAutoOpen.closed(shown)
-    setArtifactViewer(null)
-  }
+  // A new revision of the artifact on screen moves the viewer to it (artifacts.md §11.4); nothing opens by itself.
+  const followArtifact = useArtifactFollow({ orgId: activeOrg?.id, viewer: artifactViewer })
   // A phone has no dock: no opener, so its cards link out, and a link naming a viewer opens the standalone page.
   const artifactOpener = useMemo<ArtifactOpener | null>(
-    () => (artifactsEnabled && !isMobile ? { open: openArtifact, arrived: artifactAutoOpen.arrived } : null),
-    [artifactsEnabled, isMobile, openArtifact, artifactAutoOpen.arrived]
+    () => (artifactsEnabled && !isMobile ? { open: openArtifact, arrived: followArtifact } : null),
+    [artifactsEnabled, isMobile, openArtifact, followArtifact]
   )
   const artifactStandaloneHref = artifactViewer ? orgPath(artifactStandalonePath(artifactViewer)) : null
   useEffect(() => {
@@ -3949,7 +3938,7 @@ export default function SessionDetailView() {
         {dropEnabled && fileDrop.over ? (
           <FileDropOverlay top={dropHeader ? dropHeader.offsetTop + dropHeader.offsetHeight : 0} />
         ) : null}
-        {/* Cards that arrive in the main conversation after its first page open the viewer in the dock. */}
+        {/* Cards that arrive in the main conversation after its first page let the open viewer follow its artifact. */}
         <ArtifactArrivals turns={turns} ready={transcriptRead} scope={transcriptSid ?? session.id} />
         {/* Only a transcript on screen is read: the file viewer hides it, so nothing is recorded meanwhile. */}
         {!paneTaken ? <SeenRecorder newestMs={newestTurnMs} markSeen={seen.markSeen} /> : null}
@@ -4338,7 +4327,7 @@ export default function SessionDetailView() {
               <SessionArtifactViewer
                 key={artifactPaneViewer.artifactId}
                 viewer={artifactPaneViewer}
-                onClose={() => closeArtifact(artifactPaneViewer)}
+                onClose={() => setArtifactViewer(null)}
                 onRevision={(revision) => setArtifactViewer({ ...artifactPaneViewer, revision, path: null })}
                 onPath={syncArtifactPath}
               />
@@ -5147,7 +5136,7 @@ export default function SessionDetailView() {
           {artifactsEnabled ? (
             <ArtifactsPanel
               viewer={dockArtifactViewer}
-              onClose={() => dockArtifactViewer && closeArtifact(dockArtifactViewer)}
+              onClose={() => dockArtifactViewer && setArtifactViewer(null)}
               onRevision={(revision) =>
                 dockArtifactViewer && setArtifactViewer({ ...dockArtifactViewer, revision, path: null })
               }

@@ -48,7 +48,7 @@ the app (inferred: the app's Markdown rendering does not parse it, and `lib/` ha
 | Capability                  | Web today                                                                                                                                                                                                                                                                  | Code                                                                           |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Card                        | A marker at the end of a text line is parsed into a card; states: latest / newer revision available / deleted / no access; Open, Download                                                                                                                                  | `transcript-steps.tsx` `parseArtifactMarker`, `ArtifactCard.tsx`               |
-| Viewer                      | Three places: right dock, left pane, standalone page; opens on the side opposite the card; on desktop it opens automatically when an agent publishes                                                                                                                       | `ArtifactViewer.tsx`, `SessionArtifactViewer.tsx`, `artifact-auto-open.tsx`    |
+| Viewer                      | Three places: right dock, left pane, standalone page; opens on the side opposite the card; it opens only when a card is opened (artifacts.md D52)                                                                                                                          | `ArtifactViewer.tsx`, `SessionArtifactViewer.tsx`                              |
 | Body                        | HTML (single / multi-file), Markdown, image / SVG, PDF, DOCX, PPTX, XLSX/XLS/ODS, CSV/TSV, code / text, other (download only)                                                                                                                                              | `ArtifactBody.tsx`, `ArtifactSite.tsx`, `ArtifactPreview.tsx`                  |
 | Running HTML                | One content-domain origin per revision, `a<id>r<n>.<content domain>`; the console embeds `/__ac/shim` in a sandboxed iframe, the shim registers a service worker, the worker asks the console for bytes over a MessagePort, and the console fetches them with a signed URL | `shim-frame.ts`, `lib/artifact-content/{shim,worker,port-server,protocol}.ts`  |
 | Office / sheets / phone PDF | Same content-domain frame; the worker also asks the console for viewer files under `/__ac/viewer/<build>/`; viewer pages carry a same-origin-only CSP                                                                                                                      | `lib/artifact-preview.ts`, artifact-file-preview.md §7                         |
@@ -439,8 +439,8 @@ Switching to `public` asks first in one sentence, as on web (artifacts.md D50).
   consistent with D22.
 - The panel's 300–560 pt is narrow: the viewer header has "Open in conversation column" (taking the column like a file)
   and "Open in browser".
-- D23 (open on publish): done on Mac, with artifacts.md §11.2's rules (only cards arriving after first paint, never steal a
-  composer being typed in, never reopen one that was closed); phones do not open automatically (as on web).
+- D23 (open on publish) is withdrawn by artifacts.md D52: on Mac, as on web and phones, the viewer opens only when a card
+  is opened.
 - The sidebar gets an **Artifacts** item (Home / Agents / Sessions / Artifacts / Infra), i.e. the Artifacts page, list
   on the left and viewer on the right.
 - Menu: ⌘⇧A opens Artifacts (to be decided).
@@ -548,7 +548,7 @@ The owner answered on 2026-12-04, following the recommendation on everything exc
   its own sidebar item.
 - **Q6** Downloading a multi-file revision offers only "Download in browser" during the viewing phases; the local zip
   moves to phase 4.
-- **Q7** On Mac, open on publish (D23) is done with web's rules; not on phones.
+- **Q7** On Mac, open on publish (D23) was done with web's rules; not on phones. Withdrawn by artifacts.md D52.
 - **Q8** Do S1 (`getArtifact` carries `permissions`) before phase 2 starts (built); S2 (batch signing) waited for phase 1's
   measured first-screen time, which showed most of it in per-file signing, and is built.
 - **Q9** On cellular, an entry file of 20 MB or more asks first, which can be turned off in settings.
