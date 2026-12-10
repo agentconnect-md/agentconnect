@@ -1,26 +1,22 @@
-/**
- * The generic-webhook ingress authenticates on a token carried in the URL path, so
- * that token must never reach the request log — an access log is a strictly lower
- * trust boundary than the hook's owning org, and a leaked token fires the hook.
- */
+/** The request log keeps the path only, and the generic-webhook token in that path never reaches it either. */
 import { describe, it, expect } from 'vitest'
 import Fastify from 'fastify'
-import { buildRelayServer, redactUrl } from './server.js'
+import { redactWebhookToken } from './observability.js'
+import { buildRelayServer } from './server.js'
 
 const deps = { isReady: () => true, relayId: () => 'relay-1' }
 
 describe('request-log redaction', () => {
   it('redacts the webhook capability token, keeping the rest of the path', () => {
-    expect(redactUrl('/webhooks/in/whk_ab12cd34')).toBe('/webhooks/in/<redacted>')
-    // A query string is not part of the token segment and must survive.
-    expect(redactUrl('/webhooks/in/whk_ab12cd34?retry=1')).toBe('/webhooks/in/<redacted>?retry=1')
+    expect(redactWebhookToken('/webhooks/in/whk_ab12cd34')).toBe('/webhooks/in/<redacted>')
+    expect(redactWebhookToken('/webhooks/in/whk_ab12cd34/deliveries/d1')).toBe('/webhooks/in/<redacted>/deliveries/d1')
     // Unknown/typo'd tokens 404, and those requests are logged too.
-    expect(redactUrl('/webhooks/in/probe')).toBe('/webhooks/in/<redacted>')
+    expect(redactWebhookToken('/webhooks/in/probe')).toBe('/webhooks/in/<redacted>')
   })
 
   it('leaves every other path untouched', () => {
     for (const url of ['/healthz', '/readyz', '/slack/events', '/webhooks/in', '/x/webhooks/in/whk_1']) {
-      expect(redactUrl(url)).toBe(url)
+      expect(redactWebhookToken(url)).toBe(url)
     }
   })
 
@@ -39,6 +35,29 @@ describe('request-log redaction', () => {
     expect(urls.every((u) => u.startsWith('/webhooks/in/<redacted>'))).toBe(true)
     // The decisive assertion: the raw token is nowhere in the emitted log records.
     expect(JSON.stringify(lines)).not.toContain('whk_secret_value')
+  })
+
+  it('drops the query string, from the log and from a 404 answer', async () => {
+    const lines: unknown[] = []
+    const app = buildRelayServer(deps, {
+      logger: { level: 'info', stream: { write: (s: string) => lines.push(JSON.parse(s)) } }
+    })
+    const query = 'code=synthetic-oauth-code&state=synthetic-oauth-state'
+    await app.inject({ method: 'POST', url: `/webhooks/in/whk_secret_value?${query}` })
+    const unrouted = await app.inject({ method: 'GET', url: `/no-such-route?${query}` })
+    await app.close()
+
+    expect(unrouted.statusCode).toBe(404)
+    expect(unrouted.json()).toEqual({
+      message: 'Route GET:/no-such-route not found',
+      error: 'Not Found',
+      statusCode: 404
+    })
+    const urls = lines.map((l) => (l as { req?: { url?: string } }).req?.url).filter((u) => u !== undefined)
+    expect(urls).toEqual(['/webhooks/in/<redacted>', '/no-such-route'])
+    for (const secret of ['whk_secret_value', 'synthetic-oauth-code', 'synthetic-oauth-state']) {
+      expect(JSON.stringify(lines)).not.toContain(secret)
+    }
   })
 
   it('redacts through a caller-supplied logger instance too', async () => {

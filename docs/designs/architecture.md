@@ -342,6 +342,9 @@ host to run sandboxed.
   OpenTelemetry path. Session milestones, usage summaries, health, and
   capability facts use the control WebSocket; credential and message content
   are excluded from telemetry.
+- **Request URLs**: the Control Plane and the relay record the request path,
+  never its query string, in request logs and inbound HTTP trace spans, because
+  OAuth callbacks carry one-time codes and state there.
 - **Tracing**: inject a trace ID into normalized messages and carry it through the platform adapter, the ACP hop, and the agent for end-to-end tracing.
 
 ---
