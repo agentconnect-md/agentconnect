@@ -4511,6 +4511,17 @@
         "action": "打开工具与技能",
         "resolvedTitle": "连接提醒已清除",
         "resolvedMessage": "“{name}”已无需处理。"
+      },
+      "oauthResult": {
+        "connected": "已连接，可以关闭此窗口。",
+        "state_invalid": "这次登录已过期或已被使用，请重新连接。",
+        "browser_mismatch": "登录是在另一个浏览器中完成的，请在当前浏览器重新连接。",
+        "issuer_mismatch": "响应来自预期之外的授权服务器，请重新连接。",
+        "authorization_denied": "授权被拒绝。",
+        "exchange_failed": "授权服务器拒绝了这次登录，请重新连接。",
+        "no_refresh_token": "服务器没有签发 refresh token，连接会在一小时内失效。",
+        "superseded": "这次登录已被更新的登录或断开操作取代。",
+        "close": "关闭"
       }
     },
     "skills": {
