@@ -1713,6 +1713,14 @@ longer exposed by a public ancestor token. Existing standalone links still follo
 stored choice. New nested items inherit; a real move clears the old setting. A no-op is never
 used as an implicit migration or reset.
 
+**Deployment notice:** immediately after this migration, existing public folder links show
+none of their pre-migration contents, including children with their own public links. Those
+children are explicit settings, not inheritors of the folder token. Organization/conversation
+folders likewise stop granting their General access to existing children. Their owners and
+named recipients keep access. Release notes must call out this change: owners can share an
+item explicitly, or make a real move out and back when it should inherit the folder instead.
+The migration never infers intent from a tier ranking or silently broadens a different scope.
+
 Sharing changes and tree mutations serialize under the organization’s folder-tree lock, then
 materialize the effective tier, role, scope and source on inheriting descendants in the same
 transaction. Member get/list predicates, agent tools and file signing read these same fields;
