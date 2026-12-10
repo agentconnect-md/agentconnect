@@ -11,6 +11,7 @@ import type {
   OrgArtifactPageDto,
   OrgArtifactShareDto
 } from '@/lib/artifact'
+import { CONSOLE_SWR_CONFIG } from '@/lib/console-swr'
 
 const api = vi.hoisted(() => ({
   listArtifacts: vi.fn(),
@@ -172,11 +173,11 @@ async function settle() {
     })
 }
 
-async function renderView(search = '') {
+async function renderView(search = '', dedupingInterval = 0) {
   nav.search = search
   await act(async () => {
     root.render(
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval }}>
         <ArtifactsView />
       </SWRConfig>
     )
@@ -1034,6 +1035,72 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
       { parentId: F(4), dryRun: false }
     ])
     expect(document.body.querySelector('[data-artifact-dialog="move"]')).toBeNull()
+  })
+
+  it.each([
+    { location: 'top-level', toRoot: true },
+    { location: 'folder', toRoot: false }
+  ])('refreshes the previously visited $location list after an artifact move', async ({ toRoot }) => {
+    const target = folder(1)
+    let folderId: string | null = toRoot ? target.id : null
+    const artifact = row(1, { viewerIsOwner: true, permissions: { ...all, move: true } })
+    const locatedArtifact = () => ({ ...artifact, folder: folderId ? { id: target.id, name: target.name } : null })
+    api.getArtifactFolder.mockResolvedValue(target)
+    api.listArtifactFolders.mockImplementation(async ({ parentId }: { parentId?: string }) => ({
+      folders: parentId === target.id ? [] : [target],
+      nextCursor: null
+    }))
+    api.listArtifacts.mockImplementation(async (filters: { folderId: string }) =>
+      page(filters.folderId === (folderId ?? 'root') ? [locatedArtifact()] : [])
+    )
+    api.moveArtifact.mockImplementation(async (_id: string, input: { folderId: string | null; dryRun: boolean }) => {
+      if (!input.dryRun) folderId = input.folderId
+      return {
+        dryRun: input.dryRun,
+        losesAccess:
+          toRoot && input.dryRun
+            ? [
+                {
+                  folder: { id: target.id, name: target.name },
+                  source: 'generalAccess',
+                  principal: null,
+                  tier: 'organization',
+                  role: 'viewer'
+                }
+              ]
+            : [],
+        artifact: input.dryRun ? null : locatedArtifact()
+      }
+    })
+    const follow = async (selector: string) => {
+      const href = container.querySelector(selector)?.getAttribute('href')
+      expect(href).toBeTruthy()
+      await renderView(new URL(href!, window.location.origin).search, CONSOLE_SWR_CONFIG.dedupingInterval)
+    }
+    const folderLink = `[data-artifact-folder-row="${target.id}"] a`
+    const rootCrumb = '[data-crumb="root"]'
+
+    await renderView('', CONSOLE_SWR_CONFIG.dedupingInterval)
+    if (!toRoot) await follow(folderLink)
+    expect(rowIds()).toEqual([])
+    await follow(toRoot ? folderLink : rootCrumb)
+    expect(rowIds()).toEqual([artifact.id])
+    const items = await openMenu(`[data-artifact-row="${artifact.id}"]`)
+    await click(items.find((el) => el.getAttribute('data-action') === 'move'))
+    const dialog = document.body.querySelector('[data-artifact-dialog="move"]')!
+    await click(dialog.querySelector(`[data-move-destination="${toRoot ? 'top' : target.id}"]`))
+    await click(dialog.querySelector('[data-move-submit] button'))
+    if (toRoot) {
+      expect(api.moveArtifact).toHaveBeenCalledExactlyOnceWith(artifact.id, { folderId: null, dryRun: true })
+      await click(dialog.querySelector('[data-move-confirm] button'))
+    }
+    expect(api.moveArtifact).toHaveBeenLastCalledWith(artifact.id, {
+      folderId: toRoot ? null : target.id,
+      dryRun: false
+    })
+    expect(rowIds()).toEqual([])
+    await follow(toRoot ? rootCrumb : folderLink)
+    expect(rowIds()).toEqual([artifact.id])
   })
 
   it('offers the top level for a folder whose parent the person cannot see', async () => {
