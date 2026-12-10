@@ -1682,6 +1682,7 @@ export function buildContainer(
     collabRoutes,
     mutations: agentMutations,
     sessionOwners: connReg,
+    coordinators: repos.webchatConversation,
     placement: placementResolver,
     memberSets: repos.memberSet,
     taskLocks: { sessions: repos.session, stores: repos.memberSet },

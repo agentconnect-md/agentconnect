@@ -22,6 +22,7 @@ import {
   WEBCHAT_MULTI_AGENT_FEATURE
 } from '@agentconnect.md/protocol'
 import type { AgentRecord, SessionMetaRecord } from '../../persistence/ports.js'
+import { servesSessionContent } from '../../domain/session-content.js'
 import { MAX_CONVERSATION_PEERS, platformIdentities, type ConversationPeerClaim } from '../../registry/webchatToken.js'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
@@ -222,12 +223,70 @@ export function webchatTokenRoutes(deps: HttpDeps) {
       }
       const { userId } = principal
       const conversationId = coordinatorConversationId(agent.orgId, userId, agent.id)
-      const existing = await deps.repos.webchatConversation.resumeBinding(conversationId, agent.orgId)
+      let existing = await deps.repos.webchatConversation.resumeBinding(conversationId, agent.orgId)
       if (existing && (existing.ownerUserId !== userId || existing.primaryAgentId !== agent.id)) {
         return { code: 404, body: { error: 'Not Found', statusCode: 404, message: 'conversation not found' } }
       }
-      if (existing && !(await everyTurnReachesItsContent(agent.orgId, existing.currentSessionIds))) {
-        return { code: 409, body: AGENT_MOVED }
+      if (existing?.currentSessionIds[0]) {
+        const session = await deps.repos.session.get(agent.orgId, existing.currentSessionIds[0])
+        const target = await deps.placementResolver.dispatchDaemon(agent)
+        if (!target || deps.daemonConns.get(target)?.state !== 'READY') {
+          return {
+            code: 409,
+            body: { error: 'Conflict', statusCode: 409, message: 'The agent is unavailable. Try again shortly.' }
+          }
+        }
+        if (session) {
+          const sharedStoreMembers = await deps.repos.memberSet.sharedStoreMemberIdsOf(session)
+          const reachesContent = servesSessionContent(
+            { recordedDaemonId: session.daemonId, sharedStoreMembers },
+            target
+          )
+          // A local source retires its coordinator at cutover, including a move that returns or rolls back here.
+          const retiredOnMove =
+            (existing.coordinatorResetBefore != null && session.startedAt <= existing.coordinatorResetBefore) ||
+            (session.contentSetId === null &&
+              session.contentStoreId === null &&
+              session.startedAt < agent.placementChangedAt)
+          if (!reachesContent || retiredOnMove) {
+            const reset =
+              existing.currentSessionRev !== undefined &&
+              (await deps.repos.webchatConversation.resetCoordinatorSession({
+                conversationId,
+                userId,
+                agentId: agent.id,
+                orgId: agent.orgId,
+                expectedPlacement: agent,
+                expectedPlacementChangedAt: agent.placementChangedAt,
+                expectedSessionId: session.id,
+                currentSessionRev: existing.currentSessionRev,
+                participantSessionRev: existing.participantSessionRev
+              }))
+            if (!reset) {
+              // A concurrent opener or first target milestone won; use its binding only if it is now reachable.
+              const currentAgent = await deps.repos.agent.get(agent.orgId, agent.id)
+              existing = await deps.repos.webchatConversation.resumeBinding(conversationId, agent.orgId)
+              if (
+                !currentAgent ||
+                currentAgent.placementChangedAt.getTime() !== agent.placementChangedAt.getTime() ||
+                !existing ||
+                existing.currentSessionIds.includes(session.id) ||
+                !(await everyTurnReachesItsContent(agent.orgId, existing.currentSessionIds))
+              ) {
+                return {
+                  code: 409,
+                  body: {
+                    error: 'Conflict',
+                    statusCode: 409,
+                    message: 'The conversation changed. Try opening it again.'
+                  }
+                }
+              }
+            } else {
+              existing = await deps.repos.webchatConversation.resumeBinding(conversationId, agent.orgId)
+            }
+          }
+        }
       }
       if (!existing) {
         await deps.repos.webchatConversation.ensure({ conversationId, userId, agentId: agent.id, orgId: agent.orgId })
@@ -262,7 +321,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Mint a webchat token',
           description:
-            'Mints a short-lived token the browser presents to the relay pool to start or resume a playground webchat session with this agent. A resume is allowed for the conversation owner, and for any non-viewer member who may continue every session it currently stands on (org-visible sessions; private ones stay owner-only). A resume answers 409 once an agent’s next turn would reach a machine that does not hold its session. With `coordinator`, the token is for the caller’s private conversation with the agent’s coordinator, created on first use and answered with its current session; it needs a daemon that reads Auto and the legacy webchat protocol.',
+            'Mints a short-lived token the browser presents to the relay pool to start or resume a playground webchat session with this agent. A resume is allowed for the conversation owner, and for any non-viewer member who may continue every session it currently stands on (org-visible sessions; private ones stay owner-only). A resume answers 409 once an agent’s next turn would reach a machine that does not hold its session. With `coordinator`, the token is for the caller’s private conversation with the agent’s coordinator, created on first use and answered with its current session; after a move leaves that session unavailable, the owner opens a fresh coordinator on the same conversation while old history stays in its original store. It needs a daemon that reads Auto and the legacy webchat protocol.',
           operationId: 'mintWebchatToken',
           params: Params,
           body: Body,
@@ -283,8 +342,20 @@ export function webchatTokenRoutes(deps: HttpDeps) {
         }
         const userId = req.principal!.userId
         if (req.body.coordinator) {
-          const minted = await mintCoordinator(req.principal!, agent, relayUrl, req.body.protocol)
-          return reply.code(minted.code).send(minted.body)
+          const release = deps.agentMutations.tryBeginMutation(agent.id)
+          if (!release)
+            return reply
+              .code(409)
+              .send({ error: 'Conflict', statusCode: 409, message: 'The agent is moving. Try again shortly.' })
+          try {
+            const current = await deps.repos.agent.get(agent.orgId, agent.id)
+            if (!current || !canView(current, ctxOf(req)))
+              return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
+            const minted = await mintCoordinator(req.principal!, current, relayUrl, req.body.protocol)
+            return reply.code(minted.code).send(minted.body)
+          } finally {
+            release()
+          }
         }
         const conversationId = req.body.conversationId?.toLowerCase() ?? randomUUID()
         const binding = { conversationId, userId, agentId: agent.id, orgId: agent.orgId }

@@ -1264,7 +1264,8 @@
       },
       "jumpToLatest": "Jump to latest",
       "attachFailed": "Couldn’t prepare that image.",
-      "fillOpenFailed": "This Fill card can’t be opened here: {reason}"
+      "fillOpenFailed": "This Fill card can’t be opened here: {reason}",
+      "coordinatorUnavailable": "Could not open this conversation. Try again."
     },
     "share": {
       "share": "Share",
@@ -1904,7 +1905,9 @@
       "theDaemon": "the daemon",
       "send": "Send",
       "byDecision": "By decision",
-      "addFiles": "Add files"
+      "addFiles": "Add files",
+      "coordinatorUnavailable": "Could not open this conversation. Your message is still here.",
+      "tryAgain": "Try again"
     },
     "blocked": {
       "offlineSuffix": " is offline. You can’t start a session until its daemon reconnects.",
@@ -4348,7 +4351,9 @@
         },
         "saving": "Saving…",
         "returnToFull": "Return to Full access"
-      }
+      },
+      "playgroundUnavailable": "Could not open this conversation. Try again.",
+      "tryAgain": "Try again"
     }
   },
   "Tools": {

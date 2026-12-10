@@ -1260,6 +1260,13 @@ already running takes the change on its next turn, with no `!new`.
     task answers in the message's thread, and the text the coordinator writes is shown as it writes
     it, so that text is its reply and holds nothing else.
   - It runs over the legacy webchat protocol; an AHP conversation stays an ordinary one for now.
+  - After a move that cannot resume its old session, opening the owner's coordinator keeps its
+    conversation id and atomically clears both current-session bindings. The next message starts a
+    new coordinator on the destination. A shared store that can continue the session retains it;
+    a local coordinator retired at cutover stays retired even after a return or rollback. A durable
+    reset watermark prevents earlier sessions from becoming current through delayed metadata.
+    Old sessions and their history remain on their original store. Failed entry stays an error the
+    member can retry, with an unsent home draft intact, rather than opening ordinary webchat.
 - New session opens an **ordinary webchat session** without the coordinator, as today. So does a
   home message sent with people picked (webchat-multi-agents.md §9.1): the coordinator conversation
   is its owner's own.

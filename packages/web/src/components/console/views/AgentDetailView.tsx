@@ -1098,6 +1098,7 @@ function AgentDetail() {
   const [actionsOpen, setActionsOpen] = useState(false)
   const [actionSaving, setActionSaving] = useState(false)
   const [actionErr, setActionErr] = useState<string | null>(null)
+  const [playgroundFailed, setPlaygroundFailed] = useState(false)
   const openActions = () => {
     setActionErr(null)
     setActionsOpen(true)
@@ -1269,6 +1270,7 @@ function AgentDetail() {
     da.outputMode && da.outputMode !== '—' ? da.outputMode[0]!.toUpperCase() + da.outputMode.slice(1) : da.outputMode
 
   const onPlayground = () => {
+    setPlaygroundFailed(false)
     // auto-session-mode.md §10: the playground is the member's private coordinator with the agent, on its session once it has one.
     void openAgentPlayground({
       agent: da,
@@ -1276,7 +1278,9 @@ function AgentDetail() {
       coordinator: opensCoordinator(da, daemons, memberSets),
       prewarm: prewarmsOnOpen(da, orgSetIds),
       openPlayground
-    }).then((id) => router.push(orgPath(`/sessions/${id}`)))
+    })
+      .then((id) => router.push(orgPath(`/sessions/${id}`)))
+      .catch(() => setPlaygroundFailed(true))
   }
   const pauseActionLabel = da.pause ? t('actions.unpause') : t('actions.pause')
   const pauseActionIcon = da.pause ? 'play' : 'pause'
@@ -1490,6 +1494,13 @@ function AgentDetail() {
           <Icon name={pauseActionIcon} size={18} />
         </button>
       </div>
+
+      {playgroundFailed && (
+        <div role="alert" className="mb-4 flex items-center gap-3 px-4 text-(--red-600) desktop:px-0">
+          <span>{t('playgroundUnavailable')}</span>
+          <Button onClick={onPlayground}>{t('tryAgain')}</Button>
+        </div>
+      )}
 
       {/* One tab strip: `.tab` styles desktop, `max-desktop:` utilities make it the phone's scrollable strip. */}
       <div className="flex gap-6 overflow-x-auto border-b border-(--border-default) bg-(--surface-card) px-4 [-webkit-overflow-scrolling:touch] desktop:mb-[18px] desktop:gap-0 desktop:overflow-x-visible desktop:bg-transparent desktop:px-0">

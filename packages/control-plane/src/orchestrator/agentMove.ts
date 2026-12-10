@@ -42,6 +42,7 @@ import type {
   CronRepo,
   MemberSetRepo,
   SessionRepo,
+  WebchatConversationRepo,
   AgentMoveOpts,
   AgentWorkspace,
   AgentWorkspaceCredential,
@@ -133,6 +134,7 @@ export interface AgentMoveDeps {
   collabRoutes: CollabRoutesService
   mutations: AgentMutationGate
   sessionOwners: { releaseSession(key: SessionKey): void }
+  coordinators?: Pick<WebchatConversationRepo, 'retireLocalCoordinators'>
   /** Set membership, for deciding whether a detached source is still an eligible holder of the
    *  new placement. Absent ⇒ no source is ever unstaged, the pre-pool behavior. */
   memberSets?: Pick<MemberSetRepo, 'setIdOf' | 'memberIdsOf'>
@@ -601,11 +603,13 @@ export class AgentMoveService {
     for (const sourceDaemonId of sourceDaemonIds) {
       const moveId = randomUUID()
       stagedSources.set(sourceDaemonId, moveId)
+      let detached = false
       try {
         requireAck(
           'source cutover',
           await this.detach(sourceDaemonId, agent.id, agent.orgId, { moveId, discardActiveTurns: true })
         )
+        detached = true
       } catch (err) {
         if (sourceDetachMode === 'required') {
           if (err instanceof AgentMoveFailed) throw err
@@ -615,6 +619,19 @@ export class AgentMoveService {
           { err, agentId: agent.id, sourceDaemonId, target: placementLabel(target) },
           'agent force reassign: source detach unconfirmed; continuing by operator request'
         )
+      }
+      if (detached) {
+        try {
+          await this.deps.coordinators?.retireLocalCoordinators(
+            agent.orgId,
+            agent.id,
+            sourceDaemonId,
+            agent.placementChangedAt
+          )
+        } catch (err) {
+          await this.bestEffortBootstrap('source restore after coordinator retirement failure', sourceDaemonId, agent)
+          throw new AgentMoveFailed('failed to record source coordinator retirement', err)
+        }
       }
       try {
         const released = await this.deps.assignments.releaseForAgent(agent.id, sourceDaemonId, new Date())

@@ -1391,21 +1391,26 @@ export default function SessionDetailView() {
     !session && !localSession && !sessionsLoading && !sessionDetailLoading ? playgroundAgentId(id) : undefined
   const reopenAgent = reopenAgentId ? agents.find((a) => a.id === reopenAgentId) : undefined
   const reopenedFrom = useRef<string | null>(null)
+  const [reopenFailed, setReopenFailed] = useState(false)
+  const [reopenAttempt, setReopenAttempt] = useState(0)
   useEffect(() => {
     if (!reopenAgent || reopenedFrom.current === id) return
     reopenedFrom.current = id
+    setReopenFailed(false)
     void openAgentPlayground({
       agent: reopenAgent,
       orgId: MOCK_MODE ? undefined : activeOrg?.id,
       coordinator: opensCoordinator(reopenAgent, daemons, memberSets),
       prewarm: prewarmsOnOpen(reopenAgent, orgSetIds),
       openPlayground
-    }).then((next) => {
-      // The draft and a hosted page's return parameters (`?cardSetup=`) follow the page to the session it reopened as.
-      moveComposerDraft(id, next)
-      router.replace(`${orgPath(`/sessions/${next}`)}${window.location.search}`)
     })
-  }, [id, reopenAgent, activeOrg?.id, daemons, memberSets, orgSetIds, openPlayground, router, orgPath])
+      .then((next) => {
+        // The draft and a hosted page's return parameters (`?cardSetup=`) follow the page to the session it reopened as.
+        moveComposerDraft(id, next)
+        router.replace(`${orgPath(`/sessions/${next}`)}${window.location.search}`)
+      })
+      .catch(() => setReopenFailed(true))
+  }, [id, reopenAgent, activeOrg?.id, daemons, memberSets, orgSetIds, openPlayground, router, orgPath, reopenAttempt])
   const decisionCatalog = useOptionalDecisionsPrototype()
   const agentRuntime = runtimeSelections[session?.id ?? '']?.runtime || session?.runtime || owner?.runtime || ''
   // Hoisted above this component's loading / not-found returns: a deep link renders it
@@ -2546,6 +2551,22 @@ export default function SessionDetailView() {
   }
 
   if (!session) {
+    if (reopenFailed)
+      return (
+        <SessionDetailFrame withDock={false}>
+          <div role="alert" className="card p-6">
+            <p>{t('coordinatorUnavailable')}</p>
+            <Button
+              onClick={() => {
+                reopenedFrom.current = null
+                setReopenAttempt((n) => n + 1)
+              }}
+            >
+              {t('tryAgain')}
+            </Button>
+          </div>
+        </SessionDetailFrame>
+      )
     // Shell owns detail navigation at both breakpoints; this branch only renders the
     // loading or not-found body.
     // Still pulling the sessions list — it's not "not found" until that settles.
