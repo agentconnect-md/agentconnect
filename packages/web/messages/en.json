@@ -8993,7 +8993,7 @@
       "agentEditorsHint": "Everyone who can edit this agent",
       "inherited": "From {folder}",
       "changeOnFolder": "This access comes from {folder}. Change it on the folder.",
-      "folderHint": "Everything in this folder and its subfolders inherits the access set here.",
+      "folderHint": "Items inherit this General access unless their owner changes it.",
       "role": {
         "viewer": "Viewer",
         "editor": "Editor"
@@ -9002,15 +9002,18 @@
       "transfer": "Transfer ownership",
       "remove": "Remove",
       "generalAccess": "General access",
+      "inheritedGeneral": "Inherited from its folder.",
       "tier": {
         "restricted": "Restricted",
         "conversation": "Anyone in the {place} conversation",
+        "namedConversation": "Anyone in {name}",
         "organization": "Everyone in {org}",
         "link": "Anyone with the link"
       },
       "tierHint": {
         "restricted": "Only people with access can open it.",
-        "conversation": "Current members of the conversation it was created in can open it.",
+        "conversation": "Current members of this conversation can open it.",
+        "namedConversation": "Current members of {name} can open it.",
         "organization": "Any member of {org} can open it.",
         "link": "Anyone with the link can open it, without signing in."
       },
@@ -9027,6 +9030,7 @@
         "public": {
           "title": "Share with anyone who has the link?",
           "body": "They won’t need to sign in.",
+          "fromConversation": "Access will extend beyond {name}, without sign-in.",
           "action": "Share"
         },
         "transfer": {
@@ -9252,12 +9256,12 @@
         "loadFailed": "Public links couldn’t be loaded. Try again later.",
         "forbidden": "Only organization owners can see the organization’s public links.",
         "foldersTitle": "Public folders",
-        "foldersDescription": "Folders anyone with the link can open, with everything in them. You can turn a folder’s link off or reset it without opening the folder.",
+        "foldersDescription": "Public folder links also open items inheriting their General access. You can turn a folder’s link off or reset it without opening the folder.",
         "folderColumn": "Folder",
         "cannotViewFolder": "You can’t open this folder",
         "openFolder": "Open folder",
         "revokeFolderTitle": "Turn off this folder’s public link?",
-        "revokeFolderBody": "The public link to “{name}” and everything in it will stop working immediately, and the folder becomes Restricted.",
+        "revokeFolderBody": "This public link to “{name}” and its inherited contents will stop working, and the folder becomes Restricted.",
         "resetFolderBody": "The public link to “{name}” will get a new address. The old address will stop working immediately for everyone who has it.",
         "foldersEmpty": "No public folders.",
         "foldersLoadFailed": "Public folders couldn’t be loaded. Try again later."

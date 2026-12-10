@@ -63,8 +63,64 @@ async function fixtures() {
     expect(res.statusCode).toBe(200)
     return res.json().shares[0] as { id: string; token: string | null; live: boolean; linkPath: string | null }
   }
-  return { h, dana, erin, call, read, folderOf, artifactIn, tier, address }
+  const readArtifact = (token: string) =>
+    as(dana).inject({
+      method: 'POST',
+      url: '/api/v1/artifact-shares/read',
+      payload: { token },
+      headers: { authorization: '' }
+    })
+  return { h, dana, erin, call, read, readArtifact, folderOf, artifactIn, tier, address }
 }
+
+describe('public General access overrides and moves', () => {
+  it('does not expose an overridden item or issue signed files through its ancestor token', async () => {
+    const { dana, call, read, folderOf, artifactIn, tier, address } = await fixtures()
+    const root = await folderOf(dana, 'Public')
+    const nested = await folderOf(dana, 'Nested', root)
+    const id = await artifactIn(dana, nested, 'Document')
+    await tier(dana, root, { tier: 'link' })
+    const { token } = await address(dana, root)
+    expect((await read('artifact', { token, artifactId: id })).statusCode).toBe(200)
+    const metadata = (await call(dana, 'GET', `/artifacts/${id}`)).json()
+    expect(metadata.sharing.generalAccess).toMatchObject({
+      inherited: true,
+      sourceFolderId: root,
+      linkPath: `/share/folders/${token}?artifact=${id}`
+    })
+    await call(dana, 'PUT', `/artifacts/${id}/general-access`, { tier: 'restricted' })
+    expect((await read('artifact', { token, artifactId: id })).statusCode).toBe(404)
+    expect((await read('file', { token, artifactId: id, path: 'index.html' })).statusCode).toBe(404)
+    expect((await read('files', { token, artifactId: id, paths: ['index.html'] })).statusCode).toBe(404)
+    expect((await read('read', { token, folderId: nested })).json().artifacts).toEqual([])
+    await tier(dana, nested, { tier: 'restricted' })
+    expect((await read('read', { token, folderId: nested })).statusCode).toBe(404)
+    expect((await read('read', { token })).json().folders).toEqual([])
+  })
+
+  it('closes the old standalone and folder links on a move but leaves a no-op intact', async () => {
+    const { dana, call, read, readArtifact, folderOf, artifactIn, tier, address } = await fixtures()
+    const a = await folderOf(dana, 'A')
+    const b = await folderOf(dana, 'B')
+    const id = await artifactIn(dana, a, 'Document')
+    await tier(dana, a, { tier: 'link' })
+    await tier(dana, b, { tier: 'link' })
+    const oldFolder = await address(dana, a)
+    const newFolder = await address(dana, b)
+    await call(dana, 'PUT', `/artifacts/${id}/general-access`, { tier: 'link' })
+    const standalone = (await call(dana, 'GET', `/artifacts/${id}/shares`)).json().shares[0]
+    const direct = () => call(dana, 'POST', `/artifacts/${id}/move`, { folderId: a })
+    expect((await direct()).json().artifact.sharing.generalAccess.inherited).toBe(false)
+    expect((await readArtifact(standalone.token)).statusCode).toBe(200)
+    await call(dana, 'POST', `/artifacts/${id}/move`, { folderId: b })
+    expect((await readArtifact(standalone.token)).statusCode).toBe(410)
+    expect((await read('artifact', { token: oldFolder.token, artifactId: id })).statusCode).toBe(404)
+    expect((await read('artifact', { token: newFolder.token, artifactId: id })).statusCode).toBe(200)
+    await call(dana, 'POST', `/artifacts/${id}/move`, { folderId: null })
+    expect((await read('artifact', { token: newFolder.token, artifactId: id })).statusCode).toBe(404)
+    expect((await call(dana, 'GET', `/artifacts/${id}`)).json().sharing.generalAccess.tier).toBe('restricted')
+  })
+})
 
 describe('a folder’s public address (§4.1, §15)', () => {
   it('turns on with Anyone with the link, off when leaving it, and comes back at the same address', async () => {
@@ -107,12 +163,12 @@ describe('a folder’s public address (§4.1, §15)', () => {
 })
 
 describe('a folder’s share page (§15)', () => {
-  it('lists what is in the folder and the folders in it, and opens everything under it whatever its own access', async () => {
+  it('lists and opens descendants that inherit its public General access', async () => {
     const { dana, read, folderOf, artifactIn, tier, address } = await fixtures()
     const root = await folderOf(dana, 'Launch')
     const nested = await folderOf(dana, 'Week 1', root)
     const outside = await folderOf(dana, 'Private')
-    // Each is Restricted itself; the folder's address opens what is under it, as in Drive.
+    // Moving them into a folder makes them inherit its General access.
     const inRoot = await artifactIn(dana, root, 'Plan')
     const deep = await artifactIn(dana, nested, 'Deep dive')
     const hidden = await artifactIn(dana, outside, 'Secret')

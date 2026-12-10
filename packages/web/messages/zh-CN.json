@@ -8993,7 +8993,7 @@
       "agentEditorsHint": "所有可以编辑此 Agent 的人",
       "inherited": "来自 {folder}",
       "changeOnFolder": "此访问权限来自 {folder}，请在该文件夹上更改。",
-      "folderHint": "此文件夹及其子文件夹中的所有内容都会继承这里设置的访问权限。",
+      "folderHint": "其中的内容继承此常规访问权限，除非其所有者另行修改。",
       "role": {
         "viewer": "查看者",
         "editor": "编辑者"
@@ -9002,15 +9002,18 @@
       "transfer": "转让所有权",
       "remove": "移除",
       "generalAccess": "常规访问权限",
+      "inheritedGeneral": "继承自文件夹。",
       "tier": {
         "restricted": "受限",
         "conversation": "{place} 会话中的任何人",
+        "namedConversation": "{name} 中的任何人",
         "organization": "{org} 的所有人",
         "link": "任何拥有链接的人"
       },
       "tierHint": {
         "restricted": "只有有权访问的人可以打开。",
-        "conversation": "创建此工件所在会话的当前成员可以打开。",
+        "conversation": "此会话中的当前成员可以打开。",
+        "namedConversation": "{name} 中的当前成员可以打开。",
         "organization": "{org} 的任何成员都可以打开。",
         "link": "任何拥有链接的人都可以打开，无需登录。"
       },
@@ -9027,6 +9030,7 @@
         "public": {
           "title": "分享给任何拥有链接的人？",
           "body": "对方无需登录即可打开。",
+          "fromConversation": "访问范围将超出 {name}，且无需登录。",
           "action": "分享"
         },
         "transfer": {
@@ -9252,12 +9256,12 @@
         "loadFailed": "无法加载公开链接，请稍后重试。",
         "forbidden": "只有组织所有者可以查看组织的公开链接。",
         "foldersTitle": "公开的文件夹",
-        "foldersDescription": "任何拥有链接的人都能打开这些文件夹及其中的全部内容。你无需打开文件夹即可关闭或重置它的链接。",
+        "foldersDescription": "公开文件夹链接也可打开继承其常规访问权限的内容。你无需打开文件夹即可关闭或重置它的链接。",
         "folderColumn": "文件夹",
         "cannotViewFolder": "你无法打开此文件夹",
         "openFolder": "打开文件夹",
         "revokeFolderTitle": "关闭此文件夹的公开链接？",
-        "revokeFolderBody": "“{name}”及其全部内容的公开链接将立即失效，此文件夹将变为受限。",
+        "revokeFolderBody": "此公开链接将无法再打开“{name}”及继承其权限的内容，此文件夹将变为受限。",
         "resetFolderBody": "“{name}”的公开链接将更换为新地址，旧地址将立即对所有人失效。",
         "foldersEmpty": "没有公开的文件夹。",
         "foldersLoadFailed": "无法加载公开的文件夹，请稍后重试。"

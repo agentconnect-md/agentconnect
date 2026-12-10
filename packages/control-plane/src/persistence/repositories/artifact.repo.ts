@@ -1,5 +1,6 @@
 // PgArtifactRepo — artifacts and their revisions (artifacts.md §4); metadata only, the bytes live in the transfer bucket.
 import { randomUUID } from 'node:crypto'
+import { holdArtifactTree, refreshArtifactGeneralAccess } from './artifact-general-access.js'
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
 import type {
   ArtifactAccess,
@@ -124,6 +125,10 @@ export function toFolderSharing(row: ArtifactFolder & { access: ArtifactAccess[]
     ownerIdentity: row.ownerIdentity,
     generalAccess: row.generalAccess,
     generalAccessRole: row.generalAccessRole,
+    generalAccessOverride: row.generalAccessOverride,
+    generalAccessProvider: row.generalAccessProvider,
+    generalAccessScopeId: row.generalAccessScopeId,
+    generalAccessSourceId: row.generalAccessSourceId,
     listed: row.listed,
     editorsCanShare: row.editorsCanShare,
     externalProvider: row.externalProvider,
@@ -144,6 +149,10 @@ export function toArtifact(row: ArtifactRow): ArtifactRecord {
     title: row.title,
     generalAccess: row.generalAccess,
     generalAccessRole: row.generalAccessRole,
+    generalAccessOverride: row.generalAccessOverride,
+    generalAccessProvider: row.generalAccessProvider,
+    generalAccessScopeId: row.generalAccessScopeId,
+    generalAccessSourceId: row.generalAccessSourceId,
     listed: row.listed,
     editorsCanShare: row.editorsCanShare,
     accessEntries: entriesOf(row.access),
@@ -361,20 +370,26 @@ function conversationTierWhere(viewer: ArtifactViewer): SharedWhere | null {
   if (!conversations) return null
   return {
     generalAccess: 'conversation',
-    externalProvider: { in: conversations.providers },
-    externalScopeId: { in: conversations.scopes }
+    OR: [
+      { generalAccessProvider: { in: conversations.providers }, generalAccessScopeId: { in: conversations.scopes } },
+      {
+        generalAccessScopeId: null,
+        externalProvider: { in: conversations.providers },
+        externalScopeId: { in: conversations.scopes }
+      }
+    ]
   }
 }
 
 /** What gives the viewer a role on an artifact or folder by itself, without the folders above: `roleWithin`'s own sources and D21. */
-function ownRoleArms(viewer: ArtifactViewer): SharedWhere[] {
+function ownRoleArms(viewer: ArtifactViewer, includeGeneral = true): SharedWhere[] {
   const identities = [...viewer.identitySet]
-  const arms: SharedWhere[] = [{ generalAccess: 'organization' }]
+  const arms: SharedWhere[] = includeGeneral ? [{ generalAccess: 'organization' }] : []
   if (identities.length > 0) arms.push({ ownerIdentity: { in: identities } })
   // A missing owner's stand-in sees a Restricted object; a wider one only through the arms below (D21).
   if (viewer.principal.role === 'owner') arms.push({ ownerIdentity: null, generalAccess: 'restricted' })
   const tier = conversationTierWhere(viewer)
-  if (tier) arms.push(tier)
+  if (tier && includeGeneral) arms.push(tier)
   arms.push({ access: { some: { OR: entriesIncludingWhere(viewer) } } })
   return arms
 }
@@ -382,7 +397,7 @@ function ownRoleArms(viewer: ArtifactViewer): SharedWhere[] {
 /** Closure rows from `from` to the cap whose ancestor gives the viewer a role by itself (rule 9 within MAX_FOLDER_DEPTH). */
 function inheritedWhere(viewer: ArtifactViewer, from: 0 | 1): Prisma.ArtifactFolderPathListRelationFilter {
   return {
-    some: { depth: { gte: from, lt: from + MAX_FOLDER_DEPTH }, ancestor: { is: { OR: ownRoleArms(viewer) } } }
+    some: { depth: { gte: from, lt: from + MAX_FOLDER_DEPTH }, ancestor: { is: { OR: ownRoleArms(viewer, false) } } }
   }
 }
 
@@ -415,10 +430,10 @@ function placeCondition(viewer: ArtifactViewer, place: ArtifactPlace): SharedWhe
     case 'shared': {
       const tier = conversationTierWhere(viewer)
       const through: SharedWhere[] = [
-        { generalAccess: 'organization' },
+        { generalAccess: 'organization', generalAccessOverride: true },
         { access: { some: { OR: entriesIncludingWhere(viewer) } } }
       ]
-      if (tier) through.push(tier)
+      if (tier) through.push({ ...tier, generalAccessOverride: true })
       // NOT on a nullable column drops its nulls in SQL, so a missing owner is kept explicitly where it is not mine.
       const notOwned: SharedWhere =
         identities.length === 0 ? {} : { OR: [{ ownerIdentity: null }, { NOT: { ownerIdentity: { in: identities } } }] }
@@ -561,11 +576,12 @@ export function sharingStateOf(record: Omit<ArtifactFolderSharingRecord, 'id' | 
   return {
     generalAccess: record.generalAccess,
     generalAccessRole: record.generalAccessRole,
+    generalAccessOverride: record.generalAccessOverride,
     listed: record.listed,
     editorsCanShare: record.editorsCanShare,
     entries: record.accessEntries,
-    externalProvider: record.externalProvider,
-    externalScopeId: record.externalScopeId
+    externalProvider: record.generalAccessProvider ?? record.externalProvider,
+    externalScopeId: record.generalAccessScopeId ?? record.externalScopeId
   }
 }
 
@@ -716,6 +732,7 @@ export class PgArtifactRepo implements ArtifactRepo {
     if (replayed) return replayed
     try {
       return await withAmbientTx(this.db, async (tx) => {
+        await holdArtifactTree(tx, artifact.orgId)
         // The source's row lock comes before the organization's, as an append takes them; retention now sees this fork.
         if (!(await holdSource(tx, source))) return null
         return await this.insertFirst(tx, artifact, revision, limits)
@@ -736,6 +753,7 @@ export class PgArtifactRepo implements ArtifactRepo {
     limits?: ArtifactPublishLimits
   ): Promise<ArtifactPublishResult> {
     const id = randomUUID()
+    await holdArtifactTree(tx, artifact.orgId)
     await holdOrgTotal(tx, artifact.orgId, manifestBytes(revision.manifest), limits)
     const sharing = artifact.sharing ?? migratedSharing(artifact, null)
     // A share lock keeps the folder until this commits; one deleted meanwhile leaves the artifact at the top level (§15).
@@ -745,9 +763,12 @@ export class PgArtifactRepo implements ArtifactRepo {
         SELECT "id" FROM "artifact_folder" WHERE "id" = ${artifact.folderId}::uuid AND "orgId" = ${artifact.orgId} FOR SHARE`
       folderId = held[0]?.id ?? null
     }
-    const created = await tx.artifact.create({
+    await tx.artifact.create({
       include: WITH_ACCESS,
       data: {
+        generalAccessOverride: folderId === null || artifact.notesSource != null,
+        generalAccessProvider: artifact.externalProvider,
+        generalAccessScopeId: artifact.externalScopeId,
         generalAccess: sharing.generalAccess,
         generalAccessRole: sharing.generalAccessRole,
         listed: sharing.listed,
@@ -780,6 +801,8 @@ export class PgArtifactRepo implements ArtifactRepo {
     const first = await tx.artifactRevision.create({
       data: { ...revisionData(revision, id, 1, retention), baseRevision: null }
     })
+    await refreshArtifactGeneralAccess(tx, artifact.orgId, id)
+    const created = await tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS })
     return { artifact: toArtifact(created), revision: toRevision(first), replayed: false }
   }
 
@@ -1144,14 +1167,14 @@ export class PgArtifactRepo implements ArtifactRepo {
     // The scopes and agents general access and the lists name, folders' included, so a list read in SQL has every provider answer it needs.
     const [conversations, folderConversations, scopeEntries, agentEntries] = await Promise.all([
       this.db.artifact.findMany({
-        where: { orgId, generalAccess: 'conversation', externalScopeId: { not: null } },
-        select: { externalScopeId: true },
-        distinct: ['externalScopeId']
+        where: { orgId, generalAccess: 'conversation' },
+        select: { externalScopeId: true, generalAccessScopeId: true },
+        distinct: ['externalScopeId', 'generalAccessScopeId']
       }),
       this.db.artifactFolder.findMany({
-        where: { orgId, generalAccess: 'conversation', externalScopeId: { not: null } },
-        select: { externalScopeId: true },
-        distinct: ['externalScopeId']
+        where: { orgId, generalAccess: 'conversation' },
+        select: { externalScopeId: true, generalAccessScopeId: true },
+        distinct: ['externalScopeId', 'generalAccessScopeId']
       }),
       this.db.artifactAccess.findMany({
         where: { orgId, principal: 'conversation', externalScopeId: { not: null } },
@@ -1164,9 +1187,11 @@ export class PgArtifactRepo implements ArtifactRepo {
         distinct: ['agentId']
       })
     ])
-    const scopes = [...conversations, ...folderConversations, ...scopeEntries].flatMap((row) =>
-      row.externalScopeId ? [row.externalScopeId] : []
-    )
+    const scopes = [
+      ...conversations.map((row) => row.generalAccessScopeId ?? row.externalScopeId),
+      ...folderConversations.map((row) => row.generalAccessScopeId ?? row.externalScopeId),
+      ...scopeEntries.map((row) => row.externalScopeId)
+    ].filter((scope): scope is string => scope !== null)
     return {
       externalScopeIds: [...new Set(scopes)],
       editorsAgentIds: agentEntries.flatMap((row) => (row.agentId ? [row.agentId] : []))
@@ -1223,6 +1248,7 @@ export class PgArtifactRepo implements ArtifactRepo {
     byIdentity?: string
   ): Promise<ArtifactRecord | null> {
     return withAmbientTx(this.db, async (tx) => {
+      await holdArtifactTree(tx, orgId)
       const row = await lockedArtifact(tx, orgId, id)
       if (!row) return null
       // The `latest` link as it stands now, read under the lock, so a delayed caller never acts on a link already changed.
@@ -1238,6 +1264,10 @@ export class PgArtifactRepo implements ArtifactRepo {
         where: { id },
         include: WITH_ACCESS,
         data: {
+          generalAccessOverride: next.generalAccessOverride ?? true,
+          generalAccessProvider: next.externalProvider,
+          generalAccessScopeId: next.externalScopeId,
+          generalAccessSourceId: next.generalAccessOverride !== false ? null : row.generalAccessSourceId,
           generalAccess: next.generalAccess,
           generalAccessRole: next.generalAccessRole,
           listed: next.listed,
@@ -1278,6 +1308,7 @@ export class PgArtifactRepo implements ArtifactRepo {
     folderId: string | null
   ): Promise<ArtifactRecord | 'folder-gone' | null> {
     return withAmbientTx(this.db, async (tx) => {
+      await holdArtifactTree(tx, orgId)
       const row = await lockedArtifact(tx, orgId, id)
       if (!row) return null
       if (row.folderId === folderId) return toArtifact(row)
@@ -1287,12 +1318,13 @@ export class PgArtifactRepo implements ArtifactRepo {
           SELECT "id" FROM "artifact_folder" WHERE "id" = ${folderId}::uuid AND "orgId" = ${orgId} FOR SHARE`
         if (held.length === 0) return 'folder-gone'
       }
-      const moved = await tx.artifact.update({
+      await tx.artifact.update({
         where: { id },
         include: WITH_ACCESS,
-        data: { folderId, updatedAt: new Date() }
+        data: { folderId, generalAccessOverride: false, updatedAt: new Date() }
       })
-      return toArtifact(moved)
+      await refreshArtifactGeneralAccess(tx, orgId, id)
+      return toArtifact(await tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS }))
     })
   }
 
@@ -1301,8 +1333,13 @@ export class PgArtifactRepo implements ArtifactRepo {
     return row ? toArtifact(row) : null
   }
 
-  async listInFolder(orgId: string, folderId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {
-    return this.page({ orgId, folderId }, page)
+  async listInFolder(
+    orgId: string,
+    folderId: string,
+    page: ArtifactPageQuery,
+    publicRootId: string
+  ): Promise<ArtifactRecord[]> {
+    return this.page({ orgId, folderId, generalAccess: 'link', generalAccessSourceId: publicRootId }, page)
   }
 
   async listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {

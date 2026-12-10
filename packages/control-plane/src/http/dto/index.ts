@@ -5650,10 +5650,19 @@ const ArtifactAccessEntryDto = z.object({
 const ArtifactSharingDto = z.object({
   owner: ArtifactPersonDto.nullable(),
   /** `role` is meaningless for `restricted`; `listed` is true only for an `organization` tier on the Artifacts page. */
-  generalAccess: z.object({ tier: ArtifactGeneralAccessTierDto, role: ArtifactGrantRoleDto, listed: z.boolean() }),
+  generalAccess: z.object({
+    tier: ArtifactGeneralAccessTierDto,
+    role: ArtifactGrantRoleDto,
+    listed: z.boolean(),
+    inherited: z.boolean().optional(),
+    sourceFolderId: z.string().nullable().optional(),
+    linkPath: z.string().nullable().optional()
+  }),
   editorsCanShare: z.boolean(),
-  /** The conversation `conversation` general access refers to, recorded at creation; null when there is none. */
-  conversation: z.object({ provider: z.string(), scopeId: z.string() }).nullable(),
+  /** The effective conversation scope, inherited or recorded at creation; null when neither is available. */
+  conversation: z
+    .object({ provider: z.string(), scopeId: z.string(), displayName: z.string().nullable().optional() })
+    .nullable(),
   entries: z.array(ArtifactAccessEntryDto)
 })
 export const ArtifactDto = z.object({

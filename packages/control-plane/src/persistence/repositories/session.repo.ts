@@ -1908,6 +1908,23 @@ export class PgSessionRepo implements SessionRepo {
     return rows.map(toExternalScopeRecord)
   }
 
+  async externalScopeName(orgId: OrgId, provider: string, scopeId: string): Promise<string | null> {
+    const named = await this.db.sessionMeta.findFirst({
+      where: {
+        orgId,
+        platform: provider,
+        externalProvider: provider,
+        externalScopeId: scopeId,
+        externalResolution: 'settled',
+        channelName: { not: null },
+        externalScope: { is: { orgId, provider, resourceKind: { in: ['channel', 'conversation'] }, revokedAt: null } }
+      },
+      select: { channelName: true },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }]
+    })
+    return named?.channelName?.trim() || null
+  }
+
   async getExternalAccessPolicy(orgId: OrgId, provider: string): Promise<SessionExternalAccessPolicyRecord | null> {
     const policy = await this.db.sessionExternalAccessPolicy.findUnique({
       where: { orgId_provider: { orgId, provider } }

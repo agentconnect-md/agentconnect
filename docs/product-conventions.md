@@ -1036,16 +1036,27 @@ owner changes the list and general access; everyone else sees them read-only. **
 console address, or the public share page under Anyone with the link; either opens the latest
 revision, and the dialog has no link to one revision. Someone who may not share sees who has
 access and Copy link, with no controls. On a phone the dialog is a bottom sheet.
-A folder has the same dialog, on the folder's routes, with a note that everything in it gets
-what it gives. Anyone with the link on a folder turns on its public page, first saying that
-everything in it, including what is put in it later, opens for anyone holding the link; Copy
-link then copies that page's address, and the folder's console address under every other tier.
-On an item in a folder, the entries and the
-general access each folder above it gives (its list, its owner as an editor, and the widest
-general access) are shown greyed with "From <folder>"; an own entry the folder matches or
-exceeds shows as the folder's. Raising an inherited role adds the entry on the item; lowering
-it, or lowering general access the folder already gives, changes nothing and says "Change it on
-the folder".
+General access names its actual conversation when the reader independently passes that
+conversation's access check, for example “Anyone in #marketing”. An inherited value uses
+the granting folder's scope. With no authorized name, keep the accurate platform fallback;
+public share pages do not disclose channel names. A platform-confirmed open channel defaults
+new root artifacts/folders to Anyone with the link · Viewer. Trust current platform type,
+privacy and admission metadata, never names, usernames supplied by a caller, or an outer
+server's publicity alone. Unknown/private/DM cases keep the existing restricted fallback.
+This creation default never rewrites an owner's explicit choice or existing records when a
+channel later changes visibility; folder inheritance and real-move resets take precedence.
+See artifacts.md D54 for each platform's evidence and limitations.
+
+A folder has the same dialog. General access is one effective value for both owners and
+read-only viewers: without an override it inherits the parent folder’s tier, role and actual
+conversation scope. Only the owner can override it, including Restricted; ancestor General
+access then stops granting on that item. Parent changes propagate only through items without
+an override. A real move clears the moved item’s setting and old public links, then inherits
+the destination or becomes Restricted at root; a same-parent move changes nothing. Ownership
+and direct People with access entries stay. Named grants inherited from folders still appear
+with “From <folder>” and follow the existing rules; only lowering those named grants says
+“Change it on the folder.” An inherited public choice copies the granting folder’s link to
+this item; that token cannot open an overridden item. See D53 in the artifact design.
 The viewer's info line and the conversation card name each live link's kind and audience,
 never its address. A share page names "Latest revision (rN)", and reloads itself when the link
 moves on while it is open; a link that was fixed to one revision answers "This link has been
@@ -1205,7 +1216,7 @@ person the turn acts as can open, with their role on each.
 - **Sharing is the Share dialog.** Toward a control plane that also serves share links, the
   session gets `shareArtifact` and `unshareArtifact`, which only the artifact's owner may use. Toward a control plane that takes
   general access (`artifact-sharing-v1`), `shareArtifact` sets it as the console's Share
-  dialog does: Restricted, Anyone in the conversation (only for an artifact made in one),
+  dialog does: Restricted, Anyone in the conversation (its inherited scope, or its creation scope),
   the organization or Anyone with the link, with
   Viewer or Editor for the last three. Anyone with the link turns on the artifact's public
   link, which opens its newest revision; leaving it turns that link off, and choosing it
@@ -1239,9 +1250,9 @@ person the turn acts as can open, with their role on each.
   (`artifact-folders-v1`), the session also gets `listArtifactFolders`, the folders the person
   can open with their role on each, who can open it and its console link, and
   `createArtifactFolder`, which makes one that is theirs, at their top level or in a folder they
-  can edit. A folder the agent makes in a channel is open to that conversation's members as
-  viewers, and one made elsewhere follows where it was made as a new artifact does; a folder
-  made in the console is Restricted. `publishArtifact` takes a `folderId` for a new artifact:
+  can edit. A new nested folder inherits its parent’s General access; a root folder follows
+  where it was made: public Viewer in a confirmed open channel, otherwise the existing scoped
+  default, or Restricted in the console. `publishArtifact` takes a `folderId` for a new artifact:
   it goes in only when the person can edit the folder, stays theirs and gets what the folder
   grants. When it cannot go in, because the person only views the folder, cannot see it or is
   not a linked member, it is published at their top level anyway and the result says why, for

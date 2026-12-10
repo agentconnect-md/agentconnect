@@ -62,6 +62,112 @@ async function fixtures() {
 const folderIdOf = async (artifactId: string) =>
   (await prisma.artifact.findUniqueOrThrow({ where: { id: artifactId } })).folderId
 
+describe('one effective General access with owner overrides', () => {
+  it('inherits through ancestors, permits a Private override, and preserves named grants and owner-only sharing', async () => {
+    const { dana, erin, vic, call, folderOf, artifactOf, share, moveArtifact, role } = await fixtures()
+    const top = await folderOf(dana, 'Team')
+    const nested = await folderOf(dana, 'Drafts', top)
+    const id = await artifactOf(dana)
+    const tier = (path: string, value: string, role = 'viewer') =>
+      call(dana, 'PUT', `${path}/general-access`, { tier: value, role })
+    await tier(`/artifact-folders/${top}`, 'organization')
+    await moveArtifact(dana, id, nested)
+    const read = () => call(dana, 'GET', `/artifacts/${id}`)
+    expect((await read()).json().sharing.generalAccess).toMatchObject({
+      tier: 'organization',
+      role: 'viewer',
+      inherited: true,
+      sourceFolderId: top
+    })
+    expect(await role(erin, id)).toBe('viewer')
+    expect(JSON.stringify((await call(erin, 'GET', '/artifacts?place=shared')).json())).not.toContain(id)
+    await tier(`/artifact-folders/${top}`, 'organization', 'editor')
+    expect(await role(erin, id)).toBe('editor')
+    await share(dana, `/artifacts/${id}`, vic, 'editor')
+    expect((await call(vic, 'PUT', `/artifacts/${id}/general-access`, { tier: 'restricted' })).statusCode).toBe(403)
+    await tier(`/artifacts/${id}`, 'restricted')
+    expect((await read()).json()).toMatchObject({
+      viewerIsOwner: true,
+      permissions: { share: true },
+      sharing: { generalAccess: { tier: 'restricted', inherited: false, sourceFolderId: null } }
+    })
+    expect(await role(erin, id)).toBe(404)
+    expect(await role(vic, id)).toBe('editor')
+    await tier(`/artifact-folders/${top}`, 'organization')
+    expect(await role(erin, id)).toBe(404)
+    await tier(`/artifacts/${id}`, 'organization')
+    await tier(`/artifact-folders/${top}`, 'organization', 'editor')
+    expect(await role(erin, id)).toBe('viewer')
+    expect(await role(vic, id)).toBe('editor')
+    const list = await call(erin, 'GET', '/artifacts')
+    expect(list.statusCode).toBe(200)
+    expect(JSON.stringify(list.json())).toContain(id)
+  })
+
+  it('clears an override only on a real move, inherits the destination, and becomes Private at root', async () => {
+    const { dana, erin, vic, call, folderOf, artifactOf, share, moveArtifact, role } = await fixtures()
+    const a = await folderOf(dana, 'A')
+    const b = await folderOf(dana, 'B')
+    await call(dana, 'PUT', `/artifact-folders/${a}/general-access`, { tier: 'organization', role: 'editor' })
+    const id = await artifactOf(dana)
+    await share(dana, `/artifacts/${id}`, vic, 'viewer')
+    await moveArtifact(dana, id, a)
+    await call(dana, 'PUT', `/artifacts/${id}/general-access`, { tier: 'organization', role: 'viewer' })
+    const same = await moveArtifact(dana, id, a)
+    expect(same.json()).toMatchObject({
+      losesAccess: [],
+      artifact: { sharing: { generalAccess: { role: 'viewer', inherited: false } } }
+    })
+    await moveArtifact(dana, id, b)
+    expect(await role(erin, id)).toBe(404)
+    expect(await role(vic, id)).toBe('viewer')
+    expect((await call(dana, 'GET', `/artifacts/${id}`)).json().sharing.generalAccess).toMatchObject({
+      tier: 'restricted',
+      inherited: true
+    })
+    await call(dana, 'PUT', `/artifact-folders/${b}/general-access`, { tier: 'organization' })
+    expect(await role(erin, id)).toBe('viewer')
+    await moveArtifact(dana, id, null)
+    expect(await role(erin, id)).toBe(404)
+    expect(await role(vic, id)).toBe('viewer')
+    const atRoot = (await call(dana, 'GET', `/artifacts/${id}`)).json()
+    expect(atRoot).toMatchObject({
+      folder: null,
+      viewerIsOwner: true,
+      sharing: { generalAccess: { tier: 'restricted', sourceFolderId: null } }
+    })
+    await moveArtifact(dana, id, a)
+    expect(await role(erin, id)).toBe('editor')
+  })
+
+  it('keeps an explicit same-value choice and resets a moved folder without resetting its descendants overrides', async () => {
+    const { dana, erin, call, folderOf, artifactOf, moveArtifact, moveFolder, role } = await fixtures()
+    const a = await folderOf(dana, 'A')
+    const b = await folderOf(dana, 'B')
+    await call(dana, 'PUT', `/artifact-folders/${a}/general-access`, { tier: 'organization' })
+    const nested = await folderOf(dana, 'Nested', a)
+    const inherited = await artifactOf(dana)
+    const overridden = await artifactOf(dana)
+    await moveArtifact(dana, inherited, nested)
+    await moveArtifact(dana, overridden, nested)
+    await call(dana, 'PUT', `/artifacts/${overridden}/general-access`, { tier: 'organization', role: 'viewer' })
+    await call(dana, 'PUT', `/artifact-folders/${a}/general-access`, { tier: 'restricted' })
+    expect(await role(erin, inherited)).toBe(404)
+    expect(await role(erin, overridden)).toBe('viewer')
+    await call(dana, 'PUT', `/artifact-folders/${nested}/general-access`, { tier: 'organization', role: 'editor' })
+    await moveFolder(dana, nested, a)
+    expect((await call(dana, 'GET', `/artifact-folders/${nested}`)).json().sharing.generalAccess.inherited).toBe(false)
+    expect(await role(erin, inherited)).toBe('editor')
+    await moveFolder(dana, nested, b)
+    expect(await role(erin, inherited)).toBe(404)
+    expect(await role(erin, overridden)).toBe('viewer')
+    expect((await call(dana, 'GET', `/artifact-folders/${nested}`)).json().sharing.generalAccess).toMatchObject({
+      tier: 'restricted',
+      inherited: true
+    })
+  })
+})
+
 describe('folders: creating and what a folder gives (rules 8 to 10)', () => {
   it('lets any member create at their top level, and only editors create in a folder; the creator owns it', async () => {
     const { dana, erin, vic, olga, call, folderOf, share } = await fixtures()

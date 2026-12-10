@@ -361,11 +361,11 @@ export function accessSummary(artifact: SharedObjectRecord, ownerName: string | 
       // D43: the organization tier is always listed.
       listed: artifact.generalAccess === 'organization'
     },
-    ...(artifact.generalAccess === 'conversation' && artifact.externalProvider
-      ? { conversationProvider: artifact.externalProvider }
+    ...(artifact.generalAccess === 'conversation' && (artifact.generalAccessProvider ?? artifact.externalProvider)
+      ? { conversationProvider: (artifact.generalAccessProvider ?? artifact.externalProvider)! }
       : {}),
     entries: artifact.accessEntries.length,
-    public: artifact.generalAccess === 'link' || artifact.folders.some((folder) => folder.generalAccess === 'link')
+    public: artifact.generalAccess === 'link'
   }
 }
 
@@ -434,7 +434,11 @@ function legacyInitiatorOf(person: TurnPerson): ArtifactInitiator {
 }
 
 /** §6.2: a new artifact's general access and list by where it was created; the owner alone is on the list. */
-export function defaultSharing(session: SessionMetaRecord, person: Pick<TurnPerson, 'trigger'>): MigratedSharing {
+export function defaultSharing(
+  session: SessionMetaRecord,
+  person: Pick<TurnPerson, 'trigger'>,
+  publicConversation = false
+): MigratedSharing {
   const restricted: MigratedSharing = {
     generalAccess: 'restricted',
     generalAccessRole: 'viewer',
@@ -454,10 +458,12 @@ export function defaultSharing(session: SessionMetaRecord, person: Pick<TurnPers
         entries: [{ principal: { kind: 'agentEditors', agentId: session.agentId }, role: 'editor' }]
       }
     case 'org':
-      return { ...restricted, generalAccess: 'organization', listed: true }
+      return publicConversation
+        ? { ...restricted, generalAccess: 'link' }
+        : { ...restricted, generalAccess: 'organization', listed: true }
     case 'external':
       return session.externalResolution === 'settled' && session.externalProvider && session.externalScopeId
-        ? { ...restricted, generalAccess: 'conversation' }
+        ? { ...restricted, generalAccess: publicConversation ? 'link' : 'conversation' }
         : restricted
   }
 }
@@ -801,6 +807,26 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return `/${encodeURIComponent(slug)}/artifacts?folder=${folder.id}`
   }
 
+  // Public output links use the effective source; inherited items never mint a standalone token.
+  const publicAddress = async (
+    object: ArtifactRecord | ArtifactFolderRecord
+  ): Promise<{ linkPath: string; link?: string } | undefined> => {
+    if (object.generalAccess !== 'link' || !deps.shares) return undefined
+    const folderId = object.generalAccessSourceId ?? ('parentId' in object ? object.id : null)
+    const share = folderId
+      ? await deps.shares.folderLink(object.orgId, folderId)
+      : (await deps.shares.listActive(object.orgId, object.id)).find(
+          (s) => s.kind === 'latest' && s.audience === 'public'
+        )
+    if (!share || share.revokedAt) return undefined
+    const address = await deps.shares.linkOf(share)
+    if (!address) return undefined
+    const suffix = object.generalAccessSourceId
+      ? `?${'folderId' in object ? 'artifact' : 'folder'}=${encodeURIComponent(object.id)}`
+      : ''
+    return { linkPath: address.linkPath + suffix, ...(address.link ? { link: address.link + suffix } : {}) }
+  }
+
   /** A folder as the agent sees it; `viewer` is null for a person who is no member, who only ever sees what they just created. */
   const folderSummary = async (
     folder: ArtifactFolderRecord,
@@ -815,6 +841,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       path: above.reverse().map((f) => f.name),
       role: (viewer ? artifactRoleOf(sharingOf(folder), viewer) : null) ?? 'owner',
       access: accessSummary(folder, await ownerNameOf(folder)),
+      publicLink: await publicAddress(folder),
       linkPath,
       ...absolute(linkPath),
       updatedAt: folder.updatedAt.toISOString()
@@ -886,6 +913,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
   }
 
   const published = async (artifact: ArtifactRecord, revision: number): Promise<ArtifactPublished> => {
+    // Completion and its idempotent replay establish a new public default; current owner overrides and moves still win.
+    if (artifact.generalAccess === 'link' && artifact.generalAccessOverride !== false && deps.shares) {
+      await deps.shares.latestPublic(artifact.orgId, artifact.id, artifact.ownerIdentity ?? 'system')
+      artifact = (await artifacts.get(artifact.orgId, artifact.id)) ?? artifact
+    }
     const linkPath = await linkPathOf(artifact, revision)
     // Every live link and its audience, so the agent can tell who sees this revision (§7.2).
     const links = await liveLinks(artifact)
@@ -898,7 +930,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       audience: audienceSummary(artifact),
       ...(links ? { links } : {}),
       ...(await forkedFromOf(artifact, revision)),
-      access: accessSummary(artifact, await ownerNameOf(artifact))
+      access: accessSummary(artifact, await ownerNameOf(artifact)),
+      publicLink: await publicAddress(artifact)
     }
   }
 
@@ -994,11 +1027,18 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           legacyInitiatorOf(person)
         )
         const notes = person.kind === 'notes'
+        const sharing = notes
+          ? migratedSharing(legacy, null)
+          : defaultSharing(session, person, !!req.publicConversation && !!deps.shares)
         return artifacts.create(
           {
             ...legacy,
             ownerIdentity: notes ? legacy.ownerIdentity : (person.identity ?? null),
-            sharing: notes ? migratedSharing(legacy, null) : defaultSharing(session, person),
+            sharing,
+            // A confirmed public-channel default grants a link, not a conversation-scoped choice.
+            ...(sharing.generalAccess === 'link'
+              ? { visibility: 'private' as const, externalProvider: null, externalScopeId: null }
+              : {}),
             title,
             originSessionId: req.sessionId,
             ...(placement && 'folder' in placement ? { folderId: placement.folder.id } : {})
@@ -1321,7 +1361,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         throw new ArtifactRefusal(
           'no-conversation',
           'CONFLICT',
-          'this artifact was not created in a conversation, so Anyone in the conversation is not available for it'
+          'this artifact has no effective or creation conversation scope, so Anyone in the conversation is not available for it'
         )
       }
       if (set.state === 'gone') throw notFound()
@@ -1461,8 +1501,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         }
         parentId = parent.folder.id
       }
-      // §15: made in a channel, Anyone in the conversation · Viewer; elsewhere what §6.2 gives a new artifact there.
-      const sharing = defaultSharing(session, person)
+      // Root folders use the creation audience, including confirmed public channels; nested folders inherit.
+      const sharing = defaultSharing(session, person, !!req.publicConversation && !!deps.shares)
       const conversation = sharing.generalAccess === 'conversation'
       const created = await folders.create({
         orgId,
@@ -1476,6 +1516,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (created === 'parent-gone') throw notFound()
       if (created === 'too-deep') {
         throw new ArtifactRefusal('folder-too-deep', 'CONFLICT', 'folders nest at most 20 levels deep')
+      }
+      if (created.generalAccess === 'link' && created.generalAccessOverride !== false && deps.shares) {
+        await deps.shares.folderPublic(orgId, created.id, created.ownerIdentity ?? 'system')
       }
       return folderSummary(created, await viewerOfFolder(created, person))
     },

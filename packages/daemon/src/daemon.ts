@@ -1242,6 +1242,7 @@ import { localWorkspaceFs, type WorkspaceFs } from './workspace/workspace-fs.js'
 import { attachmentFileName, type SaveAttachmentResult } from './mcp/ops/platform-reads.js'
 import { saveAttachmentTo, type SaveAttachmentTarget } from './mcp/ops/save-attachment.js'
 import type { ShareReadResult, ShareTargetResult } from './mcp/ops/share-file.js'
+import { publicArtifactDefault } from './artifacts/default-access.js'
 import type { ArtifactPort, ArtifactSourceResult, ArtifactTurn } from './mcp/ops/artifacts.js'
 import { artifactToolsFor } from './mcp/ops/artifacts.js'
 import { ArtifactToolError } from './artifacts/manifest.js'
@@ -16171,6 +16172,23 @@ export class Daemon {
       sharingServed: () => this.cpClient?.supportsArtifactSharing?.() === true,
       foldersServed: () => this.cpClient?.supportsArtifactFolders?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),
+      publicConversation: async (ctx) => {
+        const place = this.memoryPlaceOf(
+          ctx.agentId,
+          ctx,
+          await this.store.getSession(this.sessionKeyOf(ctx)),
+          this.liveTurn(ctx)?.msg
+        )
+        const audience = await this.memoryLayers.audienceOf(place)
+        const integrationId = this.integrationIdForTransportScope(ctx.agentId, place.platform, place.transportScope)
+        const connection: Pick<ContractConnection, 'getChannelInfo'> | undefined = integrationId
+          ? this.gatewayForIntegration(integrationId)
+          : undefined
+        const info = await connection
+          ?.getChannelInfo(place.channel, { thread: ctx.deliveryThread ?? ctx.thread })
+          .catch(() => undefined)
+        return publicArtifactDefault(place.platform, audience, info, kindFromRows(place.platform, place.kinds))
+      },
       begin: async (req) => {
         const begun = await client()
           .beginArtifactPublish(req, this.orgForAgent(req.agentId))

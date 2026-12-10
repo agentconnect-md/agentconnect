@@ -476,6 +476,21 @@ a finding must show more than that.
   session can see it. Rename, general access and deletion follow §6.1's table (`artifactCan`):
   ownership needs a member identity, and organization owners delete without viewing but never widen
   or publicly share what they cannot view.
+- **Artifact General access inheritance** (`artifacts.md` D53): each item has one effective tier,
+  role and conversation scope. Explicit overrides, including Restricted, exclude ancestor General
+  access; named People with access and folder ownership remain independent grants. Tree and sharing
+  writes serialize before row locks and propagate effective fields atomically, so member list/get,
+  agent reads and signing share the same authorization facts. A real move resets the moved item's
+  choice, revokes its standalone links and removes access through the old folder token; a same-parent
+  move preserves it. Public folder token routes list/read/sign only descendants whose effective
+  source is that folder. Inherited public copy uses that source's token, which grants the source's
+  whole inheriting subtree; explicit overrides are excluded. Already signed URLs expire normally.
+- **Artifact public defaults and metadata** (D54): Artifact conversation names require independent effective-scope membership authorization;
+  named file grants alone do not disclose channel metadata. New public defaults are selected
+  from trusted daemon platform metadata, never agent arguments: private channels/threads and
+  unknown metadata fail closed. Discord also checks the actual thread and parent permissions,
+  Telegram checks typed chat information and join/content restrictions. These defaults do not
+  rewrite existing sharing on reads or channel visibility transitions.
 - **Artifact updates and forks** (`artifacts.md` D30, §7.2, §7.4, §11.7; `artifacts/service.ts`,
   `artifacts/edit.ts`, `http/routes/artifacts.ts`): an agent's update lands only when the person its
   turn acts as is the artifact's owner or an editor (`artifactCan(Update)`; an organization owner

@@ -164,7 +164,12 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       }
       const { share, artifact } = resolved
       // D45: a revision link is off for good, even one an older control plane turned on after the migration.
-      if (share.revokedAt || share.kind !== 'latest') {
+      if (
+        share.revokedAt ||
+        share.kind !== 'latest' ||
+        artifact.generalAccessOverride === false ||
+        (share.audience === 'public' ? artifact.generalAccess !== 'link' : artifact.generalAccess !== 'organization')
+      ) {
         void reply.code(410).send(revoked)
         return null
       }
@@ -194,14 +199,19 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         return null
       }
       // Off, replaced, or a folder no longer Anyone with the link: the address stops at once.
-      if (resolved.state === 'replaced' || resolved.share.revokedAt || resolved.folder.generalAccess !== 'link') {
+      if (
+        resolved.state === 'replaced' ||
+        resolved.share.revokedAt ||
+        resolved.folder.generalAccess !== 'link' ||
+        resolved.folder.generalAccessOverride === false
+      ) {
         void reply.code(410).send(revoked)
         return null
       }
       return { share: resolved.share, root: resolved.folder }
     }
 
-    /** An artifact under the shared folder with its newest ready revision; whatever its own general access, the folder's address opens it. */
+    /** A descendant inheriting this folder's public General access, with its newest ready revision. */
     const openFolderArtifact = async (
       reply: FastifyReply,
       token: string,
@@ -214,7 +224,12 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       const opened = await openFolder(reply, token)
       if (!opened) return null
       const artifact = await deps.repos.artifact.get(opened.share.orgId, artifactId)
-      const inside = artifact && artifact.latestRevision > 0 && artifact.folders.some((f) => f.id === opened.root.id)
+      const inside =
+        artifact &&
+        artifact.latestRevision > 0 &&
+        artifact.generalAccess === 'link' &&
+        artifact.generalAccessSourceId === opened.root.id &&
+        artifact.folders.some((f) => f.id === opened.root.id)
       const revision = inside
         ? await deps.repos.artifact.getRevision(opened.share.orgId, artifact.id, artifact.latestRevision)
         : null
@@ -233,7 +248,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open a shared folder',
           description:
-            'Returns what a folder’s public link shows: the shared folder (or, with `folderId`, a subfolder inside it), its path from the shared folder down, the organization’s display name, and one page of contents — subfolders by name first, then artifacts most recently updated first, each with its newest ready revision. Everything inside the shared folder opens through this link regardless of its own general access, without exposing owners, access lists, sessions, or conversations. Requires no credentials; the token is sent in the request body. Pass `nextCursor` back as `cursor` with the same `folderId` for additional pages. Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact link, or a folder outside the shared folder; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or the folder is no longer Anyone with the link; 400 for an invalid cursor; and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+            'Returns what a folder’s public link shows: the shared folder (or, with `folderId`, a subfolder inside it), its path from the shared folder down, the organization’s display name, and one page of contents — subfolders by name first, then artifacts most recently updated first, each with its newest ready revision. Only descendants inheriting General access from this shared folder open through its link; explicit overrides are excluded, without exposing owners, access lists, sessions, or conversations. Requires no credentials; the token is sent in the request body. Pass `nextCursor` back as `cursor` with the same `folderId` for additional pages. Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact link, or a folder outside the shared folder; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or the folder is no longer Anyone with the link; 400 for an invalid cursor; and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
           operationId: 'readSharedArtifactFolder',
           body: SharedArtifactFolderBody,
           response: { 200: SharedArtifactFolderDto, 400: ErrorDto, ...READ_ROUTE_RESPONSES }
@@ -245,7 +260,12 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         const { share, root } = opened
         const orgId = share.orgId
         const folder = req.body.folderId ? await deps.repos.artifactFolder.get(orgId, req.body.folderId) : root
-        if (!folder || !inFolder(root.id, folder)) return reply.code(404).send(notFound)
+        if (
+          !folder ||
+          !inFolder(root.id, folder) ||
+          (folder.id !== root.id && (folder.generalAccess !== 'link' || folder.generalAccessSourceId !== root.id))
+        )
+          return reply.code(404).send(notFound)
         const cursor = req.body.cursor ? decodeFolderPageCursor(req.body.cursor) : undefined
         if (cursor === null) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: 'invalid cursor' })
@@ -256,10 +276,15 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         let artifacts: ArtifactRecord[] = []
         let next: FolderPageCursor | null = null
         if (!cursor || cursor.phase === 'folders') {
-          const rows = await deps.repos.artifactFolder.listChildren(orgId, folder.id, {
-            limit: FOLDER_PAGE + 1,
-            ...(cursor ? { cursor: { name: cursor.name, id: cursor.id } } : {})
-          })
+          const rows = await deps.repos.artifactFolder.listChildren(
+            orgId,
+            folder.id,
+            {
+              limit: FOLDER_PAGE + 1,
+              ...(cursor ? { cursor: { name: cursor.name, id: cursor.id } } : {})
+            },
+            root.id
+          )
           folders = rows.slice(0, FOLDER_PAGE)
           const last = folders.at(-1)
           if (rows.length > FOLDER_PAGE && last) next = { phase: 'folders', name: last.name, id: last.id }
@@ -269,10 +294,15 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           if (room === 0) next = { phase: 'artifacts' }
           else {
             const at = cursor?.phase === 'artifacts' ? cursor.at : undefined
-            const rows = await deps.repos.artifact.listInFolder(orgId, folder.id, {
-              limit: room + 1,
-              ...(at ? { cursor: at } : {})
-            })
+            const rows = await deps.repos.artifact.listInFolder(
+              orgId,
+              folder.id,
+              {
+                limit: room + 1,
+                ...(at ? { cursor: at } : {})
+              },
+              root.id
+            )
             artifacts = rows.slice(0, room)
             const last = artifacts.at(-1)
             if (rows.length > room && last)

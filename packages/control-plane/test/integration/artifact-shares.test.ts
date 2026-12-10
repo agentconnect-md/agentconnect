@@ -856,7 +856,8 @@ describe('agent share tools', () => {
     expect(next.links?.map((l) => [l.shareId, l.kind, l.revision, l.audience])).toEqual([
       [latest.shareId, 'latest', 2, 'public']
     ])
-    expect(JSON.stringify(next)).not.toContain(token)
+    expect(JSON.stringify(next.links)).not.toContain(token)
+    expect(next.publicLink?.linkPath).toBe(`/share/${token}`)
 
     // Erin turns no link off; an organization owner does as moderation, and Dana, the owner, may too.
     const unshare = (shareId: string, initiator: ArtifactInitiator) =>

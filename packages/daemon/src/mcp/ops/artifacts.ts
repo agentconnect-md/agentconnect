@@ -95,6 +95,8 @@ export interface ArtifactPort {
   /** Whether it takes a publish's `folderId` and answers `artifact/folder/create|list` (artifacts.md §15). */
   foldersServed(): boolean
   turn(ctx: SessionContext): Promise<ArtifactTurn | undefined>
+  /** Trusted platform visibility and memory audience evidence, never a model-supplied tool argument. */
+  publicConversation?(ctx: SessionContext): Promise<boolean>
   begin(req: ArtifactPublishBeginReq): Promise<ArtifactPublishBeginOk>
   complete(req: ArtifactPublishCompleteReq): Promise<ArtifactPublishCompleteOk>
   fetch(req: ArtifactFetchReq): Promise<ArtifactFetchOk>
@@ -228,7 +230,9 @@ export const PUBLISH_ARTIFACT_TOOL: ToolDescriptor = {
     'becomes theirs, and a new revision lands only when they own the artifact or can edit it, whichever agent ' +
     'published it before. Someone who can only view it is refused and nothing is published; the refusal says ' +
     'whom they ask for edit access. A chat account not linked to an AgentConnect account can publish new ' +
-    'artifacts but not change existing ones. The result’s `link` is what you give the ' +
+    'artifacts but not change existing ones. A new root artifact in a platform-confirmed open channel defaults to ' +
+    'Anyone with the link · Viewer; private or unknown conversations keep their existing non-public default. ' +
+    'Folder inheritance and owner overrides take precedence. The result’s `link` is what you give the ' +
     'person: put it in your reply, because publishing posts nothing to a chat platform. Tell them who can open it, ' +
     'from `whoCanOpen`; when the artifact is public (`public: true`, Anyone with the link), say so plainly, since ' +
     'anyone holding its link sees this revision at once. Also say who sees it through live share links, from ' +
@@ -286,7 +290,7 @@ export const PUBLISH_ARTIFACT_FOLDER_TOOL: ToolDescriptor = {
   description:
     PUBLISH_ARTIFACT_TOOL.description +
     ' A new artifact can go into a folder with `folderId` (from listArtifactFolders or createArtifactFolder) when ' +
-    'the person can edit that folder: it is still theirs, and everyone the folder is shared with can open it too. ' +
+    'the person can edit that folder: it is still theirs and inherits that folder’s General access until its owner overrides it. ' +
     'When it cannot go in, it is published at their top level anyway and `folderNotice` says why; tell them.',
   inputSchema: obj(
     {
@@ -324,8 +328,8 @@ export const LIST_ARTIFACT_FOLDERS_TOOL: ToolDescriptor = {
   description:
     'List the artifact folders the person who started this turn can open, by name, with their `role` on each ' +
     '(owner, editor or viewer), whether you may publish into it for them (`canAddTo`), who can open it ' +
-    '(`whoCanOpen`, and `public` when anyone with its link can), the folders above it (`path`) and its console ' +
-    '`link`. Folders work as in Google Drive: what is in a folder gets what the folder is shared with. Omit ' +
+    '(`whoCanOpen`, and `public` when anyone with its link can), the folders above it (`path`) and its ' +
+    '`link`. Items inherit the folder’s General access until their owner overrides it, including Restricted. Omit ' +
     '`parentId` for every folder they can open, pass "root" for those at their top level, or a folder id for the ' +
     'folders in it. Pass the returned `nextCursor` for the next page.',
   inputSchema: obj({
@@ -338,9 +342,9 @@ export const CREATE_ARTIFACT_FOLDER_TOOL: ToolDescriptor = {
   name: 'createArtifactFolder',
   description:
     'Create an artifact folder for the person who started this turn, to keep related artifacts together; it is ' +
-    'theirs. At their top level by default, or in `parentId`, a folder they can edit. A folder made in a channel ' +
-    'conversation can be opened by the members of that conversation, as viewers; one made anywhere else only by ' +
-    'them, until they share it from the console. Then publish into it with publishArtifact’s `folderId`. Create ' +
+    'theirs. At their top level by default, or in `parentId`, a folder they can edit and whose General access it inherits. A root folder made in a channel ' +
+    'conversation follows its audience: a confirmed open channel defaults to Anyone with the link · Viewer; ' +
+    'otherwise it keeps the existing conversation or restricted default, until its owner changes it. Then publish into it with publishArtifact’s `folderId`. Create ' +
     'one only when the person asks for a folder or to organize artifacts, and reuse an existing one from ' +
     'listArtifactFolders where it fits.',
   inputSchema: obj(
@@ -423,8 +427,8 @@ export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
     'Change who can open an artifact. You act as the person who started this turn: only the artifact’s owner may ' +
     'do it; editors never share. ' +
     'Pass `generalAccess` to set who can open it, as the Share dialog in the console does. `tier` is "restricted" ' +
-    '(only its owner and the people on its list), "conversation" (the members of the conversation it was created ' +
-    'in; only for an artifact created in one), "organization" (every member of the organization; `listed: true` ' +
+    '(only its owner and the people on its list), "conversation" (the members of its effective conversation scope, inherited from its folder or recorded at creation; ' +
+    'only when a conversation scope is available), "organization" (every member of the organization; `listed: true` ' +
     'also lists it on the Artifacts page) or "link" (Anyone with the link: public, so anyone holding the link opens ' +
     'it without signing in). Every tier but "restricted" gives a `role`: "viewer" (default) can open it, "editor" ' +
     'can also have an agent change it. Whoever it admits always sees the latest revision. "link" turns on the ' +
@@ -980,12 +984,14 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   }
 
   const creating = a.artifactId === undefined
+  const publicConversation = creating && (await port.publicConversation?.(ctx).catch(() => false))
   const begun = await cp('publishArtifact', () =>
     port.begin({
       agentId: ctx.agentId,
       sessionId: turn.sessionId,
       ...(a.artifactId ? { artifactId: a.artifactId } : {}),
       ...(creating && a.title ? { title: a.title } : {}),
+      ...(publicConversation ? { publicConversation: true as const } : {}),
       ...(base === 'replace' ? { replace: true as const } : base !== undefined ? { baseRevision: base } : {}),
       ...(a.folderId ? { folderId: a.folderId } : {}),
       manifest: built.manifest,
@@ -1020,7 +1026,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   const forkedFrom = port.forkServed()
     ? (published.forkedFrom ?? (begun.state === 'pending' ? begun.forkedFrom : undefined))
     : undefined
-  const link = published.link ?? published.linkPath
+  const link = published.publicLink?.link ?? published.publicLink?.linkPath ?? published.link ?? published.linkPath
   const notices: string[] = []
   if (forkedFrom) notices.push(forkNotice(forkedFrom, published, link))
   if (!forkedFrom && !creating && a.title !== undefined && a.title !== published.title)
@@ -1451,14 +1457,14 @@ function folderView(folder: ArtifactFolderSummary) {
     generalAccess: folder.access.generalAccess,
     public: folder.access.public,
     whoCanOpen: whoCanOpenFolder(folder.access),
-    link: folder.link ?? folder.linkPath,
+    link: folder.publicLink?.link ?? folder.publicLink?.linkPath ?? folder.link ?? folder.linkPath,
     updatedAt: folder.updatedAt
   }
 }
 
 /** Who can open a folder and so what is in it, in words the agent can repeat (artifacts.md §15). */
 export function whoCanOpenFolder(access: ArtifactAccessSummary): string {
-  return `${whoCanOpenAccess(access)} The same people can open everything in the folder.`
+  return `${whoCanOpenAccess(access)} Items inherit this General access unless their owner overrides it.`
 }
 
 export const listArtifactFolders: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => {
@@ -1487,6 +1493,7 @@ export const createArtifactFolder: ToolHandler<ArtifactToolDeps> = async (ctx, a
   const a = parseArgs(CREATE_ARTIFACT_FOLDER_ARGS, args)
   const port = portFor(ctx, deps, 'createArtifactFolder', 'folders')
   const turn = await turnFor(ctx, port, 'createArtifactFolder')
+  const publicConversation = await port.publicConversation?.(ctx).catch(() => false)
   const created = await cp(
     'createArtifactFolder',
     () =>
@@ -1494,6 +1501,7 @@ export const createArtifactFolder: ToolHandler<ArtifactToolDeps> = async (ctx, a
         agentId: ctx.agentId,
         sessionId: turn.sessionId,
         name: a.name,
+        ...(publicConversation ? { publicConversation: true as const } : {}),
         ...(a.parentId ? { parentId: a.parentId } : {}),
         ...(turn.initiator ? { initiator: turn.initiator } : {})
       }),
