@@ -27,6 +27,9 @@ import {
   ATTR_URL_PATH,
   ATTR_URL_QUERY
 } from '@opentelemetry/semantic-conventions'
+import { pathWithoutQuery } from './request-log.js'
+
+export { pathOnlyRequestLog, pathWithoutQuery, type RedactPath } from './request-log.js'
 
 export interface OpenTelemetryHandle {
   enabled: boolean
@@ -102,12 +105,6 @@ export function undiciClientSpanName(request: Pick<UndiciRequest, 'origin' | 'pa
   // outside the semantic-convention set.
   const method = request.method?.toUpperCase() ?? ''
   return `${/^[A-Z]{3,10}$/.test(method) ? method : 'HTTP'} ${url.host}${route}`
-}
-
-/** An inbound URL without its query, where callbacks carry one-time OAuth codes and state. */
-function pathWithoutQuery(url: string): string {
-  const end = url.search(/[?#]/)
-  return end === -1 ? url : url.slice(0, end)
 }
 
 const fastifyInstrumentation = new FastifyOtelInstrumentation({
