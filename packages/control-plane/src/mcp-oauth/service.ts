@@ -151,7 +151,7 @@ export class McpProviderOauthService {
 
     const discovered = await discoverMcpAuthorization(this.deps.dial, provider.url)
     if (!discovered.ok) throw new McpOauthDenied(discovered.failure)
-    const { metadata, resource, scopes } = discovered.value
+    const { metadata, resource, scopes, promptConsent } = discovered.value
 
     const existing = await this.deps.oauth.get(input.orgId, input.providerId)
     // A client identity belongs to the authorization server that issued it. If the resource
@@ -193,6 +193,7 @@ export class McpProviderOauthService {
       clientSource,
       issParameterSupported: metadata.issParameterSupported,
       clientSecretAuth: clientSecretAuthFor(metadata.tokenEndpointAuthMethodsSupported),
+      promptConsent,
       ...(client.value.clientSecret
         ? { sealedClientSecret: await this.deps.cipher.seal(client.value.clientSecret, scope) }
         : {})
@@ -241,7 +242,8 @@ export class McpProviderOauthService {
       state: nonce,
       codeChallenge: pkceChallenge(verifier),
       scopes: oauth.scopes,
-      resource: oauth.resource
+      resource: oauth.resource,
+      promptConsent: oauth.promptConsent
     })
     return { redirectUrl, browserNonce }
   }
