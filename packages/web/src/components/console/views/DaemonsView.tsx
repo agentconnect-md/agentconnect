@@ -33,6 +33,7 @@ import { FLEET_GRID, FLEET_ROW } from '../fleet-grid'
 import ProviderKeysSection from '../ProviderKeysSection'
 import { SectionHeader } from '../SectionHeader'
 import { useTranslations } from 'next-intl'
+import { isImeKey } from '@/lib/ime'
 
 export default function DaemonsView() {
   const t = useTranslations('Daemons')
@@ -645,6 +646,7 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
                 onChange={(e) => setDraft(e.target.value)}
                 onBlur={() => void save()}
                 onKeyDown={(e) => {
+                  if (isImeKey(e)) return
                   if (e.key === 'Enter') void save()
                   else if (e.key === 'Escape') setEditing(false)
                 }}

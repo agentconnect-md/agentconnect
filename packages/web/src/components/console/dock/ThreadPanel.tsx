@@ -68,6 +68,7 @@ import { messageLink, useLocateMessage } from '@/lib/message-link'
 import { takeUnsentThreadReplies } from '@/lib/unsent-queued-turns'
 import { usePersistedDraft } from '@/lib/use-persisted-draft'
 import { approvalNotice, raisedIn, WebchatMcpApprovalCard } from '@/components/console/WebchatMcpApprovalCard'
+import { isImeKey } from '@/lib/ime'
 
 const HEADER_BTN =
   'flex h-[26px] w-[26px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-(--text-secondary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
@@ -908,7 +909,7 @@ function ThreadComposer({
             void pick(selected)
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e)) {
               e.preventDefault()
               if (canSend) onSend()
             }

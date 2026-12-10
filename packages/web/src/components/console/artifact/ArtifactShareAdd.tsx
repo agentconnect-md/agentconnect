@@ -10,6 +10,7 @@ import { memberDisplayName, type MemberDto } from '@/lib/api'
 import type { ArtifactGrantRole, ArtifactPrincipal } from '@/lib/artifact'
 import { chatIdentityOf, principalKey } from '@/lib/artifact-share'
 import { ShareMenu } from './ArtifactShareMenu'
+import { isImeKey } from '@/lib/ime'
 
 /** One thing that can be put on the list. */
 export interface AddOption {
@@ -81,6 +82,7 @@ export function AddPeople({
     onPick(o.principal)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(event)) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       if (!listOpen) {

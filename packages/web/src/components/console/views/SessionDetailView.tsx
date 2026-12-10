@@ -276,6 +276,7 @@ import {
 import type { FmtStep } from '@/components/console/transcript-steps'
 import { buildTurns, turnTimeMs, type SessionParticipant, type Turn } from '@/components/console/session-turns'
 import { BotTurnView, UserTurnView, lastSpokenSentence } from '@/components/console/TurnViews'
+import { isImeKey } from '@/lib/ime'
 type ComposerMenuKey = 'permission' | 'model' | 'effort' | 'addAgent'
 
 // Session composer chips (mirrors HomeView); effort and approval live in the model picker.
@@ -494,7 +495,7 @@ function ComposerTextarea({
             if (command.handleKeyDown(e)) return
             if (mention.handleKeyDown(e)) return
             // Enter sends, except mid-IME composition, during a mention join, or with Shift (a newline).
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !mention.joining) {
+            if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e) && !mention.joining) {
               e.preventDefault()
               onSend()
             }

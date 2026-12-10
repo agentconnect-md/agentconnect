@@ -27,6 +27,7 @@ import {
   type ViewerStatus
 } from '@/lib/computer-viewer'
 import { Button, Icon } from '@/components/ui'
+import { isImeKey } from '@/lib/ime'
 
 type Point = { x: number; y: number }
 
@@ -845,7 +846,7 @@ function useInputHandlers(
       }, 120)
     },
     onKeyDown: (event: KeyboardEvent) => {
-      if (!active || !status || event.nativeEvent.isComposing) return
+      if (!active || !status || isImeKey(event)) return
       if (browserMode && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') return
       const input = keyToInput(event, status.os)
       if (!input) return

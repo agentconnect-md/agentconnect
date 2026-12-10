@@ -22,6 +22,7 @@ import {
 } from '@/lib/api'
 import type { Agent } from '@/lib/data'
 import { memberCanUseAgent } from '@/lib/session-share'
+import { isImeKey } from '@/lib/ime'
 
 export interface ShareVisibility {
   sessionId: string
@@ -598,6 +599,7 @@ function AddPeople({
     onPick(m)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(event)) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       if (!shown) {

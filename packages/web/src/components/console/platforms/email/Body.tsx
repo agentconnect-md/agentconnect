@@ -15,6 +15,7 @@ import { usePublishedFooter, usePublishedIdentityChrome } from '../publish'
 import { emailApi } from './api'
 import { AddressField } from './fields'
 import { EmailSettingsChoices, emailOutsideSessionsInput, type EmailSettingsDraft } from './settings'
+import { isImeKey } from '@/lib/ime'
 
 /** How long typing pauses before the name is checked. */
 export const EMAIL_NAME_CHECK_DELAY_MS = 300
@@ -160,7 +161,7 @@ export function EmailWizardBody({ agent, host }: { agent: Agent; host: WizardHos
             aria-invalid={status?.ok === false}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') void submit()
+              if (event.key === 'Enter' && !isImeKey(event)) void submit()
             }}
           />
           <span className="mono min-w-0 flex-none break-all text-[13px] text-(--text-secondary)">

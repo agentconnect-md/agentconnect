@@ -3,6 +3,7 @@
 import { useId, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { isImeKey } from '@/lib/ime'
 
 /** The Control Plane's cap on one row's label filter. */
 export const LABEL_FILTER_MAX = 20
@@ -46,6 +47,7 @@ export function LabelFilterField({
     setDraft('')
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(event)) return
     if (event.key === 'Enter') {
       event.preventDefault()
       if (draft.trim()) commit([draft])

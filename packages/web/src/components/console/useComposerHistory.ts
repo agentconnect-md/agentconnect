@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { senderIdentity } from '@/lib/session-trigger'
+import { isImeKey } from '@/lib/ime'
 
 export interface ComposerHistoryEntry {
   /** Stable row identity, so a page of earlier rows prepending does not move the recalled entry. */
@@ -115,7 +116,7 @@ export function useComposerHistory({
   }, [pending, history, rows, hasEarlier, loadEarlier, settled, recall])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (event.nativeEvent.isComposing) return false
+    if (isImeKey(event)) return false
     // A page walk in flight, with or without an entry under it yet: Escape and Down cancel it.
     if (pending !== null) {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && event.key !== 'Escape') return false
