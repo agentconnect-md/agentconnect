@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@slack/bolt@5.2.0>@slack/oauth': 4.0.1
   '@prisma/config@7>deepmerge-ts': 8.0.2
   prisma@7>mysql2: 3.24.4
   body-parser@>=2 <2.4.0: ^2.4.0
@@ -3804,8 +3805,8 @@ packages:
     resolution: {integrity: sha512-VGXhmmgsAo9shdQYh4tFDndd+7nsgp0Y5h0UPDaUp8K359pBasI6YdkMqFW3mCOxLQkq09qj7o7cq6f3DuXcJQ==}
     engines: {node: '>= 20', npm: '>=9.6.4'}
 
-  '@slack/oauth@4.0.0':
-    resolution: {integrity: sha512-Aqs5bGghT+VtNcdwVOQy7CcyCfDNd9YYnZsCRukIF9p1Mxuq4uL+BjqlWQB0SeS4wzrLzePPgvj8JDuQil+ezA==}
+  '@slack/oauth@4.0.1':
+    resolution: {integrity: sha512-3YjUIeRy3PVoEs3NlSvv+9PwS8QVwOiufgngSHlZ5aFsX69pCPiI8l21bKII+43+yXXZwz5pnXDiGMtRT+367w==}
     engines: {node: '>=20', npm: '>=9.6.4'}
 
   '@slack/socket-mode@3.2.0':
@@ -12718,7 +12719,7 @@ snapshots:
   '@slack/bolt@5.2.0(@types/express@5.0.6)(supports-color@7.2.0)(undici@8.14.1)':
     dependencies:
       '@slack/logger': 5.0.0
-      '@slack/oauth': 4.0.0
+      '@slack/oauth': 4.0.1
       '@slack/socket-mode': 3.2.0(undici@8.14.1)
       '@slack/types': 3.3.1
       '@slack/web-api': 8.7.0
@@ -12735,7 +12736,7 @@ snapshots:
     dependencies:
       '@types/node': 26.6.11
 
-  '@slack/oauth@4.0.0':
+  '@slack/oauth@4.0.1':
     dependencies:
       '@slack/logger': 5.0.0
       '@slack/web-api': 8.7.0

@@ -29,6 +29,7 @@ ignoredOptionalDependencies:
 
 # Prisma 7 still pins these affected dependencies; remove when upstream updates them.
 overrides:
+  '@slack/bolt@5.2.0>@slack/oauth': 4.0.1
   '@prisma/config@7>deepmerge-ts': 8.0.2
   'prisma@7>mysql2': 3.24.4
   # Security floors for transitive copies (promptfoo's @opencode-ai/sdk pins cross-spawn 7.0.6 exactly); remove each once its parents' ranges start at or above it.
