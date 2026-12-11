@@ -2,7 +2,7 @@
 
 // Shared Knowledge pieces: the publish editor, tag chips, and the one-line provenance (organization-knowledge.md §2).
 
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import {
   createOrganizationKnowledge,
@@ -17,8 +17,8 @@ import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import { useProfile } from '@/lib/profile'
-import { Button, Icon } from '@/components/ui'
-import { Dialog } from '@/components/ui/Dialog'
+import { Button } from '@/components/ui'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 export function TagChips({ values, max }: { values: string[]; max?: number }) {
   if (!values.length) return null
@@ -126,7 +126,6 @@ export function KnowledgeEditor({
   onSaved: () => Promise<void>
 }) {
   const t = useTranslations('Knowledge.editor')
-  const titleId = useId()
   const { activeOrg } = useOrgs()
   const key = draftKey(activeOrg?.id ?? '', record?.id ?? null)
   const revision = record?.currentRevision ?? null
@@ -190,18 +189,10 @@ export function KnowledgeEditor({
   }
 
   return (
-    <Dialog onClose={dismiss} busy={busy} dismissOnBackdrop className="max-w-[780px]" aria-labelledby={titleId}>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="book-open" size={16} color="var(--brand)" />
-        </span>
-        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {record ? t('revisionTitle', { value: record.currentRevision + 1 }) : t('createTitle')}
-        </span>
-        <button type="button" className="iconbtn" onClick={dismiss} aria-label={t('close')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+    <Dialog onClose={dismiss} busy={busy} dismissOnBackdrop className="max-w-[780px]">
+      <DialogHeader icon="book-open" tone="brand">
+        {record ? t('revisionTitle', { value: record.currentRevision + 1 }) : t('createTitle')}
+      </DialogHeader>
       <div className="modalbody grid grid-cols-1 gap-3 desktop:grid-cols-2">
         <label className="fld">
           <span className="fldlbl">{t('title')}</span>

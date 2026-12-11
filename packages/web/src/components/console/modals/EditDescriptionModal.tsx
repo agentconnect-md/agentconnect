@@ -7,6 +7,7 @@ import { fetchAgentDto } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
 import { Spinner } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // The Description card's dedicated editor (design: isEditDescModal) — description
 // left the Edit-agent form when it became its own card on the config tab.
@@ -51,15 +52,9 @@ export default function EditDescriptionModal({ agent, onClose }: { agent: Agent;
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="pencil" size={15} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="pencil" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         {!loaded ? (
           <div className="flex justify-center py-8">

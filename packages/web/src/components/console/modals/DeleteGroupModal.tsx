@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import type { MemberSetRow } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { Button, Icon } from '@/components/ui'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 /**
  * Delete a daemon group. The CP refuses (409) while the group still has daemons or placed agents —
@@ -34,15 +35,9 @@ export default function DeleteGroupModal({ group, onClose }: { group: MemberSetR
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name="trash" size={15} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="trash" tone="danger" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="font-sans text-[13px] font-normal leading-[1.6] text-(--text-secondary)">
           {blocked ? (

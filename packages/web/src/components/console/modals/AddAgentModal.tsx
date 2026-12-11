@@ -128,6 +128,7 @@ import { useGitlabProjects } from '@/lib/use-gitlab-projects'
 import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { useSavedModelSource } from '@/lib/use-saved-model-source'
 import { isImeKey } from '@/lib/ime'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 type WsMode = WorkspaceMode
 
@@ -1037,13 +1038,12 @@ export default function AddAgentModal({
 
   return (
     <>
-      <div className="modalhead">
-        <AgentIconPicker value={icon} runtime={effectiveRuntime} onChange={setIcon} size={30} />
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('addAgent')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        leading={<AgentIconPicker value={icon} runtime={effectiveRuntime} onChange={setIcon} size={30} />}
+        onClose={onClose}
+      >
+        {t('addAgent')}
+      </DialogHeader>
       <div className="flex min-h-0 flex-1 flex-col desktop:min-h-[420px] desktop:flex-row">
         {/* Section rail: a column beside the form on desktop, a scrollable strip
             above it on phones (a 172px rail would eat a bottom sheet). */}

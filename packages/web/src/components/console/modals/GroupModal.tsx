@@ -6,6 +6,7 @@ import { useConsoleData } from '@/lib/data-context'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { useTranslations } from 'next-intl'
 import { DaemonApprovalBadge } from '../DaemonApproval'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 /**
  * New / Edit group (docs/designs/daemon-groups.md §2) — name and membership in one dialog.
@@ -78,17 +79,9 @@ export default function GroupModal({ group, onClose }: { group?: MemberSetRow; o
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="layers" size={15} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {group ? t('editGroup') : t('newGroup')}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="layers" tone="brand" onClose={onClose}>
+        {group ? t('editGroup') : t('newGroup')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="fld">
           <span className="fldlbl">{t('name')}</span>

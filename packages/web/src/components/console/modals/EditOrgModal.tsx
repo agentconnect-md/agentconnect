@@ -8,6 +8,7 @@ import { Button, Icon } from '@/components/ui'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { ApiError } from '@/lib/api'
 import { useOrgs, orgColor, orgUrlPrefix } from '@/lib/org-context'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 
@@ -55,18 +56,19 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="modalhead">
-        <span
-          className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] font-sans text-[13px] font-semibold leading-normal text-white"
-          style={{ background: orgColor(activeOrg.id) }}
-        >
-          {(activeOrg.name ?? activeOrg.slug).charAt(0).toUpperCase()}
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        leading={
+          <span
+            className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] font-sans text-[13px] font-semibold leading-normal text-white"
+            style={{ background: orgColor(activeOrg.id) }}
+          >
+            {(activeOrg.name ?? activeOrg.slug).charAt(0).toUpperCase()}
+          </span>
+        }
+        onClose={onClose}
+      >
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="fld">
           <span className="fldlbl">{t('name')}</span>

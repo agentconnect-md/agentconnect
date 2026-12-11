@@ -2,7 +2,7 @@
 
 // The Handbook, the organization record's three entries (assistant-mode.md §5.16): names, summaries, the research status and the file views.
 
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
@@ -27,7 +27,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { useOrgs } from '@/lib/org-context'
 import { PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 export type RecordKind = Exclude<KnowledgeKind, 'entry'>
 export const RECORD_KINDS: RecordKind[] = ['organization', 'channels', 'people']
@@ -622,7 +622,6 @@ export function RecordTextEditor({
   onSave: (text: string) => Promise<void>
 }) {
   const t = useTranslations('Knowledge.handbook')
-  const titleId = useId()
   const [text, setText] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -639,15 +638,8 @@ export function RecordTextEditor({
     }
   }
   return (
-    <Dialog onClose={onClose} busy={busy} dismissOnBackdrop className="max-w-[780px]" aria-labelledby={titleId}>
-      <div className="modalhead">
-        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {title}
-        </span>
-        <button type="button" className="iconbtn" onClick={onClose} aria-label={t('close')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+    <Dialog onClose={onClose} busy={busy} dismissOnBackdrop className="max-w-[780px]">
+      <DialogHeader>{title}</DialogHeader>
       <div className="modalbody">
         <textarea
           className="inp mn min-h-[280px] w-full resize-y py-3"

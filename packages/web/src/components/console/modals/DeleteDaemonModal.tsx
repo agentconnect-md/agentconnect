@@ -6,6 +6,7 @@ import { useConsoleData } from '@/lib/data-context'
 import type { DaemonRow } from '@/lib/data'
 import { Button, Icon } from '@/components/ui'
 import { isImeKey } from '@/lib/ime'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // Type-to-confirm delete of an OFFLINE daemon. Removing it from the control plane
 // drops its keys + unplaces its agents; the daemon binary keeps running on the host
@@ -38,15 +39,9 @@ export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonR
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name="trash" size={16} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="trash" tone="danger" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {t('body', { daemon: daemon.name })}

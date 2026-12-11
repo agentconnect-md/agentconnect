@@ -6,6 +6,7 @@ import { useConsoleData } from '@/lib/data-context'
 import type { IntegrationRow } from '@/lib/data'
 import { Button, Icon } from '@/components/ui'
 import { platformAgentCard } from '@/components/console/platforms/registry'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // Confirm-delete an integration: the bot identity stays freed for reuse, unless its platform releases it with the last install.
 export default function DeleteIntegrationModal({
@@ -38,15 +39,9 @@ export default function DeleteIntegrationModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name="unplug" size={16} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="unplug" tone="danger" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {RemoveBody ? (

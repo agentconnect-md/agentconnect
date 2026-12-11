@@ -30,6 +30,7 @@ import { AgentIconView, PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { useLocale, useTranslations } from 'next-intl'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // The visual "Repeats" builder: preset frequencies plus a Custom escape hatch.
 const FREQS: CronMode[] = ['hourly', 'daily', 'weekdays', 'weekly', 'custom']
@@ -273,17 +274,9 @@ export default function AddCronModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="calendar-clock" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {editing ? t('editSchedule') : t('newSchedule')}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="calendar-clock" tone="brand" onClose={onClose}>
+        {editing ? t('editSchedule') : t('newSchedule')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="grid grid-cols-2 gap-[12px] min-[440px]:gap-[14px]">
           <div className="fld">

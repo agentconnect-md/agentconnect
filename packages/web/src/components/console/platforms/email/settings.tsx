@@ -4,7 +4,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { FieldSelect } from '@/components/console/FieldSelect'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { Button, Icon } from '@/components/ui'
 import {
   memberDisplayName,
@@ -248,7 +248,6 @@ function EmailSettingsDialog({
 }) {
   const t = useTranslations('Platforms.email.settings')
   const actions = useTranslations('Common.actions')
-  const titleId = useId()
   const editor = members.find((member) => member.isCurrentUser) ?? members[0]
   // The picker shows a member only when one is the saved choice.
   const initialMember = pickedMember(settings)
@@ -283,18 +282,10 @@ function EmailSettingsDialog({
   }
 
   return (
-    <Dialog onClose={onClose} busy={saving} className="max-w-[480px]" aria-labelledby={titleId}>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="mail" size={16} color="var(--brand)" />
-        </span>
-        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('title')}
-        </span>
-        <button type="button" className="iconbtn" aria-label={actions('close')} disabled={saving} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+    <Dialog onClose={onClose} busy={saving} className="max-w-[480px]">
+      <DialogHeader icon="mail" tone="brand">
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody flex flex-col gap-[18px]">
         <EmailSettingsChoices draft={draft} onChange={setDraft} members={members} memberGone={memberGone} />
         {failed && (

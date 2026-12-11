@@ -51,7 +51,7 @@ import {
   type AgentVisibilityValue
 } from '@/components/console/VisibilityField'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 
@@ -122,12 +122,7 @@ function VisibilityEditor({
   }
   return (
     <Dialog onClose={onClose} busy={busy} dismissOnBackdrop className="max-w-[620px]">
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button type="button" className="iconbtn" onClick={onClose} aria-label={t('close')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader>{title}</DialogHeader>
       <div className="modalbody">
         <AgentVisibilityField value={value} onChange={setValue} disabled={busy} />
         {error && <div className="mt-2 font-sans text-[12px] text-(--status-error)">{error}</div>}

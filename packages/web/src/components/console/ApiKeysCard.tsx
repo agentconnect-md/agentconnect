@@ -25,7 +25,7 @@ import {
   type OrgDto
 } from '@/lib/api'
 import { consoleKeys, profileKeys } from '@/lib/swr-keys'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 /** Where the card reads and writes keys; the default is the caller's own `/me/keys`. */
 export interface ApiKeySource {
@@ -485,17 +485,9 @@ export function ApiKeyFormModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="key" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {minted ? t('apiKeys.createdTitle') : editing ? t('apiKeys.editTitle') : t('apiKeys.createTitle')}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="key" tone="brand" onClose={onClose}>
+        {minted ? t('apiKeys.createdTitle') : editing ? t('apiKeys.editTitle') : t('apiKeys.createTitle')}
+      </DialogHeader>
 
       <div className="modalbody">
         {minted ? (
@@ -699,17 +691,9 @@ function RegenerateApiKeyModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="refresh-cw" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {minted ? t('apiKeys.regeneratedTitle') : t('apiKeys.regenerateTitle')}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="refresh-cw" tone="brand" onClose={onClose}>
+        {minted ? t('apiKeys.regeneratedTitle') : t('apiKeys.regenerateTitle')}
+      </DialogHeader>
       <div className="modalbody">
         {minted ? (
           <KeyReveal apiKey={minted.apiKey} />
@@ -783,15 +767,9 @@ function RevokeApiKeyModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name="trash" size={16} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('apiKeys.revokeTitle')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="trash" tone="danger" onClose={onClose}>
+        {t('apiKeys.revokeTitle')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           <span className="mono text-(--text-primary)">{apiKey.displayTail}</span>

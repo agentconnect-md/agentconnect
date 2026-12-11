@@ -38,7 +38,7 @@ import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { useTranslations } from 'next-intl'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 export function McpServersCard({ canWrite }: { canWrite: boolean }) {
   const t = useTranslations('Tools')
@@ -540,15 +540,9 @@ export function CreateMcpProviderModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="plug" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="plug" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
@@ -732,15 +726,9 @@ export function EditMcpProviderModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="plug" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="plug" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
@@ -913,15 +901,9 @@ export function EditConnectorModal({ provider, onClose }: { provider: McpProvide
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="plug" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="plug" tone="brand" onClose={onClose}>
+        {title}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
@@ -1142,15 +1124,9 @@ function DeleteMcpProviderModal({ provider, onClose }: { provider: McpProviderDt
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name="trash" size={16} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="trash" tone="danger" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {t.rich('body', { name: () => <span className="mono text-(--text-primary)">{provider.name}</span> })}

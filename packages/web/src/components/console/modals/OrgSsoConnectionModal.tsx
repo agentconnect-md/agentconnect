@@ -3,7 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import {
   ApiError,
   prepareOrgSsoConnection,
@@ -183,7 +183,6 @@ export default function OrgSsoConnectionModal({
 }) {
   const t = useTranslations('Settings.sso.connectionDialog')
   const tc = useTranslations('Common.actions')
-  const titleId = useId()
   const savedOidc = oidcSettings(connection)
   const savedSaml = samlSettings(connection)
   const reconfigure = connection?.needsConfiguration === true
@@ -307,7 +306,7 @@ export default function OrgSsoConnectionModal({
   }
 
   return (
-    <Dialog onClose={onClose} busy={busy} aria-labelledby={titleId}>
+    <Dialog onClose={onClose} busy={busy}>
       <form
         className="contents"
         onSubmit={(event) => {
@@ -315,14 +314,9 @@ export default function OrgSsoConnectionModal({
           void save()
         }}
       >
-        <div className="modalhead">
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {reconfigure ? t('reconfigureTitle') : connection ? t('editTitle') : t('createTitle')}
-          </span>
-          <button type="button" className="iconbtn" aria-label={tc('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
+        <DialogHeader>
+          {reconfigure ? t('reconfigureTitle') : connection ? t('editTitle') : t('createTitle')}
+        </DialogHeader>
         <div className="modalbody flex flex-col gap-[14px]">
           <Segments
             label={t('protocol')}

@@ -26,7 +26,7 @@ import { SkillMark, SkillSourceLine, ToolTile, ToolTileGrid } from '@/components
 import { GithubMark, LoadingState } from '@/components/marks'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { useTranslations } from 'next-intl'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 /** Split a comma/whitespace-separated skill filter into a clean string[]. */
 function parseSkills(raw: string): string[] {
@@ -365,15 +365,9 @@ export function CreateSkillSourceModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="book-open" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="book-open" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
@@ -552,15 +546,9 @@ export function CreateGitUrlSkillSourceModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="git-branch" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="git-branch" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
@@ -748,17 +736,9 @@ function EditSkillSourceModal({ source: s, onClose }: { source: SkillSourceDto; 
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="book-open" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('title', { name: s.name })}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="book-open" tone="brand" onClose={onClose}>
+        {t('title', { name: s.name })}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
@@ -836,14 +816,7 @@ function DeleteSkillSourceModal({ source: s, onClose }: { source: SkillSourceDto
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('title', { name: s.name })}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader onClose={onClose}>{t('title', { name: s.name })}</DialogHeader>
       <div className="modalbody">
         <p className="font-sans text-[13px] font-normal leading-[1.5] text-(--text-secondary)">{t('body')}</p>
         {err && <div className="mt-3 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}

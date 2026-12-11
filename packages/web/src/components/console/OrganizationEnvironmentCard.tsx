@@ -42,7 +42,7 @@ import type { Agent } from '@/lib/data'
 import { Button, Icon } from '@/components/ui'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { LoadingState } from '@/components/marks'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 /** Same rule as the CP's ENV_VAR_NAME, so a bad name fails inline, not as a 400. */
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -381,14 +381,7 @@ function EntrySheet({
         className="max-w-[560px]"
         ariaLabel={editing ? t('editEntry') : t('addEntry')}
       >
-        <div className="modalhead">
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {editing ? t('editTitle', { key: editing.key }) : t('addEntry')}
-          </span>
-          <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
+        <DialogHeader>{editing ? t('editTitle', { key: editing.key }) : t('addEntry')}</DialogHeader>
 
         <div className="modalbody flex flex-col gap-[18px]">
           <label className="flex flex-col gap-[6px]">

@@ -185,6 +185,47 @@ describe('Dialog', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
+  it('lets a header close its own way, and still disables that while the dialog is busy', () => {
+    const onClose = vi.fn()
+    const onHeaderClose = vi.fn()
+    render(
+      <Dialog onClose={onClose}>
+        <DialogHeader onClose={onHeaderClose}>Title</DialogHeader>
+      </Dialog>
+    )
+    act(() => dialog().querySelector<HTMLButtonElement>('.iconbtn')!.click())
+    expect(onHeaderClose).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+
+    render(
+      <Dialog onClose={onClose} busy>
+        <DialogHeader onClose={onHeaderClose}>Title</DialogHeader>
+      </Dialog>
+    )
+    expect(dialog().querySelector<HTMLButtonElement>('.iconbtn')!.disabled).toBe(true)
+  })
+
+  it('draws a toned tile for an icon name and places a leading node as it is, naming the dialog by the title either way', () => {
+    render(
+      <Dialog onClose={() => {}}>
+        <DialogHeader icon="trash" tone="brand">
+          Add agent
+        </DialogHeader>
+      </Dialog>
+    )
+    const tile = dialog().querySelector('.modalhead > span')!
+    expect(tile.className).toContain('bg-(--brand-soft)')
+    expect(tile.querySelector('svg')).not.toBeNull()
+
+    render(
+      <Dialog onClose={() => {}}>
+        <DialogHeader leading={<img alt="Example org" data-mark />}>Edit organization</DialogHeader>
+      </Dialog>
+    )
+    expect(dialog().querySelector('.modalhead > [data-mark]')).not.toBeNull()
+    expect(document.getElementById(dialog().getAttribute('aria-labelledby')!)?.textContent).toBe('Edit organization')
+  })
+
   it('closes on a backdrop click only when asked to', () => {
     const onClose = vi.fn()
     const clickBackdrop = () =>

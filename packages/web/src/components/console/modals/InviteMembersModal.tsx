@@ -9,6 +9,7 @@ import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { addMember, ApiError, type MemberRole } from '@/lib/api'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 const dotOn = 'mt-[3px] h-[14px] w-[14px] flex-none rounded-full border-4 border-(--brand) bg-(--surface-card)'
 const dotOff =
@@ -65,15 +66,9 @@ export default function InviteMembersModal({ onClose, onAdded }: { onClose: () =
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="user-plus" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="user-plus" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="fld">
           <span className="fldlbl">{t('emailAddresses')}</span>

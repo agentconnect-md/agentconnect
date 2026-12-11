@@ -8,6 +8,7 @@ import { Button, Icon } from '@/components/ui'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { SessionRetentionFields } from '@/components/console/SessionRetentionField'
 import { isImeKey } from '@/lib/ime'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // The daemon's rename + retention + sharing editor: name and both retention windows PATCH (canEdit), visibility rides /sharing (canManageSharing); unchanged fields skip their write.
 export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow; onClose: () => void }) {
@@ -43,15 +44,9 @@ export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="server" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('editDaemon')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="server" tone="neutral" onClose={onClose}>
+        {t('editDaemon')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="fld">
           <span className="fldlbl">{t('name')}</span>
