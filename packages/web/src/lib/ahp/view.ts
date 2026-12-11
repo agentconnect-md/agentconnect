@@ -179,7 +179,16 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
           text: ahpToolTitle(tool),
           toolCallId: tool.toolCallId,
           toolStatus: tool.status === 'completed' ? (tool.success ? 'completed' : 'failed') : tool.status,
-          toolSessionId: meta?.sessionId
+          toolSessionId: meta?.sessionId,
+          ...('toolInput' in tool
+            ? {
+                toolBody: {
+                  toolCallId: tool.toolCallId.replace(/^runtime:/, ''),
+                  rawInput: tool.toolInput,
+                  ...(tool.status === 'completed' ? { rawOutput: { content: tool.content } } : {})
+                }
+              }
+            : {})
         })
         if (tool.status === 'pending-confirmation' || tool.status === 'pending-result-confirmation') {
           const options = 'options' in tool ? tool.options : undefined

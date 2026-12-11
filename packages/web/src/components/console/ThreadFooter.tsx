@@ -112,10 +112,12 @@ export function ThreadFooter({
   markOf,
   part,
   from,
-  resultText
+  resultText,
+  taskAction
 }: {
   footer: ThreadFooterView
   resultText?: string
+  taskAction?: 'starting' | 'created' | 'forwarded'
   /** The thread's root, which names it; absent for a task's card read from its row. */
   rootId?: string
   /** The holding task's own page, which a modified click opens. */
@@ -182,17 +184,17 @@ export function ThreadFooter({
   const { replies, participants } = footer
   const lastReplyAt = footer.lastReplyAt ? new Date(footer.lastReplyAt) : null
   const repliesLabel = replies > 0 ? t('replies', { count: replies }) : t('reply')
+  const caption =
+    taskAction === 'starting'
+      ? t('startTask')
+      : taskAction === 'created'
+        ? t('startedTask', { title })
+        : taskAction === 'forwarded'
+          ? t('sentToTaskNamed', { title })
+          : title
   const card =
     task && resultText !== undefined ? (
       <div className={`${cardClass} flex-col items-stretch`} data-task-result-card="">
-        {target(
-          'flex min-w-0 items-center gap-[10px] text-left no-underline',
-          <>
-            <StateIcon state={task.tone} label={tl(task.stateKey)} />
-            <span className="min-w-0 truncate font-sans text-[13.5px] font-medium leading-normal">{title}</span>
-          </>,
-          { 'data-task-card-open': '', 'aria-label': openLabel }
-        )}
         {readable && resultText ? (
           <div
             data-task-card-result=""
@@ -201,6 +203,19 @@ export function ThreadFooter({
             <MessageText text={resultText} platform="webchat" />
           </div>
         ) : null}
+        {target(
+          'flex min-w-0 items-center gap-[6px] text-left no-underline text-(--text-secondary)',
+          <>
+            <StateIcon state={task.tone} label={tl(task.stateKey)} />
+            <span
+              data-task-card-caption=""
+              className="min-w-0 break-words font-sans text-[12px] font-normal leading-[1.5]"
+            >
+              {caption}
+            </span>
+          </>,
+          { 'data-task-card-open': '', 'aria-label': openLabel }
+        )}
       </div>
     ) : task ? (
       target(
@@ -393,12 +408,14 @@ export function TaskThreadFooter({
   parentSessionId,
   selected = false,
   onOpen,
-  resultText
+  resultText,
+  taskAction
 }: {
   /** The coordinator's agent, which runs the task. */
   agentId: string
   link: TaskLink
   resultText?: string
+  taskAction?: 'starting' | 'created' | 'forwarded'
   /** The conversation whose task list carries this one's state; null reads the task alone. */
   parentSessionId: string | null
   selected?: boolean
@@ -410,6 +427,7 @@ export function TaskThreadFooter({
     <ThreadFooter
       footer={footerOfTaskRow(link, row)}
       {...(resultText !== undefined ? { resultText, part: 'card' as const } : {})}
+      {...(taskAction ? { taskAction } : {})}
       href={orgPath(`/sessions/${encodeURIComponent(link.sessionId)}`)}
       selected={selected}
       {...(onOpen ? { onOpen } : {})}

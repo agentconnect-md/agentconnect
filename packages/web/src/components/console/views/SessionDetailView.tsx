@@ -13,6 +13,7 @@ import {
 } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
+import { useCoordinatorTaskCalls } from '@/components/console/use-coordinator-task-calls'
 import { PendingActionsBanner } from '@/components/console/PendingActions'
 import {
   pickConversationRepresentative,
@@ -2237,6 +2238,16 @@ export default function SessionDetailView() {
   // for one frame under session B's header before the loading effect clears it.
   const transcriptMatchesSession = !wantTranscript || transcriptSessionId === transcriptSid
   const visibleMsgs = transcriptMatchesSession ? msgs : null
+  const taskCalls = useCoordinatorTaskCalls(
+    coordinatorPage && (session?.platform === 'webchat' || pgOnRows),
+    toolSid ?? '',
+    session?.agentId,
+    visibleMsgs?.filter((row) => {
+      const source = conversationSourceSessionByMessageRef.current.get(row)
+      return !source || source === toolSid
+    }) ?? null,
+    coordinatorLive
+  )
   // The viewer downloads the file it shows, in the focused session's root; a share's digest pins only its chip.
   // The session whose files directory the Files tab's section and a `?root=` viewer read: shared sessions have one too, so no isolation gate.
   const sessionFilesId =
@@ -3249,6 +3260,39 @@ export default function SessionDetailView() {
     const forwarded = part === 'card' ? taskResults.forwarded.get(turn.key) : undefined
     const rootId = forwarded ?? rootOf(turn)
     const summary = rootId ? threadSummaries.get(rootId) : undefined
+    const call = turn.kind === 'user' && turn.messageId ? taskCalls.get(turn.messageId) : undefined
+    if (webTaskCards && threadsView && part === 'card' && !summary?.task && call && turn.kind === 'user')
+      return (
+        <div className="mt-[6px] w-full">
+          <ThreadFooter
+            part="card"
+            rootId={turn.messageId}
+            resultText={turn.text}
+            taskAction={call.phase}
+            footer={{
+              replies: 0,
+              participants: [],
+              readable: true,
+              running: call.phase === 'starting',
+              task: {
+                title: call.title,
+                tone: call.phase === 'starting' ? 'running' : 'idle',
+                stateKey: call.phase === 'starting' ? 'state.open' : 'state.idle',
+                starting: call.phase === 'starting'
+              }
+            }}
+            {...(owner
+              ? {
+                  from: {
+                    name: agentLabel(owner),
+                    mark: <AgentIconView icon={owner.icon} runtime={owner.runtime} size={26} />,
+                    href: orgPath(`/agents/${encodeURIComponent(owner.id)}`)
+                  }
+                }
+              : {})}
+          />
+        </div>
+      )
     if (!rootId || !summary || (part === 'card' && !summary.task)) return null
     // The replies line sits under its message, on whichever side the message is drawn.
     const rootIsMine = turn.kind === 'user' && turn.self === true
@@ -3263,7 +3307,16 @@ export default function SessionDetailView() {
       >
         <RootThreadFooter
           part={part}
-          {...(webTaskCards && part === 'card' ? { resultText: forwarded ? tt('sentToTask') : '' } : {})}
+          {...(webTaskCards && part === 'card'
+            ? {
+                resultText: summary.readable && turn.kind === 'user' ? turn.text : '',
+                taskAction: forwarded
+                  ? ('forwarded' as const)
+                  : summary.task?.starting
+                    ? ('starting' as const)
+                    : ('created' as const)
+              }
+            : {})}
           {...(part === 'card' && owner
             ? {
                 from: {
@@ -3296,7 +3349,9 @@ export default function SessionDetailView() {
       <div className={part === 'line' ? '-mt-[6px] flex w-full' : 'flex w-full'}>
         <RootThreadFooter
           part={part}
-          {...(webTaskCards && part === 'card' ? { resultText: '' } : {})}
+          {...(webTaskCards && part === 'card'
+            ? { resultText: '', taskAction: summary.task?.starting ? ('starting' as const) : ('created' as const) }
+            : {})}
           agentId={session.agentId ?? ''}
           parentSessionId={session.id}
           summary={summary}
@@ -4553,7 +4608,9 @@ export default function SessionDetailView() {
                                   openedTasks={openedTaskCards.get(turn.key) ?? []}
                                   taskFooter={(link, opened) => (
                                     <TaskThreadFooter
-                                      {...(webTaskCards && opened ? { resultText: '' } : {})}
+                                      {...(webTaskCards && opened
+                                        ? { resultText: '', taskAction: 'created' as const }
+                                        : {})}
                                       agentId={opened ? session.agentId! : turn.agentId!}
                                       link={link}
                                       parentSessionId={

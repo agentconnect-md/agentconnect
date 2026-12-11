@@ -2023,10 +2023,15 @@ does not publish that report. Automatic completion selects the runtime's final a
 leaving progress in the task transcript. The visible answer carries structured task provenance
 in live delivery and saved history. Replayed inputs and results are not shown twice.
 In a Web coordinator conversation, the creation card keeps its place and task link and
-shows only the task name and state icon, never a summary or result. A root message forwarded to an existing task stays on the user's
-side and gets a separate coordinator task card confirming the handoff immediately. All
+shows “Start a task” when a creation call runs, then “Started a new task: …” after confirmed
+success, never a summary or result. Its visible source message, when available, is the primary
+content; the action, task name and state icon form a muted caption below it. A root message
+forwarded to an existing task stays on the user's side and gets a separate coordinator card
+confirming the handoff immediately, with the forwarded user text above a “Sent to task: …”
+caption. Coordinator background instructions are not card content; missing historical source
+text degrades to the action and task name. All
 published results, including the first, appear as task cards in the main conversation, using the coordinator's
-actual published words. These cards share the task's title, state and thread link. The task
+actual published words above the muted task title and state icon. These cards share the task's thread link. The task
 thread keeps its own work, incoming messages and original output, without another copy of
 the coordinator's published result. Ordinary thread replies keep their scope and captions;
 internal reports never appear as published answers.

@@ -24,6 +24,7 @@ const wire = vi.hoisted(() => ({
   threadReads: [] as string[],
   threadReplies: [] as unknown[],
   live: [] as unknown[],
+  toolBodies: {} as Record<string, string>,
   pg: null as null | ({ id: string; realSessionId?: string } & Record<string, unknown>),
   owns: true,
   role: 'collaborator',
@@ -91,6 +92,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
         }
       })
     }),
+    fetchToolBody: vi.fn((_sessionId: string, callId: string) => Promise.resolve(wire.toolBodies[callId] ?? '{}')),
     fetchSessionDetail: vi.fn(() => Promise.resolve({ ...(wire.detail as object), ownsConversation: wire.owns })),
     fetchMySessionIdentity: vi.fn(() => Promise.reject(new Error('no identity'))),
     // The conversation's one member, still on the daemon that recorded it, so it resumes.
@@ -369,6 +371,7 @@ beforeEach(() => {
   wire.threadReads = []
   wire.threadReplies = []
   wire.live = []
+  wire.toolBodies = {}
   wire.pg = null
   wire.owns = true
   wire.role = 'collaborator'
@@ -429,6 +432,89 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
     expect(messages[1]?.querySelector('[data-turn-fold]')?.getAttribute('title')).toBe('ran 1 command')
     expect(messages[2]?.textContent).toContain('Use a warm cache.')
   })
+
+  it.each(['legacy', 'ahp', 'playground'] as const)(
+    'updates one creation card only after a real %s tool starts and succeeds',
+    async (mode) => {
+      wire.messages = [row(1, '@you', 'Check the price', { postId: ROOT })]
+      if (mode === 'playground')
+        wire.pg = { ...listRow, id: 'pg_cards', realSessionId: 'session-1', platform: 'playground' }
+      await open()
+      expect(container?.querySelector('[data-task-result-card]')).toBeNull()
+      const input = {
+        action: 'delegateTask',
+        messageId: `msg-${ROOT}`,
+        title: 'Prices',
+        message: 'Private coordinator background'
+      }
+      const tool = (status: string): SessionStep => ({
+        kind: 'tool',
+        text: 'agentconnect: sendMessage',
+        turnId: 'create-turn',
+        toolCallId: 'call-create',
+        toolStatus: status,
+        agentId: 'agent-1',
+        toolSessionId: 'session-1',
+        thread: ROOT
+      })
+      let callId = 'call-create'
+      const update = async (status: string, ok?: boolean) => {
+        const body = { toolCallId: callId, rawInput: input, status, rawOutput: { ok, taskId: 'task-key' } }
+        wire.toolBodies[callId] = JSON.stringify(body)
+        wire.live = [
+          {
+            ...tool(status),
+            toolCallId: callId,
+            ...(mode === 'ahp' ? { toolBody: { ...body, toolCallId: callId } } : {})
+          }
+        ]
+        await open()
+      }
+      await update('pending')
+      expect(container?.querySelector('[data-task-result-card]')).toBeNull()
+      await update('in_progress')
+      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
+      expect(q('[data-task-card-caption]')?.textContent).toBe('Start a task')
+      expect(q('[data-task-card-result]')?.textContent).toBe('Check the price')
+      expect(container?.textContent).not.toContain('Private coordinator background')
+      expect(q('[data-task-card-open]')?.tagName).toBe('DIV')
+      await update('completed', false)
+      expect(container?.querySelector('[data-task-result-card]')).toBeNull()
+      callId = 'call-retry'
+      await update('in_progress')
+      await update('completed', true)
+      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
+      expect(q('[data-task-card-caption]')?.textContent).toBe('Started a new task: Prices')
+      wire.messages = [
+        ...wire.messages,
+        row(2, 'agent-1', 'agentconnect: sendMessage', {
+          kind: 'tool',
+          thread: ROOT,
+          toolCallId: callId,
+          toolStatus: 'completed',
+          body: wire.toolBodies[callId]
+        })
+      ]
+      wire.threads = [
+        {
+          rootId: ROOT,
+          replies: 0,
+          participants: [],
+          readable: true,
+          running: true,
+          task: { title: 'Prices', sessionId: 'task-1', state: 'open' }
+        }
+      ]
+      wire.live = []
+      wire.pg = null
+      await act(async () => root!.unmount())
+      root = createRoot(container!)
+      await open()
+      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
+      expect(q('[data-task-card-caption]')?.textContent).toBe('Started a new task: Prices')
+      expect(q('[data-task-card-open]')?.tagName).toBe('A')
+    }
+  )
 
   it.each(['live', 'overlap', 'playground', 'ahp'] as const)(
     'shows task results once with %s delivery and after reload',
@@ -525,14 +611,17 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
           'agent-1'
         )
       await open()
-      expect(container?.querySelectorAll('[data-task-card-result]')).toHaveLength(3)
+      expect(container?.querySelectorAll('[data-task-card-result]')).toHaveLength(4)
       expect(container?.textContent?.split('First published price')).toHaveLength(2)
       expect(container?.textContent?.split('Apple published price')).toHaveLength(2)
       expect(container?.querySelector('[data-turn-handed-to]')).toBeNull()
       expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(4)
       const cards = [...container!.querySelectorAll('[data-task-result-card]')]
-      expect(cards[0]?.textContent).toBe('Stock prices')
-      expect(cards[0]?.querySelector('[data-task-card-result]')).toBeNull()
+      expect(cards[0]?.querySelector('[data-task-card-result]')?.textContent).toBe('Open a task, check stocks')
+      expect(cards[0]?.querySelector('[data-task-card-caption]')?.textContent).toBe('Started a new task: Stock prices')
+      expect(cards[2]?.querySelector('[data-task-card-result]')?.textContent).toBe('Check Apple')
+      expect(cards[2]?.querySelector('[data-task-card-caption]')?.textContent).toBe('Sent to task: Stock prices')
+      for (const card of cards) expect(card.firstElementChild?.hasAttribute('data-task-card-result')).toBe(true)
       expect(cards[1]?.textContent).toContain('First published price')
       expect(container?.textContent).not.toContain('A task summary that stays out of the creation card')
       expect(container?.textContent).toContain('Sent to task')
