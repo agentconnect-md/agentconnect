@@ -56,7 +56,7 @@ function scaffold(features: Record<string, unknown>): string {
   return root
 }
 
-type Say = (text: string) => void
+type Say = (text: string, facts?: { messageId: string; _meta?: { codex: { phase: string } } }) => void
 
 async function boot(
   prompt: (sessionId: string, text: string, say: Say) => Promise<unknown>,
@@ -72,8 +72,8 @@ async function boot(
       const input = blocks.map((block) => block.text ?? '').join('\n')
       // Leave task reports unanswered so the real coordinator fallback publishes their attributed results.
       if (input.includes('<report id=')) return { stopReason: 'end_turn' }
-      await prompt(sessionId, input, (text) =>
-        onUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+      await prompt(sessionId, input, (text, facts) =>
+        onUpdate(sessionId, { ...facts, sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
       )
       return { stopReason: 'end_turn' }
     }),
@@ -527,6 +527,38 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md ย
       }
     }
   )
+
+  it('automatically reports only the final task message and retains progress in the task thread', async () => {
+    const booted = await boot(async (_id, text, say) => {
+      const id = /<message id="(msg-[^"]+)"/.exec(text)?.[1]
+      if (id) {
+        const { ctx } = await booted.coordinator()
+        await booted.d.coordinators.decide(ctx, { action: 'delegateTask', messageId: id, title: 'Check result' })
+      } else {
+        say('Checking the source first.', { messageId: 'progress', _meta: { codex: { phase: 'commentary' } } })
+        say('Final ', { messageId: 'answer', _meta: { codex: { phase: 'final_answer' } } })
+        say('result.', { messageId: 'answer', _meta: { codex: { phase: 'final_answer' } } })
+      }
+    })
+    try {
+      const first = await booted.send('Open a task to check the result')
+      await vi.waitFor(() => expect(booted.taskReplies).toHaveLength(1), WAIT)
+      expect(booted.taskReplies[0]).toMatchObject({ text: 'Final result.' })
+      const { key } = await booted.coordinator()
+      const sessionId = await booted.d.store.ensureOutwardSessionId(key, AGENT)
+      const reader = createSessionReader(booted.d.store)
+      const history = await reader.history({ agentId: AGENT, sessionId, view: 'roots', limit: 50 })
+      expect(history.messages.filter((m) => m.body && JSON.parse(m.body).taskReply).map((m) => m.text)).toEqual([
+        'Final result.'
+      ])
+      const thread = await reader.thread({ agentId: AGENT, sessionId, rootId: first.postId, limit: 50 })
+      expect(thread.messages.map((m) => m.text)).toContain('Checking the source first.')
+      expect(thread.messages.map((m) => m.text)).toContain('Final result.')
+      expect(thread.messages.some((m) => m.body && JSON.parse(m.body).taskReply)).toBe(false)
+    } finally {
+      await booted.daemon.stop()
+    }
+  })
 
   // webchat-threads.md ยง4: a task opens on the message's thread and answers there, as a Slack coordinator's does.
   it("opens a task on the message's thread, which answers there, takes the thread's replies, and is handed and fallen back to", async () => {

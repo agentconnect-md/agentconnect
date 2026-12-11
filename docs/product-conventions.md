@@ -2017,14 +2017,15 @@ patrol running at the upgrade finishes as that follow-up's check.
 Every task input handed over by a coordinator requests a reply, including the first input and
 later messages to an existing task. Each result returns to the coordinator session and message
 that requested it, even when other tasks or messages are outstanding. The coordinator shows the
-result in the requesting conversation; if it does not write an answer itself, the task's result
-is shown when that coordinator turn ends. The visible answer carries structured task provenance
+result in the requesting conversation; if it leaves the report undecided, the task's result
+is shown when that coordinator turn ends. An explicit ignore is a completed decision and
+does not publish that report. Automatic completion selects the runtime's final answer,
+leaving progress in the task transcript. The visible answer carries structured task provenance
 in live delivery and saved history. Replayed inputs and results are not shown twice.
-In a Web coordinator conversation, the card for a newly created task shows the first
-published result answering that creation request, replacing its summary; results for later
-requests cannot fill it. A root message forwarded to an existing task stays on the user's
-side and gets a separate coordinator task card confirming the handoff immediately. Later
-published results appear as task cards in the main conversation, using the coordinator's
+In a Web coordinator conversation, the creation card keeps its place and task link and
+shows only the task name and state icon, never a summary or result. A root message forwarded to an existing task stays on the user's
+side and gets a separate coordinator task card confirming the handoff immediately. All
+published results, including the first, appear as task cards in the main conversation, using the coordinator's
 actual published words. These cards share the task's title, state and thread link. The task
 thread keeps its own work, incoming messages and original output, without another copy of
 the coordinator's published result. Ordinary thread replies keep their scope and captions;

@@ -374,12 +374,10 @@ As implemented (PR 11):
   link card is a post in its thread, so it shows there.
 
 Published task results use the same task card as creation and handoff messages. The creation
-card replaces its summary with the coordinator's first published result whose `inReplyTo`
-matches the creation input's `sessionMessage.messageId` and whose task session matches the
-root's holding task; a later input finishing first cannot fill it. Before that result arrives,
-the card shows the task name and state. User roots remain on the user's side. A confirmed
+card keeps its position and task link and shows only the task name and state icon, without
+a summary or result body. Every published result, including the first, has its own card. User roots remain on the user's side. A confirmed
 `handedTo` targeting a task draws a separate coordinator card saying "Sent to task", instead
-of a caption on the user bubble. Subsequent published results get their own cards in order.
+of a caption on the user bubble. Published results keep their delivery order, including live/history overlap.
 Result `messageId` deduplicates live/history overlap; the handed root's durable identity keys
 its forwarding card. Ordinary thread replies retain their previous scope and captions.
 

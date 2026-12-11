@@ -630,8 +630,12 @@ path. A completion or forwarding status does not replace the result; a task usin
 helpers must collect their results before reporting completion. This guidance is stored with
 the model prompt and folded notes, so resume and history reads keep the same role boundary.
 
-The coordinator may answer a task result with `replyToMessage`; otherwise its turn-end fallback
-posts the result itself. Both paths preserve `UserTurnBody.taskReply` and `WebchatPost.taskReply`:
+The coordinator may answer a task result with `replyToMessage`; a report left undecided takes
+the turn-end fallback, which posts the result itself. An explicit `ignoreMessage` settles a report
+without publication, including a duplicate completion following an explicit result. Automatic
+completion selects the runtime's final answer by phase, logical message identity, or the last
+text run separated by work boundaries; progress remains in the task transcript. Both publication
+paths preserve `UserTurnBody.taskReply` and `WebchatPost.taskReply`:
 `taskId` (the task key), optional outward `sessionId` and `title`, result `messageId`, and request
 `inReplyTo`. The console shows a task-result caption on live posts and saved rows. Webchat uses
 the result's stable post identity to suppress replay. External platform publication claims are
