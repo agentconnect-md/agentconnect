@@ -9,6 +9,7 @@ import { useComputerPool } from '@/lib/computers'
 import { useOrgs } from '@/lib/org-context'
 import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
 import { Button, Icon } from '@/components/ui'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 export default function AddPoolComputer({ onClose }: { onClose: () => void }) {
   const t = useTranslations('Computers.add')
@@ -40,12 +41,9 @@ export default function AddPoolComputer({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="monitor" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('poolTitle')}</span>
-      </div>
+      <DialogHeader icon="monitor" tone="neutral" onClose={onClose}>
+        {t('poolTitle')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="mb-[14px] font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)">
           {t('poolDescription')}

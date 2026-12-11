@@ -1250,7 +1250,7 @@ function KeyboardShortcutsModal({ onClose }: { onClose: () => void }) {
     { label: t('shortcuts.close'), keys: ['Esc'] }
   ]
   return (
-    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[420px]">
+    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[420px]" ariaLabel={t('shortcuts.title')}>
       <div className="modalhead">
         <Icon name="command" size={18} color="var(--text-tertiary)" />
         <span className="font-sans text-[15px] font-semibold leading-normal">{t('shortcuts.title')}</span>

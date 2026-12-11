@@ -20,17 +20,6 @@ const OverlayRootContext = createContext<HTMLElement | null>(null)
 // Each open dialog's openers, nearest first: a step that replaced another dialog inherits the opener that outlives both.
 const openers = new WeakMap<HTMLElement, HTMLElement[]>()
 
-// The title inside a hand-written head: the first element holding text of its own, past the buttons, the `flex-none` tile or avatar, and any subtitle.
-function headTitle(element: Element | null): Element | null {
-  const ownText = Array.from(element?.childNodes ?? []).some(
-    (child) => child.nodeType === 3 && child.textContent?.trim()
-  )
-  if (!element || ownText) return element
-  const parts = Array.from(element.children).filter((part) => part.tagName !== 'BUTTON' && part.textContent?.trim())
-  const block = parts.find((part) => part.classList.contains('flex-1'))
-  return headTitle(block ?? parts.find((part) => !part.classList.contains('flex-none')) ?? null)
-}
-
 /** Where a focus-taking overlay portals: the modal layer it sits in, whose focus trap or `inert` backdrop would cut it off from `document.body`. */
 export function useOverlayRoot(): HTMLElement | null {
   const node = useContext(OverlayRootContext)
@@ -58,7 +47,7 @@ export function Dialog({
   className?: string
   /** Names a dialog that has no `DialogHeader`. */
   ariaLabel?: string
-  /** The id of a hand-written title, for a dialog that has no `DialogHeader` yet. */
+  /** The id of a hand-written title, for a dialog whose head is not a `DialogHeader`. */
   'aria-labelledby'?: string
   [data: `data-${string}`]: string | undefined
   children: ReactNode
@@ -72,23 +61,9 @@ export function Dialog({
     return held ? [held, ...((host && openers.get(host)) ?? [])] : []
   })
   const state = useMemo(() => ({ node, titleId, busy, onClose }), [node, titleId, busy, onClose])
-  const named = Boolean(ariaLabel || rest['aria-labelledby'])
   useEffect(() => {
     if (node) openers.set(node, opener)
   }, [node, opener])
-  // A hand-written `.modalhead` names the dialog too: its title takes the id `aria-labelledby` points at.
-  useEffect(() => {
-    if (!node || named) return
-    const name = () => {
-      if (document.getElementById(titleId)) return
-      const title = headTitle(node.querySelector('.modalhead'))
-      if (title && !title.id) title.id = titleId
-    }
-    name()
-    const observer = new MutationObserver(name)
-    observer.observe(node, { childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [node, named, titleId])
   // FocusScope pulls stray focus back to the last element it saw focused, and an `autoFocus` child took focus before it was listening.
   useEffect(() => {
     const held = document.activeElement
@@ -145,6 +120,9 @@ export function DialogHeader({
   icon,
   tone = 'warning',
   leading,
+  subtitle,
+  actions,
+  busy,
   onClose,
   children
 }: {
@@ -152,6 +130,12 @@ export function DialogHeader({
   tone?: keyof typeof TONE
   /** Stands where the icon tile would: an avatar, a brand mark, an icon picker. */
   leading?: ReactNode
+  /** One muted line under the title; it is not part of the dialog's name. */
+  subtitle?: ReactNode
+  /** Sits before the close button: a docs link. */
+  actions?: ReactNode
+  /** Disables the close button for content whose host dialog is not told it is busy. */
+  busy?: boolean
   /** What the close button does where that is not the dialog's own `onClose`. */
   onClose?: () => void
   children: ReactNode
@@ -169,14 +153,22 @@ export function DialogHeader({
       ) : (
         leading
       )}
-      <span id={dialog?.titleId} className="min-w-0 flex-1 font-sans text-[16px] font-semibold leading-normal">
-        {children}
-      </span>
+      <div className="min-w-0 flex-1">
+        <div id={dialog?.titleId} className="font-sans text-[16px] font-semibold leading-normal">
+          {children}
+        </div>
+        {subtitle ? (
+          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+            {subtitle}
+          </div>
+        ) : null}
+      </div>
+      {actions}
       <button
         type="button"
         className="iconbtn"
         aria-label={t('close')}
-        disabled={dialog?.busy}
+        disabled={busy || dialog?.busy}
         onClick={onClose ?? dialog?.onClose}
       >
         <Icon name="x" size={16} />

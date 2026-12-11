@@ -17,6 +17,7 @@ import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useOrgs } from '@/lib/org-context'
 import { isImeKey } from '@/lib/ime'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 /** What the CP already gave the provisioned row — skip the /sharing write when the
  *  operator leaves it alone. */
@@ -222,12 +223,9 @@ export default function AddDaemonModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="server" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('addDaemon')}</span>
-      </div>
+      <DialogHeader icon="server" tone="neutral">
+        {t('addDaemon')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="mb-[14px] font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)">
           {t('description')}

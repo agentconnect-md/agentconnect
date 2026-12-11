@@ -40,7 +40,7 @@ import {
   type ServiceAccountDto,
   type UserApiKeyDto
 } from '@/lib/api'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { AhpQuickstartDialog } from './AhpQuickstartDialog'
 
 const MOCK_RELAY_URL = 'https://relay.example.test'
@@ -364,26 +364,22 @@ function QuickstartDialog({
 
   return (
     <Dialog onClose={onClose} className="max-w-[920px]" ariaLabel={t('quickstart')}>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="code-xml" size={16} color="var(--brand)" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="font-sans text-[16px] font-semibold leading-normal">{t('quickstart')}</div>
-          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-            {apiProtocolLabel(protocol)} · {agentLabel(agent)}
-          </div>
-        </div>
-        {docsUrl && (
-          <a className="lnk flex-none text-[12px]" href={docsUrl} target="_blank" rel="noopener noreferrer">
-            {t('docs')}
-            <Icon name="arrow-up-right" size={12} />
-          </a>
-        )}
-        <button className="iconbtn" aria-label={t('close')} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        icon="code-xml"
+        tone="brand"
+        subtitle={`${apiProtocolLabel(protocol)} · ${agentLabel(agent)}`}
+        actions={
+          docsUrl && (
+            <a className="lnk flex-none text-[12px]" href={docsUrl} target="_blank" rel="noopener noreferrer">
+              {t('docs')}
+              <Icon name="arrow-up-right" size={12} />
+            </a>
+          )
+        }
+        onClose={onClose}
+      >
+        {t('quickstart')}
+      </DialogHeader>
       <div className="modalbody flex flex-col gap-4">
         {chatUrl && examples && (
           <div className="flex flex-col gap-2">

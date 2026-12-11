@@ -82,7 +82,7 @@ import {
   type WorkspaceMode
 } from '@/components/console/WorkspaceFormFields'
 import AddAgentRepoModal from '@/components/console/modals/AddAgentRepoModal'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 /** Stable empty roster: a fresh literal would re-run the picker's lookups. */
 const NO_INSTALLATIONS: GithubInstallationDto[] = []
@@ -777,22 +777,18 @@ export default function EditWorkspaceModal({
   return (
     <>
       <Dialog onClose={onClose} busy={saving}>
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-            <span className="flex h-[17px] w-[17px] items-center justify-center">
-              <GithubMark color="var(--text-secondary)" />
+        <DialogHeader
+          leading={
+            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
+              <span className="flex h-[17px] w-[17px] items-center justify-center">
+                <GithubMark color="var(--text-secondary)" />
+              </span>
             </span>
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="font-sans text-[16px] font-semibold leading-normal">{t('title')}</div>
-            <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-              {t('subtitle', { agent: agentLabel(agent) })}
-            </div>
-          </div>
-          <button className="iconbtn" onClick={onClose} disabled={saving}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
+          }
+          subtitle={t('subtitle', { agent: agentLabel(agent) })}
+        >
+          {t('title')}
+        </DialogHeader>
 
         <div className="modalbody">
           <WorkspaceModeField

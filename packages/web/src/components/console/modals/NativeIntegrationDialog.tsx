@@ -83,6 +83,7 @@ import McpSetupDialog from './McpSetupDialog'
 import { NativeDialogNotice } from './NativeDialogNotice'
 import { nativeFailureReport, type NativeDialogReport } from './native-dialog-report'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 interface Props {
   ui: Extract<NativeMcpUi, { resourceUri: typeof INTEGRATION_SETUP_URI }>
@@ -196,7 +197,7 @@ function EditChannels({
   }
   return (
     <>
-      <div className="modalhead">{t('edit', { name: integration.name })}</div>
+      <DialogHeader onClose={onClose}>{t('edit', { name: integration.name })}</DialogHeader>
       <div className="modalbody flex flex-col gap-3">
         <p className="text-[13px] text-(--text-secondary)">{t('triggerDescription')}</p>
         {integration.channels.map((row) => (
@@ -413,7 +414,7 @@ function EditSubscription({ ui, onClose, onCompleted }: Props) {
   }
   return (
     <>
-      <div className="modalhead">{t('editIntegration')}</div>
+      <DialogHeader onClose={onClose}>{t('editIntegration')}</DialogHeader>
       <div className="modalbody flex flex-col gap-3">
         {hook ? (
           <>

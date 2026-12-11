@@ -17,6 +17,7 @@ import GitlabCard from '@/components/console/GitlabCard'
 import GiteaCard from '@/components/console/GiteaCard'
 import { NativeDialogNotice } from './NativeDialogNotice'
 import type { NativeDialogReport } from './native-dialog-report'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 type CodeHostUi = Extract<NativeMcpUi, { resourceUri: typeof CODE_HOST_SETUP_URI }>
 type Provider = NonNullable<CodeHostUi['intent']['provider']>
@@ -82,7 +83,9 @@ export default function CodeHostSetupDialog({
 
   return (
     <>
-      <div className="modalhead">{provider ? t('providerTitle', { provider: LABEL[provider] }) : t('title')}</div>
+      <DialogHeader onClose={onClose}>
+        {provider ? t('providerTitle', { provider: LABEL[provider] }) : t('title')}
+      </DialogHeader>
       <div className="modalbody flex flex-col gap-4">
         <p className="text-[13px] text-(--text-secondary)">{t('description')}</p>
         {shows('github') && <GithubCard canWrite={canWrite} isOwner={isOwner} />}
