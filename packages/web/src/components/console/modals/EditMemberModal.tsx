@@ -15,6 +15,7 @@ import {
   type MemberRemovalPreviewDto,
   type VisibilityResourceKind
 } from '@/lib/api'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 /** What the member list row hands the dialog (display fields precomputed). */
 export interface MemberTarget {
@@ -158,23 +159,22 @@ export default function EditMemberModal({
 
   return (
     <>
-      <div className="modalhead">
-        <Avatar
-          src={member.picture}
-          initials={member.initials}
-          size={32}
-          fontSize={12}
-          bg={member.avBg}
-          fg={member.avText}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="font-sans text-[15px] font-semibold leading-normal">{member.name}</div>
-          <div className="mono text-[11px] text-(--text-tertiary)">{member.email ?? '—'}</div>
-        </div>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        leading={
+          <Avatar
+            src={member.picture}
+            initials={member.initials}
+            size={32}
+            fontSize={12}
+            bg={member.avBg}
+            fg={member.avText}
+          />
+        }
+        subtitle={<span className="mono">{member.email ?? '—'}</span>}
+        onClose={onClose}
+      >
+        {member.name}
+      </DialogHeader>
       <div className="modalbody">
         <div className="fldlbl mb-2">{t('role')}</div>
         <div className="flex flex-col gap-[10px]">

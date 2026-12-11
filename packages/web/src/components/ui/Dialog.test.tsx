@@ -52,55 +52,39 @@ describe('Dialog', () => {
     expect(dialog().querySelector('.iconbtn')?.getAttribute('aria-label')).toBe('Close')
   })
 
-  it('is named by a hand-written head, following it when a step replaces the head', async () => {
-    const head = (title: string) => (
+  it('keeps its name when a step replaces the header, and leaves the subtitle out of it', async () => {
+    const step = (title: string) => (
       <Dialog onClose={() => {}}>
-        <div className="modalhead" key={title}>
-          <button aria-label="Back" />
-          <span>{title}</span>
-          <button aria-label="Close" />
-        </div>
+        <DialogHeader key={title} subtitle="Workspace and repository access" actions={<a href="/docs">Docs</a>}>
+          {title}
+        </DialogHeader>
       </Dialog>
     )
     const name = () => document.getElementById(dialog().getAttribute('aria-labelledby')!)?.textContent
-    render(head('Edit agent'))
+    render(step('Edit agent'))
     expect(name()).toBe('Edit agent')
-    render(head('Add repository'))
-    await act(() => new Promise((resolve) => setTimeout(resolve)))
+    expect(dialog().textContent).toContain('Workspace and repository access')
+    expect(dialog().querySelector('.modalhead > a + .iconbtn')).not.toBeNull()
+    render(step('Add repository'))
     expect(name()).toBe('Add repository')
   })
 
-  it('names a hand-written head by its title alone, not its avatar or subtitle', () => {
-    const name = () => document.getElementById(dialog().getAttribute('aria-labelledby')!)?.textContent
+  it('takes the name a hand-written head is given, and has none to guess', () => {
     render(
-      <Dialog onClose={() => {}} key="avatar">
+      <Dialog onClose={() => {}} aria-labelledby="own-title">
         <div className="modalhead">
-          <span className="flex-none">D</span>
-          <span className="flex-1">Edit organization</span>
-          <button aria-label="Close" />
+          <h2 id="own-title">Change plan</h2>
         </div>
       </Dialog>
     )
-    expect(name()).toBe('Edit organization')
+    expect(dialog().getAttribute('aria-labelledby')).toBe('own-title')
     render(
-      <Dialog onClose={() => {}} key="subtitle">
-        <div className="modalhead">
-          <div className="flex-1">
-            <div>
-              Edit <span>cloud-1</span>
-            </div>
-            <div>Workspace and repository access</div>
-          </div>
-        </div>
+      <Dialog onClose={() => {}} ariaLabel="Keyboard shortcuts">
+        <div className="modalhead">Shortcuts</div>
       </Dialog>
     )
-    expect(name()).toBe('Edit cloud-1')
-    render(
-      <Dialog onClose={() => {}} key="bare">
-        <div className="modalhead">Tools</div>
-      </Dialog>
-    )
-    expect(name()).toBe('Tools')
+    expect(dialog().getAttribute('aria-label')).toBe('Keyboard shortcuts')
+    expect(dialog().hasAttribute('aria-labelledby')).toBe(false)
   })
 
   it('hands focus back to the opener that is still there after one step replaced another', async () => {
@@ -200,6 +184,13 @@ describe('Dialog', () => {
     render(
       <Dialog onClose={onClose} busy>
         <DialogHeader onClose={onHeaderClose}>Title</DialogHeader>
+      </Dialog>
+    )
+    expect(dialog().querySelector<HTMLButtonElement>('.iconbtn')!.disabled).toBe(true)
+
+    render(
+      <Dialog onClose={onClose}>
+        <DialogHeader busy>Title</DialogHeader>
       </Dialog>
     )
     expect(dialog().querySelector<HTMLButtonElement>('.iconbtn')!.disabled).toBe(true)

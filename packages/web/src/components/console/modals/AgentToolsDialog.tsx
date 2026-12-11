@@ -17,6 +17,7 @@ import { AgentToolsCard } from '@/components/console/AgentToolsCard'
 import { AgentSkillsCard } from '@/components/console/AgentSkillsCard'
 import { NativeDialogNotice } from './NativeDialogNotice'
 import type { NativeDialogReport } from './native-dialog-report'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 type AgentToolsUi = Extract<NativeMcpUi, { resourceUri: typeof AGENT_TOOLS_URI }>
 
@@ -74,7 +75,7 @@ export default function AgentToolsDialog({
 
   return (
     <>
-      <div className="modalhead">{heading}</div>
+      <DialogHeader onClose={onClose}>{heading}</DialogHeader>
       <div className="modalbody flex flex-col gap-4">
         <p className="text-[13px] text-(--text-secondary)">
           {t.rich('description', { agent: () => <span className="mono text-[12.5px]">{agent.name}</span> })}

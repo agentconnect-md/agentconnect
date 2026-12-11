@@ -153,6 +153,7 @@ import {
   type HookReviewPolicy
 } from '@/lib/github-review-settings'
 import { githubHookScopeKey, installationScopeAccount, installationScopeKey } from '@/lib/github-hook-scope'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // THE HOST CHASSIS (integration-plugin-architecture.md §10). What lives here is
 // everything a platform CANNOT own: the picker tiles and their daemon-capability
@@ -1682,21 +1683,15 @@ export default function AddIntegrationModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="plug" size={17} color="var(--brand)" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="font-sans text-[16px] font-semibold leading-normal">{t('addIntegration')}</div>
-          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-            {/* With a picker the Agent field names the target; repeating it here would read as fixed. */}
-            {agentChoices ? t('connectDescription') : agentLabel(agent)}
-          </div>
-        </div>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        icon="plug"
+        tone="neutral"
+        // With a picker the Agent field names the target; repeating it here would read as fixed.
+        subtitle={agentChoices ? t('connectDescription') : agentLabel(agent)}
+        onClose={onClose}
+      >
+        {t('addIntegration')}
+      </DialogHeader>
       <div className="modalbody">
         {agentChoices && onPickAgent && (
           <div className="mb-[18px]">
@@ -3057,17 +3052,9 @@ export function AddIntegrationForOrgModal({
   if (!agent) {
     return (
       <>
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-            <Icon name="plug" size={17} color="var(--brand)" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="font-sans text-[16px] font-semibold leading-normal">{t('addIntegration')}</div>
-          </div>
-          <button className="iconbtn" onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
+        <DialogHeader icon="plug" tone="neutral" onClose={onClose}>
+          {t('addIntegration')}
+        </DialogHeader>
         <div className="modalbody">
           <div className="rounded-[9px] border border-(--border-subtle) bg-(--surface-app) px-4 py-5 text-center font-sans text-[12.5px] font-normal leading-[1.6] text-(--text-tertiary)">
             {t('createAgentFirst')}

@@ -13,7 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentRepositorySelector } from '@agentconnect.md/protocol/decision'
 import { GithubMark, LoadingState } from '@/components/marks'
@@ -1119,33 +1119,32 @@ export default function AddAgentRepoModal({
 
   return (
     <Dialog onClose={onClose}>
-      <div className="modalhead">
-        {showBack ? (
-          <button className="iconbtn" title={t('backToWorkspace')} onClick={onClose}>
-            <Icon name="arrow-left" size={16} />
-          </button>
-        ) : (
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-            <span className="flex h-[17px] w-[17px] items-center justify-center">
-              <GithubMark color="var(--text-secondary)" />
+      <DialogHeader
+        leading={
+          showBack ? (
+            <button type="button" className="iconbtn" title={t('backToWorkspace')} onClick={onClose}>
+              <Icon name="arrow-left" size={16} />
+            </button>
+          ) : (
+            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
+              <span className="flex h-[17px] w-[17px] items-center justify-center">
+                <GithubMark color="var(--text-secondary)" />
+              </span>
             </span>
-          </span>
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="font-sans text-[16px] font-semibold leading-normal">
-            {workspaceContext ? t('editWorkspace') : t('addRepository')}
-          </div>
-          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+          )
+        }
+        subtitle={
+          <>
             {workspaceContext
               ? t('authorizeAdditional', { noun: hostProjection.repoNoun })
               : t('authorizeRepo', { host: hostProjection.label, noun: hostProjection.repoNoun })}{' '}
             <span className="mono">{agentLabel(agent)}</span>
-          </div>
-        </div>
-        <button className="iconbtn" onClick={onExit ?? onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+          </>
+        }
+        onClose={onExit ?? onClose}
+      >
+        {workspaceContext ? t('editWorkspace') : t('addRepository')}
+      </DialogHeader>
       <div className="modalbody">
         {/* A repository fixed by a manual GitHub workspace pins the host too. */}
         {!fixedRepo && (
