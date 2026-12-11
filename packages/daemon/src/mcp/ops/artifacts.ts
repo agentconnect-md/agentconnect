@@ -96,7 +96,7 @@ export interface ArtifactPort {
   foldersServed(): boolean
   turn(ctx: SessionContext): Promise<ArtifactTurn | undefined>
   /** Trusted platform visibility and memory audience evidence, never a model-supplied tool argument. */
-  publicConversation?(ctx: SessionContext): Promise<boolean>
+  organizationConversation?(ctx: SessionContext): Promise<boolean>
   begin(req: ArtifactPublishBeginReq): Promise<ArtifactPublishBeginOk>
   complete(req: ArtifactPublishCompleteReq): Promise<ArtifactPublishCompleteOk>
   fetch(req: ArtifactFetchReq): Promise<ArtifactFetchOk>
@@ -231,7 +231,7 @@ export const PUBLISH_ARTIFACT_TOOL: ToolDescriptor = {
     'published it before. Someone who can only view it is refused and nothing is published; the refusal says ' +
     'whom they ask for edit access. A chat account not linked to an AgentConnect account can publish new ' +
     'artifacts but not change existing ones. A new root artifact in a platform-confirmed open channel defaults to ' +
-    'Anyone with the link · Viewer; private or unknown conversations keep their existing non-public default. ' +
+    'Organization · Viewer, requiring organization membership; private or unknown conversations keep their existing default. ' +
     'Folder inheritance and owner overrides take precedence. The result’s `link` is what you give the ' +
     'person: put it in your reply, because publishing posts nothing to a chat platform. Tell them who can open it, ' +
     'from `whoCanOpen`; when the artifact is public (`public: true`, Anyone with the link), say so plainly, since ' +
@@ -343,7 +343,7 @@ export const CREATE_ARTIFACT_FOLDER_TOOL: ToolDescriptor = {
   description:
     'Create an artifact folder for the person who started this turn, to keep related artifacts together; it is ' +
     'theirs. At their top level by default, or in `parentId`, a folder they can edit and whose General access it inherits. A root folder made in a channel ' +
-    'conversation follows its audience: a confirmed open channel defaults to Anyone with the link · Viewer; ' +
+    'conversation follows its audience: a confirmed open channel defaults to Organization · Viewer, never anonymous access; ' +
     'otherwise it keeps the existing conversation or restricted default, until its owner changes it. Then publish into it with publishArtifact’s `folderId`. Create ' +
     'one only when the person asks for a folder or to organize artifacts, and reuse an existing one from ' +
     'listArtifactFolders where it fits.',
@@ -984,14 +984,14 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   }
 
   const creating = a.artifactId === undefined
-  const publicConversation = creating && (await port.publicConversation?.(ctx).catch(() => false))
+  const organizationConversation = creating && (await port.organizationConversation?.(ctx).catch(() => false))
   const begun = await cp('publishArtifact', () =>
     port.begin({
       agentId: ctx.agentId,
       sessionId: turn.sessionId,
       ...(a.artifactId ? { artifactId: a.artifactId } : {}),
       ...(creating && a.title ? { title: a.title } : {}),
-      ...(publicConversation ? { publicConversation: true as const } : {}),
+      ...(organizationConversation ? { organizationConversation: true as const } : {}),
       ...(base === 'replace' ? { replace: true as const } : base !== undefined ? { baseRevision: base } : {}),
       ...(a.folderId ? { folderId: a.folderId } : {}),
       manifest: built.manifest,
@@ -1493,7 +1493,7 @@ export const createArtifactFolder: ToolHandler<ArtifactToolDeps> = async (ctx, a
   const a = parseArgs(CREATE_ARTIFACT_FOLDER_ARGS, args)
   const port = portFor(ctx, deps, 'createArtifactFolder', 'folders')
   const turn = await turnFor(ctx, port, 'createArtifactFolder')
-  const publicConversation = await port.publicConversation?.(ctx).catch(() => false)
+  const organizationConversation = await port.organizationConversation?.(ctx).catch(() => false)
   const created = await cp(
     'createArtifactFolder',
     () =>
@@ -1501,7 +1501,7 @@ export const createArtifactFolder: ToolHandler<ArtifactToolDeps> = async (ctx, a
         agentId: ctx.agentId,
         sessionId: turn.sessionId,
         name: a.name,
-        ...(publicConversation ? { publicConversation: true as const } : {}),
+        ...(organizationConversation ? { organizationConversation: true as const } : {}),
         ...(a.parentId ? { parentId: a.parentId } : {}),
         ...(turn.initiator ? { initiator: turn.initiator } : {})
       }),

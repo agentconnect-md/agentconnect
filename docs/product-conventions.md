@@ -1041,12 +1041,13 @@ General access names its actual conversation when the reader independently passe
 conversation's access check, for example “Anyone in #marketing”. An inherited value uses
 the granting folder's scope. With no authorized name, keep the accurate platform fallback;
 public share pages do not disclose channel names. A platform-confirmed open channel defaults
-new root artifacts/folders to Anyone with the link · Viewer. Trust current platform type,
+new root artifacts/folders to Organization · Viewer: only signed-in organization members,
+with no anonymous share token. Anyone with the link remains an explicit owner choice. Trust current platform type,
 privacy and admission metadata, never names, usernames supplied by a caller, or an outer
 server's publicity alone. Unknown/private/DM cases keep the existing restricted fallback.
 This creation default never rewrites an owner's explicit choice or existing records when a
 channel later changes visibility; folder inheritance and real-move resets take precedence.
-See artifacts.md D54 for each platform's evidence and limitations.
+See artifacts.md D54/D55 for each platform's evidence, rollout compatibility and limitations.
 
 A folder has the same dialog. General access is one effective value for both owners and
 read-only viewers: without an override it inherits the parent folder’s tier, role and actual

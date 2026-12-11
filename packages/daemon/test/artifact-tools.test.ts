@@ -160,24 +160,29 @@ describe('publishArtifact', () => {
     expect(h.cards).toHaveLength(1)
   })
 
-  it('takes a new public default only from trusted daemon metadata, never model arguments or an update', async () => {
+  it('sends only the organization default from trusted metadata, never the legacy anonymous-default flag or model arguments', async () => {
     for (const confirmed of [false, true]) {
-      const h = harness({ 'a.md': 'hello' }, { publicConversation: async () => confirmed })
-      await publishArtifact(ctx(), { path: 'a.md', title: 'A', publicConversation: true }, h.deps)
-      expect(h.begins[0]?.publicConversation).toBe(confirmed ? true : undefined)
+      const h = harness({ 'a.md': 'hello' }, { organizationConversation: async () => confirmed })
+      await publishArtifact(
+        ctx(),
+        { path: 'a.md', title: 'A', organizationConversation: true, publicConversation: true },
+        h.deps
+      )
+      expect(h.begins[0]?.organizationConversation).toBe(confirmed ? true : undefined)
+      expect(h.begins[0]).not.toHaveProperty('publicConversation')
       await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 1 }, h.deps)
-      expect(h.begins[1]?.publicConversation).toBeUndefined()
+      expect(h.begins[1]?.organizationConversation).toBeUndefined()
     }
     const unknown = harness(
       { 'a.md': 'hello' },
       {
-        publicConversation: async () => {
+        organizationConversation: async () => {
           throw new Error('offline')
         }
       }
     )
     await publishArtifact(ctx(), { path: 'a.md', title: 'A' }, unknown.deps)
-    expect(unknown.begins[0]?.publicConversation).toBeUndefined()
+    expect(unknown.begins[0]?.organizationConversation).toBeUndefined()
   })
 
   it('begins with the manifest, PUTs each file with its signed headers, completes, and records the card', async () => {
@@ -1967,6 +1972,29 @@ describe('artifact folders (artifact-folders-v1, artifacts.md §15)', () => {
     const off = harness({ 'index.html': '<p>hi</p>' })
     expect((await failure(listArtifactFolders(ctx(), {}, off.deps))).message).toMatch(/not available/)
   })
+
+  it.each([true, false])(
+    'uses only the organization-default wire field for folder creation (confirmed=%s)',
+    async (confirmed) => {
+      const creates: unknown[] = []
+      const h = withFolders({
+        organizationConversation: async () => confirmed,
+        createFolder: async (req) => {
+          creates.push(req)
+          return summary()
+        }
+      })
+      await createArtifactFolder(
+        ctx(),
+        { name: 'Channel reports', publicConversation: true, organizationConversation: true },
+        h.deps
+      )
+      expect(creates[0]).toMatchObject({ name: 'Channel reports' })
+      expect(creates[0]).not.toHaveProperty('publicConversation')
+      if (confirmed) expect(creates[0]).toHaveProperty('organizationConversation', true)
+      else expect(creates[0]).not.toHaveProperty('organizationConversation')
+    }
+  )
 
   it('explains folders in the tool guide only where they are offered', async () => {
     const tools = artifactToolsFor(true, { thread: 'T1' }, true, true, true, true)

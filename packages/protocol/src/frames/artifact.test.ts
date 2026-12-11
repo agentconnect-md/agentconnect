@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
   ARTIFACT_MAX_BYTES,
   ARTIFACT_MAX_FILES,
@@ -172,17 +173,34 @@ describe('artifact frames', () => {
     }
   })
 
-  it('carries a trusted public conversation default only for a new artifact', () => {
-    expect(ArtifactPublishBeginReq.parse({ ...begin, publicConversation: true }).publicConversation).toBe(true)
-    expect(ArtifactPublishBeginReq.safeParse({ ...begin, publicConversation: false }).success).toBe(false)
-    expect(
-      ArtifactPublishBeginReq.safeParse({ ...begin, artifactId: ARTIFACT, publicConversation: true }).success
-    ).toBe(false)
-  })
+  it.each(['organizationConversation', 'publicConversation'] as const)(
+    'accepts the %s organization default only for new artifacts',
+    (field) => {
+      expect(ArtifactPublishBeginReq.parse({ ...begin, [field]: true })[field]).toBe(true)
+      expect(ArtifactPublishBeginReq.safeParse({ ...begin, [field]: false }).success).toBe(false)
+      expect(ArtifactPublishBeginReq.safeParse({ ...begin, artifactId: ARTIFACT, [field]: true }).success).toBe(false)
+    }
+  )
 
   it('round-trips a publish begin through the envelope codec', () => {
     const decoded = decodeEnvelope(encode(buildEnvelope('artifact/publish/begin', begin)))
     expect(decoded.ok && decoded.frame.payload).toEqual(begin)
+  })
+
+  it('lets pre-correction CP object schemas strip the new default without seeing the old anonymous-default flag', () => {
+    const legacyBegin = z.object(ArtifactPublishBeginReq.shape).omit({ organizationConversation: true })
+    const legacyFolder = ArtifactFolderCreateReq.omit({ organizationConversation: true })
+    const publish = legacyBegin.parse({ ...begin, organizationConversation: true })
+    const folder = legacyFolder.parse({
+      agentId: AGENT,
+      sessionId: begin.sessionId,
+      name: 'Channel reports',
+      organizationConversation: true
+    })
+    for (const decoded of [publish, folder]) {
+      expect(decoded).not.toHaveProperty('organizationConversation')
+      expect(decoded.publicConversation).toBeUndefined()
+    }
   })
 
   it('refuses a begin with a bad path, a blank title or a short idempotency key', () => {

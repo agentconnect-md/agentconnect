@@ -1243,7 +1243,7 @@ import { localWorkspaceFs, type WorkspaceFs } from './workspace/workspace-fs.js'
 import { attachmentFileName, type SaveAttachmentResult } from './mcp/ops/platform-reads.js'
 import { saveAttachmentTo, type SaveAttachmentTarget } from './mcp/ops/save-attachment.js'
 import type { ShareReadResult, ShareTargetResult } from './mcp/ops/share-file.js'
-import { publicArtifactDefault } from './artifacts/default-access.js'
+import { organizationArtifactDefault } from './artifacts/default-access.js'
 import type { ArtifactPort, ArtifactSourceResult, ArtifactTurn } from './mcp/ops/artifacts.js'
 import { artifactToolsFor } from './mcp/ops/artifacts.js'
 import { ArtifactToolError } from './artifacts/manifest.js'
@@ -16175,7 +16175,7 @@ export class Daemon {
       sharingServed: () => this.cpClient?.supportsArtifactSharing?.() === true,
       foldersServed: () => this.cpClient?.supportsArtifactFolders?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),
-      publicConversation: async (ctx) => {
+      organizationConversation: async (ctx) => {
         const place = this.memoryPlaceOf(
           ctx.agentId,
           ctx,
@@ -16190,7 +16190,7 @@ export class Daemon {
         const info = await connection
           ?.getChannelInfo(place.channel, { thread: ctx.deliveryThread ?? ctx.thread })
           .catch(() => undefined)
-        return publicArtifactDefault(place.platform, audience, info, kindFromRows(place.platform, place.kinds))
+        return organizationArtifactDefault(place.platform, audience, info, kindFromRows(place.platform, place.kinds))
       },
       begin: async (req) => {
         const begun = await client()
