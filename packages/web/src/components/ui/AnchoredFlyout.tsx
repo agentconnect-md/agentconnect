@@ -91,8 +91,7 @@ export function AnchoredFlyout({
     setStyle(null)
   }, [])
 
-  const toggle = () => {
-    if (open) return close(true)
+  const place = useCallback(() => {
     const anchor = triggerRef.current
     if (!anchor) return
     setStyle(
@@ -102,7 +101,9 @@ export function AnchoredFlyout({
         { width, matchTriggerWidth, estimatedHeight, align, gap, margin: viewportMargin }
       )
     )
-  }
+  }, [width, matchTriggerWidth, estimatedHeight, align, gap, viewportMargin])
+
+  const toggle = () => (open ? close(true) : place())
 
   useEffect(() => {
     if (!open) return
@@ -113,11 +114,16 @@ export function AnchoredFlyout({
       event.stopPropagation()
       close(true)
     }
+    // A focused field inside means the on-screen keyboard moved the viewport, so the flyout follows its trigger instead of closing.
+    const typing = () => {
+      const focused = document.activeElement
+      return !!focused?.matches('input, textarea, [contenteditable]') && !!menuRef.current?.contains(focused)
+    }
+    const move = () => (typing() ? place() : close())
     const onScroll = (event: Event) => {
       if (menuRef.current && event.composedPath().includes(menuRef.current)) return
-      close()
+      move()
     }
-    const onResize = () => close()
     // Bubble phase: a list that roves its own items has already claimed the key by then.
     const onArrow = (event: KeyboardEvent) => {
       if (role === 'menu' && menuRef.current) roveMenuFocus(menuRef.current, event)
@@ -125,14 +131,14 @@ export function AnchoredFlyout({
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('keydown', onArrow)
     window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onResize)
+    window.addEventListener('resize', move)
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('keydown', onArrow)
       window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onResize)
+      window.removeEventListener('resize', move)
     }
-  }, [close, open, role])
+  }, [close, open, place, role])
 
   // A menu takes focus when it opens; its children's own effects ran first, so a list that focuses its checked item keeps it.
   useEffect(() => {
