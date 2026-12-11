@@ -119,6 +119,26 @@ afterEach(async () => {
 })
 
 describe("an agent's Playground", () => {
+  it.each([0, 1])(
+    'shows a retryable coordinator error on entry button %s without opening ordinary chat',
+    async (index) => {
+      mocks.openCoordinator.mockRejectedValueOnce(new Error('the agent moved since this conversation ran'))
+      const buttons = await openPlaygroundButtons()
+      await act(async () => buttons[index]!.click())
+      expect(mocks.openPlayground).not.toHaveBeenCalled()
+      expect(mocks.push).not.toHaveBeenCalled()
+      expect(host!.querySelector('[role="alert"]')?.textContent).toContain('Could not open this conversation')
+      mocks.openCoordinator.mockResolvedValueOnce({ conversationId: 'conv-co' })
+      const retry = [...host!.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
+      await act(async () => retry.click())
+      expect(mocks.openPlayground).toHaveBeenCalledWith(expect.objectContaining({ id: 'agent-1' }), undefined, {
+        conversationId: 'conv-co',
+        coordinator: true
+      })
+      expect(host!.querySelector('[role="alert"]')).toBeNull()
+    }
+  )
+
   it('opens the coordinator session the member already has, on desktop and phone', async () => {
     mocks.openCoordinator.mockResolvedValue({ conversationId: 'conv-co', sessionId: 'sess-co' })
     const buttons = await openPlaygroundButtons()

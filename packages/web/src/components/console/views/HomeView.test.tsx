@@ -847,14 +847,25 @@ describe('HomeView coordinator entry', () => {
     expect(mocks.push).toHaveBeenCalledWith('/acme/sessions/pg_1')
   })
 
-  it('falls back to a session of its own when the coordinator is refused, and leaves other agents ordinary', async () => {
+  it('keeps the draft and retries the coordinator when entry fails, leaving other agents ordinary', async () => {
     mocks.agents = [agent()]
     mocks.daemons = [autoDaemon()]
     mocks.openCoordinator.mockRejectedValueOnce(new Error('409'))
     await render()
     await sendText('hello')
-    expect(mocks.openPlayground).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }), undefined, undefined)
-    expect(mocks.pgSend).toHaveBeenCalledWith('pg_1', 'a1', 'hello', undefined, undefined, undefined, undefined, [])
+    expect(mocks.openPlayground).not.toHaveBeenCalled()
+    expect(mocks.pgSend).not.toHaveBeenCalled()
+    expect(host.querySelector('textarea')!.value).toBe('hello')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Your message is still here')
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    })
+    expect(mocks.openPlayground).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }), undefined, {
+      conversationId: 'conv-co',
+      coordinator: true
+    })
+    expect(mocks.pgSend).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('textarea')!.value).toBe('')
     act(() => root.unmount())
     mocks.openCoordinator.mockClear()
     mocks.daemons = [daemon()]
@@ -862,6 +873,25 @@ describe('HomeView coordinator entry', () => {
     expect(menu('Model')).toBeTruthy()
     await sendText('hello')
     expect(mocks.openCoordinator).not.toHaveBeenCalled()
+  })
+
+  it('holds the draft and attachments steady while opening the coordinator', async () => {
+    mocks.agents = [agent()]
+    mocks.daemons = [autoDaemon()]
+    let opened!: (entry: { conversationId: string }) => void
+    mocks.openCoordinator.mockImplementationOnce(() => new Promise((resolve) => (opened = resolve)))
+    await render()
+    await sendText('hello')
+    expect(host.querySelector('textarea')!.disabled).toBe(true)
+    expect(host.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(true)
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Attach a file"]')!.disabled).toBe(true)
+    await sendText('hello')
+    expect(mocks.openCoordinator).toHaveBeenCalledTimes(1)
+    expect(mocks.pgSend).not.toHaveBeenCalled()
+    expect(host.querySelector('textarea')!.value).toBe('hello')
+    await act(async () => opened({ conversationId: 'conv-co' }))
+    expect(mocks.pgSend).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('textarea')!.value).toBe('')
   })
 })
 

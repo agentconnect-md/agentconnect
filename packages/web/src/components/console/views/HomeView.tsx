@@ -260,6 +260,9 @@ export default function HomeView() {
   const [image, setImage] = useState<SessionImage | undefined>(undefined)
   const [imagePreparing, setImagePreparing] = useState(false)
   const [imageError, setImageError] = useState<string | null>(null)
+  const [coordinatorFailed, setCoordinatorFailed] = useState(false)
+  const [coordinatorOpening, setCoordinatorOpening] = useState(false)
+  const coordinatorPending = useRef(false)
   const imageInputRef = useRef<HTMLInputElement>(null)
   // Non-image files upload before the session exists: the presigned PUT needs only the agent.
   const [files, setFiles] = useState<ComposerFile[]>([])
@@ -414,6 +417,7 @@ export default function HomeView() {
   }
 
   const onAttachFiles = (selected: File[]): void => {
+    if (coordinatorPending.current) return
     if (imageInputRef.current) imageInputRef.current.value = ''
     if (!selected.length || !agent) return
     const transfer = uploadPreviewsCapable(agentCapabilitySource(agent, daemons, memberSets)?.caps?.features)
@@ -452,7 +456,7 @@ export default function HomeView() {
     setImageError(null)
   }
 
-  /** The message goes to the member's coordinator conversation, opened on its session once it has one; a refused mint falls back to a session of its own. */
+  // Send only after the coordinator opens; a refusal leaves the draft available for retry.
   const sendToCoordinator = async (
     target: Agent,
     orgId: string,
@@ -460,10 +464,9 @@ export default function HomeView() {
     attached: SessionImage | undefined,
     uploaded: typeof readyFiles
   ): Promise<void> => {
-    const entry = await openCoordinatorConversation(orgId, target.id).catch(() => undefined)
+    const entry = await openCoordinatorConversation(orgId, target.id)
     const id =
-      entry?.sessionId ??
-      openPlayground(target, undefined, entry ? { conversationId: entry.conversationId, coordinator: true } : undefined)
+      entry?.sessionId ?? openPlayground(target, undefined, { conversationId: entry.conversationId, coordinator: true })
     pgSend(id, target.id, text, entry?.conversationId, undefined, attached, undefined, uploaded)
     router.push(orgPath(`/sessions/${id}`))
   }
@@ -471,10 +474,19 @@ export default function HomeView() {
   const send = () => {
     const text = input.trim()
     if ((!text && !image && !readyFiles.length) || imagePreparing || filesUploading || mention.joining) return
-    if (!agent || !canSend) return // offline / unsigned-in agents can't take a session
+    if (coordinatorPending.current || !agent || !canSend) return // offline / unsigned-in agents can't take a session
     if (coordinated && activeOrg) {
+      coordinatorPending.current = true
+      setCoordinatorOpening(true)
+      setCoordinatorFailed(false)
+      setMenu(null)
       void sendToCoordinator(agent, activeOrg.id, text, image, readyFiles)
-      clearComposer()
+        .then(clearComposer)
+        .catch(() => setCoordinatorFailed(true))
+        .finally(() => {
+          coordinatorPending.current = false
+          setCoordinatorOpening(false)
+        })
       return
     }
     const id = openPlayground(agent, members, !multi && gitWorkspace ? { worktree } : undefined)
@@ -645,19 +657,24 @@ export default function HomeView() {
           type="file"
           multiple
           hidden
+          disabled={coordinatorOpening}
           onChange={(event) => onAttachFiles(Array.from(event.target.files ?? []))}
         />
         <AttachmentCards
           className="px-[15px] pt-3"
           cards={composerCards(files, image)}
-          onRemove={(key) =>
-            key === INLINE_IMAGE_KEY ? setImage(undefined) : setFiles((cur) => cur.filter((f) => f.key !== key))
+          onRemove={
+            coordinatorOpening
+              ? undefined
+              : (key) =>
+                  key === INLINE_IMAGE_KEY ? setImage(undefined) : setFiles((cur) => cur.filter((f) => f.key !== key))
           }
         />
         <div className="relative">
           <textarea
             ref={textareaRef}
             value={input}
+            disabled={coordinatorOpening}
             onChange={(e) => {
               setInput(e.target.value)
               mention.sync(e.target.value, e.target.selectionStart ?? e.target.value.length)
@@ -698,6 +715,14 @@ export default function HomeView() {
             onPick={mention.pick}
           />
         </div>
+        {coordinatorFailed && (
+          <div role="alert" className="flex items-center gap-3 px-4 pb-2 text-(--red-600)">
+            <span>{t('composer.coordinatorUnavailable')}</span>
+            <button type="button" className="lnk" onClick={send} disabled={coordinatorOpening}>
+              {t('composer.tryAgain')}
+            </button>
+          </div>
+        )}
         {imageError && (
           <div className="px-[15px] pb-2 font-sans text-[11.5px] font-medium leading-normal text-(--red-600)">
             {imageError}
@@ -712,7 +737,7 @@ export default function HomeView() {
               aria-haspopup="menu"
               aria-expanded={menu === 'attach'}
               title={t('composer.attachFile')}
-              disabled={imagePreparing}
+              disabled={imagePreparing || coordinatorOpening}
               onClick={() => setMenu((cur) => (cur === 'attach' ? null : 'attach'))}
             >
               {imagePreparing ? <Spinner size={14} /> : <Icon name="paperclip" size={15} />}
@@ -753,7 +778,9 @@ export default function HomeView() {
                   pickedIds={peopleIds}
                   open={menu === 'agent'}
                   className="max-desktop:static"
-                  onOpenChange={(o) => setMenu(o ? 'agent' : null)}
+                  onOpenChange={(o) => {
+                    if (!coordinatorPending.current) setMenu(o ? 'agent' : null)
+                  }}
                   onSwitch={(id) => {
                     setAgentId(id)
                     setMemberIds([])
@@ -836,6 +863,7 @@ export default function HomeView() {
             label={t('composer.send')}
             disabled={
               (!input.trim() && !image && !readyFiles.length) ||
+              coordinatorOpening ||
               !canSend ||
               imagePreparing ||
               filesUploading ||

@@ -3446,9 +3446,11 @@ export interface WebchatParticipant {
 export interface WebchatResumeBinding {
   primaryAgentId: AgentId
   ownerUserId: string
-  /** One slot per roster participant — null until that participant has a session (a partial roster is normal: a
-   *  targeted turn or a refused delivery leaves peers unmaterialized); the conversation's own pointer on a pre-roster row. */
+  // One nullable slot per participant, or the conversation pointer before the roster backfill.
   currentSessionIds: Array<SessionId | null>
+  currentSessionRev?: number
+  participantSessionRev?: number
+  coordinatorResetBefore?: Date | null
 }
 
 /** A chat API the agent accepts calls on, as its Integrations tab lists it (shared-bot-relay.md §10.4). */
@@ -3510,10 +3512,25 @@ export interface WebchatConversationRepo {
   /** Owner check for the conversation-scoped mint path: returns the primary
    *  agent when (conversationId, orgId, userId) matches, else null. */
   ownedBy(conversationId: string, orgId: OrgId, userId: string): Promise<{ primaryAgentId: AgentId } | null>
-  /** The resume-authorization subject of a conversation (null = unknown/foreign): its owner plus the
-   *  current session of every participant, which the `session.continue` policy is applied to for
-   *  anyone who is not the owner. */
+  // The owner and participants' current sessions for resume authorization; null for unknown or foreign conversations.
   resumeBinding(conversationId: string, orgId: OrgId): Promise<WebchatResumeBinding | null>
+  // Reset only the owner's canonical coordinator, comparing placement and both current-session revisions under locks.
+  resetCoordinatorSession(
+    input: WebchatConversationBinding & {
+      expectedPlacement: PlacementRef
+      expectedPlacementChangedAt: Date
+      expectedSessionId: SessionId
+      currentSessionRev: number
+      participantSessionRev?: number
+    }
+  ): Promise<boolean>
+  // A confirmed local cutover retires its coordinator even when placement later fails to commit.
+  retireLocalCoordinators(
+    orgId: OrgId,
+    agentId: AgentId,
+    daemonId: DaemonId,
+    expectedPlacementChangedAt: Date
+  ): Promise<void>
   /** Session-targeted continuation (webchat-cross-integration-continuation.md
    *  §6.2): find-or-create the caller's ONE conversation adopting
    *  `targetSessionId` — concurrent mints converge on the

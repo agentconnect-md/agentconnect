@@ -1,5 +1,6 @@
 // Webchat conversation ownership and roster metadata (no content); `webchat_conversation.agentId` mirrors the primary row.
 import { randomUUID } from 'node:crypto'
+import { coordinatorConversationId } from '@agentconnect.md/protocol'
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js'
 import type { PrismaLike } from '../prisma.js'
 import type {
@@ -9,6 +10,7 @@ import type {
   WebchatResumeBinding
 } from '../ports.js'
 import { AgentId, SessionId, type OrgId } from '../../domain/ids.js'
+import { placementTargetOf, samePlacement } from '../../domain/placement.js'
 
 /** CP-minted webchat conversation ids are UUIDs. Daemon-local A2A children can
  * retain `platform: webchat` while using an `a2a:<caller>` channel; repository
@@ -205,17 +207,138 @@ export class PgWebchatConversationRepo implements WebchatConversationRepo {
         agentId: true,
         userId: true,
         currentSessionId: true,
-        participants: { where: { removedAt: null }, select: { currentSessionId: true } }
+        currentSessionRev: true,
+        coordinatorResetBefore: true,
+        participants: {
+          where: { removedAt: null },
+          select: { agentId: true, currentSessionId: true, currentSessionRev: true }
+        }
       }
     })
     if (!row) return null
-    // One slot per roster participant, null where that participant has not materialized a session
-    // yet (a partial roster is a normal state); the conversation's own pointer only on a pre-roster row.
+    // The participant slots win; only a pre-roster conversation uses its own pointer.
     const currentSessionIds =
       row.participants.length > 0
         ? row.participants.map((p) => (p.currentSessionId === null ? null : SessionId(p.currentSessionId)))
         : [row.currentSessionId === null ? null : SessionId(row.currentSessionId)]
-    return { primaryAgentId: AgentId(row.agentId), ownerUserId: row.userId, currentSessionIds }
+    return {
+      primaryAgentId: AgentId(row.agentId),
+      ownerUserId: row.userId,
+      currentSessionIds,
+      currentSessionRev: row.currentSessionRev,
+      coordinatorResetBefore: row.coordinatorResetBefore,
+      participantSessionRev: row.participants.find((p) => p.agentId === row.agentId)?.currentSessionRev
+    }
+  }
+
+  async resetCoordinatorSession(
+    input: Parameters<WebchatConversationRepo['resetCoordinatorSession']>[0]
+  ): Promise<boolean> {
+    if (input.conversationId !== coordinatorConversationId(input.orgId, input.userId, input.agentId)) return false
+    return this.inTx(async (tx) => {
+      // Match placement writers' Agent → Conversation lock order, including across CP processes.
+      await tx.$queryRaw`SELECT "id" FROM "agent" WHERE "id" = ${input.agentId}::uuid AND "orgId" = ${input.orgId} FOR SHARE`
+      const agent = await tx.agent.findUnique({ where: { id: input.agentId, orgId: input.orgId } })
+      if (
+        !agent ||
+        agent.placementChangedAt.getTime() !== input.expectedPlacementChangedAt.getTime() ||
+        !samePlacement(placementTargetOf(agent), placementTargetOf(input.expectedPlacement))
+      )
+        return false
+      await tx.$queryRaw`SELECT "id" FROM "webchat_conversation" WHERE "id" = ${input.conversationId}::uuid AND "orgId" = ${input.orgId} FOR UPDATE`
+      const row = await tx.webchatConversation.findUnique({
+        where: { id: input.conversationId },
+        include: { participants: true }
+      })
+      if (
+        !row ||
+        row.orgId !== input.orgId ||
+        row.agentId !== input.agentId ||
+        row.userId !== input.userId ||
+        row.targetSessionId !== null ||
+        row.currentSessionRev !== input.currentSessionRev ||
+        (row.currentSessionId !== null && row.currentSessionId !== input.expectedSessionId)
+      )
+        return false
+      const primary = row.participants.find(
+        (p) => p.agentId === input.agentId && p.role === 'primary' && p.removedAt === null
+      )
+      if (
+        row.participants.some((p) => p.agentId !== input.agentId && p.removedAt === null) ||
+        primary?.currentSessionRev !== input.participantSessionRev ||
+        (primary && primary.currentSessionId !== input.expectedSessionId)
+      )
+        return false
+      const old = await tx.sessionMeta.findUnique({ where: { id: input.expectedSessionId } })
+      if (!old || old.agentId !== input.agentId || old.orgId !== input.orgId) return false
+      const resetBefore = new Date(
+        Math.max(
+          old.startedAt.getTime(),
+          agent.placementChangedAt.getTime(),
+          row.coordinatorResetBefore?.getTime() ?? 0
+        )
+      )
+      await tx.webchatConversation.update({
+        where: { id: row.id },
+        data: {
+          currentSessionId: null,
+          currentSessionRev: { increment: 1 },
+          coordinatorResetBefore: resetBefore
+        }
+      })
+      if (primary)
+        await tx.webchatConversationAgent.update({
+          where: { conversationId_agentId: { conversationId: row.id, agentId: input.agentId } },
+          data: {
+            currentSessionId: null,
+            currentSessionRev: { increment: 1 }
+          }
+        })
+      return true
+    })
+  }
+
+  async retireLocalCoordinators(
+    ...[orgId, agentId, daemonId, expectedPlacementChangedAt]: Parameters<
+      WebchatConversationRepo['retireLocalCoordinators']
+    >
+  ): Promise<void> {
+    await this.inTx(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "agent" WHERE "id" = ${agentId}::uuid AND "orgId" = ${orgId} FOR SHARE`
+      const agent = await tx.agent.findUnique({ where: { id: agentId, orgId } })
+      if (!agent || agent.placementChangedAt.getTime() !== expectedPlacementChangedAt.getTime()) return
+      const conversations = await tx.webchatConversation.findMany({
+        where: { orgId, agentId, targetSessionId: null },
+        select: { id: true, userId: true },
+        orderBy: { id: 'asc' }
+      })
+      for (const conversation of conversations) {
+        if (conversation.id !== coordinatorConversationId(orgId, conversation.userId, agentId)) continue
+        await tx.$queryRaw`SELECT "id" FROM "webchat_conversation" WHERE "id" = ${conversation.id}::uuid FOR UPDATE`
+        const row = await tx.webchatConversation.findUniqueOrThrow({
+          where: { id: conversation.id },
+          include: { currentSession: true, participants: { include: { currentSession: true } } }
+        })
+        const session =
+          row.participants.find((p) => p.agentId === agentId && p.role === 'primary' && p.removedAt === null)
+            ?.currentSession ?? row.currentSession
+        if (
+          !session ||
+          session.daemonId !== daemonId ||
+          session.contentSetId !== null ||
+          session.contentStoreId !== null
+        )
+          continue
+        await tx.webchatConversation.update({
+          where: { id: row.id },
+          data: {
+            coordinatorResetBefore: new Date(
+              Math.max(Date.now(), session.startedAt.getTime(), row.coordinatorResetBefore?.getTime() ?? 0)
+            )
+          }
+        })
+      }
+    })
   }
 
   async ownedBy(conversationId: string, orgId: OrgId, userId: string): Promise<{ primaryAgentId: AgentId } | null> {

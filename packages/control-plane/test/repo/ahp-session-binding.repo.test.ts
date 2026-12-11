@@ -95,7 +95,10 @@ describe('AHP session registry (real Postgres)', () => {
     expect(await conversations.resumeBinding(binding.conversationId, OrgId(f.input.orgId))).toEqual({
       primaryAgentId: f.input.agentId,
       ownerUserId: DEFAULT_OWNER_ID,
-      currentSessionIds: [null]
+      currentSessionIds: [null],
+      currentSessionRev: 0,
+      participantSessionRev: 0,
+      coordinatorResetBefore: null
     })
     expect(await conversations.ownedBy(binding.conversationId, OrgId(f.input.orgId), 'another-user')).toBeNull()
   })

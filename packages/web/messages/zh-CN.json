@@ -1269,7 +1269,8 @@
       },
       "jumpToLatest": "跳到最新",
       "attachFailed": "无法处理这张图片。",
-      "fillOpenFailed": "无法在这里打开这张填写卡片：{reason}"
+      "fillOpenFailed": "无法在这里打开这张填写卡片：{reason}",
+      "coordinatorUnavailable": "无法打开此对话，请重试。"
     },
     "share": {
       "share": "分享",
@@ -1909,7 +1910,9 @@
       "theDaemon": "Daemon",
       "send": "发送",
       "byDecision": "按决策",
-      "addFiles": "添加文件"
+      "addFiles": "添加文件",
+      "coordinatorUnavailable": "无法打开此对话，你的消息仍保留在这里。",
+      "tryAgain": "重试"
     },
     "blocked": {
       "offlineSuffix": " 已离线，Daemon 重新连接前无法开始会话。",
@@ -4352,7 +4355,9 @@
         },
         "saving": "正在保存…",
         "returnToFull": "恢复完全访问"
-      }
+      },
+      "playgroundUnavailable": "无法打开此对话，请重试。",
+      "tryAgain": "重试"
     }
   },
   "Tools": {

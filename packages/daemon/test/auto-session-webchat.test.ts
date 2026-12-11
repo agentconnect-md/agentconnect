@@ -180,6 +180,48 @@ async function boot(
 }
 
 describe("a member's coordinator conversation in webchat (auto-session-mode.md §10)", () => {
+  it('a stale recorder blocks a fresh destination, while a cleared binding creates one coordinator', async () => {
+    const source = await boot(async (_id, _text, say) => say('source reply'))
+    const target = await boot(async (_id, _text, say) => say('target reply'))
+    try {
+      source.d.cfg.daemonId = 'daemon-source'
+      target.d.cfg.daemonId = 'daemon-target'
+      await source.send('before move')
+      const previous = await source.coordinator()
+      expect(await target.d.store.getSession(previous.key)).toBeUndefined()
+      const ack = await target.d.handleRelayMsg(
+        {
+          source: 'webchat',
+          agentId: AGENT,
+          sessionKey: CONV,
+          msgId: 'stale-recorder',
+          chatId: CONV,
+          recordedDaemonId: 'daemon-source',
+          payload: {
+            op: 'turn',
+            text: 'after move',
+            user: OWNER,
+            userId: OWNER,
+            turnId: '77777777-7777-4777-8777-777777777777'
+          }
+        },
+        () => {}
+      )
+      expect(ack).toMatchObject({ accepted: false, reason: 'content_elsewhere' })
+      expect(target.host.newSession).not.toHaveBeenCalled()
+      await target.send('fresh coordinator after clearing the stale binding')
+      const fresh = await target.coordinator()
+      expect(fresh.key).not.toBe(previous.key)
+      expect(isCoordinatorCoordinate(fresh.ctx.thread)).toBe(true)
+      await target.send('retry uses the current coordinator')
+      expect((await target.coordinator()).key).toBe(fresh.key)
+      expect(target.host.newSession).toHaveBeenCalledTimes(1)
+    } finally {
+      await source.daemon.stop()
+      await target.daemon.stop()
+    }
+  })
+
   it('runs every message on the coordinator, addressed to it, and streams a one-message reply once', async () => {
     const prompts: string[] = []
     const { daemon, d, host, posts, send } = await boot(async (_id, text, say) => {

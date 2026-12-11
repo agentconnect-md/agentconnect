@@ -58,10 +58,9 @@ export async function openAgentPlayground(input: {
   const { agent, orgId, openPlayground } = input
   if (!orgId || !input.coordinator) return openPlayground(agent)
   if (input.prewarm) prewarmAgentOnOpen(agent.id)
-  const entry = await openCoordinatorConversation(orgId, agent.id).catch(() => undefined)
+  const entry = await openCoordinatorConversation(orgId, agent.id)
   return (
-    entry?.sessionId ??
-    openPlayground(agent, undefined, entry ? { conversationId: entry.conversationId, coordinator: true } : undefined)
+    entry?.sessionId ?? openPlayground(agent, undefined, { conversationId: entry.conversationId, coordinator: true })
   )
 }
 
