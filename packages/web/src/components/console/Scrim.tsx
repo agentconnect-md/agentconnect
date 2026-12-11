@@ -40,7 +40,7 @@ export function EscapeLayer({ onEscape }: { onEscape: (() => void) | undefined }
   return null
 }
 
-/** The `.scrim` backdrop of a dialog, closing it on Escape; a click whose press began inside the dialog (a drag out) is ignored. */
+/** The `.scrim` backdrop `Dialog` is built on: Escape closes it, a drag out does not. A call site uses `Dialog`; only a lightbox takes this directly. */
 export function Scrim({
   onEscape,
   onClick,

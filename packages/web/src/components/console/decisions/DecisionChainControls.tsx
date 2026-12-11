@@ -36,7 +36,7 @@ const SHEET_STACK = [
   'max-w-[656px] desktop:translate-y-9 max-desktop:max-h-[74vh]'
 ]
 
-// A later Decision of a chain, stacked over its parent with its own Save and Cancel.
+// A later Decision of a chain, stacked over its parent with its own Save and Cancel. Hand-written for its `inert` stacking, not a pattern: a new modal layer is a `Dialog`.
 export function DecisionChainSheet({
   depth,
   top,
