@@ -2019,6 +2019,9 @@ that requested it, even when other tasks or messages are outstanding. The coordi
 result in the requesting conversation; if it does not write an answer itself, the task's result
 is shown when that coordinator turn ends. The visible answer carries structured task provenance
 in live delivery and saved history. Replayed inputs and results are not shown twice.
+The receiving task is told that the coordinator has already performed the handoff. It does the
+assigned work rather than repeating the original message's routing instructions, and returns
+the requested result rather than a notice that it created or messaged another task.
 
 A task is work that runs in the background in a context of its own and belongs to one
 conversation, which it reports to: a delegated task, a follow-up (see "Assistant-mode follow-ups") or
