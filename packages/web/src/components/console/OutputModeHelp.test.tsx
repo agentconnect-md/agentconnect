@@ -48,5 +48,9 @@ describe('OutputModeHelp', () => {
     expect(html).toContain('pillbar self-start desktop:self-end')
     expect(html).toContain('data-align="right"')
     expect(html).toContain('data-[align=right]:right-0')
+    // The mode comparison is laid out against its label row and capped at that row's width.
+    expect(html).toContain('<div class="relative flex items-center gap-[6px]"><span class="fldlbl">')
+    expect(html).toContain('left-0 z-30 mb-2 w-[320px] max-w-full')
+    expect(html).not.toContain('group relative inline-flex')
   })
 })

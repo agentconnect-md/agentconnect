@@ -9,7 +9,8 @@ export function OutputModeHelp({ activeMode }: { activeMode?: string | null }) {
   const t = useTranslations('Common.outputModeHelp')
 
   return (
-    <span className="group relative inline-flex align-middle">
+    // Not `relative`: the card positions against the caller's label row, so it is never wider than the field.
+    <span className="group inline-flex align-middle">
       <button
         type="button"
         className="inline-flex h-4 w-4 items-center justify-center rounded-full text-(--text-tertiary) transition-colors hover:text-(--text-primary) focus-visible:outline-none focus-visible:shadow-(--focus-ring)"
@@ -28,7 +29,7 @@ export function OutputModeHelp({ activeMode }: { activeMode?: string | null }) {
       <span
         id={tooltipId}
         role="tooltip"
-        className="pointer-events-none invisible absolute bottom-full left-0 z-30 mb-2 w-[320px] max-w-[calc(100vw-72px)] translate-y-1 rounded-md border border-(--border-default) bg-(--surface-card) p-3 opacity-0 shadow-(--shadow-lg) transition-[opacity,transform,visibility] group-hover:visible group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100"
+        className="pointer-events-none invisible absolute bottom-full left-0 z-30 mb-2 w-[320px] max-w-full translate-y-1 rounded-md border border-(--border-default) bg-(--surface-card) p-3 opacity-0 shadow-(--shadow-lg) transition-[opacity,transform,visibility] group-hover:visible group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100"
       >
         <span className="block font-sans text-[11px] font-semibold leading-normal tracking-[0.06em] text-(--text-tertiary) uppercase">
           {t('channelHeading')}
