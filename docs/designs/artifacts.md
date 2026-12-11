@@ -704,6 +704,11 @@ daemon paired with an old CP still has the pre-correction behavior until that CP
 After the CP rollout, old and new daemons both use safe defaults. This is not a rewrite of
 existing choices, and retries of earlier publications retain their recorded choice.
 
+**Self-hosted upgrade note:** upgrading only the daemon does not correct other old daemons
+still publishing through an old CP. Upgrade the CP to stop automatic anonymous defaults for
+all writers. Keep accepting the legacy field until the minimum admitted daemon version
+includes D55; remove it only when pre-D55 daemons are no longer supported or admitted.
+
 The classifier reuses memory's `MemoryLayers.audienceOf` / `layerOfPlace`
 (`packages/daemon/src/memory/layers.ts`) and the platform privacy ports, but **internal shared
 memory alone is not enough to select this default**. A fresh channel-info result must also affirm
@@ -720,6 +725,15 @@ when the channel evidence passes, with their platform identity as owner, but sti
 fetch, edit or share existing items or enter existing folders. `session.visibility = external`
 is the session's access classification, not proof that a Slack channel is private or externally
 shared. Self-service channel joining and a channel name are not sufficient evidence.
+
+Organization means the **AgentConnect organization owning the publishing agent**, not every
+member of the platform workspace or room. This correction deliberately gives confirmed public
+Telegram/Discord community rooms the same organization default as the other covered adapters,
+when the agent's integration is bound and the conversation is not classified external. Their
+open-admission evidence does not prove every sender is an organization member. A stranger who
+is already allowed to invoke that agent may therefore create an organization-listed item owned
+by their platform identity; that does not give the stranger organization read/edit authority.
+The existing trigger authorization and external-conversation policy remain separate gates.
 
 | Platform                                   | Positive evidence for the organization default                                                                                                            | Restricted/unknown cases                                                                                           |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -769,8 +783,16 @@ from the ancestor. Do not export tokens, token hashes, sealed tokens or file con
 any missing origin and do not silently omit it from the candidate inventory. No production
 audit is part of this change.
 
-After owner review, remediate only approved source IDs through the existing owner-only General
-access API, using Organization Viewer. That path revokes the source link and refreshes all
+[Issue #4839](https://github.com/agentconnect-md/agentconnect/issues/4839) tracks the historical
+impact review. The installation operator must establish the actual deployment window and
+coordinate an explicitly authorized inventory before that issue can close; production exposure
+has not been established by this change. The source owners must be notified through an
+authorized support channel and decide which exact sources should change.
+
+After that review, each source owner changes only their approved source IDs through the existing
+owner-only General access UI/API, using Organization Viewer. An installation operator cannot
+impersonate an owner; an unreachable owner needs a separately authorized support remedy, not a
+database edit. That path revokes the source link and refreshes all
 inheriting descendants while preserving explicit overrides, named grants and ownership. A
 fresh read must confirm the reviewed setting and share are still current before the change;
 concurrent owner edits require review again. Already-issued signed URLs retain their normal

@@ -348,7 +348,7 @@ export const ArtifactPublishBeginReq = z
     folderId: z.string().uuid().optional(),
     /** Daemon-derived Organization Viewer default; old CPs ignore it and keep their scoped fallback. */
     organizationConversation: z.literal(true).optional(),
-    /** Legacy daemon verdict, now Organization Viewer too; new daemons must not send it to older CPs. */
+    /** Legacy Organization Viewer verdict; remove only after pre-D55 daemons are no longer admitted. Never emit it. */
     publicConversation: z.literal(true).optional()
   })
   .superRefine((req, ctx) => {
@@ -648,7 +648,7 @@ export const ArtifactFolderCreateReq = z.object({
   parentId: z.string().uuid().optional(),
   /** Daemon-derived Organization Viewer default; a destination folder takes precedence. */
   organizationConversation: z.literal(true).optional(),
-  /** Legacy daemon verdict, now Organization Viewer too; never emitted by new daemons. */
+  /** Legacy Organization Viewer verdict; remove only after pre-D55 daemons are no longer admitted. Never emit it. */
   publicConversation: z.literal(true).optional(),
   initiator: ArtifactInitiator.optional()
 })

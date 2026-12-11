@@ -1258,7 +1258,7 @@ person the turn acts as can open, with their role on each.
   can open with their role on each, who can open it and its console link, and
   `createArtifactFolder`, which makes one that is theirs, at their top level or in a folder they
   can edit. A new nested folder inherits its parent’s General access; a root folder follows
-  where it was made: public Viewer in a confirmed open channel, otherwise the existing scoped
+  where it was made: Organization Viewer in a confirmed open channel, otherwise the existing scoped
   default, or Restricted in the console. `publishArtifact` takes a `folderId` for a new artifact:
   it goes in only when the person can edit the folder, stays theirs and gets what the folder
   grants. When it cannot go in, because the person only views the folder, cannot see it or is

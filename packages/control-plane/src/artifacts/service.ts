@@ -1494,7 +1494,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         }
         parentId = parent.folder.id
       }
-      // Root folders use the creation audience, including confirmed public channels; nested folders inherit.
+      // Root folders use the creation audience (Organization Viewer for confirmed open channels); nested folders inherit.
       const sharing = defaultSharing(session, person, !!(req.organizationConversation || req.publicConversation))
       const conversation =
         sharing.generalAccess === 'conversation' ||
