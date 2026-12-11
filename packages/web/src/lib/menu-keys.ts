@@ -24,13 +24,14 @@ export function roveMenuFocus(menu: HTMLElement, event: KeyboardEvent): boolean 
   if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return false
   if (event.defaultPrevented || isImeKey(event)) return false
   if (event.target instanceof Element && event.target.closest(TYPING)) return false
+  // Prevented even with nothing to land on, so an all-disabled menu does not scroll the page shut.
+  event.preventDefault()
   const items = menuItems(menu)
   if (items.length === 0) return false
   const at = items.indexOf(document.activeElement as HTMLElement)
   const last = items.length - 1
   const next =
     key === 'Home' ? 0 : key === 'End' ? last : key === 'ArrowDown' ? (at + 1) % items.length : at <= 0 ? last : at - 1
-  event.preventDefault()
   items[next]!.focus()
   return true
 }

@@ -11,7 +11,7 @@
 // (`.mtop`), which is where the section/entity title still shows.
 
 import { Dialog } from '@/components/ui/Dialog'
-import { createContext, Fragment, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { SiModelcontextprotocol } from 'react-icons/si'
 import { SWRConfig } from 'swr'
@@ -246,6 +246,7 @@ function RailAccount({
   const t = useTranslations('Shell')
   const [open, setOpen] = useState(false)
   const [orgQuery, setOrgQuery] = useState('')
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const orgName = activeOrg ? (activeOrg.name ?? activeOrg.slug) : ''
   const searchable = orgs.length > ORG_SEARCH_THRESHOLD
   const shownOrgs = searchable ? filterOrgs(orgs, orgQuery) : orgs
@@ -253,6 +254,7 @@ function RailAccount({
   return (
     <div className="relative min-w-0 flex-1">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => {
           setOrgQuery('')
@@ -295,7 +297,13 @@ function RailAccount({
       {open && (
         <>
           <div className="fixed inset-0 z-45" onClick={() => setOpen(false)} />
-          <EscapeLayer onEscape={() => setOpen(false)} />
+          <EscapeLayer
+            // Focus sat in the menu being removed, so Escape hands it back to the trigger.
+            onEscape={() => {
+              setOpen(false)
+              triggerRef.current?.focus()
+            }}
+          />
           <div className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-[238px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)">
             {display.email && (
               <div className="mono truncate px-3 pt-2 pb-[6px] text-[11px] text-(--text-tertiary)">{display.email}</div>
