@@ -422,3 +422,35 @@ describe('webchat says a declined elicitation out loud too', () => {
     await daemon.permissions.releaseApprovals('agent-1', 's1')
   })
 })
+
+describe('elicitation metrics count each ask once, by road and answer', () => {
+  function withMetrics(daemon: any): { received: any; resolved: any } {
+    const metrics = { received: vi.fn(), resolved: vi.fn() }
+    daemon.permissions.elicitMetrics = metrics
+    return metrics
+  }
+
+  it('counts an ask no surface can render as unrenderable with no response', async () => {
+    const { daemon } = slackTurn()
+    const m = withMetrics(daemon)
+    await daemon.permissions.onAcpElicit('agent-1', 's1', unrenderableElicitation())
+    expect(m.received).toHaveBeenCalledExactlyOnceWith('slack', 'question')
+    expect(m.resolved).toHaveBeenCalledExactlyOnceWith('slack', 'question', 'unrenderable', 'none')
+  })
+
+  it('counts a suppressed turn as cancelled without a card', async () => {
+    const { daemon, pending } = slackTurn()
+    pending.outputSuppressed = true
+    const m = withMetrics(daemon)
+    await daemon.permissions.onAcpElicit('agent-1', 's1', formElicitation())
+    expect(m.resolved).toHaveBeenCalledExactlyOnceWith('slack', 'question', 'suppressed', 'cancel')
+  })
+
+  it('records nothing for an ask with no live turn', async () => {
+    const { daemon } = slackTurn()
+    const m = withMetrics(daemon)
+    await daemon.permissions.onAcpElicit('agent-1', 'other-session', formElicitation())
+    expect(m.received).not.toHaveBeenCalled()
+    expect(m.resolved).not.toHaveBeenCalled()
+  })
+})

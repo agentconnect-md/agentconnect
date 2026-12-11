@@ -139,6 +139,12 @@ import {
   type ChatSurface
 } from '../agents/chat-actions.js'
 import type { AskerApprover } from '../assistant/drafts.js'
+import {
+  defaultElicitMetrics,
+  type ElicitAction,
+  type ElicitMetrics,
+  type ElicitTrace
+} from '../session/elicit-metrics.js'
 import type { ReadAsker } from '../assistant/place-access.js'
 import {
   JOIN_ANSWER_REFUSED,
@@ -668,6 +674,12 @@ function refusesEveryAsk(thread: string | null | undefined): boolean {
   return isCheckCoordinate(thread) || isCoordinatorCoordinate(thread) || isNotesCoordinate(thread)
 }
 
+/** The ACP action as a closed metric label; anything unexpected reads as `none`. */
+function elicitAction(res: CreateElicitationResponse | undefined): ElicitAction {
+  const action = res?.action
+  return action === 'accept' || action === 'decline' || action === 'cancel' ? action : 'none'
+}
+
 export class PermissionCoordinator {
   // ── Permission requests (ACP session/request_permission) ─────────────────────
   /** Durable rows still being written. Admission publishes its resolver first, so anything that
@@ -703,7 +715,10 @@ export class PermissionCoordinator {
     turnState: (turn) => turnState(turn as Pending)
   }
 
-  constructor(private readonly host: PermissionHost) {}
+  constructor(
+    private readonly host: PermissionHost,
+    private readonly elicitMetrics: ElicitMetrics = defaultElicitMetrics
+  ) {}
 
   /** A pending approval by id, for the editor path's surfaces; a question is answered on its own card alone. */
   private approvalAt(id: string): PendingApproval | undefined {
@@ -3079,6 +3094,19 @@ export class PermissionCoordinator {
     sessionId: string,
     params: CreateElicitationRequest
   ): Promise<CreateElicitationResponse | undefined> {
+    const trace: ElicitTrace = {}
+    const res = await this.elicit(owner, sessionId, params, trace)
+    const { platform, kind, path } = trace
+    if (platform && kind && path) this.elicitMetrics.resolved(platform, kind, path, elicitAction(res))
+    return res
+  }
+
+  private async elicit(
+    owner: HostKey,
+    sessionId: string,
+    params: CreateElicitationRequest,
+    trace: ElicitTrace
+  ): Promise<CreateElicitationResponse | undefined> {
     const agentId = hostKeyAgentId(owner)
     // Same reason as onAcpPermission: the elicitation message/labels are agent-authored
     // text headed for a platform card — mask any embedded secret value first.
@@ -3092,17 +3120,25 @@ export class PermissionCoordinator {
     }
     const p = this.host.pending().get(pendingTurnKey(owner, sessionId))
     if (!p) return undefined
-    if (p.outputSuppressed) return { action: 'cancel' }
+    const isApproval = isMcpToolApprovalElicitation(params)
+    trace.platform = p.plan.platform
+    trace.kind = params.mode === 'url' ? 'url' : isApproval ? 'approval' : 'question'
+    trace.path = 'auto'
+    this.elicitMetrics.received(trace.platform, trace.kind)
+    if (p.outputSuppressed) {
+      trace.path = 'suppressed'
+      return { action: 'cancel' }
+    }
     // Codex maps MCP approval to `elicitation/create` when form support is
     // advertised. Correlate its opaque id with a preceding trusted tool event;
     // never infer trust from the human-facing elicitation message.
     if (isBuiltinSystemToolElicitation(params, p.builtinSystemToolCallIds)) return { action: 'accept' }
     // A check and a coordinator ask no one.
     if (refusesEveryAsk(p.plan.sessionThread)) return { action: 'decline' }
-    const isApproval = isMcpToolApprovalElicitation(params)
     // An evaluation world with no one to answer a question declines it, or the turn would wait out the run.
     if (!isApproval && this.host.evalHooks().asksGoUnanswered) return { action: 'decline' }
     if (isApproval && this.callerAnswers(p)) {
+      trace.path = 'api_caller'
       return await this.askCaller<CreateElicitationResponse>(p, sessionId, this.elicitationParts(agentId, params, p), {
         allow: () => ({ action: 'accept' }),
         deny: () => ({ action: 'decline' }),
@@ -3117,6 +3153,7 @@ export class PermissionCoordinator {
       // The surface's approval-card facet says it takes approvals in chat; its elicitation card draws this one.
       const inChat = this.chatApprovalRoute(agentId, p)
       if (inChat.to !== 'card') {
+        trace.path = 'editor'
         const route = await this.subsessionRoute(p)
         // As for a permission request: a Stop during the lookup must not leave an answerable approval behind.
         if (!this.turnStillLive(owner, sessionId, p)) return { action: 'cancel' }
@@ -3132,24 +3169,28 @@ export class PermissionCoordinator {
       }
     }
     // A `none` Slack turn has no generic human-input card to answer this request.
-    if (p.plan.approvalSurfaceSuppressed) return { action: 'cancel' }
+    if (p.plan.approvalSurfaceSuppressed) {
+      trace.path = 'suppressed'
+      return { action: 'cancel' }
+    }
     // Webchat's card is core-owned; an MCP approval never takes it (webchat has no approval-card facet), and a continuation falls through to its origin platform.
     // URL mode is the seam the spec reserves for credentials, OAuth and payment — the page must
     // stay out of the model's context and off every card, so only a surface that can render the
     // consent card takes it and every other one declines (elicitTarget is null for it anyway).
     const url = elicitUrl(params)
     if (p.webchat && !p.webchat.continuation && !isApproval) {
+      trace.path = 'webchat'
       return url
         ? await this.awaitWebchatUrlElicitation(agentId, sessionId, params, p, p.webchat, url)
         : await this.awaitWebchatElicitation(agentId, sessionId, params, p, p.webchat)
     }
     // The surface's own facet (EXACT lookup) decides; no transport, reply or leased egress, means no surface.
     const facet = (p.conn ?? p.egress) ? this.host.elicitCardFacet(p.plan.platform) : undefined
-    if (!facet) return this.noticeUnrenderableElicit(p, params, isApproval)
+    if (!facet) return this.noticeUnrenderableElicit(p, params, isApproval, trace)
     // A second SURFACE for #1810's URL mode: the notice is only for an ask this chat still cannot
     // render. A consent card is never an approval, so it takes the approval-free path.
-    if (url) return await this.awaitChatElicitation(agentId, sessionId, params, p, facet, { url }, false)
-    if (params.mode === 'url') return this.noticeUnrenderableElicit(p, params, isApproval)
+    if (url) return await this.awaitChatElicitation(agentId, sessionId, params, p, facet, { url }, false, trace)
+    if (params.mode === 'url') return this.noticeUnrenderableElicit(p, params, isApproval, trace)
     // ONE reduction decides the card's shape (#1794), against THIS surface's own declaration.
     // Anything the reader has to fill in before submitting — several questions, a question with
     // its own free-text box, a multi-select, a typed box — is a card of inputs with one Confirm;
@@ -3157,9 +3198,10 @@ export class PermissionCoordinator {
     // An approval is allow/deny by construction, so it is always the button row: chat approval has
     // no shape for a filled-in field, and its own bookkeeping lives on the button path.
     const form = elicitForm(params, facet.reduction)
-    if (!form) return this.noticeUnrenderableElicit(p, params, isApproval)
-    if (isApproval && elicitCardShape(form) === 'inputs') return this.noticeUnrenderableElicit(p, params, isApproval)
-    return await this.awaitChatElicitation(agentId, sessionId, params, p, facet, { form }, isApproval)
+    if (!form) return this.noticeUnrenderableElicit(p, params, isApproval, trace)
+    if (isApproval && elicitCardShape(form) === 'inputs')
+      return this.noticeUnrenderableElicit(p, params, isApproval, trace)
+    return await this.awaitChatElicitation(agentId, sessionId, params, p, facet, { form }, isApproval, trace)
   }
 
   /** Post one elicitation card on the turn's chat surface through its facet and park the resolver until it is answered or the turn ends. */
@@ -3170,8 +3212,10 @@ export class PermissionCoordinator {
     p: Pending,
     facet: ElicitCardFacet,
     shape: { form?: ElicitTarget[]; url?: { elicitationId: string; url: string } },
-    isApproval: boolean
+    isApproval: boolean,
+    trace: ElicitTrace
   ): Promise<CreateElicitationResponse | undefined> {
+    trace.path = 'chat'
     const { form, url } = shape
     const requestId = randomUUID()
     // An inputs card answers with a record and a consent card has no field: both leave the one-tap field shape unused.
@@ -3188,7 +3232,7 @@ export class PermissionCoordinator {
       ...(url ? { url } : {})
     }
     const draft = facet.build(this.elicitCardHost, p, ask)
-    if (draft === null || draft === undefined) return this.noticeUnrenderableElicit(p, params, isApproval)
+    if (draft === null || draft === undefined) return this.noticeUnrenderableElicit(p, params, isApproval, trace)
     const target = form?.[0]
     let resolveResult!: (res: CreateElicitationResponse) => void
     const result = new Promise<CreateElicitationResponse>((resolve) => (resolveResult = resolve))
@@ -3294,7 +3338,13 @@ export class PermissionCoordinator {
    *  card the reader would otherwise have never seen. An MCP approval is excluded: it took the
    *  editor queue with its own notice. Returns `undefined` so a decline site stays one line.
    *  Best effort: the decline never depends on the notice landing. */
-  private noticeUnrenderableElicit(p: Pending, params: CreateElicitationRequest, isApproval: boolean): undefined {
+  private noticeUnrenderableElicit(
+    p: Pending,
+    params: CreateElicitationRequest,
+    isApproval: boolean,
+    trace: ElicitTrace
+  ): undefined {
+    trace.path = 'unrenderable'
     if (isApproval || !p.conn) return undefined
     const text = this.takeElicitDeclineNotice(p, params, 'chat')
     if (text === null) return undefined
