@@ -29,6 +29,7 @@ import {
 import { helpSupportUrl } from '@/lib/help-links'
 import { consoleKeys } from '@/lib/swr-keys'
 import { Button, Icon } from '@/components/ui'
+import { FieldSelect } from '@/components/console/FieldSelect'
 import { CancelPendingButton, planLabel, useUtcDates } from './Plan'
 
 const POLL_INTERVAL_MS = 2_500
@@ -62,19 +63,35 @@ function featuresOf(options: BillingPlanOption[]): PlanFeature[] {
   return PLAN_FEATURES.filter((f) => listed.has(f))
 }
 
-/** What each tier's card lists: a lower tier whose features it all has is named instead of repeated. */
-export function tierFeatureLines(tiers: PlanTier[]): Map<string, { includes: string | null; added: PlanFeature[] }> {
-  const lines = new Map<string, { includes: string | null; added: PlanFeature[] }>()
-  let previous: { tierName: string; features: PlanFeature[] } | null = null
+// Null retention is unlimited, which keeps at least as much as any window.
+const keepsAtLeast = (days: number | null, than: number | null) => days === null || (than !== null && days >= than)
+
+/** What a card lists beyond its own terms: the lower tier it fully contains, what it adds, and whether its history differs. */
+export interface TierFeatureLine {
+  includes: string | null
+  added: PlanFeature[]
+  history: boolean
+}
+
+/** A lower tier whose features and history a tier all has is named instead of repeated. */
+export function tierFeatureLines(tiers: PlanTier[]): Map<string, TierFeatureLine> {
+  const lines = new Map<string, TierFeatureLine>()
+  let previous: { tierName: string; features: PlanFeature[]; retentionDays: number | null } | null = null
   for (const tier of tiers) {
     const own = featuresOf(tier.options)
-    const base =
-      previous && previous.features.length > 0 && previous.features.every((f) => own.includes(f)) ? previous : null
+    const retentionDays = tier.options[0]?.retentionDays ?? null
+    const contains =
+      !!previous &&
+      previous.features.length > 0 &&
+      previous.features.every((f) => own.includes(f)) &&
+      keepsAtLeast(retentionDays, previous.retentionDays)
+    const base = contains ? previous : null
     lines.set(tier.tierId, {
       includes: base?.tierName ?? null,
-      added: own.filter((f) => !base?.features.includes(f))
+      added: own.filter((f) => !base?.features.includes(f)),
+      history: base === null || base.retentionDays !== retentionDays
     })
-    previous = { tierName: tier.tierName, features: own }
+    previous = { tierName: tier.tierName, features: own, retentionDays }
   }
   return lines
 }
@@ -218,8 +235,8 @@ type Outcome = { kind: 'stalled' } | { kind: 'expired' } | { kind: 'error'; mess
 // Cents as dollars and cents, the way the review rows print money. Display only.
 const usd = (cents: number) => fmtMicroUsd(cents * 10_000)
 
-const CHOICE =
-  'group min-w-0 cursor-pointer border border-(--border-default) bg-(--surface-card) text-left transition-colors hover:border-(--border-strong) focus-visible:shadow-(--focus-ring) focus-visible:outline-none aria-pressed:border-(--border-strong) aria-pressed:bg-(--surface-hover)'
+const CARD = 'row-span-4 grid min-w-0 grid-rows-subgrid gap-3 rounded-lg border p-3 text-left desktop:p-4'
+const CARD_BUTTON = 'w-full justify-center'
 const DETAIL_ROW =
   'flex items-baseline justify-between gap-3 border-b border-(--border-subtle) px-3.5 py-2.5 text-[13px] leading-5 last:border-b-0'
 const NOTE = {
@@ -230,17 +247,6 @@ const NOTE = {
 const TIER_BADGE = 'rounded-full px-1.5 text-[11px] leading-4 font-medium'
 const AMBER_TILE =
   'mx-auto flex h-11 w-11 items-center justify-center rounded-[11px] border border-(--amber-500) bg-(--status-paused-soft) text-(--amber-500)'
-
-function ChoiceMark() {
-  return (
-    <span
-      aria-hidden="true"
-      className="flex size-4 flex-none items-center justify-center rounded-full border border-(--border-strong) text-transparent group-aria-pressed:border-(--brand) group-aria-pressed:bg-(--brand) group-aria-pressed:text-white"
-    >
-      <Icon name="check" size={10} strokeWidth={2.5} />
-    </span>
-  )
-}
 
 function Note({
   warn = false,
@@ -305,6 +311,10 @@ export function ChangePlanDialog({
   const [target, setTarget] = useState<PlanTarget>(
     'target' in start ? start.target : { tierId: sub.tierId, optionId: sub.optionId }
   )
+  // The size each card shows: the dialog opens on its target's, and a card not chosen shows the org's own or its first.
+  const [sizes, setSizes] = useState<Record<string, string>>(() =>
+    'target' in start && start.target.optionId ? { [start.target.tierId]: start.target.optionId } : {}
+  )
   const [quote, setQuote] = useState<{ quote: BillingUpgradeQuote; key: string } | null>(null)
   const [refreshed, setRefreshed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -315,7 +325,7 @@ export function ChangePlanDialog({
   )
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const quoteSeq = useRef(0)
-  const selectedTierCard = useRef<HTMLButtonElement>(null)
+  const selectedTierCard = useRef<HTMLDivElement>(null)
   const changed = useRef(onChanged)
   changed.current = onChanged
 
@@ -369,7 +379,6 @@ export function ChangePlanDialog({
   const option = target.optionId
     ? plans?.options.find((o) => o.tierId === target.tierId && o.optionId === target.optionId)
     : undefined
-  const contact = tier?.salesMode === 'contact_sales'
   const visibleTier = plans && !catalog.error ? tier?.tierId : undefined
   useEffect(() => {
     if (step === 'choose' && visibleTier) selectedTierCard.current?.scrollIntoView({ block: 'nearest' })
@@ -378,16 +387,9 @@ export function ChangePlanDialog({
   // In a trial every paid option is paid now or switched to at its end, the current one included; Free cancels it.
   const trialEndsAt = sub.trialEndsAt ?? null
   const trialCancelled = !!trialEndsAt && sub.scheduled?.tierId === FREE_TIER_ID
-  const pathFor = (v: Via): ChangePath | null =>
-    !option
-      ? null
-      : trialEndsAt
-        ? option.tierId === FREE_TIER_ID || v === 'switch'
-          ? 'scheduled'
-          : 'immediate'
-        : changePath(sub, option)
-  const path = pathFor(via)
-  const same = !!option && isCurrent(sub, option)
+  const pathOf = (o: BillingPlanOption, v: Via): ChangePath =>
+    trialEndsAt ? (o.tierId === FREE_TIER_ID || v === 'switch' ? 'scheduled' : 'immediate') : changePath(sub, o)
+  const path = option ? pathOf(option, via) : null
   const trialDays = trialOffer(sub, option)
   const trialEnd = trialEndsAt ? day(trialEndsAt) : ''
   const retentionWarning = (target: BillingPlanOption, effectiveAt: string | null) => {
@@ -401,8 +403,6 @@ export function ChangePlanDialog({
       date: day(new Date(Date.parse(effectiveAt) + holdDays * DAY_MS).toISOString())
     }
   }
-  const combo = (label: string, sessions: number) => t('combo', { plan: label, sessions: number(sessions) })
-  const toLabel = option ? combo(planLabel(option), option.sessionLimit) : ''
   const support = helpSupportUrl()
   // A contract is priced outside the console and its tier is not in the catalog, so changes go through sales.
   const onContract = sub.priceCents === null
@@ -422,14 +422,14 @@ export function ChangePlanDialog({
     if (e instanceof BillingError && e.status === 409) changed.current()
   }
 
-  const requestQuote = async (again: boolean) => {
-    if (!option) return
+  const requestQuote = async (again: boolean, of: BillingPlanOption | undefined = option) => {
+    if (!of) return
     const seq = ++quoteSeq.current
     setQuote(null)
     setError(null)
     setRefreshed(again)
     try {
-      const q = await quoteBillingUpgrade(orgId, { tierId: option.tierId, optionId: option.optionId })
+      const q = await quoteBillingUpgrade(orgId, { tierId: of.tierId, optionId: of.optionId })
       if (seq === quoteSeq.current) setQuote({ quote: q, key: crypto.randomUUID() })
     } catch (e) {
       if (seq === quoteSeq.current) setError((e as Error).message)
@@ -437,20 +437,14 @@ export function ChangePlanDialog({
     }
   }
 
-  const pickTier = (x: PlanTier) => {
-    if (x.tierId === target.tierId && (option || contact)) return
-    if (x.salesMode === 'contact_sales') return setTarget({ tierId: x.tierId, optionId: null })
-    const keep = x.options.find((o) => isCurrent(sub, o)) ?? x.options[0]!
-    setTarget({ tierId: x.tierId, optionId: keep.optionId })
-  }
-
-  const toReview = (v: Via = null) => {
-    if (!option || (same && !trialEndsAt)) return
+  // A card's button reviews exactly the option that card shows, taken the way the button says.
+  const go = (o: BillingPlanOption, v: Via = null) => {
+    setTarget({ tierId: o.tierId, optionId: o.optionId })
     setVia(v)
     setError(null)
     setRefreshed(false)
     setStep('review')
-    if (pathFor(v) === 'immediate') void requestQuote(false)
+    if (pathOf(o, v) === 'immediate') void requestQuote(false, o)
   }
 
   const back = () => {
@@ -611,18 +605,77 @@ export function ChangePlanDialog({
       </>
     )
   } else if (step === 'choose') {
-    const range = (values: number[], fmt: (n: number) => string) => {
-      const min = Math.min(...values)
-      const max = Math.max(...values)
-      return min === max ? fmt(min) : `${fmt(min)}–${fmt(max)}`
-    }
     const compact = (n: number) => number(n, { notation: 'compact' })
-    const creditText = (grants: number[]) =>
-      Math.max(...grants) === 0 ? t('topUpsOnly') : t('credits', { amount: range(grants, (g) => fmtCents(g / 10_000)) })
+    const creditText = (grant: number) =>
+      grant === 0 ? t('topUpsOnly') : t('credits', { amount: fmtCents(grant / 10_000) })
     const historyText = (days: number | null) => (days === null ? t('historyUnlimited') : t('historyDays', { days }))
     const catalogReady = !!plans && !catalog.error
     const paused = catalogReady && salesPaused(plans)
     const featureLines = tierFeatureLines(tiers)
+    const sizeOf = (x: PlanTier) =>
+      x.options.find((o) => o.optionId === sizes[x.tierId]) ?? x.options.find((o) => isCurrent(sub, o)) ?? x.options[0]!
+    // The same rules the dialog's single footer applied, now per card: a trial's two ways, a trial offer's two, else one.
+    const actions = (x: PlanTier, o: BillingPlanOption): ReactNode => {
+      if (x.salesMode === 'contact_sales')
+        return (
+          <a
+            className={`dsbtn sm dsbtn-secondary no-underline ${CARD_BUTTON}`}
+            href={support}
+            target={support.startsWith('https://') ? '_blank' : undefined}
+            rel="noopener noreferrer"
+          >
+            {t('contactUs')}
+          </a>
+        )
+      if (trialEndsAt && o.tierId === FREE_TIER_ID)
+        return (
+          <Button size="sm" variant="secondary" className={CARD_BUTTON} disabled={trialCancelled} onClick={() => go(o)}>
+            {t('trial.cancel')}
+          </Button>
+        )
+      if (trialEndsAt)
+        return (
+          <>
+            <Button size="sm" className={CARD_BUTTON} disabled={!sellable(o)} onClick={() => go(o)}>
+              {t('trial.payNow')}
+            </Button>
+            {!isCurrent(sub, o) && !trialCancelled && sellable(o) && (
+              <Button size="sm" variant="secondary" className={CARD_BUTTON} onClick={() => go(o, 'switch')}>
+                {t('trial.switchOn', { date: trialEnd })}
+              </Button>
+            )}
+          </>
+        )
+      if (isCurrent(sub, o))
+        return (
+          <Button size="sm" variant="secondary" className={CARD_BUTTON} disabled>
+            {t('currentPlan')}
+          </Button>
+        )
+      if (trialOffer(sub, o))
+        return (
+          <>
+            <Button size="sm" className={CARD_BUTTON} onClick={() => go(o, 'trial')}>
+              {t('trial.start')}
+            </Button>
+            <Button size="sm" variant="secondary" className={CARD_BUTTON} onClick={() => go(o)}>
+              {t('trial.subscribeNow')}
+            </Button>
+          </>
+        )
+      const down = changePath(sub, o) === 'scheduled'
+      return (
+        <Button
+          size="sm"
+          variant={down ? 'secondary' : 'primary'}
+          className={CARD_BUTTON}
+          disabled={!sellable(o)}
+          onClick={() => go(o)}
+        >
+          {t(down ? 'downgrade' : 'upgrade')}
+        </Button>
+      )
+    }
 
     body = (
       <>
@@ -649,77 +702,76 @@ export function ChangePlanDialog({
                 const line = featureLines.get(x.tierId)
                 const current = x.options.some((o) => isCurrent(sub, o))
                 const offer = x.options.map((o) => trialOffer(sub, o)).find((d) => d !== null)
-                const prices = x.options.map((o) => o.priceCents ?? 0)
-                const minimum = Math.min(...prices)
-                const price = fmtCents(minimum)
-                const amount = (value: ReactNode) => (
-                  <b className="text-[24px] leading-none font-semibold tracking-tight text-(--text-primary) tabular-nums">
-                    {value}
-                  </b>
-                )
+                const o = sizeOf(x)
+                // The card the dialog was opened for, such as Increase limit's next step, is outlined unless it is the org's own.
+                const aimed = x.tierId === target.tierId
                 return (
-                  <button
+                  <div
                     key={x.tierId}
-                    type="button"
                     data-plan-tier={x.tierId}
-                    aria-pressed={x.tierId === target.tierId}
-                    ref={x.tierId === target.tierId ? selectedTierCard : undefined}
-                    className={`${CHOICE} row-span-4 grid grid-rows-subgrid gap-3 rounded-lg p-3 desktop:p-4`}
-                    onClick={() => pickTier(x)}
+                    data-plan-size={custom ? undefined : o.optionId}
+                    data-plan-target={aimed ? '' : undefined}
+                    ref={aimed ? selectedTierCard : undefined}
+                    className={`${CARD} ${current ? 'border-(--border-strong) bg-(--surface-hover)' : aimed ? 'border-(--brand) bg-(--surface-card)' : 'border-(--border-default) bg-(--surface-card)'}`}
                   >
-                    <span className="flex w-full items-start justify-between gap-2">
-                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="text-[14px] leading-4 font-semibold [overflow-wrap:anywhere]">
-                          {x.tierName}
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-[14px] leading-4 font-semibold [overflow-wrap:anywhere]">{x.tierName}</span>
+                      {current && trialEndsAt ? (
+                        <span className={`${TIER_BADGE} bg-(--brand-soft) text-(--brand-soft-text)`}>
+                          {t('trial.badge')}
                         </span>
-                        {current && trialEndsAt ? (
-                          <span className={`${TIER_BADGE} bg-(--brand-soft) text-(--brand-soft-text)`}>
-                            {t('trial.badge')}
-                          </span>
-                        ) : current ? (
-                          <span className={`${TIER_BADGE} bg-(--surface-active) text-(--text-secondary)`}>
-                            {t('current')}
-                          </span>
-                        ) : null}
-                        {offer && (
-                          <span
-                            data-plan-trial-offer={offer}
-                            className={`${TIER_BADGE} bg-(--brand-soft) text-(--brand-soft-text)`}
-                          >
-                            {t('trial.offer', { days: offer })}
-                          </span>
-                        )}
-                        {paused && x.options.some(paidSelfServe) && (
-                          <span className="rounded-full bg-(--status-paused-soft) px-1.5 text-[11px] leading-4 font-medium text-(--text-secondary)">
-                            {t('paused')}
-                          </span>
-                        )}
-                      </span>
-                      <ChoiceMark />
-                    </span>
-                    <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-[11px] leading-normal text-(--text-secondary)">
+                      ) : current ? (
+                        <span className={`${TIER_BADGE} bg-(--surface-active) text-(--text-secondary)`}>
+                          {t('current')}
+                        </span>
+                      ) : null}
+                      {offer && (
+                        <span
+                          data-plan-trial-offer={offer}
+                          className={`${TIER_BADGE} bg-(--brand-soft) text-(--brand-soft-text)`}
+                        >
+                          {t('trial.offer', { days: offer })}
+                        </span>
+                      )}
+                      {paused && x.options.some(paidSelfServe) && (
+                        <span className="rounded-full bg-(--status-paused-soft) px-1.5 text-[11px] leading-4 font-medium text-(--text-secondary)">
+                          {t('paused')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 border-b border-(--border-subtle) pb-3 text-[11px] leading-normal text-(--text-secondary)">
                       {custom ? (
                         <b className="text-[19px] leading-none font-semibold text-(--text-primary)">{t('custom')}</b>
-                      ) : prices.every((p) => p === minimum) ? (
-                        amount(price)
                       ) : (
-                        <span className="whitespace-nowrap">{t.rich('from', { price, amount })}</span>
+                        <>
+                          <b className="text-[24px] leading-none font-semibold tracking-tight text-(--text-primary) tabular-nums">
+                            {fmtCents(o.priceCents ?? 0)}
+                          </b>
+                          <span className="whitespace-nowrap">{t('perMonth')}</span>
+                        </>
                       )}
-                      <span className="whitespace-nowrap">{custom ? t('byContract') : t('perMonth')}</span>
-                    </span>
-                    <span className="text-[12px] leading-4 font-medium text-(--text-secondary)">
-                      {custom
-                        ? t('customSessions')
-                        : t('sessions', {
-                            sessions: range(
-                              x.options.map((o) => o.sessionLimit),
-                              compact
-                            )
-                          })}
-                    </span>
-                    <span className="grid w-full content-start gap-1 border-t border-(--border-subtle) pt-2 text-[11px] leading-4 text-(--text-secondary)">
-                      <span>{custom ? t('customCredits') : creditText(x.options.map((o) => o.grantMicro))}</span>
-                      <span>{historyText(x.options[0]!.retentionDays)}</span>
+                    </div>
+                    <div className="grid w-full content-start gap-1 text-[11px] leading-4 text-(--text-secondary)">
+                      <span>{custom ? t('customCredits') : creditText(o.grantMicro)}</span>
+                      <span>
+                        {custom ? (
+                          t('customSessions')
+                        ) : x.options.length > 1 ? (
+                          <FieldSelect
+                            inline
+                            value={o.optionId}
+                            ariaLabel={t('size', { plan: x.tierName })}
+                            options={x.options.map((p) => ({
+                              value: p.optionId,
+                              label: t('sessions', { sessions: compact(p.sessionLimit) })
+                            }))}
+                            onChange={(v) => setSizes((s) => ({ ...s, [x.tierId]: v }))}
+                          />
+                        ) : (
+                          t('sessions', { sessions: compact(o.sessionLimit) })
+                        )}
+                      </span>
+                      {line?.history !== false && <span>{historyText(o.retentionDays)}</span>}
                       {line?.includes && <span>{t('features.includes', { plan: line.includes })}</span>}
                       {line?.added.map((f) => (
                         <span key={f} data-plan-feature={f} className="flex items-center gap-1.5 text-(--text-primary)">
@@ -727,110 +779,14 @@ export function ChangePlanDialog({
                           {t(`features.${f}`)}
                         </span>
                       ))}
-                    </span>
-                  </button>
+                    </div>
+                    <div className="grid content-end gap-1.5" data-plan-actions={x.tierId}>
+                      {actions(x, o)}
+                    </div>
+                  </div>
                 )
               })}
             </div>
-          )}
-        </div>
-        {catalogReady && contact && (
-          <div className="px-4 pb-4 desktop:px-5">
-            <Note icon="mail">{t('contactNote')}</Note>
-          </div>
-        )}
-        {catalogReady && tier && option && (
-          <div className="max-h-[30dvh] shrink-0 overflow-y-auto overscroll-contain border-t border-(--border-subtle) bg-(--surface-app) px-4 py-3 desktop:px-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h3 className="text-[13px] leading-4 font-semibold">{t('details', { plan: tier.tierName })}</h3>
-              <span className="text-[12px] leading-4 text-(--text-secondary)">
-                {[
-                  t('detailSummary', {
-                    credits: creditText([option.grantMicro]),
-                    history: historyText(option.retentionDays)
-                  }),
-                  ...featuresOf([option]).map((f) => t(`features.${f}`))
-                ].join(' · ')}
-              </span>
-            </div>
-            {tier.options.length > 1 && (
-              <div
-                role="group"
-                aria-label={t('sessionsPerMonth')}
-                className="-mx-1 mt-1 grid grid-cols-1 gap-2 p-1 desktop:grid-cols-[repeat(auto-fit,minmax(min(100%,164px),1fr))]"
-              >
-                {tier.options.map((o) => {
-                  const meta = t('optionMeta', { price: fmtCents(o.priceCents ?? 0) })
-                  return (
-                    <button
-                      key={o.optionId}
-                      type="button"
-                      data-plan-option={o.optionId}
-                      aria-pressed={o.optionId === target.optionId}
-                      className={`${CHOICE} flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-3 py-2`}
-                      onClick={() => setTarget({ tierId: o.tierId, optionId: o.optionId })}
-                    >
-                      <ChoiceMark />
-                      <span className="text-[13px] leading-4 font-semibold tabular-nums">
-                        {t('sessions', { sessions: number(o.sessionLimit) })}
-                      </span>
-                      <span className="ml-auto text-[12px] leading-4 text-(--text-secondary)">
-                        {isCurrent(sub, o) ? t('optionCurrent', { meta }) : meta}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
-        <div className="modalfoot shrink-0 flex-wrap justify-end gap-y-2 max-desktop:px-4 max-desktop:py-3">
-          {catalogReady && (option || contact) && (
-            <div role="status" className="min-w-0 flex-1 max-desktop:basis-full">
-              <span className="block text-[11px] leading-4 text-(--text-secondary)">
-                {trialDays && option
-                  ? t('trial.terms', { days: trialDays, price: fmtCents(option.priceCents ?? 0) })
-                  : t(same ? 'currentPlan' : 'selectedPlan')}
-              </span>
-              <span className="block text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">
-                {contact ? tier?.tierName : toLabel}
-              </span>
-            </div>
-          )}
-          <Button size="sm" variant="secondary" onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          {contact ? (
-            contactLink
-          ) : trialEndsAt && option?.tierId === FREE_TIER_ID ? (
-            <Button size="sm" disabled={trialCancelled} onClick={() => toReview()}>
-              {t('trial.cancel')}
-            </Button>
-          ) : trialEndsAt ? (
-            <>
-              {option && !same && !trialCancelled && sellable(option) && (
-                <Button size="sm" variant="secondary" onClick={() => toReview('switch')}>
-                  {t('trial.switchOn', { date: trialEnd })}
-                </Button>
-              )}
-              <Button size="sm" disabled={!option || !sellable(option)} onClick={() => toReview()}>
-                {t('trial.payNow')}
-              </Button>
-            </>
-          ) : trialDays ? (
-            <>
-              <Button size="sm" variant="secondary" onClick={() => toReview()}>
-                {t('trial.subscribeNow')}
-              </Button>
-              <Button size="sm" onClick={() => toReview('trial')}>
-                {t('trial.start')}
-              </Button>
-            </>
-          ) : (
-            <Button size="sm" disabled={!option || same || !sellable(option)} onClick={() => toReview()}>
-              {t('reviewChange')}
-              <Icon name="arrow-right" size={14} />
-            </Button>
           )}
         </div>
       </>
