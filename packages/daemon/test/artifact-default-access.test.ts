@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { publicArtifactDefault } from '../src/artifacts/default-access.js'
+import { organizationArtifactDefault } from '../src/artifacts/default-access.js'
 import { layerOfPlace } from '../src/memory/layers.js'
 import type { SourcePlace } from '../src/assistant/place-access.js'
 
@@ -10,7 +10,7 @@ describe('artifact defaults use the memory audience policy', () => {
       false
     )
     expect(
-      publicArtifactDefault(
+      organizationArtifactDefault(
         platform,
         { layer, external: false, confirmed: true },
         { id: 'channel-a', isPrivate: false, externalReason: null }
@@ -35,8 +35,8 @@ describe('artifact defaults use the memory audience policy', () => {
       { platform, channel: '@public-looking-name', kind: 'channel', private: false, external: false },
       false
     )
-    expect(publicArtifactDefault(platform, { layer, external: false, confirmed: true })).toBe(false)
-    expect(publicArtifactDefault(platform, { layer: 'shared', external: false, confirmed: true })).toBe(false)
+    expect(organizationArtifactDefault(platform, { layer, external: false, confirmed: true })).toBe(false)
+    expect(organizationArtifactDefault(platform, { layer: 'shared', external: false, confirmed: true })).toBe(false)
   })
 
   it.each([
@@ -51,7 +51,7 @@ describe('artifact defaults use the memory audience policy', () => {
     const place: SourcePlace = { platform: 'slack', channel: 'channel-a', ...facts }
     const layer = layerOfPlace(place, false)
     expect(
-      publicArtifactDefault(place.platform, {
+      organizationArtifactDefault(place.platform, {
         layer,
         external: facts.external === true,
         confirmed: facts.external !== undefined
@@ -64,13 +64,36 @@ describe('artifact defaults use the memory audience policy', () => {
     (platform) => {
       const audience = { layer: 'place' as const, external: false, confirmed: false }
       expect(
-        publicArtifactDefault(platform, audience, { id: 'room', isPrivate: false, publiclyJoinable: true }, 'channel')
+        organizationArtifactDefault(
+          platform,
+          audience,
+          { id: 'room', isPrivate: false, publiclyJoinable: true },
+          'channel'
+        )
       ).toBe(true)
       expect(
-        publicArtifactDefault(platform, audience, { id: 'room', isPrivate: true, publiclyJoinable: true }, 'channel')
+        organizationArtifactDefault(
+          platform,
+          audience,
+          { id: 'room', isPrivate: true, publiclyJoinable: true },
+          'channel'
+        )
       ).toBe(false)
       expect(
-        publicArtifactDefault(platform, audience, { id: 'room', isPrivate: false, publiclyJoinable: true }, 'group_dm')
+        organizationArtifactDefault(
+          platform,
+          audience,
+          { id: 'room', isPrivate: false, publiclyJoinable: true },
+          'group_dm'
+        )
+      ).toBe(false)
+      expect(
+        organizationArtifactDefault(
+          platform,
+          { ...audience, external: true },
+          { id: 'room', isPrivate: false, publiclyJoinable: true },
+          'channel'
+        )
       ).toBe(false)
     }
   )
@@ -78,9 +101,13 @@ describe('artifact defaults use the memory audience policy', () => {
   it('lets fresh external/unknown metadata veto an older internal memory classification', () => {
     const audience = { layer: 'shared' as const, external: false, confirmed: true }
     expect(
-      publicArtifactDefault('slack', audience, { id: 'room', isPrivate: false, externalReason: 'externallyShared' })
+      organizationArtifactDefault('slack', audience, {
+        id: 'room',
+        isPrivate: false,
+        externalReason: 'externallyShared'
+      })
     ).toBe(false)
-    expect(publicArtifactDefault('slack', audience, { id: 'room', isPrivate: false })).toBe(false)
+    expect(organizationArtifactDefault('slack', audience, { id: 'room', isPrivate: false })).toBe(false)
   })
 
   it('does not publish a private child, known external audience, unconfirmed audience or non-chat shared memory', () => {
@@ -93,9 +120,9 @@ describe('artifact defaults use the memory audience policy', () => {
     expect(
       layerOfPlace({ platform: 'slack', channel: 'channel-a', kind: 'channel', private: false, external: false }, true)
     ).toBe('place')
-    expect(publicArtifactDefault('slack', { layer: 'shared', external: false })).toBe(false)
-    expect(publicArtifactDefault('slack', { layer: 'shared', external: true, confirmed: true })).toBe(false)
-    expect(publicArtifactDefault('github', { layer: 'shared', external: false, confirmed: true })).toBe(false)
-    expect(publicArtifactDefault('webchat', { layer: 'person', external: false, confirmed: true })).toBe(false)
+    expect(organizationArtifactDefault('slack', { layer: 'shared', external: false })).toBe(false)
+    expect(organizationArtifactDefault('slack', { layer: 'shared', external: true, confirmed: true })).toBe(false)
+    expect(organizationArtifactDefault('github', { layer: 'shared', external: false, confirmed: true })).toBe(false)
+    expect(organizationArtifactDefault('webchat', { layer: 'person', external: false, confirmed: true })).toBe(false)
   })
 })

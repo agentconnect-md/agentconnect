@@ -144,6 +144,38 @@ function world(place: Place, agent: Agent = {}) {
 }
 
 const PUBLIC = { isPrivate: false, externalReason: null }
+
+describe('artifact organization defaults use the bound channel, independently of the sender account link', () => {
+  it.each([false, true])('accepts an internally bound open Slack channel (sender linked=%s)', async (linked) => {
+    const { daemon, ctx } = world(
+      { snapshot: PUBLIC, lookup: PUBLIC, triggeredBy: 'U1' },
+      { linked: linked ? { U1: 'user-1' } : {} }
+    )
+    const lookup = vi.spyOn(daemon, 'linkedConsoleUser')
+    expect(await daemon.artifactPort().organizationConversation(ctx)).toBe(true)
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { external: true, snapshot: PUBLIC, lookup: PUBLIC },
+    { snapshot: PUBLIC, lookup: { ...PUBLIC, externalReason: 'externallyShared' } },
+    { snapshot: { isPrivate: true, externalReason: null }, lookup: { isPrivate: true, externalReason: null } },
+    { lookup: new Error('channel lookup unavailable') },
+    { lookup: { isPrivate: false } }
+  ] as Place[])('does not broaden an external, private or unconfirmed channel: %j', async (place) => {
+    const { daemon, ctx } = world(place)
+    expect(await daemon.artifactPort().organizationConversation(ctx)).toBe(false)
+  })
+
+  it('requires the originating integration even when a channel name or snapshot looks public', async () => {
+    const { daemon, ctx } = world({ snapshot: PUBLIC, lookup: PUBLIC })
+    expect(await daemon.artifactPort().organizationConversation({ ...ctx, transportScope: 'slack:another-bot' })).toBe(
+      false
+    )
+    daemon.agents.get(AGENT).integrations = []
+    expect(await daemon.artifactPort().organizationConversation(ctx)).toBe(false)
+  })
+})
 // A message a person typed, and the rounds no person starts, as the daemon builds them.
 const TYPED = { source: 'user', platform: 'slack', sender: { id: 'U1', isBot: false }, isDm: false }
 const ROUNDS = {

@@ -662,7 +662,7 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md Â
     expect(inThread.messages.map((m) => m.text)).toEqual(['how is it going?', 'Still on it.'])
     expect(timeline.threads?.find((t) => t.rootId === first.postId)).toMatchObject({
       task: { title: 'Fix the retry' },
-      replies: 7,
+      replies: 5,
       lastReply: { excerpt: 'task answer 3' }
     })
     // The handed root stays in the timeline with no footer of its own, and reads as a reply in the task's thread.
@@ -676,7 +676,8 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md Â
       rootId: first.postId,
       limit: 50
     })
-    const attributed = taskThread.messages.filter((m) => m.body && JSON.parse(m.body).taskReply)
+    const attributed = timeline.messages.filter((m) => m.body && JSON.parse(m.body).taskReply)
+    expect(taskThread.messages.some((m) => m.body && JSON.parse(m.body).taskReply)).toBe(false)
     expect(attributed).toHaveLength(2)
     expect(attributed.map((m) => JSON.parse(m.body!).taskReply)).toEqual(booted.taskReplies.map((p) => p.taskReply))
     expect(
@@ -689,7 +690,7 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md Â
       ['also handle 429', first.postId],
       ['task answer 3', undefined]
     ])
-    expect(taskThread.summary).toMatchObject({ replies: 7, lastReply: { excerpt: 'task answer 3' } })
+    expect(taskThread.summary).toMatchObject({ replies: 5, lastReply: { excerpt: 'task answer 3' } })
 
     // Every message is addressed to the agent, so one left undecided opens a task on its own thread.
     await vi.waitFor(() => expect(d.pending.size + d.inflight.size).toBe(0), WAIT)

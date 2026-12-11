@@ -13,7 +13,8 @@ const wire = vi.hoisted(() => ({
   rowReads: [] as string[]
 }))
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   ApiError: class ApiError extends Error {},
   shownSessionVisibility: (visibility?: string | null) => visibility ?? undefined,
   fetchAssistantSubsessions: vi.fn((agentId: string, opts: { parentSessionId?: string }) => {
@@ -294,6 +295,28 @@ describe('ThreadFooter', () => {
       stateKey: 'state.failed',
       title: 'Why is the deploy slow?'
     })
+  })
+
+  it('shows the task state before its result and replaces the summary with published markdown', async () => {
+    const held = summary({ running: true, task: { sessionId: 'ses_task', title: 'Stock prices', state: 'open' } })
+    const footer = footerOfSummary(held, 'A completion summary, not a published answer')
+    await render(<ThreadFooter part="card" footer={footer} resultText="" />)
+    expect(container.textContent).toContain('Stock prices')
+    expect(container.textContent).not.toContain('completion summary')
+    expect(container.querySelector('[data-task-card-result]')).toBeNull()
+    await render(
+      <ThreadFooter
+        part="card"
+        footer={footer}
+        resultText="Published **answer** with [source](https://example.test/price)"
+        href="/acme/sessions/ses_task"
+      />
+    )
+    expect(container.querySelector('[data-task-card-result]')?.textContent).toContain('Published answer')
+    expect(container.querySelector('[data-task-card-result] a')?.getAttribute('href')).toBe(
+      'https://example.test/price'
+    )
+    expect(container.querySelector('[data-task-card-open] a')).toBeNull()
   })
 
   it('hugs the right edge under a person’s message, card and line alike, however long the line runs', async () => {
