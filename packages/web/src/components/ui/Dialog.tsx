@@ -34,17 +34,25 @@ export function Dialog({
   onClose,
   busy = false,
   dismissOnBackdrop = false,
+  onEscape,
+  bare = false,
   className,
+  scrimClassName,
   ariaLabel,
   children,
   ...rest
 }: {
   onClose: () => void
+  /** What Escape does where that is not `onClose`: a drawer steps back from a detail first. */
+  onEscape?: () => void
   /** Swallows Escape and disables the header's close button while a request is under way. */
   busy?: boolean
   /** Close on a backdrop click; off by default because it discards form state. */
   dismissOnBackdrop?: boolean
+  /** Drops the `.modal` card, for a layer that draws its own panel: a drawer. */
+  bare?: boolean
   className?: string
+  scrimClassName?: string
   /** Names a dialog that has no `DialogHeader`. */
   ariaLabel?: string
   /** The id of a hand-written title, for a dialog whose head is not a `DialogHeader`. */
@@ -72,7 +80,8 @@ export function Dialog({
 
   return (
     <Scrim
-      onEscape={busy ? undefined : onClose}
+      className={scrimClassName}
+      onEscape={busy ? undefined : (onEscape ?? onClose)}
       // Only a click on the backdrop itself: a keyboard-activated button inside bubbles a click with no press for Scrim to see.
       onClick={dismissOnBackdrop && !busy ? (event) => event.target === event.currentTarget && onClose() : undefined}
     >
@@ -97,7 +106,7 @@ export function Dialog({
           aria-label={ariaLabel}
           aria-labelledby={ariaLabel ? undefined : titleId}
           {...rest}
-          className={`modal outline-none ${className ?? ''}`}
+          className={`${bare ? '' : 'modal '}outline-none ${className ?? ''}`}
         >
           <DialogContext.Provider value={state}>
             <OverlayRootContext.Provider value={node}>{children}</OverlayRootContext.Provider>

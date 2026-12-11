@@ -77,7 +77,7 @@ const detail = () => document.body.querySelector<HTMLElement>('[data-testid="rou
 const rows = (scope: ParentNode) => [...scope.querySelectorAll<HTMLButtonElement>('li button')]
 async function escape() {
   await act(async () => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   })
   await settle()
 }
