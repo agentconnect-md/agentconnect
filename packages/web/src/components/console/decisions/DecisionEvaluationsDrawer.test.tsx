@@ -97,7 +97,7 @@ async function click(node: Element | undefined | null) {
 }
 async function escape() {
   await act(async () => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   })
   await settle()
 }
