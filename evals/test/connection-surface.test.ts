@@ -28,6 +28,8 @@ const EXEMPT: Record<string, string> = {
   constructor: 'not a surface member',
   // Socket-mode lifecycle internals — the daemon calls start/stop, which the
   // virtual implements; these run inside the real connection only.
+  noteSocketState: 'private socket-down bookkeeping, behind start',
+  restartSocket: 'private restart of a socket the SDK left down, behind start',
   rememberAssistantThread: 'private Bolt event bookkeeping',
   withAssistantThread: 'private Bolt event bookkeeping',
   rememberMissingScopes: 'private scope-error bookkeeping',
