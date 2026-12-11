@@ -86,8 +86,17 @@ export function useCoordinatorTaskCalls(
       alive = false
     }
   }, [sessionId, key])
-  return useMemo(
-    () => (loaded?.sessionId === sessionId && loaded.key === key ? loaded.calls : new Map()),
-    [loaded, sessionId, key]
-  )
+  return useMemo(() => {
+    const calls = new Map(loaded?.sessionId === sessionId && loaded.key === key ? loaded.calls : [])
+    // Inline AHP/history facts apply during render, before an effect could briefly show stale success.
+    for (const [, candidate] of JSON.parse(key) as [string, { title: string; status?: string; body?: ToolBody }][]) {
+      if (!candidate.body) continue
+      const call = coordinatorTaskCall(candidate.title, {
+        ...candidate.body,
+        status: candidate.status ?? candidate.body.status
+      })
+      if (call) calls.set(call.messageId, call)
+    }
+    return calls
+  }, [loaded, sessionId, key])
 }

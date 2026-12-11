@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStep } from '@/lib/data'
 import type { SessionMessageDto } from '@/lib/api'
 import { useCoordinatorTaskCalls } from './use-coordinator-task-calls'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const fetchBody = vi.hoisted(() => vi.fn<(session: string, call: string) => Promise<string>>())
 vi.mock('@/lib/api', () => ({ fetchToolBody: fetchBody }))
@@ -43,6 +46,11 @@ afterEach(() => {
   fetchBody.mockReset()
 })
 describe('coordinator creation reads', () => {
+  it('reads inline evidence on the first render, before effects run', () => {
+    const html = renderToStaticMarkup(<View steps={[{ ...step('a'), toolBody: JSON.parse(body('a')) }]} />)
+    expect(html).toContain('starting')
+    expect(fetchBody).not.toHaveBeenCalled()
+  })
   it('correlates out-of-order bodies independently and reuses a read across other live updates', async () => {
     let resolveA!: (body: string) => void
     fetchBody.mockImplementation((_session, id) =>

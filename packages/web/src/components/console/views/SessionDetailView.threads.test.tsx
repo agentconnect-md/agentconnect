@@ -433,6 +433,38 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
     expect(messages[2]?.textContent).toContain('Use a warm cache.')
   })
 
+  it('does not announce success while creation is still running even if task metadata arrives first', async () => {
+    wire.messages = [row(1, '@you', 'Check prices', { postId: ROOT })]
+    wire.threads = [
+      {
+        rootId: ROOT,
+        replies: 0,
+        participants: [],
+        readable: true,
+        running: true,
+        task: { title: 'Prices', sessionId: 'task-1', state: 'open' }
+      }
+    ]
+    wire.live = [
+      {
+        kind: 'tool',
+        text: 'sendMessage',
+        turnId: 'turn',
+        agentId: 'agent-1',
+        toolCallId: 'create',
+        toolStatus: 'in_progress',
+        toolBody: {
+          toolCallId: 'create',
+          rawInput: { action: 'delegateTask', messageId: `msg-${ROOT}`, title: 'Prices' }
+        }
+      }
+    ]
+    await open()
+    expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
+    expect(q('[data-task-card-caption]')?.textContent).toBe('Start a task')
+    expect(container?.textContent).not.toContain('Started a new task')
+  })
+
   it.each(['legacy', 'ahp', 'playground'] as const)(
     'updates one creation card only after a real %s tool starts and succeeds',
     async (mode) => {

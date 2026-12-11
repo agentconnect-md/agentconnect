@@ -3312,7 +3312,7 @@ export default function SessionDetailView() {
                 resultText: summary.readable && turn.kind === 'user' ? turn.text : '',
                 taskAction: forwarded
                   ? ('forwarded' as const)
-                  : summary.task?.starting
+                  : call?.phase === 'starting' || summary.task?.starting
                     ? ('starting' as const)
                     : ('created' as const)
               }
