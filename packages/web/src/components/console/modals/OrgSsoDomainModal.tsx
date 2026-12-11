@@ -1,9 +1,9 @@
 // No 'use client' here: rendered only inside OrganizationSsoCard (a client component).
 
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { addOrgSsoDomain, ApiError } from '@/lib/api'
 
 // A hostname with at least one dot; the Control Plane has the final say.
@@ -21,7 +21,6 @@ export default function OrgSsoDomainModal({
 }) {
   const t = useTranslations('Settings.sso.addDomain')
   const tc = useTranslations('Common.actions')
-  const titleId = useId()
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -56,7 +55,7 @@ export default function OrgSsoDomainModal({
   }
 
   return (
-    <Dialog onClose={onClose} busy={busy} className="max-w-[460px]" aria-labelledby={titleId}>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[460px]">
       <form
         className="contents"
         onSubmit={(event) => {
@@ -64,14 +63,7 @@ export default function OrgSsoDomainModal({
           void submit()
         }}
       >
-        <div className="modalhead">
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {t('title')}
-          </span>
-          <button type="button" className="iconbtn" aria-label={tc('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
+        <DialogHeader>{t('title')}</DialogHeader>
         <div className="modalbody">
           <label className="fld">
             <span className="fldlbl">{t('domain')}</span>

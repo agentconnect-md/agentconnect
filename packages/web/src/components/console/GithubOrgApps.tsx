@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { AgentIconView } from '@/components/marks'
 import { GithubAppLogo } from './GithubAppLogo'
 import { useConsoleData } from '@/lib/data-context'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import UninstallGithubInstallationModal from '@/components/console/modals/UninstallGithubInstallationModal'
 import { deleteGithubApp, fetchGithubApps, githubAppPageUrl, type GithubOrgAppDto } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
@@ -261,12 +261,7 @@ function DeleteGithubAppDialog({
 
   return (
     <Dialog onClose={onClose} busy={busy} dismissOnBackdrop className="max-w-[460px]" ariaLabel={t('deleteTitle')}>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('deleteTitle')}</span>
-        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader>{t('deleteTitle')}</DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {t.rich('deleteBody', { slug: () => <span className="mono text-(--text-primary)">{app.slug}</span> })}

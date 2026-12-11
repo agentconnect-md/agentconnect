@@ -18,6 +18,7 @@ import {
 import { isAuthConfigured, signOutDeletedAccount } from '@/lib/auth'
 import { resizeImageToIconBlob } from '@/lib/icon-upload'
 import { applyMe, useProfile } from '@/lib/profile'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 export default function EditProfileModal({ onClose }: { onClose: () => void }) {
   const t = useTranslations('Profile')
@@ -102,12 +103,7 @@ export default function EditProfileModal({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('editProfile')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader onClose={onClose}>{t('editProfile')}</DialogHeader>
       <div className="modalbody">
         <div className="mb-[18px] flex items-center gap-4">
           {canEditPicture ? (

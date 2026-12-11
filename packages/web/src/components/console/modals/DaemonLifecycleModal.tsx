@@ -10,6 +10,7 @@ import { registerCommandedLifecycleOpId } from '@/lib/daemon-notifications'
 import { isUpgradeAvailable } from '@/lib/version'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { Spinner } from '@/components/marks'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // Command a live daemon to restart (drain + relaunch, same version) or upgrade (install
 // a target version via its CLI, then relaunch onto it). The command only means the daemon
@@ -117,15 +118,16 @@ export default function DaemonLifecycleModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name={icon} size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        leading={
+          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
+            <Icon name={icon} size={16} color="var(--brand)" />
+          </span>
+        }
+        onClose={onClose}
+      >
+        {title}
+      </DialogHeader>
       <div className="modalbody">
         {!opId ? (
           <>

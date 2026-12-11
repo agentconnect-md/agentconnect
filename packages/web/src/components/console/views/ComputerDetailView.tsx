@@ -1,7 +1,7 @@
 'use client'
 
 // Computer detail (computer-use.md §10): an overview of screen, checks, details and agent access, then policy and activity tabs.
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -21,7 +21,7 @@ import { useOrgs } from '@/lib/org-context'
 import { NotFound } from '@/components/console/NotFound'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { VisibilityField, VisibilityValue, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { useAgentName, useMemberName } from '@/components/console/computer-members'
 import { ComputerActivityCard, ComputerDoctorCard } from '@/components/console/ComputerCards'
@@ -510,7 +510,6 @@ function VisibilityDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Computers.visibilityEdit')
-  const titleId = useId()
   const initial: SharingValue = { visibility: computer.visibility, sharedWith: computer.sharedWith }
   const [sharing, setSharing] = useState<SharingValue>(initial)
   const [saving, setSaving] = useState(false)
@@ -528,18 +527,10 @@ function VisibilityDialog({
     }
   }
   return (
-    <Dialog onClose={onClose} busy={saving} className="max-w-[520px]" aria-labelledby={titleId}>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="monitor" size={17} color="var(--brand)" />
-        </span>
-        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('title')}
-        </span>
-        <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={saving} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+    <Dialog onClose={onClose} busy={saving} className="max-w-[520px]">
+      <DialogHeader icon="monitor" tone="neutral">
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)">
           {t('description')}

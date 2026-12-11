@@ -76,6 +76,7 @@ import {
 } from '@/lib/execution-strategy'
 import { isOutputMode, type OutputMode } from '@/lib/output-mode'
 import { useDaemonDetail } from '@/lib/use-daemon-detail'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // The edit dialog mirrors the Add-agent modal: a single scrolling form with a
 // section rail beside it. Every group card on the Configuration page opens this
@@ -822,14 +823,9 @@ export default function EditAgentModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('edit.title')} <span className="mono text-[14px]">{agent.name}</span>
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader onClose={onClose}>
+        {t('edit.title')} <span className="mono text-[14px]">{agent.name}</span>
+      </DialogHeader>
       {!loaded ? (
         <div className="modalbody flex justify-center py-8">
           <Spinner size={28} />

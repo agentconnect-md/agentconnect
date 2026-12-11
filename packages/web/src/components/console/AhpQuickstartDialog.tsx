@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { agentLabel, type Agent } from '@/lib/data'
 import { agentApiRelayUrl, agentChatUrl, ahpDeploymentAccess, ahpQuickstart } from '@/lib/agent-api'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 // AHP uses approved full keys; never list or create chat-only keys for this endpoint.
 export function AhpQuickstartDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) {
@@ -16,14 +16,7 @@ export function AhpQuickstartDialog({ agent, onClose }: { agent: Agent; onClose:
   const access = ahpDeploymentAccess()
   return (
     <Dialog onClose={onClose} className="max-w-[920px]" ariaLabel={t('quickstart')}>
-      <div className="modalhead">
-        <span className="min-w-0 flex-1 font-sans text-[16px] font-semibold leading-normal">
-          AHP v1 · {agentLabel(agent)}
-        </span>
-        <button className="iconbtn" aria-label={t('close')} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader>AHP v1 · {agentLabel(agent)}</DialogHeader>
       <div className="modalbody flex flex-col gap-3">
         {access !== 'public' && <p className="psub mt-0">{t(access === 'off' ? 'ahpOff' : 'ahpPilot')}</p>}
         <p className="psub mt-0">{t('ahpAccess')}</p>

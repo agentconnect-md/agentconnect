@@ -7,7 +7,7 @@
 // the purchase until the service says the payment settled. The return redirect
 // itself is never treated as proof of payment.
 
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -837,12 +837,7 @@ function AddCreditsDialog({ orgId, returnPath, onClose }: { orgId: string; retur
   const t = useTranslations('Billing.addCredits')
   return (
     <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[520px]" ariaLabel={t('title')}>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader>{t('title')}</DialogHeader>
       <div className="modalbody">
         <AddCreditsForm orgId={orgId} returnPath={returnPath} />
       </div>

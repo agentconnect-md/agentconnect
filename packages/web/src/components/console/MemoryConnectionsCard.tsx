@@ -34,7 +34,7 @@ import {
   type SettingsField,
   type SettingsValues
 } from '@/components/console/memory-config-schema'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { useMenuKeys } from '@/lib/menu-keys'
 
 type CardTranslator = ReturnType<typeof useTranslations<'Knowledge.memoryConnections'>>
@@ -762,15 +762,9 @@ function SettingsEditor({
 function DialogHead({ title, onClose }: { title: string; onClose: () => void }) {
   const t = useTranslations('Knowledge.memoryConnections.dialog')
   return (
-    <div className="modalhead">
-      <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-        <Icon name="database" size={16} color="var(--brand)" />
-      </span>
-      <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-      <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
-        <Icon name="x" size={16} />
-      </button>
-    </div>
+    <DialogHeader icon="database" tone="brand" onClose={onClose}>
+      {title}
+    </DialogHeader>
   )
 }
 

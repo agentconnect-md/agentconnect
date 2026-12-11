@@ -134,32 +134,42 @@ export function Dialog({
 }
 
 const TONE = {
+  brand: { tile: 'bg-(--brand-soft)', color: 'var(--brand)' },
+  neutral: { tile: 'border border-(--border-subtle) bg-(--surface-sunken)', color: 'var(--brand)' },
   warning: { tile: 'bg-(--status-paused-soft)', color: 'var(--amber-500)' },
   danger: { tile: 'bg-(--status-error-soft)', color: 'var(--status-error)' }
 } as const
 
-/** The dialog's title row: optional toned icon tile, the title that names the dialog, and its close button. */
+/** The dialog's title row: an optional toned icon tile, the title that names the dialog, and its close button. */
 export function DialogHeader({
   icon,
   tone = 'warning',
+  leading,
+  onClose,
   children
 }: {
   icon?: string
   tone?: keyof typeof TONE
+  /** Stands where the icon tile would: an avatar, a brand mark, an icon picker. */
+  leading?: ReactNode
+  /** What the close button does where that is not the dialog's own `onClose`. */
+  onClose?: () => void
   children: ReactNode
 }) {
   const t = useTranslations('Common.actions')
   const dialog = useContext(DialogContext)
   return (
     <div className="modalhead">
-      {icon && (
+      {icon ? (
         <span
           className={`flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] ${TONE[tone].tile}`}
         >
           <Icon name={icon} size={16} color={TONE[tone].color} />
         </span>
+      ) : (
+        leading
       )}
-      <span id={dialog?.titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
+      <span id={dialog?.titleId} className="min-w-0 flex-1 font-sans text-[16px] font-semibold leading-normal">
         {children}
       </span>
       <button
@@ -167,7 +177,7 @@ export function DialogHeader({
         className="iconbtn"
         aria-label={t('close')}
         disabled={dialog?.busy}
-        onClick={dialog?.onClose}
+        onClick={onClose ?? dialog?.onClose}
       >
         <Icon name="x" size={16} />
       </button>

@@ -6,6 +6,7 @@ import { useConsoleData } from '@/lib/data-context'
 import type { BotDto } from '@/lib/api'
 import { Button, Icon } from '@/components/ui'
 import { platformRegistry } from '@/components/console/platforms/registry'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // Confirm-delete a FREE bot identity: drops the CP record + its stored tokens, so
 // it disappears from the "use an existing bot" picker. AgentConnect only forgets
@@ -35,15 +36,9 @@ export default function DeleteBotModal({ bot, onClose }: { bot: BotDto; onClose:
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name="trash" size={16} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="trash" tone="danger" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {t.rich('body', { name: () => <span className="mono text-(--text-primary)">{bot.name}</span> })}

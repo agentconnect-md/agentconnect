@@ -22,7 +22,7 @@ import {
   type ServiceAccountRole
 } from '@/lib/api'
 import { consoleKeys } from '@/lib/swr-keys'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 
 const ROLES: ServiceAccountRole[] = ['collaborator', 'viewer']
@@ -155,15 +155,9 @@ function ServiceAccountFormModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="bot" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="bot" tone="brand" onClose={onClose}>
+        {title}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
@@ -248,14 +242,7 @@ function ServiceAccountKeysModal({
   const source = { swrKey: consoleKeys.serviceAccountKeys(org.id, account.userId), ...api, serviceAccount: true }
   return (
     <Dialog onClose={onClose}>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('keysTitle', { name: account.displayName })}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader>{t('keysTitle', { name: account.displayName })}</DialogHeader>
       <div className="modalbody">
         <ApiKeysCard
           orgs={[org]}

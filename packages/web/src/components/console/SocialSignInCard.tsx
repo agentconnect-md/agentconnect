@@ -1,7 +1,7 @@
 'use client'
 
-import { Dialog } from '@/components/ui/Dialog'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Avatar, Button, Icon } from '@/components/ui'
@@ -75,7 +75,6 @@ function UnlinkDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Profile.social')
-  const titleId = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
 
@@ -92,18 +91,10 @@ function UnlinkDialog({
   }
 
   return (
-    <Dialog onClose={onClose} busy={busy} className="max-w-[480px]" aria-labelledby={titleId}>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="link-broken" size={16} color="var(--brand)" />
-        </span>
-        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('unlinkTitle', { provider: provider.name })}
-        </span>
-        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[480px]">
+      <DialogHeader icon="link-broken" tone="brand">
+        {t('unlinkTitle', { provider: provider.name })}
+      </DialogHeader>
       <div className="modalbody">
         <p className="font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {t('unlinkBody', { provider: provider.name })}
@@ -145,7 +136,6 @@ function VerifyAccountDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Profile.social')
-  const titleId = useId()
   // Held together: the record is only reusable against the expiry Logto issued
   // with it, and that clock started when the code was sent.
   const [pending, setPending] = useState<{ verificationId: string; expiresAt: string }>()
@@ -177,18 +167,10 @@ function VerifyAccountDialog({
   }
 
   return (
-    <Dialog onClose={onClose} busy={busy} className="max-w-[480px]" aria-labelledby={titleId}>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="shield-check" size={16} color="var(--brand)" />
-        </span>
-        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('linkTitle', { provider: provider.name })}
-        </span>
-        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[480px]">
+      <DialogHeader icon="shield-check" tone="brand">
+        {t('linkTitle', { provider: provider.name })}
+      </DialogHeader>
       <div className="modalbody">
         <p className="font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {pending
