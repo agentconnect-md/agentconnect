@@ -346,15 +346,17 @@ export const ArtifactPublishBeginReq = z
     replace: z.literal(true).optional(),
     /** A new artifact's folder, which needs the person's edit on it; send only to a CP with `artifact-folders-v1` (§15). */
     folderId: z.string().uuid().optional(),
-    /** Daemon-derived platform visibility verdict for a new item; never accepted from a model tool argument. */
+    /** Daemon-derived Organization Viewer default; old CPs ignore it and keep their scoped fallback. */
+    organizationConversation: z.literal(true).optional(),
+    /** Legacy Organization Viewer verdict; remove only after pre-D55 daemons are no longer admitted. Never emit it. */
     publicConversation: z.literal(true).optional()
   })
   .superRefine((req, ctx) => {
-    if (req.publicConversation && req.artifactId !== undefined) {
+    if ((req.organizationConversation || req.publicConversation) && req.artifactId !== undefined) {
       ctx.addIssue({
         code: 'custom',
         message: 'a conversation default applies only to a new artifact',
-        path: ['publicConversation']
+        path: [req.organizationConversation ? 'organizationConversation' : 'publicConversation']
       })
     }
     if (req.folderId !== undefined && req.artifactId !== undefined) {
@@ -644,7 +646,9 @@ export const ArtifactFolderCreateReq = z.object({
   name: ArtifactTitle,
   /** A folder the person can edit; absent, their top level. */
   parentId: z.string().uuid().optional(),
-  /** Daemon-derived public-channel default; a destination folder takes precedence. */
+  /** Daemon-derived Organization Viewer default; a destination folder takes precedence. */
+  organizationConversation: z.literal(true).optional(),
+  /** Legacy Organization Viewer verdict; remove only after pre-D55 daemons are no longer admitted. Never emit it. */
   publicConversation: z.literal(true).optional(),
   initiator: ArtifactInitiator.optional()
 })
