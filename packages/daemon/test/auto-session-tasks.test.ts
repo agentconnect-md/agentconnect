@@ -229,6 +229,29 @@ describe('a threaded task (auto-session-mode.md §6)', () => {
     }
   })
 
+  it.each([{ threadedTask: true }, { threadedTask: true, threadlessRoom: true }, { pageTask: true }])(
+    'tells a coordinator task to return results instead of repeating its handoff: %j',
+    (task) => {
+      const context = buildStandingContext({
+        agentName: 'bot-a',
+        agentId: 'bot-a',
+        platform: 'webchat',
+        channel: 'C1',
+        thread: '1.1',
+        envSecretNames: [],
+        fileSecrets: [],
+        memoryIndex: '',
+        usesMeta: false,
+        ...task
+      }).sessionContext
+      expect(context).toContain('For each message handed over by the coordinator, return the actual requested result')
+      expect(context).toContain('automatically sent back for that message')
+      expect(context).toContain('"action":"replyToSession"')
+      expect(context).toContain('instead of repeating that handoff')
+      expect(context).not.toMatch(/Nothing (?:else )?is reported to the coordinator/)
+    }
+  )
+
   // assistant-mode.md §5.18 ⑥: a task's turn opens with its coordinator's other tasks, so two tasks on one cause can find each other.
   it('is told the other work of its conversation, and nothing of itself', async () => {
     const { daemon, index, scope, coordinatorKey, turns, route, idle } = await boot()

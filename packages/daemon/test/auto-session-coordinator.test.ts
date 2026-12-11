@@ -839,6 +839,39 @@ describe('the coordinator’s outcomes', () => {
     expect(dispatched).toEqual([])
   })
 
+  it('frames coordinator-addressed instructions as work already handed to the selected task, including follow-ups', async () => {
+    const { sessions, ctx, dispatched } = await setup()
+    const inputs = [
+      'As coordinator, create Alpha. Task instructions: reply exactly A. Do not echo it yourself.',
+      'As coordinator, create Beta. Task instructions: reply exactly B. Do not echo it yourself.',
+      'As coordinator, send Alpha a follow-up: reply exactly C. Do not create another task.'
+    ]
+    const tasks: string[] = []
+    for (const [i, text] of inputs.entries()) {
+      const ts = `${i + 1}.1`
+      begin(sessions, slack(ts, { text }))
+      const result = (await sessions.decide(
+        ctx,
+        i < 2
+          ? { action: 'delegateTask', messageId: `msg-${ts}`, title: i === 0 ? 'Alpha' : 'Beta' }
+          : { action: 'messageTask', messageId: `msg-${ts}`, taskId: tasks[0] }
+      )) as { taskId: string }
+      tasks.push(result.taskId)
+      const { msg, callMeta } = dispatched[i]!
+      expect(msg.text).toBe(text)
+      expect(msg.turnBody?.prompt).toContain('You are the task receiving this request.')
+      expect(msg.turnBody?.prompt).toContain('routing context, not work to repeat')
+      expect(msg.turnBody?.prompt).toContain(text)
+      expect(msg.turnBody?.prompt).toContain('Return the actual requested result')
+      expect(msg.turnBody?.prompt).toContain('collect their results before reporting completion')
+      expect(msg.turnBody?.prompt).toContain(`"messageId":"${callMeta!.messageId}"`)
+      expect(callMeta).toMatchObject({ needsReply: true, coordinatorTaskInput: true })
+    }
+    expect(tasks[0]).not.toBe(tasks[1])
+    expect(tasks[2]).toBe(tasks[0])
+    expect(new Set(dispatched.map((entry) => entry.callMeta!.messageId)).size).toBe(3)
+  })
+
   it('opens and hands tasks a top-level message with no thread of its own on its id, as a console message’s copy arrives', async () => {
     const { store, sessions, ctx, dispatched } = await setup()
     const consoleCopy = (ts: string, text: string) =>

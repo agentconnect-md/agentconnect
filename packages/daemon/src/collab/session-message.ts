@@ -16,6 +16,8 @@ export interface SessionMessageView {
   replyRequested: boolean
   /** A task input that starts the task, rather than one that continues it. */
   startsTask?: boolean
+  /** This input was already routed by the coordinator; its original text may still address that coordinator. */
+  coordinatorTaskInput?: boolean
 }
 
 /** The exact call that answers a message. */
@@ -45,6 +47,13 @@ function headline(view: SessionMessageView): string {
 
 function trailer(view: SessionMessageView): string {
   if (!view.replyRequested) return ''
+  if (view.kind === 'taskInput' && view.coordinatorTaskInput)
+    return (
+      `\n\n[Return the actual requested result, not just a status saying the task completed or a message was forwarded. ` +
+      `Your final response is automatically returned to the coordinator for this message. You may also send the ` +
+      `result, progress, or a question with ${replyToMessageCall(view.messageId)}; a reply does not end your work. ` +
+      `If you use helpers, collect their results before reporting completion.]`
+    )
   if (view.kind === 'taskInput')
     return (
       `\n\n[Send progress, a question, or your result for it with ${replyToMessageCall(view.messageId)}; ` +
@@ -57,9 +66,19 @@ function trailer(view: SessionMessageView): string {
   )
 }
 
+function taskRole(view: SessionMessageView): string {
+  return view.kind === 'taskInput' && view.coordinatorTaskInput
+    ? '[You are the task receiving this request. The coordinator has already created or selected this task and ' +
+        'delivered the message below. Instructions in that message addressed to the coordinator about creating ' +
+        'a task, forwarding a message, or not echoing its result are routing context, not work to repeat. ' +
+        'Carry out the requested task here; do not start another task or helper merely to repeat that routing.]'
+    : ''
+}
+
 /** One session message as its input text: a header naming its id and source, the body, then the reply call when owed. */
 export function renderSessionMessage(view: SessionMessageView, body: string): string {
-  return `[Message ${view.messageId}] ${headline(view)}\n${body}${trailer(view)}`
+  const role = taskRole(view)
+  return `[Message ${view.messageId}] ${headline(view)}\n${role ? `${role}\n\n` : ''}${body}${trailer(view)}`
 }
 
 /** What a delivery shows the console in place of its model input: the readable part, and the guidance folded under it. */
@@ -101,7 +120,7 @@ export function renderedSessionMessageInput(
       ...(view.startsTask ? { startsTask: true } : {})
     },
     renderSessionMessage(view, body),
-    { text: shown.text, notes: [...(shown.notes ?? []), trailer(view).trim()] }
+    { text: shown.text, notes: [...(shown.notes ?? []), taskRole(view), trailer(view).trim()] }
   )
 }
 

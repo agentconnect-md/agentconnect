@@ -272,7 +272,14 @@ export class CoordinatorSessions {
       now: this.host.now()
     })
     const input = renderedSessionMessageInput(
-      { messageId, kind: 'taskInput', sourceAgentId: agentId, sourceSessionId, replyRequested: true },
+      {
+        messageId,
+        kind: 'taskInput',
+        sourceAgentId: agentId,
+        sourceSessionId,
+        replyRequested: true,
+        coordinatorTaskInput: true
+      },
       msg.turnBody?.prompt ?? msg.text,
       { text: msg.text }
     )

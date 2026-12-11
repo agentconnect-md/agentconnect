@@ -621,6 +621,15 @@ Explicit progress leaves the input open. Completion suppresses an identical answ
 delivered explicitly, or an empty final response after an explicit answer.
 Results do not themselves request replies and cannot be delegated as new tasks.
 
+Each handoff frames the receiver as the task already selected by the coordinator. The original
+message remains intact, but instructions addressed to the coordinator about creating a task,
+routing a follow-up, or not echoing a result are routing context, not work for the task to repeat.
+Threaded, threadless and console-page task instructions all explain that coordinator inputs
+return their actual results, explicitly by message ID or through the automatic final-response
+path. A completion or forwarding status does not replace the result; a task using runtime
+helpers must collect their results before reporting completion. This guidance is stored with
+the model prompt and folded notes, so resume and history reads keep the same role boundary.
+
 The coordinator may answer a task result with `replyToMessage`; otherwise its turn-end fallback
 posts the result itself. Both paths preserve `UserTurnBody.taskReply` and `WebchatPost.taskReply`:
 `taskId` (the task key), optional outward `sessionId` and `title`, result `messageId`, and request
