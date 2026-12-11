@@ -128,23 +128,23 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
     const image = turn.message.attachments?.find(
       (item) => item.type === 'embeddedResource' && ['image/png', 'image/jpeg', 'image/webp'].includes(item.contentType)
     )
-    steps.push({
-      ...base,
-      kind: taskReply.success && !imported ? 'done' : 'msg',
-      ...(taskReply.success && !imported ? { taskReply: taskReply.data } : {}),
-      text: marker ? `${turn.message.text}\n${marker}`.trim() : turn.message.text,
-      ...(previews.length ? { images: previews } : {}),
-      turnComplete: 'state' in turn,
-      ...(image?.type === 'embeddedResource'
-        ? {
-            image: {
-              name: image.label,
-              mimeType: image.contentType as 'image/png' | 'image/jpeg' | 'image/webp',
-              data: image.data
+    if (!taskReply.success)
+      steps.push({
+        ...base,
+        kind: 'msg',
+        text: marker ? `${turn.message.text}\n${marker}`.trim() : turn.message.text,
+        ...(previews.length ? { images: previews } : {}),
+        turnComplete: 'state' in turn,
+        ...(image?.type === 'embeddedResource'
+          ? {
+              image: {
+                name: image.label,
+                mimeType: image.contentType as 'image/png' | 'image/jpeg' | 'image/webp',
+                data: image.data
+              }
             }
-          }
-        : {})
-    })
+          : {})
+      })
     // A plan leads the work it planned, as the persisted plan row does.
     if (meta?.plan?.turnId === turn.id) steps.push({ ...base, kind: 'planblock', text: '', plan: meta.plan.entries })
     for (const part of turn.responseParts) {

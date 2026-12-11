@@ -2020,6 +2020,15 @@ that requested it, even when other tasks or messages are outstanding. The coordi
 result in the requesting conversation; if it does not write an answer itself, the task's result
 is shown when that coordinator turn ends. The visible answer carries structured task provenance
 in live delivery and saved history. Replayed inputs and results are not shown twice.
+In a Web coordinator conversation, the card for a newly created task shows the first
+published result answering that creation request, replacing its summary; results for later
+requests cannot fill it. A root message forwarded to an existing task stays on the user's
+side and gets a separate coordinator task card confirming the handoff immediately. Later
+published results appear as task cards in the main conversation, using the coordinator's
+actual published words. These cards share the task's title, state and thread link. The task
+thread keeps its own work, incoming messages and original output, without another copy of
+the coordinator's published result. Ordinary thread replies keep their scope and captions;
+internal reports never appear as published answers.
 The receiving task is told that the coordinator has already performed the handoff. It does the
 assigned work rather than repeating the original message's routing instructions, and returns
 the requested result rather than a notice that it created or messaged another task.
@@ -2059,9 +2068,9 @@ existed keeps its own page and its link cards until it closes.
 
 The console draws that conversation as Slack draws a channel. Under each message at the root sits
 its thread's footer: the reply count, who replied and when, a preview of the latest reply, and the
-task holding the thread with its state and title. Replies stay in their thread, out of the main
-conversation. The coordinator's turns stay in the main conversation; one that answered a reply in a
-thread says "In thread:" and the root's first words, and an answer the coordinator posted in a thread
+task holding the thread with its state and title. Ordinary replies stay in their thread, out of the main
+conversation; published Web task results follow the card rules above. The coordinator's turns stay
+in the main conversation; one that answered a reply in a thread says "In thread:" and the root's first words, and an answer the coordinator posted in a thread
 shows as one line, "Answered in the thread". The footer, that label, that line, or Reply in thread
 on a hovered root opens the thread beside the conversation, and the conversation's address names it
 with `?thread=`, without changing the dock's chosen width. There the owner reads the whole thread and

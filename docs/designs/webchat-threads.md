@@ -263,6 +263,10 @@ As implemented (PR 7):
 - **The coordinator's posts in a thread** (`replyToMessage`, a legacy link card) carry
   `UserTurnBody.threadPost`, since they share the coordinator's admission with its turns.
   `postWebchatAgentMessage` sets it whenever it posts in a thread.
+  Published Web `taskReply` rows are the exception: their actual author and admission must name
+  a Web coordinator session, and only that session reads them in its main history. Its thread
+  record and reply count omit that published copy; task output and ordinary thread posts remain.
+  A `sessionMessage` report is internal input, never a visible result.
 - **A root handed into a thread** counts as one of its replies and gets no summary of its own (§5.1).
 - **The summary** (`SessionThreadSummary`) carries the root's excerpt, the reply count, `lastReplyAt`,
   the latest reply's author and excerpt, up to five repliers newest first, the holding task's session
@@ -368,6 +372,21 @@ As implemented (PR 11):
   stays off for a thread turn until an unstamped step shows the coordinator is answering it.
 - **No `openedForMessageId` cards** in the roots view: the root's footer carries the task. A legacy
   link card is a post in its thread, so it shows there.
+
+Published task results use the same task card as creation and handoff messages. The creation
+card replaces its summary with the coordinator's first published result whose `inReplyTo`
+matches the creation input's `sessionMessage.messageId` and whose task session matches the
+root's holding task; a later input finishing first cannot fill it. Before that result arrives,
+the card shows the task name and state. User roots remain on the user's side. A confirmed
+`handedTo` targeting a task draws a separate coordinator card saying "Sent to task", instead
+of a caption on the user bubble. Subsequent published results get their own cards in order.
+Result `messageId` deduplicates live/history overlap; the handed root's durable identity keys
+its forwarding card. Ordinary thread replies retain their previous scope and captions.
+
+Live published results are promoted only for tasks already associated with this coordinator;
+the authoritative history uses the posting session's admission. Legacy Web posts and AHP
+history retain the same provenance. An AHP task-report turn's input is hidden, while its
+published history record remains displayable. No transport or task-tool contract changes.
 
 ### 6.2 The thread panel
 
@@ -686,8 +705,8 @@ threads, so the console never offers threads to a daemon that only records them.
 As implemented (PR 7):
 
 - **`session/history` with `view: 'roots'`** pages the session's own rows as the flat view does,
-  without the coordinator's posts in threads. Each row that is a reply in a thread carries `thread`, the
-  root's id: the coordinator's turn rows there, and the thread message the coordinator received that
+  without ordinary coordinator posts in threads; its published Web task results remain. Each row
+  that is a reply in a thread carries `thread`, the root's id: the coordinator's turn rows there, and the thread message the coordinator received that
   started such a turn, which the console draws as the turn's "In thread" label rather than as a
   message. A turn answering a root also sits on the root's thread, and starts at the root itself.
   `threads` carries the summaries of the roots and threads the kept rows name, each counted once in the
