@@ -29,7 +29,8 @@ export function OutputModeField({
       }
     >
       <div className="fld min-w-0">
-        <div className="flex items-center gap-[6px]">
+        {/* The help card's positioning context: it opens from this row's left edge and stays inside its width. */}
+        <div className="relative flex items-center gap-[6px]">
           <span className="fldlbl">{t('outputMode')}</span>
           <OutputModeHelp activeMode={value} />
         </div>
