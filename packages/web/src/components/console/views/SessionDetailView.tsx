@@ -3267,7 +3267,7 @@ export default function SessionDetailView() {
           <ThreadFooter
             part="card"
             rootId={turn.messageId}
-            resultText={turn.text}
+            resultText=""
             taskAction={call.phase}
             footer={{
               replies: 0,
@@ -3309,7 +3309,7 @@ export default function SessionDetailView() {
           part={part}
           {...(webTaskCards && part === 'card'
             ? {
-                resultText: summary.readable && turn.kind === 'user' ? turn.text : '',
+                resultText: '',
                 taskAction: forwarded
                   ? ('forwarded' as const)
                   : call?.phase === 'starting' || summary.task?.starting

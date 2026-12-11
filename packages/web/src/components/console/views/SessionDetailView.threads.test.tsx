@@ -512,7 +512,8 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
       await update('in_progress')
       expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
       expect(q('[data-task-card-caption]')?.textContent).toBe('Start a task')
-      expect(q('[data-task-card-result]')?.textContent).toBe('Check the price')
+      expect(q('[data-task-card-result]')).toBeNull()
+      expect(container?.textContent?.split('Check the price')).toHaveLength(2)
       expect(container?.textContent).not.toContain('Private coordinator background')
       expect(q('[data-task-card-open]')?.tagName).toBe('DIV')
       await update('completed', false)
@@ -522,6 +523,8 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
       await update('completed', true)
       expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
       expect(q('[data-task-card-caption]')?.textContent).toBe('Started a new task: Prices')
+      expect(q('[data-task-card-result]')).toBeNull()
+      expect(container?.textContent?.split('Check the price')).toHaveLength(2)
       wire.messages = [
         ...wire.messages,
         row(2, 'agent-1', 'agentconnect: sendMessage', {
@@ -549,6 +552,8 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
       await open()
       expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
       expect(q('[data-task-card-caption]')?.textContent).toBe('Started a new task: Prices')
+      expect(q('[data-task-card-result]')).toBeNull()
+      expect(container?.textContent?.split('Check the price')).toHaveLength(2)
       expect(q('[data-task-card-open]')?.tagName).toBe('A')
     }
   )
@@ -648,17 +653,20 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
           'agent-1'
         )
       await open()
-      expect(container?.querySelectorAll('[data-task-card-result]')).toHaveLength(4)
+      expect(container?.querySelectorAll('[data-task-card-result]')).toHaveLength(2)
       expect(container?.textContent?.split('First published price')).toHaveLength(2)
       expect(container?.textContent?.split('Apple published price')).toHaveLength(2)
       expect(container?.querySelector('[data-turn-handed-to]')).toBeNull()
       expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(4)
       const cards = [...container!.querySelectorAll('[data-task-result-card]')]
-      expect(cards[0]?.querySelector('[data-task-card-result]')?.textContent).toBe('Open a task, check stocks')
+      expect(cards[0]?.querySelector('[data-task-card-result]')).toBeNull()
+      expect(container?.textContent?.split('Open a task, check stocks')).toHaveLength(2)
       expect(cards[0]?.querySelector('[data-task-card-caption]')?.textContent).toBe('Started a new task: Stock prices')
-      expect(cards[2]?.querySelector('[data-task-card-result]')?.textContent).toBe('Check Apple')
+      expect(cards[2]?.querySelector('[data-task-card-result]')).toBeNull()
       expect(cards[2]?.querySelector('[data-task-card-caption]')?.textContent).toBe('Sent to task: Stock prices')
-      for (const card of cards) expect(card.firstElementChild?.hasAttribute('data-task-card-result')).toBe(true)
+      for (const card of [cards[1]!, cards[3]!])
+        expect(card.firstElementChild?.hasAttribute('data-task-card-result')).toBe(true)
+      expect(container?.textContent?.split('Check Apple')).toHaveLength(2)
       expect(cards[1]?.textContent).toContain('First published price')
       expect(container?.textContent).not.toContain('A task summary that stays out of the creation card')
       expect(container?.textContent).toContain('Sent to task')
@@ -685,6 +693,8 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
       expect([...container!.querySelectorAll('[data-task-result-card]')].map((card) => card.textContent)).toEqual(
         before
       )
+      expect(container?.textContent?.split('Open a task, check stocks')).toHaveLength(2)
+      expect(container?.textContent?.split('Check Apple')).toHaveLength(2)
     }
   )
 
@@ -715,6 +725,8 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
     const lead = q(`[data-turn-handed-to="${ROOT}"]`)
     expect(lead).toBeNull()
     expect(container?.querySelectorAll('[data-task-card-message]')).toHaveLength(2)
+    expect(container?.querySelector('[data-task-card-result]')).toBeNull()
+    expect(container?.textContent?.split('also check the cache')).toHaveLength(2)
     expect(container?.textContent).toContain('Sent to task')
     // The coordinator's work on the handed message is not on the main timeline.
     expect(container?.querySelectorAll('[data-turn-fold]')).toHaveLength(0)
