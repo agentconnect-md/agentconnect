@@ -861,6 +861,8 @@ export type AppLike = {
   init?: () => Promise<void>
   start: () => Promise<void>
   stop: () => Promise<void>
+  /** Reports false when the SDK begins a reconnect and true on Slack's hello; absent where no socket is held. */
+  onSocketState?: (listener: (up: boolean) => void) => void
 }
 
 type AssistantThreadStartedEvent = {
@@ -1044,6 +1046,9 @@ export function isSlackStreamChromeMessage(m: { text?: string; bot_id?: string; 
  *  same serial queue and would otherwise block all delivery on undici's 300 s defaults. */
 const SLACK_API_TIMEOUT_MS = 30_000
 
+/** How long a socket may stay down before it is restarted, and the spacing of each further try: longer than the SDK's three bounded requests for a new URL. */
+const SOCKET_RESTART_AFTER_MS = 4 * SLACK_API_TIMEOUT_MS
+
 /** Map a Slack API error to the port's typed failure vocabulary — every arm already had the
  *  raw material (`missing_scope` payloads, stable error codes); this only names them. */
 /** The `files.info` share record, keyed by channel id (docs: `shares.public|private`). */
@@ -1159,15 +1164,19 @@ function realSocketModeApp(o: { token: string; appToken: string }, boltDebug?: b
     installerOptions: { clientOptions },
     ...(logLevel ? { logLevel } : {})
   })
-  return new App({
+  const app = new App({
     token: o.token,
     receiver,
     clientOptions,
-    // Bolt v5 otherwise starts token verification from its constructor without
-    // an awaitable lifecycle. start() calls init() before opening the socket.
+    // Bolt v5 otherwise starts token verification from its constructor; start() calls init() before opening the socket.
     deferInitialization: true,
     ...(logLevel ? { logLevel } : {})
-  }) as unknown as AppLike
+  })
+  const onSocketState: AppLike['onSocketState'] = (listener) => {
+    receiver.client.on('reconnecting', () => listener(false))
+    receiver.client.on('connected', () => listener(true))
+  }
+  return Object.assign(app, { onSocketState }) as unknown as AppLike
 }
 
 /** A Slack message ts (`seconds.micros`) as epoch milliseconds; undefined when it is not one. */
@@ -1508,6 +1517,9 @@ export class SlackConnection implements PlatformConnection {
   /** Settle+stop pairs Slack has not resolved, retried on a backoff after the owning turn is
    *  gone. Without an owner here a transient double failure leaves the row working forever. */
   private owedStops = new Map<string, { timer: NodeJS.Timeout }>()
+  /** Armed while the socket is down: the SDK abandons its reconnect for good when the request for a new URL fails. */
+  private socketRestart: NodeJS.Timeout | undefined
+  private stopped = false
   botUserId = ''
   /** The appToken this socket is keyed by (one socket per unique appToken). */
   readonly appToken: string
@@ -1833,6 +1845,35 @@ export class SlackConnection implements PlatformConnection {
     log?.debug('slack: app.start → opening Socket Mode WebSocket (wss://…slack.com)…')
     await this.app.start()
     log?.debug('slack: app.start resolved → socket established')
+    // Watched only once it is up: a first start that fails is the caller's to retry on a fresh connection.
+    this.app.onSocketState?.((up) => this.noteSocketState(up))
+  }
+
+  /** Disarms the restart on Slack's hello and arms it when the SDK begins a reconnect. */
+  private noteSocketState(up: boolean): void {
+    if (up) {
+      clearTimeout(this.socketRestart)
+      this.socketRestart = undefined
+    } else if (!this.stopped && !this.socketRestart) {
+      this.socketRestart = setTimeout(() => void this.restartSocket(), SOCKET_RESTART_AFTER_MS)
+      this.socketRestart.unref?.()
+    }
+  }
+
+  /** Reopens a socket that stayed down, re-armed first so it is tried again until Slack's hello. */
+  private async restartSocket(): Promise<void> {
+    this.socketRestart = undefined
+    if (this.stopped) return
+    this.noteSocketState(false)
+    this.deps.log?.warn('slack: socket still down, restarting it')
+    try {
+      await this.app.stop()
+      if (this.stopped) return
+      await this.app.start()
+      this.deps.log?.info('slack: socket restarted')
+    } catch (err) {
+      if (!this.stopped) this.deps.log?.warn(`slack: socket restart failed: ${(err as Error).message}`)
+    }
   }
 
   /** Apply one runtime-settings change; a refused one is told only to whoever made it, in its session's conversation. */
@@ -4041,6 +4082,8 @@ export class SlackConnection implements PlatformConnection {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true
+    clearTimeout(this.socketRestart)
     this.taskViews.stop()
     for (const key of [...this.owedStops.keys()]) this.forgetOwedStop(key)
     await this.app.stop()
