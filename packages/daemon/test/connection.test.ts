@@ -155,6 +155,68 @@ describe('SlackConnection initialization', () => {
   })
 })
 
+describe('SlackConnection socket restart', () => {
+  afterEach(() => vi.useRealTimers())
+
+  // A started connection on the real Bolt app, its socket open and close stubbed; `socket` is the SDK client that reports reconnects.
+  async function started() {
+    const conn = new SlackConnection(deps() as any)
+    const app = (conn as any).app
+    app.client.auth.test = async () => ({ ok: true, user_id: 'UBOT', bot_id: 'BBOT' })
+    app.start = vi.fn(async () => undefined)
+    app.stop = vi.fn(async () => undefined)
+    await conn.start()
+    app.start.mockClear()
+    vi.useFakeTimers()
+    return { conn, app, socket: app.receiver.client }
+  }
+
+  it('restarts a socket the SDK left down, and again until Slack says hello', async () => {
+    const { conn, app, socket } = await started()
+    app.start.mockRejectedValue(new Error('A request error occurred: The operation was aborted due to timeout'))
+
+    socket.emit('reconnecting')
+    await vi.advanceTimersByTimeAsync(119_000)
+    expect(app.stop).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(app.stop).toHaveBeenCalledTimes(1)
+    expect(app.start).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(app.start).toHaveBeenCalledTimes(2)
+
+    socket.emit('connected')
+    await vi.advanceTimersByTimeAsync(240_000)
+    expect(app.start).toHaveBeenCalledTimes(2)
+    await conn.stop()
+  })
+
+  it('leaves alone a socket the SDK reconnects by itself', async () => {
+    const { conn, app, socket } = await started()
+
+    socket.emit('reconnecting')
+    await vi.advanceTimersByTimeAsync(60_000)
+    socket.emit('connected')
+    await vi.advanceTimersByTimeAsync(240_000)
+
+    expect(app.stop).not.toHaveBeenCalled()
+    expect(app.start).not.toHaveBeenCalled()
+    await conn.stop()
+  })
+
+  it('does not reopen the socket of a stopped connection', async () => {
+    const { conn, app, socket } = await started()
+
+    socket.emit('reconnecting')
+    await conn.stop()
+    socket.emit('reconnecting')
+    await vi.advanceTimersByTimeAsync(240_000)
+
+    expect(app.start).not.toHaveBeenCalled()
+  })
+})
+
 describe('SlackConnection.downloadFile', () => {
   afterEach(() => vi.unstubAllGlobals())
 

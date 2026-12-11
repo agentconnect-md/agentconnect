@@ -161,7 +161,8 @@ artifacts exist.
 | D51 | (2026-12-09) Restore this revision applies at once, without a confirmation: every revision stays in the history, so the person can restore the one that was latest before. Only a change a person cannot undo themselves asks first, across the console (amends D46; §11.4)                                                                                                                                                                                                                                                                                       |
 | D52 | (2026-12-09) The viewer never opens by itself: it opens when the person opens a card, and a new revision of the artifact it shows still moves it to that revision. Replaces D23 (§11.2, §11.4)                                                                                                                                                                                                                                                                                                                                                                    |
 | D53 | (2026-12-10) General access is one effective choice. Without an override an item inherits its parent folder’s tier, role and conversation scope; only its owner can override it, including Restricted. Ancestor General access never adds another grant around an override. A real move clears the moved item’s setting, inheriting its destination or becoming Restricted at root; a same-parent move changes nothing. Named People with access and ownership keep their existing rules (§6.1, §6.2, §15, §16.1).                                                |
-| D54 | (2026-12-10) Name the effective conversation in General access when the reader may see its metadata. New root artifacts and folders in a platform-confirmed open channel default to Anyone with the link · Viewer; private, restricted and unknown conversations keep the existing scoped fallback. Platform facts, not model arguments or names, select the default. Owner overrides, folder inheritance and move resets take precedence; old records and later channel visibility changes do not silently change existing sharing (§6.2).                       |
+| D54 | (2026-12-10) Name the effective conversation in General access when the reader may see its metadata. New root artifacts and folders in a platform-confirmed open channel default to Anyone with the link · Viewer (superseded by D55); private, restricted and unknown conversations keep the existing scoped fallback. Platform facts, not model arguments or names, select the default. Owner overrides, folder inheritance and move resets take precedence; old records and later channel visibility changes do not silently change existing sharing (§6.2).   |
+| D55 | (2026-12-11) Correct D54's confirmed open-channel default to Organization · Viewer, for both artifacts and folders across all covered platforms. No automatic anonymous link; explicit owner sharing, inheritance and move resets remain. New wire metadata safely falls back on an old CP, and new CPs interpret the old metadata as organization access. Historical default-vs-owner intent was not recorded, so existing links need owner review before remediation (§6.2).                                                                                    |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -224,7 +225,7 @@ The details are settled in the implementing changes; this is the shape.
   organization owners act as owner). It gains the general access tier and its role, "listed on
   the Artifacts page", "editors can share", and `folderId`. The channel scope recorded at
   creation (`externalProvider`, `externalScopeId`) stays as provenance for scoped defaults;
-  a new public-channel default records origin through `originSessionId` and has no scoped choice. D53 adds
+  D55's organization-channel default keeps any recorded creation scope as well. D53 adds
   `generalAccessOverride` and materialized effective `generalAccessProvider`,
   `generalAccessScopeId`, and `generalAccessSourceId`; the existing tier and role fields now
   carry the effective choice. `false` means inherit, while an explicit Restricted is `true`. `visibility` and `editorsAgentId` are replaced by the new fields and
@@ -685,25 +686,56 @@ read the same one effective value without a selector.
 | A session whose audience is the agent's editors (such as a conversation a person outside the organization opens by mail) | Found from the session's initiator (§7.3), typically that person's identity | Restricted                          | The owner, and the agent's editors as a group · Editor |
 | The initiator is a chat user who has not linked an account                                                               | Their `<im>:<uid>`                                                          | As the three rows above             | Only the owner                                         |
 
-**Confirmed open conversations (D54).** A new root artifact or folder in a confirmed open
-conversation uses **Anyone with the link · Viewer**, with a working anonymous latest link.
-This replaces the channel/organization default in the table above only when the daemon has
-positive platform evidence. The daemon reports an optional `publicConversation: true` in
-publish-begin/folder-create; it is not an agent-tool argument, is rejected for an append, and
-is ignored for private/headless/notes sessions. Publish/folder replies add an optional
-`publicLink` address for the effective public source, which the agent tools give as `link`;
-the existing console fields and artifact cards remain compatible. Old daemons omit it and retain the restricted
-or organization fallback. New content placed in a folder inherits instead. A root item using
-the public default has no conversation choice; its origin session still records provenance.
+**Confirmed open conversations (D54, corrected by D55 on 2026-12-11).** A new root artifact
+or folder in a confirmed open conversation uses **Organization · Viewer**. Here an open
+channel is open within its organization, not an instruction to publish anonymously. Only
+members of the artifact's organization can read and sign files through this default. Creation
+and publication never mint an anonymous token or return a `publicLink` for it. Anyone with
+the link remains an explicit owner choice; a deliberately public parent still grants its
+effective access to inheriting children. Origin scope is preserved where recorded.
+
+The daemon reports optional `organizationConversation: true` in publish-begin/folder-create.
+It is trusted metadata, never a model argument, rejected on append and ignored for
+private/headless/notes sessions. A new CP also interprets the old `publicConversation: true`
+as Organization Viewer. A new daemon never sends that old field: a pre-D55 CP strips the new
+field and keeps its previous scoped/organization fallback, rather than creating an anonymous
+link. Missing evidence retains the existing default. Upgrade all CP writers first; an old
+daemon paired with an old CP still has the pre-correction behavior until that CP is replaced.
+After the CP rollout, old and new daemons both use safe defaults. This is not a rewrite of
+existing choices, and retries of earlier publications retain their recorded choice.
+
+**Self-hosted upgrade note:** upgrading only the daemon does not correct other old daemons
+still publishing through an old CP. Upgrade the CP to stop automatic anonymous defaults for
+all writers. Keep accepting the legacy field until the minimum admitted daemon version
+includes D55; remove it only when pre-D55 daemons are no longer supported or admitted.
 
 The classifier reuses memory's `MemoryLayers.audienceOf` / `layerOfPlace`
 (`packages/daemon/src/memory/layers.ts`) and the platform privacy ports, but **internal shared
-memory alone is not proof of public access**. A fresh channel-info result must also affirm
+memory alone is not enough to select this default**. A fresh channel-info result must also affirm
 non-private access. Platforms that can prove open admission independently expose
 `PlatformChannelInfo.publiclyJoinable`; this does not change their memory layer or membership
 rules. Direct/group DMs and a platform's explicit private result always win.
 
-| Platform                                   | Positive evidence for the new public default                                                                                                              | Restricted/unknown cases                                                                                           |
+The daemon resolves the origin's transport scope to an integration on the publishing agent;
+missing or mismatched bindings fail closed. Known external/guest conversations veto this
+default even if the provider reports open admission. Slack additionally requires both memory's
+confirmed internal channel audience and a fresh `externalReason: null`. The sender's console
+account link is a separate check: an unlinked sender may create an organization-readable item
+when the channel evidence passes, with their platform identity as owner, but still cannot
+fetch, edit or share existing items or enter existing folders. `session.visibility = external`
+is the session's access classification, not proof that a Slack channel is private or externally
+shared. Self-service channel joining and a channel name are not sufficient evidence.
+
+Organization means the **AgentConnect organization owning the publishing agent**, not every
+member of the platform workspace or room. This correction deliberately gives confirmed public
+Telegram/Discord community rooms the same organization default as the other covered adapters,
+when the agent's integration is bound and the conversation is not classified external. Their
+open-admission evidence does not prove every sender is an organization member. A stranger who
+is already allowed to invoke that agent may therefore create an organization-listed item owned
+by their platform identity; that does not give the stranger organization read/edit authority.
+The existing trigger authorization and external-conversation policy remain separate gates.
+
+| Platform                                   | Positive evidence for the organization default                                                                                                            | Restricted/unknown cases                                                                                           |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Slack                                      | Memory confirms an internal open channel; `conversations.info` says non-private                                                                           | Private/MPIM/DM, shared or unconfirmed audience, failed metadata lookup                                            |
 | Microsoft Teams                            | Standard channel in a Graph-confirmed public team, with memory's internal-audience proof                                                                  | Private/shared channel, group chat, unknown team/type                                                              |
@@ -728,6 +760,44 @@ that owner changes it or a real move clears it. Folder changes continue to propa
 items with no override. The separate one-time nested-item migration is described in §16.1.
 Mobile can read the same effective tier; consuming the optional name and inherited `linkPath`
 requires a mobile display update outside this Web change.
+
+**Historical anonymous defaults (D55).** There is no safe automatic remediation from the
+persisted rows alone. Neither creation verdict is stored. `generalAccessOverride = true`
+represents both a creation default and a later explicit choice. Automatic and deliberate links
+use the same `createdByIdentity` / `enabledByIdentity`, kind and audience; reselecting Anyone
+with the link can reuse that same live row. Timestamps do not prove intent. An artifact's
+`originSessionId` may be purged and current session classification does not prove its earlier
+channel state; folders have no origin-session column. Even a row consistent with automatic
+creation may have been deliberately reaffirmed. The correction therefore changes no existing
+links, including inherited descendants, and includes no revocation migration.
+
+For an explicitly authorized, read-only impact review, select one organization and the actual
+pre-D55 deployment window. Inventory artifact and folder sources created in that window with
+effective `link` access and a live, non-legacy `latest/public` share. Report source IDs, owners,
+creation/update times, roles and available origin metadata as **candidates, not proven automatic
+shares**. Separately include inherited folders/artifacts whose `generalAccessSourceId` names
+each candidate, regardless of their creation time. Compare their current parent chain so
+Private/member-only overrides and independent public children are not mistaken for inherited
+access. Count and report independently public descendants separately; never infer their intent
+from the ancestor. Do not export tokens, token hashes, sealed tokens or file contents. Record
+any missing origin and do not silently omit it from the candidate inventory. No production
+audit is part of this change.
+
+[Issue #4839](https://github.com/agentconnect-md/agentconnect/issues/4839) tracks the historical
+impact review. The installation operator must establish the actual deployment window and
+coordinate an explicitly authorized inventory before that issue can close; production exposure
+has not been established by this change. The source owners must be notified through an
+authorized support channel and decide which exact sources should change.
+
+After that review, each source owner changes only their approved source IDs through the existing
+owner-only General access UI/API, using Organization Viewer. An installation operator cannot
+impersonate an owner; an unreachable owner needs a separately authorized support remedy, not a
+database edit. That path revokes the source link and refreshes all
+inheriting descendants while preserving explicit overrides, named grants and ownership. A
+fresh read must confirm the reviewed setting and share are still current before the change;
+concurrent owner edits require review again. Already-issued signed URLs retain their normal
+expiry. The public-folder regression exercises propagation and token revocation, but does not
+authorize applying that operation to historical data.
 
 - A new artifact or folder placed in a folder inherits that folder’s General access instead
   of taking the session default. Notes retain their fixed sharing rules.
@@ -1643,8 +1713,8 @@ the organization owns", and would be designed on its own if wanted.
   artifact cannot be put in a folder, it is published at the top level as usual and the agent
   says why; publishing never fails because of a folder.
 - **Anyone in the conversation on a folder:** a root folder made in a channel starts with
-  “Anyone in the conversation · Viewer”, or Anyone with the link · Viewer for a confirmed
-  open channel (D54); a root console folder starts Restricted. A nested
+  “Anyone in the conversation · Viewer”, or Organization · Viewer for a confirmed
+  open channel (D55); a root console folder starts Restricted. A nested
   folder inherits its parent’s effective choice and scope, regardless of where it was created.
 - **Created in a channel and published into a folder:** only the folder supplies General
   access until the item’s owner explicitly overrides it (D53).

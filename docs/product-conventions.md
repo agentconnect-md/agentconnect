@@ -1041,12 +1041,13 @@ General access names its actual conversation when the reader independently passe
 conversation's access check, for example “Anyone in #marketing”. An inherited value uses
 the granting folder's scope. With no authorized name, keep the accurate platform fallback;
 public share pages do not disclose channel names. A platform-confirmed open channel defaults
-new root artifacts/folders to Anyone with the link · Viewer. Trust current platform type,
+new root artifacts/folders to Organization · Viewer: only signed-in organization members,
+with no anonymous share token. Anyone with the link remains an explicit owner choice. Trust current platform type,
 privacy and admission metadata, never names, usernames supplied by a caller, or an outer
 server's publicity alone. Unknown/private/DM cases keep the existing restricted fallback.
 This creation default never rewrites an owner's explicit choice or existing records when a
 channel later changes visibility; folder inheritance and real-move resets take precedence.
-See artifacts.md D54 for each platform's evidence and limitations.
+See artifacts.md D54/D55 for each platform's evidence, rollout compatibility and limitations.
 
 A folder has the same dialog. General access is one effective value for both owners and
 read-only viewers: without an override it inherits the parent folder’s tier, role and actual
@@ -1257,7 +1258,7 @@ person the turn acts as can open, with their role on each.
   can open with their role on each, who can open it and its console link, and
   `createArtifactFolder`, which makes one that is theirs, at their top level or in a folder they
   can edit. A new nested folder inherits its parent’s General access; a root folder follows
-  where it was made: public Viewer in a confirmed open channel, otherwise the existing scoped
+  where it was made: Organization Viewer in a confirmed open channel, otherwise the existing scoped
   default, or Restricted in the console. `publishArtifact` takes a `folderId` for a new artifact:
   it goes in only when the person can edit the folder, stays theirs and gets what the folder
   grants. When it cannot go in, because the person only views the folder, cannot see it or is
@@ -2019,6 +2020,15 @@ that requested it, even when other tasks or messages are outstanding. The coordi
 result in the requesting conversation; if it does not write an answer itself, the task's result
 is shown when that coordinator turn ends. The visible answer carries structured task provenance
 in live delivery and saved history. Replayed inputs and results are not shown twice.
+In a Web coordinator conversation, the card for a newly created task shows the first
+published result answering that creation request, replacing its summary; results for later
+requests cannot fill it. A root message forwarded to an existing task stays on the user's
+side and gets a separate coordinator task card confirming the handoff immediately. Later
+published results appear as task cards in the main conversation, using the coordinator's
+actual published words. These cards share the task's title, state and thread link. The task
+thread keeps its own work, incoming messages and original output, without another copy of
+the coordinator's published result. Ordinary thread replies keep their scope and captions;
+internal reports never appear as published answers.
 The receiving task is told that the coordinator has already performed the handoff. It does the
 assigned work rather than repeating the original message's routing instructions, and returns
 the requested result rather than a notice that it created or messaged another task.
@@ -2058,9 +2068,9 @@ existed keeps its own page and its link cards until it closes.
 
 The console draws that conversation as Slack draws a channel. Under each message at the root sits
 its thread's footer: the reply count, who replied and when, a preview of the latest reply, and the
-task holding the thread with its state and title. Replies stay in their thread, out of the main
-conversation. The coordinator's turns stay in the main conversation; one that answered a reply in a
-thread says "In thread:" and the root's first words, and an answer the coordinator posted in a thread
+task holding the thread with its state and title. Ordinary replies stay in their thread, out of the main
+conversation; published Web task results follow the card rules above. The coordinator's turns stay
+in the main conversation; one that answered a reply in a thread says "In thread:" and the root's first words, and an answer the coordinator posted in a thread
 shows as one line, "Answered in the thread". The footer, that label, that line, or Reply in thread
 on a hovered root opens the thread beside the conversation, and the conversation's address names it
 with `?thread=`, without changing the dock's chosen width. There the owner reads the whole thread and

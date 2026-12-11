@@ -9,6 +9,7 @@ import { buildHttpApp, TEST_API_KEY_PEPPER, type HttpApp } from '../fakes/build-
 import type { ArtifactInitiator } from '@agentconnect.md/protocol'
 import {
   agentAndSession,
+  channelSession,
   harness,
   ORG_OWNER,
   makeUser,
@@ -104,6 +105,101 @@ async function member(role: 'owner' | 'collaborator' | 'viewer') {
 }
 
 const bearer = async (sub: string) => ({ authorization: `Bearer ${await mintBearer(sub)}` })
+
+it.each(['organizationConversation', 'publicConversation'] as const)(
+  'requires organization membership to read and sign the %s default, without minting a share',
+  async (field) => {
+    const h = harness()
+    const owner = await member('collaborator')
+    const reader = await member('viewer')
+    const outsider = `outside-${randomUUID()}`
+    await new PgUserRepo(prisma).provisionOidcUser({
+      oidcSubject: outsider,
+      email: `${outsider}@example.test`,
+      emailVerified: true
+    })
+    const { agent } = await agentAndSession({ ownerIdentity: `user:${owner.userId}` })
+    const { sessionId } = await channelSession(agent.id, { ownerIdentity: `user:${owner.userId}` })
+    const folder = await h.service.createFolder(DEFAULT_ORG_ID, {
+      agentId: agent.id,
+      sessionId,
+      name: 'Organization channel',
+      [field]: true
+    })
+    const app = oidcApp(h.service)
+    for (const folderId of [undefined, folder.folderId]) {
+      const begin = await h.service.begin(DEFAULT_ORG_ID, agent, {
+        agentId: agent.id,
+        sessionId,
+        title: 'Organization report',
+        [field]: true,
+        ...(folderId ? { folderId } : {}),
+        manifest: manifestOf(['index.html', '<p>report</p>']),
+        network: 'cluster',
+        idempotencyKey: `organization-${randomUUID()}`
+      })
+      h.upload(begin)
+      const result = await h.service.complete(DEFAULT_ORG_ID, {
+        agentId: agent.id,
+        artifactId: begin.artifactId,
+        revision: begin.revision
+      })
+      expect(result.publicLink).toBeUndefined()
+      const path = `${ORG}/artifacts/${result.artifactId}`
+      for (const url of [
+        path,
+        `${path}/revisions/1/file?path=index.html`,
+        `${ORG}/artifact-folders/${folder.folderId}`
+      ]) {
+        expect((await app.inject({ method: 'GET', url, headers: await bearer(reader.sub) })).statusCode).toBe(200)
+        expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401)
+        const denied = await app.inject({ method: 'GET', url, headers: await bearer(outsider) })
+        expect(denied.statusCode).toBe(404)
+        expect(denied.body).not.toContain('X-Amz-Signature')
+      }
+      const read = await app.inject({ method: 'GET', url: path, headers: await bearer(reader.sub) })
+      expect(read.json()).toMatchObject({
+        role: 'viewer',
+        permissions: { share: false, restore: false },
+        sharing: { generalAccess: { tier: 'organization', role: 'viewer' } }
+      })
+      const list = await app.inject({ method: 'GET', url: `${ORG}/artifacts`, headers: await bearer(reader.sub) })
+      expect(list.body).toContain(result.artifactId)
+      const req = { agentId: agent.id, sessionId, initiator: { kind: 'console' as const, userId: reader.userId } }
+      expect(
+        (await h.service.fetch(DEFAULT_ORG_ID, { ...req, artifactId: result.artifactId, network: 'cluster' })).downloads
+      ).toHaveLength(1)
+      expect(
+        (await h.service.list(DEFAULT_ORG_ID, req)).artifacts.some((a) => a.artifactId === result.artifactId)
+      ).toBe(true)
+      expect(
+        (
+          await app.inject({
+            method: 'PUT',
+            url: `${path}/general-access`,
+            payload: { tier: 'link' },
+            headers: await bearer(reader.sub)
+          })
+        ).statusCode
+      ).toBe(403)
+    }
+    expect(folder.publicLink).toBeUndefined()
+    expect(await prisma.artifactShare.count()).toBe(0)
+    for (const [url, payload] of [
+      [READ, { token: 'no-default-token' }],
+      [FILE, { token: 'no-default-token', path: 'index.html' }],
+      ['/api/v1/artifact-folder-shares/read', { token: 'no-default-token' }],
+      [
+        '/api/v1/artifact-folder-shares/file',
+        { token: 'no-default-token', artifactId: randomUUID(), path: 'index.html' }
+      ]
+    ] as const) {
+      const denied = await app.inject({ method: 'POST', url, payload })
+      expect(denied.statusCode).toBe(404)
+      expect(denied.body).not.toContain('X-Amz-Signature')
+    }
+  }
+)
 
 /** A private artifact owned by Dana and an organization-visible one she also owns, each with a ready revision 1. */
 async function fixtures() {

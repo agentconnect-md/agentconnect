@@ -437,7 +437,7 @@ function legacyInitiatorOf(person: TurnPerson): ArtifactInitiator {
 export function defaultSharing(
   session: SessionMetaRecord,
   person: Pick<TurnPerson, 'trigger'>,
-  publicConversation = false
+  organizationConversation = false
 ): MigratedSharing {
   const restricted: MigratedSharing = {
     generalAccess: 'restricted',
@@ -458,12 +458,14 @@ export function defaultSharing(
         entries: [{ principal: { kind: 'agentEditors', agentId: session.agentId }, role: 'editor' }]
       }
     case 'org':
-      return publicConversation
-        ? { ...restricted, generalAccess: 'link' }
-        : { ...restricted, generalAccess: 'organization', listed: true }
+      return { ...restricted, generalAccess: 'organization', listed: true }
     case 'external':
       return session.externalResolution === 'settled' && session.externalProvider && session.externalScopeId
-        ? { ...restricted, generalAccess: publicConversation ? 'link' : 'conversation' }
+        ? {
+            ...restricted,
+            generalAccess: organizationConversation ? 'organization' : 'conversation',
+            listed: organizationConversation
+          }
         : restricted
   }
 }
@@ -913,11 +915,6 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
   }
 
   const published = async (artifact: ArtifactRecord, revision: number): Promise<ArtifactPublished> => {
-    // Completion and its idempotent replay establish a new public default; current owner overrides and moves still win.
-    if (artifact.generalAccess === 'link' && artifact.generalAccessOverride !== false && deps.shares) {
-      await deps.shares.latestPublic(artifact.orgId, artifact.id, artifact.ownerIdentity ?? 'system')
-      artifact = (await artifacts.get(artifact.orgId, artifact.id)) ?? artifact
-    }
     const linkPath = await linkPathOf(artifact, revision)
     // Every live link and its audience, so the agent can tell who sees this revision (§7.2).
     const links = await liveLinks(artifact)
@@ -1029,16 +1026,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         const notes = person.kind === 'notes'
         const sharing = notes
           ? migratedSharing(legacy, null)
-          : defaultSharing(session, person, !!req.publicConversation && !!deps.shares)
+          : defaultSharing(session, person, !!(req.organizationConversation || req.publicConversation))
         return artifacts.create(
           {
             ...legacy,
             ownerIdentity: notes ? legacy.ownerIdentity : (person.identity ?? null),
             sharing,
-            // A confirmed public-channel default grants a link, not a conversation-scoped choice.
-            ...(sharing.generalAccess === 'link'
-              ? { visibility: 'private' as const, externalProvider: null, externalScopeId: null }
-              : {}),
             title,
             originSessionId: req.sessionId,
             ...(placement && 'folder' in placement ? { folderId: placement.folder.id } : {})
@@ -1501,9 +1494,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         }
         parentId = parent.folder.id
       }
-      // Root folders use the creation audience, including confirmed public channels; nested folders inherit.
-      const sharing = defaultSharing(session, person, !!req.publicConversation && !!deps.shares)
-      const conversation = sharing.generalAccess === 'conversation'
+      // Root folders use the creation audience (Organization Viewer for confirmed open channels); nested folders inherit.
+      const sharing = defaultSharing(session, person, !!(req.organizationConversation || req.publicConversation))
+      const conversation =
+        sharing.generalAccess === 'conversation' ||
+        (sharing.generalAccess === 'organization' && session.visibility === 'external')
       const created = await folders.create({
         orgId,
         name: req.name,
@@ -1516,9 +1511,6 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (created === 'parent-gone') throw notFound()
       if (created === 'too-deep') {
         throw new ArtifactRefusal('folder-too-deep', 'CONFLICT', 'folders nest at most 20 levels deep')
-      }
-      if (created.generalAccess === 'link' && created.generalAccessOverride !== false && deps.shares) {
-        await deps.shares.folderPublic(orgId, created.id, created.ownerIdentity ?? 'system')
       }
       return folderSummary(created, await viewerOfFolder(created, person))
     },
