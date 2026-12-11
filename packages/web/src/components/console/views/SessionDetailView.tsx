@@ -203,7 +203,8 @@ import { useMarkSessionsRead } from '@/lib/use-mark-sessions-read'
 import { moveComposerDraft } from '@/lib/composer-draft'
 import { usePersistedDraft } from '@/lib/use-persisted-draft'
 import { takeUnsentComposerTurns } from '@/lib/unsent-queued-turns'
-import { RootThreadFooter, TaskThreadFooter } from '@/components/console/ThreadFooter'
+import { coordinatorTaskLiveSteps, coordinatorTaskResults } from '@/components/console/coordinator-task-results'
+import { RootThreadFooter, TaskThreadFooter, ThreadFooter } from '@/components/console/ThreadFooter'
 import {
   firstWords,
   liveReplyThreads,
@@ -888,6 +889,7 @@ export default function SessionDetailView() {
   const tState = useTranslations('Common.stateIcon')
   const tShare = useTranslations('Sessions.share')
   const tt = useTranslations('Common.taskThread')
+  const taskListT = useTranslations('Common.taskList')
   const runtimeModelT = useTranslations('Agents.dialog.runtimeModel')
   const commandMenuT = useTranslations('Common.commandMenu')
   const artifactListT = useTranslations('Artifacts.list')
@@ -3166,7 +3168,10 @@ export default function SessionDetailView() {
   const { turns: builtTurns, speakers } = buildTurns({
     session,
     rows: wantTranscript ? (visibleMsgs ?? []) : undefined,
-    liveSteps: overlaySteps,
+    liveSteps:
+      coordinatorPage && session.platform === 'webchat'
+        ? coordinatorTaskLiveSteps(overlaySteps, threadSummaries, tasksByMessage)
+        : overlaySteps,
     source: {
       session: conversationSourceSessionByMessageRef.current,
       turn: conversationSourceTurnByMessageRef.current,
@@ -3187,9 +3192,13 @@ export default function SessionDetailView() {
     unnamedLabel
   })
   // In the roots view the coordinator's work in a thread is drawn in that thread's panel, not on the main timeline.
+  const taskResults =
+    coordinatorPage && session.platform === 'webchat'
+      ? coordinatorTaskResults(builtTurns, session.id, session.agentId ?? '', threadsView ? threadSummaries : new Map())
+      : { turns: builtTurns, firstResults: new Map<string, FmtStep>(), forwarded: new Map<string, string>() }
   const { main: turns, byThread: threadWork } = threadsView
-    ? splitThreadWork(builtTurns, session.agentId)
-    : { main: builtTurns, byThread: EMPTY_THREAD_WORK }
+    ? splitThreadWork(taskResults.turns, session.agentId)
+    : { main: taskResults.turns, byThread: EMPTY_THREAD_WORK }
 
   // A coordinator's task cards, under the first turn of the coordinator after the message each task was opened for.
   const openedTaskCards = new Map<string, TaskLink[]>()
@@ -3240,7 +3249,8 @@ export default function SessionDetailView() {
     `${pathname}?${new URLSearchParams({ ...(flatView ? { view: 'flat' } : {}), thread: rootId })}`
   // A root's thread: its replies line under the person's bubble, then its task's card on the left as the coordinator's message.
   const rootFooter = (turn: Turn, part: 'line' | 'card') => {
-    const rootId = rootOf(turn)
+    const forwarded = part === 'card' ? taskResults.forwarded.get(turn.key) : undefined
+    const rootId = forwarded ?? rootOf(turn)
     const summary = rootId ? threadSummaries.get(rootId) : undefined
     if (!rootId || !summary || (part === 'card' && !summary.task)) return null
     // The replies line sits under its message, on whichever side the message is drawn.
@@ -3256,6 +3266,9 @@ export default function SessionDetailView() {
       >
         <RootThreadFooter
           part={part}
+          {...(session.platform === 'webchat' && part === 'card'
+            ? { resultText: forwarded ? tt('sentToTask') : (taskResults.firstResults.get(rootId)?.text ?? '') }
+            : {})}
           {...(part === 'card' && owner
             ? {
                 from: {
@@ -3302,9 +3315,9 @@ export default function SessionDetailView() {
       </div>
     )
   }
-  // A message the coordinator handed into a task's thread says so above its bubble, as Slack's "replied to a thread", and opens it.
+  // Ordinary thread replies and other platforms keep their existing caption and thread link.
   const handedLead = (turn: Turn) => {
-    if (!threadsView || turn.kind !== 'user' || !turn.handedTo) return null
+    if (!threadsView || turn.kind !== 'user' || !turn.handedTo || taskResults.forwarded.has(turn.key)) return null
     const rootId = turn.handedTo
     const summary = threadSummaries.get(rootId)
     const name = summary?.task?.title ?? summary?.rootExcerpt ?? rootTextOf.get(rootId)
@@ -3320,6 +3333,49 @@ export default function SessionDetailView() {
           {name ? firstWords(name) : tt('inThreadBare')}
         </span>
       </button>
+    )
+  }
+  const taskResultFooter = (step: FmtStep) => {
+    const facts = step.taskReply!
+    const entry = [...threadSummaries].find(([, summary]) => summary.task?.sessionId === facts.sessionId)
+    if (entry)
+      return (
+        <RootThreadFooter
+          part="card"
+          agentId={session.agentId!}
+          parentSessionId={session.id}
+          summary={entry[1]}
+          rootId={entry[0]}
+          href={threadHref(entry[0])}
+          onOpen={() => openRootThread(entry[0])}
+          resultText={step.text}
+        />
+      )
+    const title = facts.title ?? taskListT('untitled')
+    if (facts.sessionId) {
+      const link: TaskLink = { sessionId: facts.sessionId, title, how: 'opened' }
+      return (
+        <TaskThreadFooter
+          agentId={session.agentId!}
+          parentSessionId={session.id}
+          link={link}
+          resultText={step.text}
+          onOpen={() => openTaskThread(link)}
+        />
+      )
+    }
+    return (
+      <ThreadFooter
+        part="card"
+        resultText={step.text}
+        footer={{
+          replies: 0,
+          participants: [],
+          readable: true,
+          running: false,
+          task: { title, tone: 'idle', stateKey: 'state.idle' }
+        }}
+      />
     )
   }
   const threadLine =
@@ -4510,6 +4566,7 @@ export default function SessionDetailView() {
                                       onOpen={() => openTaskThread(link)}
                                     />
                                   )}
+                                  {...(coordinatorPage && session.platform === 'webchat' ? { taskResultFooter } : {})}
                                   {...(threadsView ? { rootFooter: ownRootFooter } : {})}
                                   answerElicitation={answerElicitation}
                                   appRpc={appRpc}

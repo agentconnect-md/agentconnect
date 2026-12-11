@@ -224,9 +224,13 @@ const DREAM_UPDATE_SET = `status = @status, triggerKind = @triggerKind, sessionI
   skills = @skills, organizationSuggestions = @organizationSuggestions, usage = @usage, error = @error,
   createdAt = @createdAt, endedAt = @endedAt, ownerId = @ownerId`
 
-/** The `roots` view's narrowing of a session page (webchat-threads.md §6.1): a coordinator's posts in threads stay in their threads. */
+// Published Web task results belong only to the coordinator that posted them; ordinary thread posts keep their scope.
 function rootsViewSql(view: 'roots' | undefined): string {
-  return view === 'roots' ? `\n               AND NOT ${THREAD_POST_SQL}` : ''
+  return `
+               AND (NOT ${WEB_TASK_RESULT_SQL} OR EXISTS (
+                 SELECT 1 FROM transcript_recipient tr_p WHERE tr_p.seq = transcript.seq AND tr_p.sessionKey = ?))${
+                   view === 'roots' ? ` AND (NOT ${THREAD_POST_SQL} OR ${WEB_TASK_RESULT_SQL})` : ''
+                 }`
 }
 
 /** {@link THREAD_RECORD_SQL}'s binds for one session reading one thread. */
@@ -783,6 +787,14 @@ const THREADS_AGENTS_TOOK_PART_IN_SQL = `SELECT t.thread FROM transcript t
 
 // A coordinator's own post in a thread (`UserTurnBody.threadPost`): a message of the thread, not output of its turn (webchat-threads.md §6).
 const THREAD_POST_SQL = `(transcript.kind = 'text' AND COALESCE(transcript.body, '') LIKE '%"threadPost":true%')`
+
+// Attribution alone is insufficient: the recorded author must have published in a Web coordinator session.
+const WEB_TASK_RESULT_SQL = `(transcript.kind = 'text'
+  AND COALESCE(transcript.body, '') LIKE '%"taskReply":{%'
+  AND COALESCE(transcript.body, '') NOT LIKE '%"sessionMessage":{%'
+  AND EXISTS (SELECT 1 FROM transcript_recipient tr_p JOIN sessions s_p ON s_p.key = tr_p.sessionKey
+    WHERE tr_p.seq = transcript.seq AND tr_p.agentId = transcript.sender AND s_p.agentId = transcript.sender
+      AND s_p.platform = 'webchat' AND s_p.thread LIKE '${COORDINATOR_COORDINATE_PREFIX}%'))`
 
 // Internal coordinator inputs stay available to its model; conversation views show the published task reply instead.
 const COORDINATOR_INPUT_ROW_SQL = `(transcript.kind = 'text' AND (COALESCE(transcript.body, '') LIKE '%"lookBack":true%'
@@ -4664,7 +4676,16 @@ export class LocalStore {
                AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY seq DESC LIMIT ?`
           )
-          .all(partition, scope.transcriptChannel, beforeSeq, ...session, ...agent, ...hiddenToolTitles, limit + 1)
+          .all(
+            partition,
+            scope.transcriptChannel,
+            beforeSeq,
+            ...session,
+            ...agent,
+            ...hiddenToolTitles,
+            scope.sessionKey,
+            limit + 1
+          )
       : await this.db
           .prepare(
             `SELECT * FROM transcript WHERE orgId = ? AND channel = ?
@@ -4679,6 +4700,7 @@ export class LocalStore {
             ...session,
             ...agent,
             ...hiddenToolTitles,
+            scope.sessionKey,
             limit + 1
           )) as unknown as TranscriptRow[]
     const hasMore = rows.length > limit
@@ -4725,6 +4747,7 @@ export class LocalStore {
             ...session,
             ...agent,
             ...hiddenToolTitles,
+            scope.sessionKey,
             limit + 1
           )
       : await this.db
@@ -4741,6 +4764,7 @@ export class LocalStore {
             ...session,
             ...agent,
             ...hiddenToolTitles,
+            scope.sessionKey,
             limit + 1
           )) as unknown as TranscriptRow[]
     const hasMore = rows.length > limit
@@ -4776,6 +4800,7 @@ export class LocalStore {
         scope.agentId,
         scope.agentId,
         ...SESSION_TITLE_TOOL_TITLES,
+        scope.sessionKey,
         limit + 1
       )) as unknown as TranscriptRow[]
     const hasMore = rows.length > limit
@@ -4843,7 +4868,7 @@ export class LocalStore {
     const partition = this.orgForRead(scope.agentId, scope.orgId)
     const replies = `orgId = ? AND channel = ? AND kind = 'text'
             AND (handedTo IS NOT NULL OR NOT (COALESCE(ts, '') = transcript.thread OR COALESCE(postId, '') = transcript.thread))
-            AND NOT ${OWN_TURN_IN_THREAD_SQL} AND NOT ${COORDINATOR_INPUT_ROW_SQL}`
+            AND NOT ${OWN_TURN_IN_THREAD_SQL} AND NOT ${COORDINATOR_INPUT_ROW_SQL} AND NOT ${WEB_TASK_RESULT_SQL}`
     const own = [scope.coordinate, scope.agentId, scope.sessionKey]
     const marks = rootIds.map(() => '?').join(', ')
     const counts = (await this.db
@@ -4927,7 +4952,7 @@ export class LocalStore {
     const rows = (await this.db
       .prepare(
         `SELECT * FROM transcript WHERE orgId = ? AND channel = ?${beforeSeq !== null ? ' AND seq < ?' : ''}
-           AND ${THREAD_RECORD_SQL}
+           AND ${THREAD_RECORD_SQL} AND NOT ${WEB_TASK_RESULT_SQL}
            AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY seq DESC LIMIT ?`
       )
@@ -4955,7 +4980,7 @@ export class LocalStore {
         `SELECT * FROM transcript WHERE orgId = ? AND channel = ?${
           before !== null ? ' AND (eventTimeUs < ? OR (eventTimeUs = ? AND seq < ?))' : ''
         }
-           AND ${THREAD_RECORD_SQL}
+           AND ${THREAD_RECORD_SQL} AND NOT ${WEB_TASK_RESULT_SQL}
            AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY eventTimeUs DESC, seq DESC LIMIT ?`
       )
@@ -4981,7 +5006,7 @@ export class LocalStore {
     const rows = (await this.db
       .prepare(
         `SELECT * FROM transcript WHERE orgId = ? AND channel = ? AND revision > ?
-           AND ${THREAD_RECORD_SQL}
+           AND ${THREAD_RECORD_SQL} AND NOT ${WEB_TASK_RESULT_SQL}
            AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY revision ASC LIMIT ?`
       )

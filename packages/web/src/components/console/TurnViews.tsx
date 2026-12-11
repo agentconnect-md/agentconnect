@@ -267,6 +267,7 @@ export function BotTurnView({
   trail,
   openedTasks,
   taskFooter,
+  taskResultFooter,
   rootFooter,
   answerElicitation,
   appRpc,
@@ -296,6 +297,7 @@ export function BotTurnView({
   openedTasks?: readonly TaskLink[]
   /** A task's card; without it a step linking a task reads as prose. */
   taskFooter?: (link: TaskLink, opened: boolean) => ReactNode
+  taskResultFooter?: (step: FmtStep) => ReactNode
   /** The thread under the agent's own post at the root: its task's card inside the bubble, its replies line under it; null where it has none. */
   rootFooter?: (rootId: string, part: 'line' | 'card') => ReactNode
   answerElicitation?:
@@ -375,6 +377,7 @@ export function BotTurnView({
         sessionId={sessionId}
         taskLink={taskLinks[si] ?? null}
         taskFooter={taskFooter}
+        taskResultFooter={taskResultFooter}
         answerElicitation={answerElicitation}
         appRpc={appRpc}
         appReport={appReport}
@@ -491,6 +494,7 @@ function SaidStep({
   sessionId,
   taskLink,
   taskFooter,
+  taskResultFooter,
   answerElicitation,
   appRpc,
   appReport,
@@ -503,6 +507,7 @@ function SaidStep({
   sessionId: string | undefined
   taskLink: TaskLink | null
   taskFooter: ((link: TaskLink, opened: boolean) => ReactNode) | undefined
+  taskResultFooter: ((step: FmtStep) => ReactNode) | undefined
   answerElicitation: Parameters<typeof BotTurnView>[0]['answerElicitation']
   appRpc: Parameters<typeof BotTurnView>[0]['appRpc']
   appReport: Parameters<typeof BotTurnView>[0]['appReport']
@@ -541,6 +546,8 @@ function SaidStep({
           : {})}
       />
     </div>
+  ) : st.taskReply && taskResultFooter ? (
+    <div>{taskResultFooter(st)}</div>
   ) : taskLink && turn.agentId && taskFooter ? (
     <div key={`t:${si}`}>{taskFooter(taskLink, false)}</div>
   ) : (

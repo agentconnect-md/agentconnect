@@ -238,7 +238,11 @@ export function ThreadPanel({
     ownThread ? getPgThreadSteps(ownThread.sessionId, ownThread.rootId) : holderId ? getLiveSteps(id) : EMPTY
   )
   // Already this thread's own, so no step is left out as another thread's.
-  const liveShown = unsavedLive(live, messages, agentId).map(({ thread: _thread, ...step }) => step)
+  const liveShown = unsavedLive(
+    platform === 'webchat' ? live.filter((step) => !step.taskReply) : live,
+    messages,
+    agentId
+  ).map(({ thread: _thread, ...step }) => step)
   // The session page's turns: this visit's sends are the reader's own, and a person's name falls back as the page's does.
   const built = buildTurns({
     session: {

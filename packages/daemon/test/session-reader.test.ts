@@ -1519,6 +1519,61 @@ describe('the roots view and session/thread (webchat-threads.md §8)', () => {
     running: true
   }
 
+  it('keeps published Web task results only in their posting coordinator, including tails and flat history', async () => {
+    const s = await store()
+    const coordinate = 'append:coordinator-100'
+    const ownerKey = sessionKey('webchat', CONV, coordinate, AGENT)
+    const owner = { agentId: AGENT, sessionKey: ownerKey }
+    await s.upsertSession(session(ownerKey, coordinate, 'result-owner', 'idle'))
+    await s.upsertSession(session(taskKey, R1, 'result-task', 'idle'))
+    const otherKey = sessionKey('webchat', CONV, 'append:coordinator-200', AGENT)
+    await s.upsertSession(session(otherKey, 'append:coordinator-200', 'other-owner', 'idle'))
+    await s.appendTranscript(post('1', R1, { postId: R1, admission: owner }))
+    const reader = createSessionReader(s)
+    const before = await reader.history({ agentId: AGENT, sessionId: 'result-owner', limit: 50, view: 'roots' })
+    const taskReply = { taskId: taskKey, sessionId: 'result-task', messageId: 'result-1', inReplyTo: 'input-1' }
+    await s.appendTranscript(post('2', R1, { sender: AGENT, admission: task, text: 'Task original' }))
+    await s.appendTranscript(
+      post('3', R1, {
+        sender: AGENT,
+        admission: owner,
+        text: 'Internal report',
+        body: JSON.stringify({ taskReply, sessionMessage: { kind: 'report' } })
+      })
+    )
+    await s.appendTranscript(
+      post('4', R1, {
+        sender: AGENT,
+        admission: owner,
+        text: 'Published result',
+        body: JSON.stringify({ taskReply, threadPost: true })
+      })
+    )
+    await s.appendTranscript(
+      post('5', R1, {
+        sender: AGENT,
+        admission: owner,
+        text: 'Ordinary thread post',
+        body: JSON.stringify({ threadPost: true })
+      })
+    )
+    for (const options of [{ view: 'roots' as const }, { view: 'roots' as const, after: before.liveCursor! }, {}]) {
+      const page = await reader.history({ agentId: AGENT, sessionId: 'result-owner', limit: 50, ...options })
+      expect(page.messages.filter((m) => m.text === 'Published result')).toHaveLength(1)
+      expect(page.messages.some((m) => m.text === 'Internal report')).toBe(false)
+      if ('view' in options) expect(page.messages.some((m) => m.text === 'Ordinary thread post')).toBe(false)
+    }
+    const thread = await reader.thread({ agentId: AGENT, sessionId: 'result-owner', rootId: R1, limit: 50 })
+    expect(thread.messages.map((m) => m.text)).toContain('Task original')
+    expect(thread.messages.map((m) => m.text)).toContain('Ordinary thread post')
+    expect(thread.messages.map((m) => m.text)).not.toContain('Published result')
+    const own = await reader.history({ agentId: AGENT, sessionId: 'result-task', limit: 50 })
+    expect(own.messages.map((m) => m.text)).not.toContain('Published result')
+    const other = await reader.history({ agentId: AGENT, sessionId: 'other-owner', limit: 50, view: 'roots' })
+    expect(other.messages).toEqual([])
+    await s.close()
+  })
+
   it('shows roots and coordinator turns, marks a turn’s rows with their thread, and summarizes each thread', async () => {
     const s = await conversation()
     const page = await createSessionReader(s).history({

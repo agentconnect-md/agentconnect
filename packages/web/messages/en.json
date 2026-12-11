@@ -385,6 +385,7 @@
       "replyInThread": "Reply in thread",
       "inThread": "In thread: {root}",
       "inThreadBare": "In thread",
+      "sentToTask": "Sent to task",
       "repliedToThread": "Replied to a thread:",
       "redirectedFromCoordinator": "Redirected from coordinator",
       "answeredInThread": "Answered in thread",
