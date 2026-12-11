@@ -83,7 +83,7 @@ whiteSpace:nowrap` → `truncate`.
    literals in the source text. (A `const GRID = 'grid-cols-[2fr_1fr_44px]'`
    literal is fine; `` `grid-cols-[${x}]` `` is not.)
 
-9. **Semantic classes** (`card`, `row`, `mono`, `modalhead`, …) stay where
+9. **Semantic classes** (`card`, `row`, `mono`, `fld`, …) stay where
    they're used; they now live in `@layer components`, so utilities on the same
    element override them (`className="psub mt-0"` works). Don't re-implement an
    existing semantic class with utilities — compose with it.
@@ -169,6 +169,33 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     no focus style of its own falls back to a base `:focus-visible` outline in the
     same gray, so don't leave the browser's blue ring showing.
 
+17. **A modal layer is a `Dialog`.** `components/ui/Dialog.tsx` owns the
+    backdrop, the focus trap, handing focus back, the Escape stack and the
+    dialog's accessible name. None of that is written at a call site.
+    - Open one with `<Dialog onClose={…}>` and give it a `<DialogHeader>`:
+      `icon` + `tone`, or `leading` for an avatar or mark, plus `subtitle` and
+      `actions`. A yes/no question is `ConfirmationDialog`.
+    - Do not write `.scrim`, `.modal` or `.modalhead` by hand, `aria-modal`, a
+      `keydown` listener for Escape, or `window.confirm` / `alert` / `prompt`.
+    - A drawer is `<Dialog bare scrimClassName=… onEscape=…>`;
+      `EvaluationsDrawer` is the pattern to copy.
+    - Anything that takes focus above a dialog (a menu, a picker, a drawer, a
+      nested dialog) portals into `useOverlayRoot()`, not `document.body`, and
+      claims Escape for itself, with `EscapeLayer` or by being a `Dialog`. A
+      menu built on `AnchoredFlyout` gets both.
+    - Content hosted by `ModalProvider` passes its own `onClose` to
+      `DialogHeader`; the host's is a different function.
+    - Only `components/ui` imports `@radix-ui/*`.
+    - A test sends Escape as a bubbling `keydown` from the focused element.
+
+    A few layers are hand-written on purpose and are not patterns to copy: the
+    decision chain sheet (it isolates what is beneath with `inert`), the image
+    lightboxes, `SessionDock`'s mobile mode, the heads of the decision rules
+    dialogs, and the heads whose title is not 16px (Change plan and its plan
+    picker, the two share dialogs, keyboard shortcuts, Connect your AI). The
+    code host review settings dialog in `AgentDetailView` is hand-written too
+    and still has to move onto `Dialog`.
+
 ## Worked example
 
 ```tsx
@@ -189,3 +216,10 @@ Reference migrations: `components/console/modals/AddDaemonModal.tsx`,
 Per file: `pnpm --filter @agentconnect.md/web exec tsc --noEmit -p tsconfig.json`
 and `pnpm exec eslint <file>`. Visual verification (light/dark ×
 desktop/mobile, mock + no-auth stack) is done centrally after each batch.
+
+After adding or changing a dialog, run this from `packages/web`. It should list
+only the layers rule 17 names as hand-written:
+
+```bash
+grep -rnE 'aria-modal|className=["{]`?([^"]* )?(scrim|modal|modalhead)[ "]' src --include='*.tsx' --exclude='*.test.tsx' --exclude-dir=ui
+```

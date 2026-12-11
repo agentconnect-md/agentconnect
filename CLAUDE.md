@@ -131,8 +131,10 @@ Web styling is Tailwind-utility-first over the CSS-variable design tokens —
 **read [`packages/web/STYLE.md`](packages/web/STYLE.md) before writing console
 styles** (var-shorthand color utilities, the `font:`-shorthand/`leading-normal`
 rule, the single `desktop:`/`max-desktop:` breakpoint, `shadow-(--shadow-*)`,
-the SWC same-line-space gotcha). Inline `style` is reserved for data-driven
-values only.
+the SWC same-line-space gotcha) **and before adding a dialog, drawer, menu or
+any other overlay** (rule 17: a modal layer is the `Dialog` from
+`components/ui`, never a hand-written backdrop). Inline `style` is reserved for
+data-driven values only.
 
 The console has a **≤768px mobile responsive layer** — the `max-width: 768px`
 media block in `globals.css` plus `lib/use-is-mobile.ts` (`useIsMobile()`,
