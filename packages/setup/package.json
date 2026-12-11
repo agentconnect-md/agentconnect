@@ -34,14 +34,14 @@
     "@agentconnect.md/control-plane": "workspace:*",
     "@agentconnect.md/protocol": "workspace:*",
     "fastify": "^5.12.8",
-    "jose": "^6.2.19",
+    "jose": "^6.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "happy-dom": "^21.0.4",
     "json": "^11.0.0",
-    "tsdown": "^0.23.8",
+    "tsdown": "^0.23.9",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
