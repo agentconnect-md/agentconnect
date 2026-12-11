@@ -3165,13 +3165,11 @@ export default function SessionDetailView() {
     return { id, name: crons.find((c) => c.id === id)?.name ?? null }
   }
 
+  const webTaskCards = coordinatorPage && (session.platform === 'webchat' || pgOnRows)
   const { turns: builtTurns, speakers } = buildTurns({
     session,
     rows: wantTranscript ? (visibleMsgs ?? []) : undefined,
-    liveSteps:
-      coordinatorPage && session.platform === 'webchat'
-        ? coordinatorTaskLiveSteps(overlaySteps, threadSummaries, tasksByMessage)
-        : overlaySteps,
+    liveSteps: webTaskCards ? coordinatorTaskLiveSteps(overlaySteps, threadSummaries, tasksByMessage) : overlaySteps,
     source: {
       session: conversationSourceSessionByMessageRef.current,
       turn: conversationSourceTurnByMessageRef.current,
@@ -3192,10 +3190,14 @@ export default function SessionDetailView() {
     unnamedLabel
   })
   // In the roots view the coordinator's work in a thread is drawn in that thread's panel, not on the main timeline.
-  const taskResults =
-    coordinatorPage && session.platform === 'webchat'
-      ? coordinatorTaskResults(builtTurns, session.id, session.agentId ?? '', threadsView ? threadSummaries : new Map())
-      : { turns: builtTurns, firstResults: new Map<string, FmtStep>(), forwarded: new Map<string, string>() }
+  const taskResults = webTaskCards
+    ? coordinatorTaskResults(
+        builtTurns,
+        session.realSessionId ?? session.id,
+        session.agentId ?? '',
+        threadsView ? threadSummaries : new Map()
+      )
+    : { turns: builtTurns, firstResults: new Map<string, FmtStep>(), forwarded: new Map<string, string>() }
   const { main: turns, byThread: threadWork } = threadsView
     ? splitThreadWork(taskResults.turns, session.agentId)
     : { main: taskResults.turns, byThread: EMPTY_THREAD_WORK }
@@ -3266,7 +3268,7 @@ export default function SessionDetailView() {
       >
         <RootThreadFooter
           part={part}
-          {...(session.platform === 'webchat' && part === 'card'
+          {...(webTaskCards && part === 'card'
             ? { resultText: forwarded ? tt('sentToTask') : (taskResults.firstResults.get(rootId)?.text ?? '') }
             : {})}
           {...(part === 'card' && owner
@@ -3343,7 +3345,7 @@ export default function SessionDetailView() {
         <RootThreadFooter
           part="card"
           agentId={session.agentId!}
-          parentSessionId={session.id}
+          parentSessionId={session.realSessionId ?? session.id}
           summary={entry[1]}
           rootId={entry[0]}
           href={threadHref(entry[0])}
@@ -3357,7 +3359,7 @@ export default function SessionDetailView() {
       return (
         <TaskThreadFooter
           agentId={session.agentId!}
-          parentSessionId={session.id}
+          parentSessionId={session.realSessionId ?? session.id}
           link={link}
           resultText={step.text}
           onOpen={() => openTaskThread(link)}
@@ -4566,7 +4568,7 @@ export default function SessionDetailView() {
                                       onOpen={() => openTaskThread(link)}
                                     />
                                   )}
-                                  {...(coordinatorPage && session.platform === 'webchat' ? { taskResultFooter } : {})}
+                                  {...(webTaskCards ? { taskResultFooter } : {})}
                                   {...(threadsView ? { rootFooter: ownRootFooter } : {})}
                                   answerElicitation={answerElicitation}
                                   appRpc={appRpc}

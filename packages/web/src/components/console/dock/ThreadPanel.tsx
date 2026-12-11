@@ -239,7 +239,7 @@ export function ThreadPanel({
   )
   // Already this thread's own, so no step is left out as another thread's.
   const liveShown = unsavedLive(
-    platform === 'webchat' ? live.filter((step) => !step.taskReply) : live,
+    platform === 'webchat' || platform === 'playground' ? live.filter((step) => !step.taskReply) : live,
     messages,
     agentId
   ).map(({ thread: _thread, ...step }) => step)

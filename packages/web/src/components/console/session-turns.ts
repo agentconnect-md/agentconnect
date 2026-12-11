@@ -531,7 +531,7 @@ export function buildTurns(input: BuildTurnsInput): { turns: Turn[]; speakers: M
         stp.thread &&
         !(
           threadsView &&
-          session.platform === 'webchat' &&
+          (session.platform === 'webchat' || session.platform === 'playground') &&
           stp.kind === 'done' &&
           stp.taskReply &&
           stp.agentId === session.agentId
