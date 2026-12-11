@@ -1378,6 +1378,8 @@ export interface SessionStep {
    *  history view gets, via the existing `fetchToolBody` read. */
   toolCallId?: string
   toolStatus?: string
+  // AHP includes the same tool body that legacy streams read on demand.
+  toolBody?: import('./api').ToolBody
   /** A `msg` step sent INTO a running turn (#1847), awaiting the daemon's verdict until `steered` lands. */
   steer?: boolean
   /** The daemon confirmed it delivered this steer into the running turn: from here the reply that follows starts a fresh block below it. */

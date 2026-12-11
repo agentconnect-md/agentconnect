@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chatReducer, MessageKind } from '@microsoft/agent-host-protocol'
 import type { ChatState, SessionState } from '@microsoft/agent-host-protocol'
+import { coordinatorTaskCall } from '../coordinator-task-call'
 import { ahpAnswer, ahpSteps, ahpToolTitle, ahpUsageFields } from './view'
 const chat = (parts: unknown[]): ChatState =>
   ({
@@ -31,6 +32,30 @@ describe('standard AHP view', () => {
       'agentconnect.md.history': { kind: 'text' }
     }
     expect(ahpSteps(history, 'agent')[0]).toMatchObject({ kind: 'done', text: 'Build passed', taskReply })
+  })
+
+  it('keeps the runtime creation input and completion evidence without an extra body read', () => {
+    const input = { action: 'delegateTask', messageId: 'msg-post', title: 'Research' }
+    const state = chat([
+      {
+        kind: 'toolCall',
+        toolCall: {
+          toolCallId: 'runtime:create-1',
+          displayName: 'agentconnect: sendMessage',
+          status: 'completed',
+          success: true,
+          toolInput: input,
+          content: [{ type: 'text', text: '{"ok":true,"taskId":"task-1"}' }]
+        }
+      }
+    ])
+    const step = ahpSteps(state, 'agent').at(-1)!
+    expect(step.toolBody?.toolCallId).toBe('create-1')
+    expect(coordinatorTaskCall(step.text, { ...step.toolBody!, status: step.toolStatus })).toEqual({
+      messageId: 'post',
+      title: 'Research',
+      phase: 'created'
+    })
   })
 
   it('preserves reply and reasoning boundaries and projects tool identity', () => {

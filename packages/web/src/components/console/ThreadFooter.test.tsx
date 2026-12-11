@@ -297,7 +297,7 @@ describe('ThreadFooter', () => {
     })
   })
 
-  it('shows the task state before its result and replaces the summary with published markdown', async () => {
+  it('puts published markdown before the muted task caption without nesting source links', async () => {
     const held = summary({ running: true, task: { sessionId: 'ses_task', title: 'Stock prices', state: 'open' } })
     const footer = footerOfSummary(held, 'A completion summary, not a published answer')
     await render(<ThreadFooter part="card" footer={footer} resultText="" />)
@@ -317,6 +317,11 @@ describe('ThreadFooter', () => {
       'https://example.test/price'
     )
     expect(container.querySelector('[data-task-card-open] a')).toBeNull()
+    expect(
+      container.querySelector('[data-task-result-card]')?.firstElementChild?.hasAttribute('data-task-card-result')
+    ).toBe(true)
+    expect(container.querySelector('[data-task-card-caption]')?.textContent).toBe('Stock prices')
+    expect(container.querySelector('[data-task-card-open]')?.getAttribute('aria-label')).toContain('Stock prices')
   })
 
   it('hugs the right edge under a person’s message, card and line alike, however long the line runs', async () => {
