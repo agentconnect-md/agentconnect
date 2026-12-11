@@ -3866,7 +3866,6 @@
         }
       },
       "reviewDialog": {
-        "close": "关闭",
         "cancel": "取消",
         "saving": "保存中…",
         "save": "保存"

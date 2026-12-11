@@ -92,6 +92,7 @@ import { AgentApiCard } from '@/components/console/AgentApiCard'
 import { RecentSessionsCard } from '@/components/console/RecentSessionsCard'
 import { TriggerSelect } from '@/components/console/TriggerSelect'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { Dialog, DialogBody, DialogHeader } from '@/components/ui/Dialog'
 import { discordBotInviteUrl } from '@/components/console/platforms/discord/invite'
 import { WorkspaceCard, type WorkspaceHeaderInfo } from '@/components/console/WorkspaceCard'
 import { WorkspaceFiles, workspaceReadModelKey } from '@/components/console/WorkspaceFiles'
@@ -235,7 +236,6 @@ import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { CODE_HOST_PROJECTION, codeHostRecord } from '@/lib/code-hosts'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
-import { EscapeLayer } from '@/components/console/Scrim'
 import { AgentKnowledgeCard } from '@/components/console/AgentKnowledgeCard'
 import { useMenuKeys } from '@/lib/menu-keys'
 
@@ -3548,87 +3548,65 @@ function AgentDetail() {
         </>
       )}
 
-      {/* One review/check settings surface, rendered as a bottom sheet on mobile
-          and a centered dialog on desktop. The dense repository rows only open
-          it; they do not duplicate policy controls. */}
+      {/* One review/check settings surface: the dense repository rows only open it, they do not duplicate policy controls. */}
       {routingEvaluationsDrawer}
       {githubAppDialog.dialog}
 
       {reviewSettingsDraft && reviewSettingsHook && (
-        <div
-          onClick={closeReviewSettings}
-          className="fixed inset-0 z-50 flex items-end bg-[rgba(17,22,29,.5)] backdrop-blur-[2px] desktop:items-center desktop:justify-center desktop:p-6"
-        >
-          <EscapeLayer onEscape={closeReviewSettings} />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="code-host-review-settings-title"
-            onClick={(event) => event.stopPropagation()}
-            className="flex max-h-[88vh] w-full flex-col rounded-t-xl bg-(--surface-card) shadow-[0_-8px_32px_rgba(0,0,0,.18)] desktop:max-w-[620px] desktop:rounded-xl desktop:shadow-(--shadow-xl)"
-          >
-            <div className="flex items-center gap-3 border-b border-(--border-subtle) px-4 py-[13px] desktop:px-5">
+        <Dialog onClose={closeReviewSettings} busy={reviewSettingsSaving} dismissOnBackdrop className="max-w-[620px]">
+          <DialogHeader
+            leading={
               <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md bg-(--surface-inverse)">
                 <span className="flex h-[17px] w-[17px] items-center justify-center">
                   {REVIEW_DIALOG_MARK[reviewSettingsDraft.kind]}
                 </span>
               </span>
-              <div className="min-w-0 flex-1">
-                <div
-                  id="code-host-review-settings-title"
-                  className="font-sans text-[14px] font-semibold leading-normal text-(--text-primary)"
-                >
-                  {rowSettingsTitle(reviewSettingsHook)}
-                </div>
-                <div className="mono mt-[2px] truncate text-[11.5px] text-(--text-tertiary)">
-                  {reviewSettingsHook.repoFullName ?? reviewSettingsHook.name}
-                </div>
+            }
+            subtitle={<span className="mono">{reviewSettingsHook.repoFullName ?? reviewSettingsHook.name}</span>}
+          >
+            {rowSettingsTitle(reviewSettingsHook)}
+          </DialogHeader>
+          <DialogBody>
+            {reviewSettingsEditor(
+              reviewSettingsDraft,
+              rowCarriesReviews(reviewSettingsHook),
+              rowCarriesLabels(reviewSettingsHook)
+            )}
+            {/* Repository-wide, so it saves itself rather than riding the row's PUT; an installation row has no repository to keep it on. */}
+            {!reviewSettingsHook.installationAccount && reviewSettingsDraft.kind !== 'azure-devops' && (
+              <div className="mt-4">
+                <TrustedUsersField
+                  hookId={reviewSettingsHook.id}
+                  provider={reviewSettingsDraft.kind}
+                  flushRef={trustedUsersFlush}
+                />
               </div>
-              <button className="iconbtn" title={t('reviewDialog.close')} onClick={closeReviewSettings}>
-                <Icon name="x" size={16} />
-              </button>
-            </div>
-            <div className="overflow-y-auto px-4 py-4 desktop:px-5">
-              {reviewSettingsEditor(
-                reviewSettingsDraft,
-                rowCarriesReviews(reviewSettingsHook),
-                rowCarriesLabels(reviewSettingsHook)
-              )}
-              {/* Repository-wide, so it saves itself rather than riding the row's PUT; an installation row has no repository to keep it on. */}
-              {!reviewSettingsHook.installationAccount && reviewSettingsDraft.kind !== 'azure-devops' && (
-                <div className="mt-4">
-                  <TrustedUsersField
-                    hookId={reviewSettingsHook.id}
-                    provider={reviewSettingsDraft.kind}
-                    flushRef={trustedUsersFlush}
-                  />
-                </div>
-              )}
-              {reviewSettingsError && (
-                <div className="mt-3 flex items-start gap-2 rounded-md border border-(--status-error) bg-(--status-error-soft) px-3 py-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
-                  <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
-                  {reviewSettingsError}
-                </div>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-(--border-subtle) px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] desktop:px-5 desktop:py-3">
-              <Button variant="ghost" onClick={closeReviewSettings}>
-                {t('reviewDialog.cancel')}
-              </Button>
-              <button
-                type="button"
-                disabled={reviewSettingsSaving || reviewSettingsBlocked}
-                onClick={() => void saveReviewSettings()}
-                className={`dsbtn dsbtn-primary ${
-                  reviewSettingsSaving || reviewSettingsBlocked ? 'cursor-default opacity-50' : ''
-                }`}
-              >
-                <Icon name="check" size={15} />
-                {reviewSettingsSaving ? t('reviewDialog.saving') : t('reviewDialog.save')}
-              </button>
-            </div>
+            )}
+            {reviewSettingsError && (
+              <div className="mt-3 flex items-start gap-2 rounded-md border border-(--status-error) bg-(--status-error-soft) px-3 py-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+                <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
+                {reviewSettingsError}
+              </div>
+            )}
+          </DialogBody>
+          {/* The sheet's own footer on a phone clears the home indicator, which `.modalfoot` alone does not. */}
+          <div className="modalfoot justify-end max-desktop:pb-[calc(15px+env(safe-area-inset-bottom))]">
+            <Button variant="ghost" onClick={closeReviewSettings}>
+              {t('reviewDialog.cancel')}
+            </Button>
+            <button
+              type="button"
+              disabled={reviewSettingsSaving || reviewSettingsBlocked}
+              onClick={() => void saveReviewSettings()}
+              className={`dsbtn dsbtn-primary ${
+                reviewSettingsSaving || reviewSettingsBlocked ? 'cursor-default opacity-50' : ''
+              }`}
+            >
+              <Icon name="check" size={15} />
+              {reviewSettingsSaving ? t('reviewDialog.saving') : t('reviewDialog.save')}
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {/* Mobile agent-actions bottom sheet (Pause/Unpause / Delete) — same open-state as the
