@@ -31,7 +31,7 @@ export const Heartbeat = z.object({
   activeSessions: z.number().int(),
   // Session environments live on this machine, its own isolated sessions included, whoever holds the session (session-executors.md §6); `activeSessions` keeps its meaning.
   hostedSessions: z.number().int().min(0).optional(),
-  degradedScopes: z.array(z.string()).default([]), // e.g. expired-lease bindings (§6)
+  degradedScopes: z.array(z.string()).default([]), // unservable agent ids, and `integration:<id>` for an inbound connection that is down
   // Duty lease exchange (k8s daemons only; frames/duty.ts). Absent ⇒ this daemon
   // does not participate in the duty ledger and the CP-side path stays dormant.
   duties: HeartbeatDuties.optional()

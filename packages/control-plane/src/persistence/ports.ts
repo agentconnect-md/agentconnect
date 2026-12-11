@@ -485,6 +485,8 @@ export interface DaemonRepo {
   list(orgId?: OrgId, viewer?: ViewCtx): Promise<DaemonRecord[]>
   /** Display/placement fleet including install-wide pool members. */
   listAvailable(orgId: OrgId, viewer?: ViewCtx): Promise<DaemonRecord[]>
+  /** Which of these integrations a daemon of the org or the pool, heartbeating since `since`, reports as disconnected. */
+  disconnectedIntegrations(orgId: OrgId, integrationIds: readonly string[], since: Date): Promise<Set<string>>
 }
 
 // ───────────────────────────────────────────────────────────────────────────

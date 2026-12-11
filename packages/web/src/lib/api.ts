@@ -1195,6 +1195,7 @@ export interface IntegrationDto {
   region?: 'feishu' | 'lark' // feishu integrations only: which open-platform gateway
   createdAt: string // ISO-8601
   channels: IntegrationChannelDto[]
+  disconnected?: boolean // a live daemon reports its inbound connection down
 }
 
 // `/bots` row — a durable bot identity. It outlives the integration installing

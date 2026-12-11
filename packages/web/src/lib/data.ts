@@ -2430,6 +2430,8 @@ export interface IntegrationRow {
   rejected?: boolean
   /** The platform's own code behind `revoked`, else behind `rejected`, when one was recorded. */
   credentialCode?: string | null
+  /** A live daemon reports this integration's inbound connection down, so it receives nothing. */
+  disconnected?: boolean
   channels: IntegrationChannelRow[]
 }
 

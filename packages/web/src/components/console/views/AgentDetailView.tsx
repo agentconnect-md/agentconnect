@@ -269,7 +269,7 @@ function IntegrationStatePill({
   agentOffline,
   mobile
 }: {
-  integration: Pick<IntegrationRow, 'platform' | 'revoked' | 'rejected' | 'credentialCode'>
+  integration: Pick<IntegrationRow, 'platform' | 'revoked' | 'rejected' | 'credentialCode' | 'disconnected'>
   agentOffline: boolean
   mobile: boolean
 }) {
@@ -291,7 +291,7 @@ function IntegrationStatePill({
       </span>
     )
   }
-  if (agentOffline) {
+  if (agentOffline || integration.disconnected) {
     return (
       <span className={`${shape} bg-(--surface-active) text-(--text-tertiary)`}>
         <span className="dot h-[6px] w-[6px] bg-(--text-disabled)" />

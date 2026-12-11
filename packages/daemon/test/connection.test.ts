@@ -178,15 +178,18 @@ describe('SlackConnection socket restart', () => {
     socket.emit('reconnecting')
     await vi.advanceTimersByTimeAsync(119_000)
     expect(app.stop).not.toHaveBeenCalled()
+    expect(conn.socketDown).toBe(false)
 
     await vi.advanceTimersByTimeAsync(1_000)
     expect(app.stop).toHaveBeenCalledTimes(1)
     expect(app.start).toHaveBeenCalledTimes(1)
+    expect(conn.socketDown).toBe(true)
 
     await vi.advanceTimersByTimeAsync(120_000)
     expect(app.start).toHaveBeenCalledTimes(2)
 
     socket.emit('connected')
+    expect(conn.socketDown).toBe(false)
     await vi.advanceTimersByTimeAsync(240_000)
     expect(app.start).toHaveBeenCalledTimes(2)
     await conn.stop()
@@ -202,6 +205,7 @@ describe('SlackConnection socket restart', () => {
 
     expect(app.stop).not.toHaveBeenCalled()
     expect(app.start).not.toHaveBeenCalled()
+    expect(conn.socketDown).toBe(false)
     await conn.stop()
   })
 

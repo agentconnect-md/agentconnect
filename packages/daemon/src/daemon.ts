@@ -22809,6 +22809,9 @@ export class Daemon {
     for (const cpRule of this.cpRouting?.effectiveRules() ?? []) {
       if (!this.resolveCpAgent(cpRule.agentId)) out.add(cpRule.agentId)
     }
+    for (const [integrationId, conn] of this.connByIntegration) {
+      if (conn.socketDown) out.add(`integration:${integrationId}`)
+    }
     return [...out]
   }
 
