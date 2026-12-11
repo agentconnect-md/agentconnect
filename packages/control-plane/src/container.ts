@@ -3036,6 +3036,7 @@ export function buildContainer(
       assignment: repos.assignment,
       memberSet: repos.memberSet,
       dutyGroup: repos.dutyGroup,
+      daemon: repos.daemon,
       daemonLifecycleOp: repos.daemonLifecycleOp,
       cron: repos.cron,
       hook: repos.hook,

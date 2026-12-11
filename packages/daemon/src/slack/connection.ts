@@ -1519,6 +1519,7 @@ export class SlackConnection implements PlatformConnection {
   private owedStops = new Map<string, { timer: NodeJS.Timeout }>()
   /** Armed while the socket is down: the SDK abandons its reconnect for good when the request for a new URL fails. */
   private socketRestart: NodeJS.Timeout | undefined
+  private down = false
   private stopped = false
   botUserId = ''
   /** The appToken this socket is keyed by (one socket per unique appToken). */
@@ -1849,11 +1850,17 @@ export class SlackConnection implements PlatformConnection {
     this.app.onSocketState?.((up) => this.noteSocketState(up))
   }
 
+  /** True once the socket has stayed down long enough to be restarted, until Slack's hello. */
+  get socketDown(): boolean {
+    return this.down
+  }
+
   /** Disarms the restart on Slack's hello and arms it when the SDK begins a reconnect. */
   private noteSocketState(up: boolean): void {
     if (up) {
       clearTimeout(this.socketRestart)
       this.socketRestart = undefined
+      this.down = false
     } else if (!this.stopped && !this.socketRestart) {
       this.socketRestart = setTimeout(() => void this.restartSocket(), SOCKET_RESTART_AFTER_MS)
       this.socketRestart.unref?.()
@@ -1864,6 +1871,7 @@ export class SlackConnection implements PlatformConnection {
   private async restartSocket(): Promise<void> {
     this.socketRestart = undefined
     if (this.stopped) return
+    this.down = true
     this.noteSocketState(false)
     this.deps.log?.warn('slack: socket still down, restarting it')
     try {

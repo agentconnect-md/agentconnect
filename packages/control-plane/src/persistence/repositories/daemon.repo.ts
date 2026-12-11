@@ -36,6 +36,8 @@ type DaemonWithUsers = Daemon & {
   setMembership?: { setId: string } | null
 }
 const withUsers = { createdBy: true, lastModifiedBy: true, setMembership: { select: { setId: true } } } as const
+/** The heartbeat `degradedScopes` prefix a daemon puts on an integration whose inbound connection is down. */
+const INTEGRATION_SCOPE = 'integration:'
 
 function toRecord(d: DaemonWithUsers): DaemonRecord {
   return {
@@ -523,5 +525,23 @@ export class PgDaemonRepo implements DaemonRepo {
       include: withUsers
     })
     return rows.map(toRecord)
+  }
+
+  async disconnectedIntegrations(orgId: OrgId, integrationIds: readonly string[], since: Date): Promise<Set<string>> {
+    if (integrationIds.length === 0) return new Set()
+    const scopes = new Set(integrationIds.map((id) => `${INTEGRATION_SCOPE}${id}`))
+    const rows = await this.db.daemon.findMany({
+      where: {
+        OR: [{ orgId }, { orgId: null, clusterIdentity: { not: null } }],
+        lastSeenAt: { gte: since },
+        degradedScopes: { hasSome: [...scopes] }
+      },
+      select: { degradedScopes: true }
+    })
+    const out = new Set<string>()
+    for (const row of rows) {
+      for (const scope of row.degradedScopes) if (scopes.has(scope)) out.add(scope.slice(INTEGRATION_SCOPE.length))
+    }
+    return out
   }
 }

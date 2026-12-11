@@ -387,6 +387,7 @@ export function integrationRowFromDto(
     revoked,
     rejected: !!bot?.credentialRejectedAt,
     credentialCode: (revoked ? bot?.revokedCode : bot?.credentialRejectedCode) ?? null,
+    disconnected: d.disconnected ?? false,
     channels: d.channels.map((c) => ({
       channelId: c.channelId,
       isCodeSession: c.isCodeSession ?? false,

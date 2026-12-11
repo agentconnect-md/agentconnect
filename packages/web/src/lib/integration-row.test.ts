@@ -62,6 +62,11 @@ describe('integrationRowFromDto', () => {
     expect(plain.decision).toBeNull()
   })
 
+  it('carries a disconnected report, and its absence reads as connected', () => {
+    expect(integrationRowFromDto({ ...dto(), disconnected: true }, new Map(), new Map()).disconnected).toBe(true)
+    expect(integrationRowFromDto(dto(), new Map(), new Map()).disconnected).toBe(false)
+  })
+
   it('marks a revoked integration as revoked, and only that status', () => {
     expect(integrationRowFromDto(dto({}, 'revoked'), new Map(), new Map()).revoked).toBe(true)
     expect(integrationRowFromDto(dto({}, 'active'), new Map(), new Map()).revoked).toBe(false)

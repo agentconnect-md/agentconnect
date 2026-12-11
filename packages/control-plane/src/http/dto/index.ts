@@ -1175,7 +1175,11 @@ export const IntegrationDto = z.object({
   status: z.string(),
   region: FeishuRegion.optional(), // feishu integrations only: 'feishu' | 'lark' gateway
   createdAt: z.string(), // ISO-8601
-  channels: z.array(IntegrationChannelDto)
+  channels: z.array(IntegrationChannelDto),
+  disconnected: z
+    .boolean()
+    .optional()
+    .describe('A live daemon reports that this integration cannot receive messages: its inbound connection is down.')
 })
 export const IntegrationListDto = z.array(IntegrationDto)
 
