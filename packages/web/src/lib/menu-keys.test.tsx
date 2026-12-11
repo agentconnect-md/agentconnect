@@ -3,7 +3,7 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { useMenuKeys } from './menu-keys'
+import { roveMenuFocus, useMenuKeys } from './menu-keys'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -118,5 +118,14 @@ describe('useMenuKeys', () => {
     })
     act(() => void field.dispatchEvent(composing))
     expect(host.querySelector('[data-menu]')).not.toBeNull()
+  })
+
+  it('claims the arrow keys of a menu whose items are all disabled, so the page does not scroll', () => {
+    const menu = host.appendChild(document.createElement('div'))
+    menu.innerHTML = '<button role="menuitemradio" aria-disabled="true">Opened</button>'
+    const event = new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true })
+
+    expect(roveMenuFocus(menu, event)).toBe(false)
+    expect(event.defaultPrevented).toBe(true)
   })
 })
