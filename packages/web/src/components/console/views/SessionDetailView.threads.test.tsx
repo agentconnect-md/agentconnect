@@ -481,7 +481,7 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
       }
       const tool = (status: string): SessionStep => ({
         kind: 'tool',
-        text: 'agentconnect: sendMessage',
+        text: 'mcp.agentconnect.sendMessage',
         turnId: 'create-turn',
         toolCallId: 'call-create',
         toolStatus: status,
@@ -491,7 +491,12 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
       })
       let callId = 'call-create'
       const update = async (status: string, ok?: boolean) => {
-        const body = { toolCallId: callId, rawInput: input, status, rawOutput: { ok, taskId: 'task-key' } }
+        const body = {
+          toolCallId: callId,
+          rawInput: { server: 'agentconnect', tool: 'sendMessage', arguments: input },
+          status,
+          rawOutput: { ok, taskId: 'task-key' }
+        }
         wire.toolBodies[callId] = JSON.stringify(body)
         wire.live = [
           {

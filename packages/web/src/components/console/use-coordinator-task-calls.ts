@@ -16,7 +16,12 @@ export function useCoordinatorTaskCalls(
   const candidates = new Map<string, { title: string; status?: string; body?: ToolBody }>()
   if (enabled) {
     for (const row of rows ?? []) {
-      if (row.kind !== 'tool' || row.sender !== agentId || !row.toolCallId || !isCoordinatorSendMessage(row.text ?? ''))
+      if (
+        row.kind !== 'tool' ||
+        row.sender !== agentId ||
+        !row.toolCallId ||
+        !isCoordinatorSendMessage(row.text ?? '', row.toolCallId)
+      )
         continue
       let body: ToolBody | undefined
       try {
@@ -33,7 +38,7 @@ export function useCoordinatorTaskCalls(
         (step.agentId && step.agentId !== agentId) ||
         (step.toolSessionId && step.toolSessionId !== sessionId) ||
         !step.toolCallId ||
-        !isCoordinatorSendMessage(step.text)
+        !isCoordinatorSendMessage(step.text, step.toolCallId)
       )
         continue
       const id = step.toolBody ? step.toolBody.toolCallId : step.toolCallId

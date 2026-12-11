@@ -15,6 +15,32 @@ describe('coordinator task creation evidence', () => {
       coordinatorTaskCall('sendMessage', body)
     )
   })
+  it.each(['mcp.agentconnect.sendMessage', 'mcp_agentconnect_sendMessage', 'sendMessage (agentconnect MCP Server)'])(
+    'reads the structured MCP arguments for %s',
+    (title) => {
+      expect(
+        coordinatorTaskCall(title, {
+          ...body,
+          rawInput: { server: 'agentconnect', tool: 'sendMessage', arguments: input }
+        })?.phase
+      ).toBe('starting')
+      expect(
+        coordinatorTaskCall(title, { ...body, rawInput: { server: 'other', tool: 'sendMessage', arguments: input } })
+      ).toBeUndefined()
+    }
+  )
+  it('uses qualified runtime ids for argument-bearing titles without matching arbitrary mentions', () => {
+    expect(
+      coordinatorTaskCall('sendMessage(title: Research)', { ...body, toolCallId: 'mcp_agentconnect_sendMessage__42' })
+        ?.phase
+    ).toBe('starting')
+    for (const title of [
+      'echo mcp.agentconnect.sendMessage',
+      'sendMessage (other MCP Server)',
+      'sendMessage (agentconnect MCP Server) (other MCP Server)'
+    ])
+      expect(coordinatorTaskCall(title, body)).toBeUndefined()
+  })
   it.each(['pending', 'streaming', 'pending-confirmation', 'failed', 'cancelled'])(
     'does not infer a start or success from %s',
     (status) => {
