@@ -2200,10 +2200,15 @@ export class CollabCoordinator {
     agentId: string,
     msg: NormalizedMessage,
     callMeta: CallMeta | undefined,
-    p: { reply: { text: string }; outputSuppressed?: string | undefined }
+    p: {
+      reply: { text: string; taskResult?: { finalText(): string | undefined } }
+      outputSuppressed?: string | undefined
+    }
   ): Promise<void> {
     if (callMeta?.coordinatorTaskInput) {
-      const text = p.outputSuppressed ? '' : p.reply.text.trim()
+      const text = p.outputSuppressed
+        ? ''
+        : (p.reply.taskResult ? (p.reply.taskResult.finalText() ?? '') : p.reply.text).trim()
       this.subsessionFinalOutputs.set(childKey, { text: isNoResponseBody(text) ? '' : text })
       return
     }

@@ -61,7 +61,7 @@ const reply = (id: string, request: string, task = 'a'): Turn => ({
     })
   ]
 })
-const project = (turns: Turn[]) => coordinatorTaskResults(turns, 'coordinator', 'agent', threads)
+const project = (turns: Turn[]) => coordinatorTaskResults(turns, 'agent', threads)
 
 describe('coordinator task result cards', () => {
   it('does not promote a live result for a task outside the current coordinator', () => {
@@ -82,13 +82,11 @@ describe('coordinator task result cards', () => {
   })
   it('shows a confirmed forwarding action immediately and never fills the creation with a later request', () => {
     const pending = project([input('a'), input('c', 'a')])
-    expect(pending.firstResults.size).toBe(0)
     expect(pending.forwarded.get('c')).toBe('a')
     const later = project([input('a'), input('c', 'a'), reply('later', 'c')])
-    expect(later.firstResults.size).toBe(0)
     expect(later.turns.map((turn) => turn.key)).toEqual(['a', 'c', 'later'])
   })
-  it('correlates two tasks out of order and folds only the creation result, preserving users and later results', () => {
+  it('keeps first and subsequent results in delivery order for independent tasks', () => {
     const result = project([
       input('a'),
       input('b'),
@@ -97,10 +95,18 @@ describe('coordinator task result cards', () => {
       reply('b-result', 'b', 'b'),
       reply('a-result', 'a')
     ])
-    expect(result.firstResults.get('a')?.text).toBe('Published a-result')
-    expect(result.firstResults.get('b')?.text).toBe('Published b-result')
-    expect(result.turns.map((turn) => turn.key)).toEqual(['a', 'b', 'c', 'c-result'])
+    expect(result.turns.map((turn) => turn.key)).toEqual(['a', 'b', 'c', 'c-result', 'b-result', 'a-result'])
     expect(result.turns[2]).toMatchObject({ kind: 'user', self: true, text: 'Request c' })
+  })
+  it('places live results before newer saved inputs without reordering ordinary turns', () => {
+    const at = (turn: Turn, time: number): Turn => {
+      if (turn.kind === 'user') turn.timeMs = time
+      else turn.steps[0]!.timeMs = time
+      return turn
+    }
+    const saved = [at(input('a'), 1), at(input('b'), 2), at(input('c', 'a'), 5)]
+    const live = [at(reply('b-result', 'b', 'b'), 4), at(reply('a-result', 'a'), 3)]
+    expect(project([...saved, ...live]).turns.map((turn) => turn.key)).toEqual(['a', 'b', 'a-result', 'b-result', 'c'])
   })
   it('deduplicates live/history overlap by result identity and rejects internal reports', () => {
     const internal = reply('report', 'a')
@@ -115,18 +121,16 @@ describe('coordinator task result cards', () => {
       internal,
       reply('published', 'a'),
       reply('published', 'a'),
-      reply('follow-up', 'c'),
-      reply('follow-up', 'c')
+      reply('follow-up', 'a'),
+      reply('follow-up', 'a')
     ])
-    expect(result.firstResults.get('a')?.text).toBe('Published published')
-    expect(result.turns.map((turn) => turn.key)).toEqual(['a', 'follow-up'])
+    expect(result.turns.map((turn) => turn.key)).toEqual(['a', 'published', 'follow-up'])
   })
   it('does not infer a task handoff for ordinary thread replies or join another task by request alone', () => {
     const ordinary = input('c', 'ordinary-thread')
     if (ordinary.kind === 'user') delete ordinary.body
     const result = project([input('a'), ordinary, reply('wrong-task', 'a', 'b')])
     expect(result.forwarded.size).toBe(0)
-    expect(result.firstResults.size).toBe(0)
     expect(result.turns.at(-1)?.key).toBe('wrong-task')
   })
 })

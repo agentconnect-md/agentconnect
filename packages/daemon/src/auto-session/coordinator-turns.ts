@@ -34,7 +34,7 @@ interface Turn {
 /** How a turn ended for its messages without an outcome. */
 export interface SettledCoordinatorTurn {
   messages: DeliveredMessage[]
-  /** Messages left without an answer: those no call decided, and those `ignoreMessage` left. */
+  /** Messages without an answer, including ignored user messages that may still require mention fallback. */
   undecided: DeliveredMessage[]
 }
 
@@ -260,7 +260,10 @@ export class CoordinatorTurns {
     if (!turn) return undefined
     this.turns.delete(key)
     turn.clearFeedback()
-    const unanswered = (message: DeliveredMessage): boolean => (turn.outcomes.get(message.id) ?? 'ignore') === 'ignore'
+    const unanswered = (message: DeliveredMessage): boolean => {
+      const outcome = turn.outcomes.get(message.id)
+      return outcome === undefined || (outcome === 'ignore' && !message.report)
+    }
     return { messages: turn.messages, undecided: turn.messages.filter(unanswered) }
   }
 }

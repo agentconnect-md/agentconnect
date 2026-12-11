@@ -153,7 +153,7 @@ const SEND_MESSAGE_DESCRIPTION =
   'at most one of these calls. Two actions name no message: "postMessage" posts message in channel, at its root or in ' +
   'thread, and "callAgent" asks the agent toAgent with message; its answer reaches you later as a report. ' +
   'Every task handoff requests a result automatically. Answer a returned task result with replyToMessage to put it ' +
-  'in context; if you leave it unanswered, its result is shown when this turn ends.'
+  'in context; if you make no decision, its result is shown when this turn ends. Use ignoreMessage to suppress a redundant report.'
 
 const LIST_TASKS_DESCRIPTION =
   'List open work, the most recently changed first. "here" holds your own tasks in this conversation: taskId, title, ' +

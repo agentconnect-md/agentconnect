@@ -8,6 +8,8 @@ import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, DaemonRow, Session, SessionStep } from '@/lib/data'
 import { sessionFromDto, type SessionDetailDto, type SessionDto, type SessionMessageDto } from '@/lib/api'
+import { ahpSteps } from '@/lib/ahp/view'
+import type { ChatState } from '@microsoft/agent-host-protocol'
 
 const ROOT = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
 const LATER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
@@ -428,7 +430,7 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
     expect(messages[2]?.textContent).toContain('Use a warm cache.')
   })
 
-  it.each(['live', 'overlap', 'playground'] as const)(
+  it.each(['live', 'overlap', 'playground', 'ahp'] as const)(
     'shows task results once with %s delivery and after reload',
     async (mode) => {
       const taskReply = (id: string, input: string) => ({
@@ -467,17 +469,23 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
           participants: [],
           readable: true,
           running: true,
-          task: { sessionId: 'task-1', title: 'Stock prices', state: 'open' }
+          task: {
+            sessionId: 'task-1',
+            title: 'Stock prices',
+            state: 'open',
+            summary: 'A task summary that stays out of the creation card'
+          }
         }
       ]
       if (mode === 'playground')
         wire.pg = { ...listRow, id: 'pg_cards', realSessionId: 'session-1', platform: 'playground' }
       const saved = wire.messages
       if (mode !== 'overlap') wire.messages = saved.filter((m) => (m as SessionMessageDto).sender !== 'agent-1')
-      wire.live = [
+      const live: SessionStep[] = [
         {
           kind: 'done',
           turnId: 'live-first',
+          observedAtMs: 1_700_000_002_000,
           agentId: 'agent-1',
           thread: ROOT,
           text: 'First published price',
@@ -486,18 +494,47 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
         {
           kind: 'done',
           turnId: 'live-apple',
+          observedAtMs: 1_700_000_004_000,
           agentId: 'agent-1',
           thread: ROOT,
           text: 'Apple published price',
           taskReply: taskReply('apple', 'later-input')
         }
       ]
+      wire.live = live
+      if (mode === 'ahp')
+        wire.live = ahpSteps(
+          {
+            resource: 'ahp-chat:/fixture',
+            title: 'Task results',
+            status: 2,
+            turns: live.map((step) => ({
+              id: step.turnId,
+              startedAt: new Date(step.observedAtMs!).toISOString(),
+              message: {
+                text: '',
+                origin: { kind: 'agent' },
+                _meta: {
+                  'agentconnect.md': { taskReply: step.taskReply },
+                  'agentconnect.md.history': { kind: 'text' }
+                }
+              },
+              responseParts: [{ kind: 'markdown', id: step.turnId, content: step.text }]
+            }))
+          } as unknown as ChatState,
+          'agent-1'
+        )
       await open()
       expect(container?.querySelectorAll('[data-task-card-result]')).toHaveLength(3)
       expect(container?.textContent?.split('First published price')).toHaveLength(2)
       expect(container?.textContent?.split('Apple published price')).toHaveLength(2)
       expect(container?.querySelector('[data-turn-handed-to]')).toBeNull()
-      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(3)
+      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(4)
+      const cards = [...container!.querySelectorAll('[data-task-result-card]')]
+      expect(cards[0]?.textContent).toBe('Stock prices')
+      expect(cards[0]?.querySelector('[data-task-card-result]')).toBeNull()
+      expect(cards[1]?.textContent).toContain('First published price')
+      expect(container?.textContent).not.toContain('A task summary that stays out of the creation card')
       expect(container?.textContent).toContain('Sent to task')
       expect(container?.textContent).toContain('Check Apple')
       expect([...container!.querySelectorAll('.items-end')].some((el) => el.textContent?.includes('Check Apple'))).toBe(

@@ -5,6 +5,7 @@ import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { sessionKey } from '../src/store/local-store.js'
 import { openTestStore } from './store-support.js'
 import { Daemon } from '../src/daemon.js'
+import { FinalReplyCollector } from '../src/session/final-reply.js'
 import { WebchatTransport } from '../src/webchat/transport.js'
 import { UserTurnBody, WebchatPost, type TaskReplyFacts } from '@agentconnect.md/protocol'
 
@@ -188,7 +189,22 @@ describe('coordinator task results', () => {
     try {
       const first = await input('msg-first', 'coordinator-first', 'root-first')
       const second = await input('msg-second', 'coordinator-second', 'root-second')
-      await collab.maybeInferParentReply(key, agentId, msg, first, { reply: { text: 'First result' } })
+      const taskResult = new FinalReplyCollector()
+      taskResult.onUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'progress',
+        _meta: { codex: { phase: 'commentary' } },
+        content: { type: 'text', text: 'Looking up the source.' }
+      })
+      taskResult.onUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'final',
+        _meta: { codex: { phase: 'final_answer' } },
+        content: { type: 'text', text: 'First result' }
+      })
+      await collab.maybeInferParentReply(key, agentId, msg, first, {
+        reply: { text: 'Looking up the source.First result', taskResult }
+      })
       await complete(first)
       expect(await store.sessionMessages.pendingTaskReplies(agentId)).toHaveLength(1)
       expect((await store.sessionMessages.received(second.messageId!))?.replyState).toBe('open')
@@ -233,6 +249,18 @@ describe('coordinator task results', () => {
       await complete(explicit)
       expect(reports).toHaveLength(4)
       expect((await store.sessionMessages.received(explicit.messageId!))?.replyState).toBe('replied')
+      const noFinal = await input('msg-no-final', 'coordinator-first', 'root-first')
+      const progressOnly = new FinalReplyCollector()
+      progressOnly.onUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        _meta: { codex: { phase: 'commentary' } },
+        content: { type: 'text', text: 'Checking.' }
+      })
+      await collab.maybeInferParentReply(key, agentId, msg, noFinal, {
+        reply: { text: 'Checking.', taskResult: progressOnly }
+      })
+      await complete(noFinal)
+      expect(reports.at(-1)).toMatchObject({ text: 'The task finished without a result.' })
       expect(await complete({ ...second, coordinatorTaskInput: false })).toBe(false)
     } finally {
       await store.close()

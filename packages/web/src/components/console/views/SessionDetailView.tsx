@@ -3191,13 +3191,8 @@ export default function SessionDetailView() {
   })
   // In the roots view the coordinator's work in a thread is drawn in that thread's panel, not on the main timeline.
   const taskResults = webTaskCards
-    ? coordinatorTaskResults(
-        builtTurns,
-        session.realSessionId ?? session.id,
-        session.agentId ?? '',
-        threadsView ? threadSummaries : new Map()
-      )
-    : { turns: builtTurns, firstResults: new Map<string, FmtStep>(), forwarded: new Map<string, string>() }
+    ? coordinatorTaskResults(builtTurns, session.agentId ?? '', threadsView ? threadSummaries : new Map())
+    : { turns: builtTurns, forwarded: new Map<string, string>() }
   const { main: turns, byThread: threadWork } = threadsView
     ? splitThreadWork(taskResults.turns, session.agentId)
     : { main: taskResults.turns, byThread: EMPTY_THREAD_WORK }
@@ -3268,9 +3263,7 @@ export default function SessionDetailView() {
       >
         <RootThreadFooter
           part={part}
-          {...(webTaskCards && part === 'card'
-            ? { resultText: forwarded ? tt('sentToTask') : (taskResults.firstResults.get(rootId)?.text ?? '') }
-            : {})}
+          {...(webTaskCards && part === 'card' ? { resultText: forwarded ? tt('sentToTask') : '' } : {})}
           {...(part === 'card' && owner
             ? {
                 from: {
@@ -3303,6 +3296,7 @@ export default function SessionDetailView() {
       <div className={part === 'line' ? '-mt-[6px] flex w-full' : 'flex w-full'}>
         <RootThreadFooter
           part={part}
+          {...(webTaskCards && part === 'card' ? { resultText: '' } : {})}
           agentId={session.agentId ?? ''}
           parentSessionId={session.id}
           summary={summary}
@@ -4559,6 +4553,7 @@ export default function SessionDetailView() {
                                   openedTasks={openedTaskCards.get(turn.key) ?? []}
                                   taskFooter={(link, opened) => (
                                     <TaskThreadFooter
+                                      {...(webTaskCards && opened ? { resultText: '' } : {})}
                                       agentId={opened ? session.agentId! : turn.agentId!}
                                       link={link}
                                       parentSessionId={

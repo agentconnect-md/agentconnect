@@ -448,6 +448,7 @@ import { StoreRetentionSweeper, resolveStoreRetentionSettings } from './store/re
 import { TranscriptRecorder, type TranscriptEvent } from './session/transcript-recorder.js'
 import { TerminalOutputFolder } from './session/terminal-output-folder.js'
 import { WorkBoundary } from './messages/message-boundary.js'
+import { FinalReplyCollector } from './session/final-reply.js'
 import { attachmentMention, type TransferSave } from './session/attachment-block.js'
 import { McpControlServer } from './mcp/control-server.js'
 import {
@@ -22286,6 +22287,7 @@ export class Daemon {
     pending.reply.attemptText = ''
     pending.reply.attemptAnswerUpdates = []
     for (const update of updates) {
+      pending.reply.taskResult?.onUpdate(update)
       this.ahpNativeTurns.get(pending)?.update(update)
       for (const action of pending.conv.onUpdate(update)) this.enqueueApply(pending, action)
     }
@@ -26002,6 +26004,7 @@ export class Daemon {
       workBoundary: new WorkBoundary(),
       chrome: {},
       reply: {
+        ...(callMeta?.coordinatorTaskInput ? { taskResult: new FinalReplyCollector() } : {}),
         text: '',
         attemptText: '',
         attemptAnswerUpdates: [],
@@ -26807,6 +26810,7 @@ export class Daemon {
         delete p.webchat.messageId
         p.webchat.messageEmitted = false
         p.reply.text = ''
+        if (p.reply.taskResult) p.reply.taskResult = new FinalReplyCollector()
       }
       this.evalHooks.emit({
         type: 'turn.context_changed',
@@ -30199,6 +30203,7 @@ export class Daemon {
       this.armFeishuStream(p)
       this.armSlackStream(p)
     }
+    if (!p.plan.stageAnswer || !isAnswerChunk) p.reply.taskResult?.onUpdate(update)
     // Full activity log (tool/reasoning), recorded regardless of output mode.
     for (const ev of p.rec.onUpdate(update))
       await this.recordEvent(

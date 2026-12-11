@@ -816,26 +816,38 @@ describe('the coordinator’s outcomes', () => {
     })
   })
 
-  it('surfaces an ignored task result with its provenance, without starting another task', async () => {
+  it('publishes distinct replies to one input, respects explicit ignore, and keeps undecided-result fallback', async () => {
     const { sessions, ctx, dispatched, posted } = await setup()
     const taskReply = { taskId: 'task-1', messageId: 'msg-result', inReplyTo: 'msg-request', title: 'Check build' }
-    const report = deliveredMessage(
-      {
-        ...slack('9.9'),
-        source: 'agent',
-        sessionThread: COORDINATOR,
-        parentReport: true,
-        text: 'Build passed',
-        turnBody: { taskReply }
-      },
-      'int-bot-a'
-    )
-    sessions.beginTurn(coordinatorKey, 'bot-a', [report])
-    await sessions.decide(ctx, { action: 'ignoreMessage', messageId: report.id, reason: 'already handled' })
+    const report = (id: string, text: string) =>
+      deliveredMessage(
+        {
+          ...slack(id),
+          source: 'agent',
+          sessionThread: COORDINATOR,
+          parentReport: true,
+          text,
+          turnBody: { taskReply: { ...taskReply, messageId: `msg-${id}` } }
+        },
+        'int-bot-a'
+      )
+    const explicit = report('9.1', 'Raw result')
+    sessions.beginTurn(coordinatorKey, 'bot-a', [explicit])
+    await sessions.decide(ctx, { action: 'replyToMessage', messageId: explicit.id, message: 'Published result' })
+    await sessions.settleTurn(coordinatorKey, 'bot-a', 'answered')
+    const duplicate = report('9.2', 'A duplicate completion report')
+    sessions.beginTurn(coordinatorKey, 'bot-a', [duplicate])
+    await expect(
+      sessions.decide(ctx, { action: 'ignoreMessage', messageId: duplicate.id, reason: 'already handled' })
+    ).resolves.toMatchObject({ ok: true })
     await sessions.settleTurn(coordinatorKey, 'bot-a', 'answered')
     await sessions.settleTurn(coordinatorKey, 'bot-a', 'answered')
-    expect(posted).toHaveLength(1)
-    expect(posted[0]).toMatchObject({ text: 'Build passed', msg: { turnBody: { taskReply } } })
+    expect(posted.map((p) => p.text)).toEqual(['Published result'])
+    const later = report('9.3', 'A meaningful additional result')
+    sessions.beginTurn(coordinatorKey, 'bot-a', [later])
+    await sessions.settleTurn(coordinatorKey, 'bot-a', 'answered')
+    expect(posted.map((p) => p.text)).toEqual(['Published result', 'A meaningful additional result'])
+    expect(posted[1]).toMatchObject({ msg: { turnBody: { taskReply: { ...taskReply, messageId: 'msg-9.3' } } } })
     expect(dispatched).toEqual([])
   })
 

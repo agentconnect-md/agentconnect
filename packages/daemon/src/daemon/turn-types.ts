@@ -11,6 +11,7 @@ import type { KeyGrant } from '../key-server/client.js'
 import type { NormalizedMessage } from '../messages/normalized.js'
 import type { SessionMessageKind } from '../store/session-messages.js'
 import type { WorkBoundary } from '../messages/message-boundary.js'
+import type { FinalReplyCollector } from '../session/final-reply.js'
 import type { ApprovalWait } from '../permissions/coordinator.js'
 import type { GithubTurnState } from '../platforms/github/turn-output.js'
 import type { ModelProviderTarget } from '../runtimes/model-provider-config.js'
@@ -592,9 +593,10 @@ export interface TurnChromeCursors {
   lastStatusBar?: string
 }
 
-/** What one turn has said so far: the raw stream, the generation-local attempt held behind
- *  the context fence, and the pointers to what is actually posted. */
+/** A turn's raw stream, fenced generation-local attempt, and published output pointers. */
 export interface ReplyAccumulator {
+  // Coordinator task completion uses the final answer, while the transcript retains all progress.
+  taskResult?: FinalReplyCollector
   /** Complete raw assistant text, used only as input to opt-in memory distillation. */
   text: string
   /** IM answer text staged since the last committed segment boundary; the final
