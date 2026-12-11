@@ -3866,7 +3866,6 @@
         }
       },
       "reviewDialog": {
-        "close": "Close",
         "cancel": "Cancel",
         "saving": "Saving…",
         "save": "Save"

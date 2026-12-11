@@ -192,9 +192,7 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     decision chain sheet (it isolates what is beneath with `inert`), the image
     lightboxes, `SessionDock`'s mobile mode, the heads of the decision rules
     dialogs, and the heads whose title is not 16px (Change plan and its plan
-    picker, the two share dialogs, keyboard shortcuts, Connect your AI). The
-    code host review settings dialog in `AgentDetailView` is hand-written too
-    and still has to move onto `Dialog`.
+    picker, the two share dialogs, keyboard shortcuts, Connect your AI).
 
 ## Worked example
 
