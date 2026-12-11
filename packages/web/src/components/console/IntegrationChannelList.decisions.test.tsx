@@ -197,10 +197,11 @@ async function pick(label: string) {
 }
 
 /** The Apply to all confirmation, portalled to the body beside the rules editor, and its buttons. */
+// The confirmation is drawn inside the rules dialog it belongs to, so the innermost match is the one.
 const applyAllDialog = () =>
-  [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((d) =>
-    d.textContent?.includes('Existing rules on this bot’s channels will be replaced.')
-  )
+  [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
+    .reverse()
+    .find((d) => d.textContent?.includes('Existing rules on this bot’s channels will be replaced.'))
 const inApplyAll = (label: string) =>
   [...(applyAllDialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label)
 

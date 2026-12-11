@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { Dialog } from '@/components/ui/Dialog'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { useOrgs } from '@/lib/org-context'
 import {
@@ -263,13 +264,6 @@ export function DecisionBindingStrip({
     setBindingDraft(bindingKey, null)
     requestAnimationFrame(() => focusEntry(bindingKey))
   }, [bindingKey, setBindingDraft])
-  const open = draft !== null
-  useEffect(() => {
-    if (!open || busy || historyOpen) return
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && collapse()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open, busy, historyOpen, collapse])
 
   const historyLink = (conversation || evaluations) && saved && (
     <button
@@ -422,257 +416,247 @@ export function DecisionBindingStrip({
   const dialogLabel = channelName ? `${channelName} · ${t('binding.rulesTitleBare')}` : t('binding.rulesTitleBare')
 
   return createPortal(
-    <>
-      <div className="scrim" onClick={busy ? undefined : collapse}>
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={dialogLabel}
-          className="modal max-w-[720px]"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <div className="modalhead">
-            <Icon name="split" size={16} className="flex-none text-(--text-tertiary)" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-sans text-[16px] font-semibold leading-normal">
-                {channelName
-                  ? t.rich('binding.rulesTitle', {
-                      channel: channelName,
-                      name: (chunks) => <span className="mono">{chunks}</span>
-                    })
-                  : t('binding.rulesTitleBare')}
-              </span>
-              {agentName && (
-                <span className="mt-[2px] block font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                  {t.rich(surface === 'api' ? 'binding.rulesSubtitleApi' : 'binding.rulesSubtitle', {
-                    agent: agentName,
-                    name: (chunks) => <span className="mono text-(--text-secondary)">{chunks}</span>
-                  })}
-                </span>
-              )}
+    <Dialog onClose={collapse} busy={busy} dismissOnBackdrop className="max-w-[720px]" ariaLabel={dialogLabel}>
+      <div className="modalhead">
+        <Icon name="split" size={16} className="flex-none text-(--text-tertiary)" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-sans text-[16px] font-semibold leading-normal">
+            {channelName
+              ? t.rich('binding.rulesTitle', {
+                  channel: channelName,
+                  name: (chunks) => <span className="mono">{chunks}</span>
+                })
+              : t('binding.rulesTitleBare')}
+          </span>
+          {agentName && (
+            <span className="mt-[2px] block font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+              {t.rich(surface === 'api' ? 'binding.rulesSubtitleApi' : 'binding.rulesSubtitle', {
+                agent: agentName,
+                name: (chunks) => <span className="mono text-(--text-secondary)">{chunks}</span>
+              })}
             </span>
-            <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={busy} onClick={collapse}>
-              <Icon name="x" size={16} />
-            </button>
-          </div>
-          <div className="modalbody flex flex-col gap-3">
-            <fieldset disabled={!canWrite || busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
-              <div className="fld">
-                <span className="fldlbl">{t('binding.decision')}</span>
-                <div className="flex flex-wrap items-center gap-[9px]">
-                  <DecisionPicker
-                    decisions={decisions}
-                    value={activeDraft.decisionId}
-                    loading={loading}
-                    disabled={!canWrite || busy}
-                    triggerClassName="block w-[280px] min-w-0 max-w-full max-desktop:w-full"
-                    // Re-picking the current Decision keeps the draft, so a repair is never reseeded with defaults.
-                    onSelect={(entry) => {
-                      if (entry.id !== activeDraft.decisionId) change(entry.id, defaultConditionFor(entry))
-                    }}
-                    create={{
-                      href: `${orgPath('/decisions/new')}?returnTo=${encodeURIComponent(returnTo)}`,
-                      onClick: () => beginInlineCreate(bindingKey)
-                    }}
-                  />
-                  {decision && (
-                    <>
-                      <Link
-                        href={orgPath(`/decisions/${encodeURIComponent(decision.id)}`)}
-                        className="lnk gap-[6px] text-[11.5px] font-medium"
-                      >
-                        <Icon name="pencil" size={12} />
-                        {t('viewAndEdit')}
-                      </Link>
-                      <span className="mono text-[11px] text-(--text-tertiary)">
-                        {t(`types.${decision.question.type}`)} · {decision.model}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {decision && when ? (
-                <div className="fld">
-                  <span className="fldlbl">{t('binding.triggerWhen')}</span>
-                  <DecisionConditionFields
-                    question={decision.question}
-                    value={when}
-                    onChange={(next) => change(decision.id, next)}
-                    issues={issues}
-                  />
-                </div>
-              ) : decision ? (
-                <div className="fld">
-                  <span className="fldlbl">{t('binding.triggerWhen')}</span>
-                  <span className="flex flex-wrap items-center gap-[9px]">
-                    <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                      {t('binding.noInterval')}
-                    </span>
-                    <button
-                      type="button"
-                      className="lnk text-[11.5px] font-medium"
-                      onClick={() => change(decision.id, defaultConditionFor(decision))}
-                    >
-                      {t('binding.setInterval')}
-                    </button>
-                  </span>
-                </div>
-              ) : (
-                <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                  {loading ? t('loading') : decisions.length ? t('binding.pickDecision') : t('binding.noDecisions')}
-                </span>
-              )}
-              {gate && (
-                <GateChainFields
-                  value={gate}
-                  decisions={decisions}
-                  disabled={!canWrite || busy}
-                  onChange={(next) =>
-                    setBindingDraft(bindingKey, {
-                      decisionId: next.decisionId,
-                      when: next.when,
-                      steps: next.steps,
-                      nextStepId: next.nextStepId,
-                      elseStepId: next.elseStepId,
-                      phase: 'editing'
-                    })
-                  }
-                />
-              )}
-            </fieldset>
-
-            {awaiting && <Note icon="info">{invalidText}</Note>}
-
-            {decision && invalidText && !awaiting && (
-              <div className="flex items-start gap-[9px] rounded-md border border-(--red-500) bg-(--status-error-soft) px-[13px] py-[10px] font-sans text-[12.5px] font-normal leading-[1.55]">
-                <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
-                <span>{invalidText}</span>
-              </div>
-            )}
-
-            {activeDraft.phase === 'error' && activeDraft.error && (
-              <div
-                role="alert"
-                className="flex items-start gap-[9px] rounded-md border border-(--red-500) bg-(--status-error-soft) px-[13px] py-[10px] font-sans text-[12.5px] font-normal leading-[1.55]"
-              >
-                <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
-                <span>{saveErrorText(t, activeDraft.error)}</span>
-              </div>
-            )}
-
-            {decision && (
-              <div className="flex flex-wrap items-center gap-[14px]">
-                <button
-                  type="button"
-                  className="lnk gap-[6px] text-[11.5px] font-medium"
-                  aria-expanded={helpOpen}
-                  onClick={() => setHelpOpen((value) => !value)}
-                >
-                  <Icon name={helpOpen ? 'chevron-down' : 'chevron-right'} size={12} />
-                  {t('binding.howThisWorks')}
-                </button>
-                {tries && canWrite && (
-                  <button
-                    type="button"
-                    className="lnk gap-[6px] text-[11.5px] font-medium"
-                    aria-expanded={tryOpen}
-                    onClick={() => setTryOpen((value) => !value)}
-                  >
-                    <Icon name={tryOpen ? 'chevron-down' : 'chevron-right'} size={12} />
-                    {t('binding.tryMessage')}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {decision && helpOpen && (
-              <div className="flex flex-col gap-1">
-                {surface === 'api' ? (
-                  <Note icon="message-square-text">{t('binding.helpApiText')}</Note>
-                ) : (
-                  <>
-                    <Note icon="messages-square">{t('binding.helpMentions')}</Note>
-                    <Note icon="clock">{t('binding.helpHistory')}</Note>
-                  </>
-                )}
-                <Note icon="shield-exclamation-point">{t('binding.helpUnavailable')}</Note>
-              </div>
-            )}
-
-            {decision && when && tries && canWrite && (
-              <DecisionGateTry
-                source={tries}
-                decision={decision}
-                when={when}
-                binding={gate ?? undefined}
-                agentName={agentName}
-                open={tryOpen}
-              />
-            )}
-
+          )}
+        </span>
+        <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={busy} onClick={collapse}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <div className="modalbody flex flex-col gap-3">
+        <fieldset disabled={!canWrite || busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <div className="fld">
+            <span className="fldlbl">{t('binding.decision')}</span>
             <div className="flex flex-wrap items-center gap-[9px]">
-              {canWrite && (
+              <DecisionPicker
+                decisions={decisions}
+                value={activeDraft.decisionId}
+                loading={loading}
+                disabled={!canWrite || busy}
+                triggerClassName="block w-[280px] min-w-0 max-w-full max-desktop:w-full"
+                // Re-picking the current Decision keeps the draft, so a repair is never reseeded with defaults.
+                onSelect={(entry) => {
+                  if (entry.id !== activeDraft.decisionId) change(entry.id, defaultConditionFor(entry))
+                }}
+                create={{
+                  href: `${orgPath('/decisions/new')}?returnTo=${encodeURIComponent(returnTo)}`,
+                  onClick: () => beginInlineCreate(bindingKey)
+                }}
+              />
+              {decision && (
                 <>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    className="max-desktop:flex-1"
-                    disabled={!!invalidText || busy || !decision}
-                    onClick={() => void save()}
+                  <Link
+                    href={orgPath(`/decisions/${encodeURIComponent(decision.id)}`)}
+                    className="lnk gap-[6px] text-[11.5px] font-medium"
                   >
-                    {busy ? t('binding.saving') : t('save')}
-                  </Button>
-                  {retryable && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="max-desktop:flex-1"
-                      onClick={() => void save(lastWrite.current ?? onSave)}
-                    >
-                      {t('binding.retry')}
-                    </Button>
-                  )}
-                </>
-              )}
-              <Button variant="secondary" size="sm" className="max-desktop:flex-1" disabled={busy} onClick={collapse}>
-                {canWrite ? t('cancel') : t('binding.close')}
-              </Button>
-              {historyLink}
-              {canWrite && applyAll && (
-                <>
-                  <span className="flex-1" />
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="max-desktop:w-full"
-                    disabled={!!invalidText || busy || !decision}
-                    onClick={() => setAskingApplyAll(true)}
-                  >
-                    <Icon name="copy-check" size={13} />
-                    {t('binding.applyAll')}
-                  </Button>
-                  {askingApplyAll && (
-                    <ConfirmationDialog
-                      title={t('binding.applyAllTitle', { count: applyAll.count })}
-                      confirmLabel={t('binding.apply')}
-                      onConfirm={() => {
-                        setAskingApplyAll(false)
-                        void save(applyToAll)
-                      }}
-                      onClose={() => setAskingApplyAll(false)}
-                    >
-                      {t('binding.applyAllBody')}
-                    </ConfirmationDialog>
-                  )}
+                    <Icon name="pencil" size={12} />
+                    {t('viewAndEdit')}
+                  </Link>
+                  <span className="mono text-[11px] text-(--text-tertiary)">
+                    {t(`types.${decision.question.type}`)} · {decision.model}
+                  </span>
                 </>
               )}
             </div>
           </div>
+
+          {decision && when ? (
+            <div className="fld">
+              <span className="fldlbl">{t('binding.triggerWhen')}</span>
+              <DecisionConditionFields
+                question={decision.question}
+                value={when}
+                onChange={(next) => change(decision.id, next)}
+                issues={issues}
+              />
+            </div>
+          ) : decision ? (
+            <div className="fld">
+              <span className="fldlbl">{t('binding.triggerWhen')}</span>
+              <span className="flex flex-wrap items-center gap-[9px]">
+                <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                  {t('binding.noInterval')}
+                </span>
+                <button
+                  type="button"
+                  className="lnk text-[11.5px] font-medium"
+                  onClick={() => change(decision.id, defaultConditionFor(decision))}
+                >
+                  {t('binding.setInterval')}
+                </button>
+              </span>
+            </div>
+          ) : (
+            <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+              {loading ? t('loading') : decisions.length ? t('binding.pickDecision') : t('binding.noDecisions')}
+            </span>
+          )}
+          {gate && (
+            <GateChainFields
+              value={gate}
+              decisions={decisions}
+              disabled={!canWrite || busy}
+              onChange={(next) =>
+                setBindingDraft(bindingKey, {
+                  decisionId: next.decisionId,
+                  when: next.when,
+                  steps: next.steps,
+                  nextStepId: next.nextStepId,
+                  elseStepId: next.elseStepId,
+                  phase: 'editing'
+                })
+              }
+            />
+          )}
+        </fieldset>
+
+        {awaiting && <Note icon="info">{invalidText}</Note>}
+
+        {decision && invalidText && !awaiting && (
+          <div className="flex items-start gap-[9px] rounded-md border border-(--red-500) bg-(--status-error-soft) px-[13px] py-[10px] font-sans text-[12.5px] font-normal leading-[1.55]">
+            <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
+            <span>{invalidText}</span>
+          </div>
+        )}
+
+        {activeDraft.phase === 'error' && activeDraft.error && (
+          <div
+            role="alert"
+            className="flex items-start gap-[9px] rounded-md border border-(--red-500) bg-(--status-error-soft) px-[13px] py-[10px] font-sans text-[12.5px] font-normal leading-[1.55]"
+          >
+            <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
+            <span>{saveErrorText(t, activeDraft.error)}</span>
+          </div>
+        )}
+
+        {decision && (
+          <div className="flex flex-wrap items-center gap-[14px]">
+            <button
+              type="button"
+              className="lnk gap-[6px] text-[11.5px] font-medium"
+              aria-expanded={helpOpen}
+              onClick={() => setHelpOpen((value) => !value)}
+            >
+              <Icon name={helpOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+              {t('binding.howThisWorks')}
+            </button>
+            {tries && canWrite && (
+              <button
+                type="button"
+                className="lnk gap-[6px] text-[11.5px] font-medium"
+                aria-expanded={tryOpen}
+                onClick={() => setTryOpen((value) => !value)}
+              >
+                <Icon name={tryOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+                {t('binding.tryMessage')}
+              </button>
+            )}
+          </div>
+        )}
+
+        {decision && helpOpen && (
+          <div className="flex flex-col gap-1">
+            {surface === 'api' ? (
+              <Note icon="message-square-text">{t('binding.helpApiText')}</Note>
+            ) : (
+              <>
+                <Note icon="messages-square">{t('binding.helpMentions')}</Note>
+                <Note icon="clock">{t('binding.helpHistory')}</Note>
+              </>
+            )}
+            <Note icon="shield-exclamation-point">{t('binding.helpUnavailable')}</Note>
+          </div>
+        )}
+
+        {decision && when && tries && canWrite && (
+          <DecisionGateTry
+            source={tries}
+            decision={decision}
+            when={when}
+            binding={gate ?? undefined}
+            agentName={agentName}
+            open={tryOpen}
+          />
+        )}
+
+        <div className="flex flex-wrap items-center gap-[9px]">
+          {canWrite && (
+            <>
+              <Button
+                variant="primary"
+                size="sm"
+                className="max-desktop:flex-1"
+                disabled={!!invalidText || busy || !decision}
+                onClick={() => void save()}
+              >
+                {busy ? t('binding.saving') : t('save')}
+              </Button>
+              {retryable && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="max-desktop:flex-1"
+                  onClick={() => void save(lastWrite.current ?? onSave)}
+                >
+                  {t('binding.retry')}
+                </Button>
+              )}
+            </>
+          )}
+          <Button variant="secondary" size="sm" className="max-desktop:flex-1" disabled={busy} onClick={collapse}>
+            {canWrite ? t('cancel') : t('binding.close')}
+          </Button>
+          {historyLink}
+          {canWrite && applyAll && (
+            <>
+              <span className="flex-1" />
+              <Button
+                variant="secondary"
+                size="sm"
+                className="max-desktop:w-full"
+                disabled={!!invalidText || busy || !decision}
+                onClick={() => setAskingApplyAll(true)}
+              >
+                <Icon name="copy-check" size={13} />
+                {t('binding.applyAll')}
+              </Button>
+              {askingApplyAll && (
+                <ConfirmationDialog
+                  title={t('binding.applyAllTitle', { count: applyAll.count })}
+                  confirmLabel={t('binding.apply')}
+                  onConfirm={() => {
+                    setAskingApplyAll(false)
+                    void save(applyToAll)
+                  }}
+                  onClose={() => setAskingApplyAll(false)}
+                >
+                  {t('binding.applyAllBody')}
+                </ConfirmationDialog>
+              )}
+            </>
+          )}
         </div>
       </div>
       {historyDrawer}
-    </>,
+    </Dialog>,
     document.body
   )
 }
