@@ -207,4 +207,35 @@ describe('WorkspaceFormFields', () => {
     expect(search).not.toBeNull()
     expect(document.activeElement).toBe(search)
   })
+
+  it('closes an open repository menu on Escape without closing its dialog, and hands focus back to the trigger', async () => {
+    const closeDialog = vi.fn()
+    const closeMenu = vi.fn()
+    const field = (open: boolean) => (
+      <Dialog onClose={closeDialog}>
+        <GithubRepositoryField
+          value=""
+          loading={false}
+          open={open}
+          query=""
+          onToggle={() => undefined}
+          onClose={closeMenu}
+          onQueryChange={() => undefined}
+        >
+          {null}
+        </GithubRepositoryField>
+      </Dialog>
+    )
+    await render(field(false))
+    await act(async () => root?.render(field(true)))
+
+    const search = document.querySelector<HTMLInputElement>('.fmenu input')!
+    await act(async () => {
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+
+    expect(closeMenu).toHaveBeenCalledTimes(1)
+    expect(closeDialog).not.toHaveBeenCalled()
+    expect(document.activeElement?.getAttribute('role')).toBe('button')
+  })
 })

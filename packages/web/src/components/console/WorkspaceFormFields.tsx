@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { AzureDevOpsMark, GiteaMark, GithubMark, GitlabMark } from '@/components/marks'
 import { CodeHostMark } from '@/components/console/CodeHostMark'
+import { EscapeLayer } from '@/components/console/Scrim'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { useOverlayRoot } from '@/components/ui/Dialog'
@@ -662,6 +663,12 @@ function RepositoryPickerField({
     }
   }, [open, onClose])
 
+  // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
+  const closeToTrigger = () => {
+    onClose()
+    triggerRef.current?.focus()
+  }
+
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{label}</span>
@@ -710,6 +717,7 @@ function RepositoryPickerField({
         createPortal(
           <>
             <div className="fixed inset-0 z-[1090]" onClick={onClose} />
+            <EscapeLayer onEscape={closeToTrigger} />
             <div className="fmenu fixed z-[1100] min-w-0 rounded-lg p-2 shadow-(--shadow-xl)" style={menuStyle}>
               <input
                 className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
@@ -1301,6 +1309,7 @@ export function RepositoryAccessField({
     }
   ]
   const selected = options.find((option) => option.value === value)!
+  const triggerRef = useRef<HTMLDivElement>(null)
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{label ?? t('repositoryAccess')}</span>
@@ -1316,6 +1325,16 @@ export function RepositoryAccessField({
       ) : (
         <>
           <div
+            ref={triggerRef}
+            role={readOnly ? undefined : 'button'}
+            tabIndex={readOnly ? undefined : 0}
+            aria-expanded={readOnly ? undefined : open}
+            onKeyDown={(event) => {
+              if (readOnly || (event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget)
+                return
+              event.preventDefault()
+              onToggle()
+            }}
             className={readOnly ? 'inp min-w-0 cursor-default gap-2' : 'inp min-w-0 cursor-pointer gap-2'}
             onClick={() => {
               if (!readOnly) onToggle()
@@ -1332,6 +1351,13 @@ export function RepositoryAccessField({
           {open && !readOnly && (
             <>
               <div className="fscrim" onClick={onClose} />
+              <EscapeLayer
+                // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
+                onEscape={() => {
+                  onClose()
+                  triggerRef.current?.focus()
+                }}
+              />
               <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
                 {options.map((option) => (
                   <button
@@ -1393,6 +1419,7 @@ export function WorkspaceBranchField({
   const matchingBranches = (branches ?? []).filter(
     (branch) => !query.trim() || branch.toLowerCase().includes(query.trim().toLowerCase())
   )
+  const triggerRef = useRef<HTMLDivElement>(null)
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{t('branch')}</span>
@@ -1408,6 +1435,7 @@ export function WorkspaceBranchField({
       ) : branches && branches.length > 0 ? (
         <>
           <div
+            ref={triggerRef}
             role="button"
             tabIndex={0}
             aria-expanded={open}
@@ -1436,6 +1464,13 @@ export function WorkspaceBranchField({
           {open && (
             <>
               <div className="fscrim" onClick={onClose} />
+              <EscapeLayer
+                // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
+                onEscape={() => {
+                  onClose()
+                  triggerRef.current?.focus()
+                }}
+              />
               <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
                 <input
                   className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
