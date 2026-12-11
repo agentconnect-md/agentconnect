@@ -44,11 +44,13 @@ afterEach(async () => {
 function MockStrip({
   bindingKey,
   canWrite = true,
-  agentName = 'Billing'
+  agentName = 'Billing',
+  applyAll
 }: {
   bindingKey: string
   canWrite?: boolean
   agentName?: string
+  applyAll?: { count: number; onApply: () => Promise<{ failed: string[]; cause: unknown }> }
 }) {
   store = useDecisionsPrototype()
   const { gates, bindingDrafts, setBindingDraft, setGate } = store
@@ -70,6 +72,7 @@ function MockStrip({
         padX={18}
         saved={saved}
         status={gate ? (gate.needsReview ? 'needs_review' : 'ready') : null}
+        {...(applyAll ? { applyAll } : {})}
         onSave={async (next) =>
           setGate(bindingKey, {
             decisionId: next.decisionId,
@@ -143,6 +146,14 @@ const clickText = async (scope: HTMLElement, text: string) => {
   })
 }
 
+/** A real key press: it starts at the focused element and bubbles. */
+const escape = () =>
+  act(async () => {
+    ;(document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    )
+  })
+
 const CHOICE_SUMMARY = 'billing ≥ 50%, technical ≥ 50%, sales ≥ 50%'
 
 // The pill's rules moved from its native title into the shared hover card.
@@ -185,6 +196,34 @@ describe('DecisionBindingStrip', () => {
       await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
     })
     expect(document.activeElement).toBe(pill())
+  })
+
+  it('keeps stray focus inside the rules modal and closes it on Escape', async () => {
+    await render(<MockStrip bindingKey="org-test|support-bot|#help" />)
+    const outside = document.body.appendChild(document.createElement('button'))
+    await act(async () => outside.focus())
+    expect(dialogs()[0]!.contains(document.activeElement)).toBe(true)
+    await escape()
+    expect(dialogs()).toHaveLength(0)
+    outside.remove()
+  })
+
+  it('closes only the Apply to all confirmation on Escape, keeping the rules behind it', async () => {
+    const view = await render(
+      <MockStrip
+        bindingKey="org-test|support-bot|#help"
+        applyAll={{ count: 3, onApply: async () => ({ failed: [], cause: undefined }) }}
+      />
+    )
+    await act(async () => {
+      ;[...view.querySelectorAll('button')]
+        .find((node) => node.textContent?.includes('Apply to all'))!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(dialogs()).toHaveLength(2)
+    await escape()
+    expect(dialogs()).toHaveLength(1)
+    expect(dialogs()[0]!.getAttribute('aria-label')).toBe('#help · By decision rules')
   })
 
   it('reverts the row when a fresh gate is abandoned, and keeps the saved one when an edit is', async () => {

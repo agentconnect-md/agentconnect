@@ -66,7 +66,8 @@ export function Dialog({
   const [opener] = useState(() => {
     const held = typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)
     const host = held?.closest<HTMLElement>('[role="dialog"]')
-    return held ? [held, ...((host && openers.get(host)) ?? [])] : []
+    // `body` means nothing held focus: handing it "back" would only take it from whoever the caller focuses on close.
+    return held && held !== document.body ? [held, ...((host && openers.get(host)) ?? [])] : []
   })
   const state = useMemo(() => ({ node, titleId, busy, onClose }), [node, titleId, busy, onClose])
   useEffect(() => {

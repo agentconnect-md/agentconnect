@@ -261,6 +261,30 @@ describe('IntegrationChannelList shared-bot routing', () => {
     expect(dialog()?.textContent).toContain('also apply to C9')
   })
 
+  it('keeps stray focus inside the routing rules and closes them on Escape', async () => {
+    routing.getRouting.mockResolvedValue(routed)
+    await render([
+      row({
+        trigger: 'decision',
+        decisionBinding: { type: 'shared_bot_routing' },
+        decision: { id: 'support-category', name: 'Support category', enabled: true, readiness: { status: 'ready' } }
+      })
+    ])
+    await click(document.body.querySelector('button[aria-label="Dispatch by decision: Support category"]'))
+    await click(all('button').find((node) => node.getAttribute('aria-label')?.startsWith('Edit By decision rules:')))
+    const outside = document.body.appendChild(document.createElement('button'))
+    await act(async () => outside.focus())
+    expect(dialog()!.contains(document.activeElement)).toBe(true)
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
+    })
+    await flush()
+    expect(dialog()).toBeNull()
+    outside.remove()
+  })
+
   it('tags the page’s own agent in the rule target picker', async () => {
     routing.getRouting.mockResolvedValue(routed)
     await render(
