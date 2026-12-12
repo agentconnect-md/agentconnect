@@ -9,7 +9,7 @@
 # The upstream server requirements intentionally use `mem0ai>=...`, so constrain
 # the SDK to the release matching that source commit instead of silently pulling a
 # newer SDK on a later rebuild.
-FROM python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 ARG MEM0_VERSION
 
