@@ -82,7 +82,7 @@ importers:
         version: 0.20.2(prettier@3.10.1)
       promptfoo:
         specifier: 0.127.0
-        version: 0.127.0(fb5f30cdf4bd0193ff54302d0807fe5d)
+        version: 0.127.0(89a7660ca61eb160ba36d8a4374e9e26)
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -280,8 +280,8 @@ importers:
         specifier: ^2.6.2
         version: 2.6.2
       '@slack/web-api':
-        specifier: ^8.7.0
-        version: 8.7.0
+        specifier: ^8.8.0
+        version: 8.8.0
       croner:
         specifier: ^11.0.1
         version: 11.0.1
@@ -422,8 +422,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(@types/express@5.0.6)(supports-color@7.2.0)(undici@8.14.1)
       '@slack/web-api':
-        specifier: ^8.7.0
-        version: 8.7.0
+        specifier: ^8.8.0
+        version: 8.8.0
       '@tencent-connect/qqbot-nodejs':
         specifier: 1.1.0
         version: 1.1.0
@@ -720,8 +720,8 @@ importers:
         specifier: ^1.10.0
         version: 1.10.0
       '@slack/web-api':
-        specifier: ^8.7.0
-        version: 8.7.0
+        specifier: ^8.8.0
+        version: 8.8.0
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -3819,8 +3819,12 @@ packages:
     resolution: {integrity: sha512-F4JJd1SY5Nro1O6O4izMrBv0/IOpr+a8GGewr23tnP8zO1t9mWFLBjpNPv6nxuxhhw4JVRM9CPltBnLkZj7Ucw==}
     engines: {node: '>= 20', npm: '>=9.6.4'}
 
-  '@slack/web-api@8.7.0':
-    resolution: {integrity: sha512-4hEPkzPsErKsr5XC4iJW2OURhSDLCvyGrONHk0C4559j4m7ar9a69IZLLgmAHA7SB1NOFQkXKarjMoaE4JA7rw==}
+  '@slack/types@3.4.0':
+    resolution: {integrity: sha512-DAsNSfq7lroDZtzouHvRdr+X+j92bDAXdaHPlF+aw/+JVZdWeoGUntSXnvIbc3xZwTj9yjMvmrV5bbeRdZWmHg==}
+    engines: {node: '>= 20', npm: '>=9.6.4'}
+
+  '@slack/web-api@8.8.0':
+    resolution: {integrity: sha512-xap0oR53KAJlv5ULoa7Vye+CGUphfsISB3f5TmEuaHnFyeB/ncA+ArDKZyKLxrmSfbWRPWfRKVRlm3dWsjvZmg==}
     engines: {node: '>= 20', npm: '>=9.6.4'}
 
   '@smithy/config-resolver@4.7.2':
@@ -12722,7 +12726,7 @@ snapshots:
       '@slack/oauth': 4.0.1
       '@slack/socket-mode': 3.2.0(undici@8.14.1)
       '@slack/types': 3.3.1
-      '@slack/web-api': 8.7.0
+      '@slack/web-api': 8.8.0
       '@types/express': 5.0.6
       express: 5.3.0(supports-color@7.2.0)
       path-to-regexp: 8.4.2
@@ -12739,7 +12743,7 @@ snapshots:
   '@slack/oauth@4.0.1':
     dependencies:
       '@slack/logger': 5.0.0
-      '@slack/web-api': 8.7.0
+      '@slack/web-api': 8.8.0
       '@types/jsonwebtoken': 9.0.10
       '@types/node': 26.6.11
       jsonwebtoken: 9.0.3
@@ -12747,17 +12751,19 @@ snapshots:
   '@slack/socket-mode@3.2.0(undici@8.14.1)':
     dependencies:
       '@slack/logger': 5.0.0
-      '@slack/web-api': 8.7.0
+      '@slack/web-api': 8.8.0
       '@types/node': 26.6.11
       eventemitter3: 5.0.4
       undici: 8.14.1
 
   '@slack/types@3.3.1': {}
 
-  '@slack/web-api@8.7.0':
+  '@slack/types@3.4.0': {}
+
+  '@slack/web-api@8.8.0':
     dependencies:
       '@slack/logger': 5.0.0
-      '@slack/types': 3.3.1
+      '@slack/types': 3.4.0
       '@types/node': 26.6.11
       '@types/retry': 0.12.5
       eventemitter3: 5.0.4
@@ -17287,7 +17293,7 @@ snapshots:
 
   promise-limit@2.7.0: {}
 
-  promptfoo@0.127.0(fb5f30cdf4bd0193ff54302d0807fe5d):
+  promptfoo@0.127.0(89a7660ca61eb160ba36d8a4374e9e26):
     dependencies:
       '@anthropic-ai/sdk': 1.12.0(zod@4.6.7)
       '@apidevtools/json-schema-ref-parser': 16.1.1(@types/json-schema@7.0.15)
@@ -17383,7 +17389,7 @@ snapshots:
       '@openai/agents': 0.11.8(@aws-sdk/credential-provider-node@3.972.99)(@cfworker/json-schema@4.1.1)(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.5)(supports-color@7.2.0)(ws@8.23.1)(zod@4.6.7)
       '@openai/codex-sdk': 0.156.1
       '@opencode-ai/sdk': 1.19.6
-      '@slack/web-api': 8.7.0
+      '@slack/web-api': 8.8.0
       '@smithy/node-http-handler': 4.14.2
       google-auth-library: 11.3.4(supports-color@7.2.0)
       hono: 4.13.22

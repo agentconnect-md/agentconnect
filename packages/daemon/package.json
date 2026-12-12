@@ -67,7 +67,7 @@
     "@opentelemetry/semantic-conventions": "^1.45.0",
     "@resvg/resvg-wasm": "2.6.2",
     "@slack/bolt": "^5.2.0",
-    "@slack/web-api": "^8.7.0",
+    "@slack/web-api": "^8.8.0",
     "@tencent-connect/qqbot-nodejs": "1.1.0",
     "cborg": "^7.0.0",
     "chokidar": "^6.0.0",
