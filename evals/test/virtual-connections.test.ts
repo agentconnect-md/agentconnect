@@ -119,6 +119,16 @@ describe('VirtualSlackConnection — the concrete-connection surface the daemon 
     await expect(conn.getFileInfo('F-UNKNOWN')).resolves.toBeUndefined()
   })
 
+  it("answers channel_not_found for a room the world knows but this bot cannot see, such as another platform's", async () => {
+    const { port } = worldStub({
+      channelInfo: (channel) => ({ id: channel, name: channel }),
+      channels: (integrationId) => (integrationId === 'int-1' ? [{ id: 'C-KNOWN', name: 'known' }] : [])
+    })
+    const conn = new VirtualSlackConnection('int-1', { workspaceId: 'T-EVAL' }, port)
+    await expect(conn.getChannelInfo('C-KNOWN')).resolves.toMatchObject({ id: 'C-KNOWN' })
+    await expect(conn.getChannelInfo('100278773507')).rejects.toThrow('channel_not_found')
+  })
+
   it('provides bounded channel history pages from the virtual world', async () => {
     const { port } = worldStub({
       channelHistory: () => [
