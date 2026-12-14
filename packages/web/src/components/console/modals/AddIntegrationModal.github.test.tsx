@@ -282,7 +282,7 @@ describe('AddIntegrationModal, GitHub review format', () => {
 
     expect(document.body.textContent).toContain('Review format')
     expect(format('brief')).not.toBeNull()
-    expect(format('details')?.getAttribute('aria-pressed')).toBe('true')
+    expect(format('details')?.getAttribute('aria-checked')).toBe('true')
     expect(format('custom')).not.toBeNull()
     expect(format('none')).toBeNull()
     // Details is the whole set, so the manual checkboxes stay hidden.

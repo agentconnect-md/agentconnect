@@ -8,6 +8,7 @@ import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
 import { Spinner } from '@/components/marks'
 import { Icon } from '@/components/ui'
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { formatFileSize, MARKDOWN_FILE_RE } from '@/components/console/FileBrowser'
 import { resolveWorkspaceMarkdownLink } from '@/components/console/workspace-links'
 import { LineDiffTable } from '@/components/console/LineDiff'
@@ -733,60 +734,57 @@ export function SessionViewer({
         </span>
         {/* The Diff / File pill (§4). Diff returns to the scope this mount last showed, so a reader who came in from the Staged section does not silently land on the unstaged diff. */}
         {onModeChange ? (
-          <div
+          <RadioGroup
             data-viewer-modes=""
             className="flex flex-none items-center gap-px rounded-sm bg-(--surface-sunken) p-px"
-            role="group"
             aria-label={t('viewerMode')}
+            value={mode === 'file' ? 'file' : 'diff'}
           >
-            <button
-              type="button"
+            <RadioItem
+              value="diff"
               className={mode === 'file' ? PILL_OFF : PILL_ON}
               data-viewer-mode="diff"
-              aria-pressed={mode !== 'file'}
               title={lastDiffMode === 'staged' ? t('stagedChanges') : t('unstagedChanges')}
               onClick={() => onModeChange(lastDiffMode)}
             >
               {t('diff')}
-            </button>
-            <button
-              type="button"
+            </RadioItem>
+            <RadioItem
+              value="file"
               className={mode === 'file' ? PILL_ON : PILL_OFF}
               data-viewer-mode="file"
-              aria-pressed={mode === 'file'}
               title={t('fileOnDisk')}
               onClick={() => onModeChange('file')}
             >
               {t('file')}
-            </button>
-          </div>
+            </RadioItem>
+          </RadioGroup>
         ) : null}
         {/* Preview / Code for a Markdown file in File mode; Preview is the default, as in the Files tab. */}
         {mode === 'file' && isMd && isText ? (
-          <div
+          <RadioGroup
             data-viewer-markdown-modes=""
             className="flex flex-none items-center gap-px rounded-sm bg-(--surface-sunken) p-px"
-            role="group"
+            aria-label={t('markdownView')}
+            value={mdView}
           >
-            <button
-              type="button"
+            <RadioItem
+              value="preview"
               className={mdView === 'preview' ? PILL_ON : PILL_OFF}
               data-viewer-markdown-mode="preview"
-              aria-pressed={mdView === 'preview'}
               onClick={() => setMdView('preview')}
             >
               {t('preview')}
-            </button>
-            <button
-              type="button"
+            </RadioItem>
+            <RadioItem
+              value="code"
               className={mdView === 'code' ? PILL_ON : PILL_OFF}
               data-viewer-markdown-mode="code"
-              aria-pressed={mdView === 'code'}
               onClick={() => setMdView('code')}
             >
               {t('code')}
-            </button>
-          </div>
+            </RadioItem>
+          </RadioGroup>
         ) : null}
         {/* Stage file / Unstage file (§4). Withheld until the diff has answered with something to move: an action over a path with no changes in this scope would be a no-op dressed as a control. */}
         {onIndexChanged && movable ? (

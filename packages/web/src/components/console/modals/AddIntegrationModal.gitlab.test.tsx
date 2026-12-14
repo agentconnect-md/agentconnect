@@ -383,7 +383,7 @@ describe('AddIntegrationModal, GitLab trigger', () => {
     await pickProject()
 
     expect(document.body.textContent).toContain('Review format')
-    expect(format('details')?.getAttribute('aria-pressed')).toBe('true')
+    expect(format('details')?.getAttribute('aria-checked')).toBe('true')
     expect(format('none')).toBeNull()
 
     // Turning every Custom capability off is the no-review state the None tile used to be.

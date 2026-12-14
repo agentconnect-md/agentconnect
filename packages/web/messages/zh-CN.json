@@ -814,6 +814,7 @@
       "binaryFile": "二进制文件（{size}），无法预览",
       "emptyFile": "此文件为空。",
       "viewerMode": "查看模式",
+      "markdownView": "Markdown 视图",
       "stagedChanges": "此文件已暂存的变更",
       "unstagedChanges": "此文件未暂存的变更",
       "diff": "差异",

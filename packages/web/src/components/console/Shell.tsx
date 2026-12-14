@@ -11,6 +11,7 @@
 // (`.mtop`), which is where the section/entity title still shows.
 
 import { Dialog } from '@/components/ui/Dialog'
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { SiModelcontextprotocol } from 'react-icons/si'
@@ -1531,13 +1532,16 @@ function MobileAccountSheet({
         <div className="msheet-row min-h-[52px]">
           <Icon name="sun-moon" size={20} color="var(--text-tertiary)" />
           <span className="flex-1">{t('actions.theme')}</span>
-          <div className="flex gap-[2px] rounded-[9px] border border-(--border-subtle) bg-(--surface-sunken) p-[2px]">
+          <RadioGroup
+            value={theme}
+            aria-label={t('actions.theme')}
+            className="flex gap-[2px] rounded-[9px] border border-(--border-subtle) bg-(--surface-sunken) p-[2px]"
+          >
             {THEME_OPTIONS.map((value) => (
-              <button
+              <RadioItem
                 key={value}
-                type="button"
+                value={value}
                 aria-label={t(THEME_MENU_LABEL[value])}
-                aria-pressed={theme === value}
                 onClick={() => onSelectTheme(value)}
                 className={
                   theme === value
@@ -1546,9 +1550,9 @@ function MobileAccountSheet({
                 }
               >
                 <Icon name={THEME_ICON[value]} size={16} />
-              </button>
+              </RadioItem>
             ))}
-          </div>
+          </RadioGroup>
         </div>
         <div className="msheet-divider" />
         <button type="button" className="msheet-row" onClick={onSignOut}>
