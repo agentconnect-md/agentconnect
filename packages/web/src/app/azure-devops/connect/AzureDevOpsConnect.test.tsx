@@ -241,9 +241,9 @@ describe('AzureDevOpsConnect', () => {
     const box = (id: string) => host.querySelector<HTMLInputElement>(`[data-azure-devops-project="${id}"] input`)!
     expect(box(PROJECT_A).checked).toBe(true)
     expect(box(PROJECT_B).checked).toBe(false)
-    expect(host.querySelector(`[data-azure-devops-project="${PROJECT_A}"] [aria-pressed="true"]`)?.textContent).toBe(
-      'Read'
-    )
+    const group = host.querySelector(`[data-azure-devops-project="${PROJECT_A}"] [role="radiogroup"]`)!
+    expect(group.getAttribute('aria-label')).toBeTruthy()
+    expect(group.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe('Read')
     // A newly checked project starts at Write with triggers allowed.
     await act(async () => box(PROJECT_B).click())
     await click('Apply')
