@@ -8,6 +8,7 @@ import useSWR, { useSWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { AgentIconView, LoadingState, OrgIconView } from '@/components/marks'
 import { useMobileFilterSlot } from '@/components/console/Shell'
 import { FilterSelect, type FilterOption } from '@/components/console/FilterSelect'
@@ -1180,12 +1181,15 @@ function PillRow({
       >
         {label}
       </div>
-      <div className="-mx-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-[2px] [scrollbar-width:none]">
+      <RadioGroup
+        value={value}
+        aria-label={label}
+        className="-mx-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-[2px] [scrollbar-width:none]"
+      >
         {options.map((option) => (
-          <button
+          <RadioItem
             key={option.v}
-            type="button"
-            aria-pressed={option.v === value}
+            value={option.v}
             onClick={() => onPick(option.v)}
             className={`inline-flex h-[34px] flex-none items-center gap-[7px] whitespace-nowrap rounded-full border px-[14px] font-sans text-[13px] leading-none ${
               option.v === value
@@ -1194,9 +1198,9 @@ function PillRow({
             }`}
           >
             {option.label}
-          </button>
+          </RadioItem>
         ))}
-      </div>
+      </RadioGroup>
     </>
   )
 }

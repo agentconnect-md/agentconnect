@@ -814,6 +814,7 @@
       "binaryFile": "Binary file ({size}), preview unavailable",
       "emptyFile": "This file is empty.",
       "viewerMode": "Viewer mode",
+      "markdownView": "Markdown view",
       "stagedChanges": "Staged changes to this file",
       "unstagedChanges": "Unstaged changes to this file",
       "diff": "Diff",
