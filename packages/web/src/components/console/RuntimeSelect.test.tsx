@@ -25,7 +25,7 @@ function Harness({ initial = 'claude', needsLogin }: { initial?: string; needsLo
 }
 
 const trigger = () => container!.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!
-const options = () => [...container!.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+const options = () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
 const option = (label: string) => options().find((row) => row.textContent?.startsWith(label))!
 
 async function mount(node: React.ReactElement) {
@@ -109,6 +109,13 @@ describe('RuntimeSelect', () => {
     expect(option('Claude Code').getAttribute('title')).toBeNull()
   })
 
+  it('marks no row as chosen while the agent has no runtime', async () => {
+    await mount(<Harness initial="" />)
+
+    expect(trigger().textContent).toContain('Select runtime')
+    expect(options().map((row) => row.getAttribute('aria-selected'))).toEqual(['false', 'false', 'false'])
+  })
+
   it('carries the warning on the closed trigger, where the menu text does not fit', async () => {
     await mount(<Harness initial="codex" needsLogin={['codex']} />)
     await act(async () => trigger().click()) // close
@@ -120,7 +127,7 @@ describe('RuntimeSelect', () => {
   it('keeps arrow-key travel on every row', async () => {
     await mount(<Harness initial="cursor" needsLogin={['codex']} />)
 
-    const list = container!.querySelector<HTMLDivElement>('[role="listbox"]')!
+    const list = document.querySelector<HTMLDivElement>('[role="listbox"]')!
     await act(async () => {
       list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     })

@@ -33,7 +33,7 @@ const OPTIONS = [
 const openMenu = async () => {
   const trigger = container!.querySelector('button')!
   await act(async () => trigger.click())
-  return container!.querySelector<HTMLElement>('.fmenu')!
+  return document.querySelector<HTMLElement>('[role="listbox"]')!
 }
 
 describe('ModelSelect', () => {
@@ -58,7 +58,7 @@ describe('ModelSelect', () => {
     await act(async () => menu.querySelectorAll<HTMLElement>('[role="option"]')[2]!.click())
 
     expect(onChange).toHaveBeenCalledWith('haiku')
-    expect(container?.querySelector('.fmenu')).toBeNull()
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
   })
 
   it('opens INWARD from the field, and lets a row narrow to the cap', async () => {
@@ -67,10 +67,8 @@ describe('ModelSelect', () => {
     await render(<ModelSelect value="default" options={OPTIONS} onChange={vi.fn()} />)
     const menu = await openMenu()
 
-    expect(menu.className).toContain('right-0')
-    // `.fmenu` itself sets `left: 0`, so the override has to be explicit.
-    expect(menu.className).toContain('left-auto')
-    expect(menu.className).not.toMatch(/(^|\s)left-0(\s|$)/)
+    // The flyout places itself; a fixed layer cannot widen the form's scroll area the way the old in-flow menu did.
+    expect(menu.closest<HTMLElement>('[data-anchored-flyout]')!.className).toContain('fixed')
     // The name is the shrinkable half; a row that cannot shrink forces its own min-content
     // width on the dialog however the menu is capped.
     const name = menu.querySelectorAll('[role="option"]')[1]!.children[1]!
@@ -88,6 +86,6 @@ describe('ModelSelect', () => {
     expect(trigger.getAttribute('title')).toBe('This runtime reports no selectable models')
     expect(trigger.textContent).toContain('—')
     await act(async () => trigger.click())
-    expect(container?.querySelector('.fmenu')).toBeNull()
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
   })
 })

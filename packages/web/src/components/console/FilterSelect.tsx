@@ -1,7 +1,8 @@
 // The desktop filter bar's single-select dropdown, with type-to-filter, shared by Sessions and Artifacts.
-import { useEffect, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { Select } from '@/components/ui/Select'
 
 export type FilterOption = {
   v: string
@@ -39,13 +40,21 @@ export function FilterOpt({
       data-option={option.v}
       onClick={onPick}
     >
+      <FilterOptBody option={option} selected={selected} mono={mono} />
+    </button>
+  )
+}
+
+function FilterOptBody({ option, selected, mono }: { option: FilterOption; selected: boolean; mono?: boolean }) {
+  return (
+    <>
       <span className="flex h-5 w-5 flex-none items-center justify-center">{option.face}</span>
       <span className={`min-w-0 flex-1 truncate ${mono ? 'font-mono' : ''}`}>{option.label}</span>
       {option.rightFace && (
         <span className="flex h-4 w-4 flex-none items-center justify-center opacity-85">{option.rightFace}</span>
       )}
       {selected && <Icon name="check" size={14} color="var(--brand)" className="flex-none" />}
-    </button>
+    </>
   )
 }
 
@@ -83,93 +92,42 @@ export function FilterSelect({
   crumb?: boolean
 }) {
   const t = useTranslations('Common.filterMenu')
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const all = groups ? [...options, ...groups.flatMap((g) => g.options)] : options
+  const all = [
+    ...options.map((option) => ({ ...option, value: option.v })),
+    ...(groups ?? []).flatMap((group, index) => group.options.map((o) => ({ ...o, value: o.v, group: String(index) })))
+  ]
   const selected = all.find((o) => o.v === value) ?? all[0]
-  const pick = (v: string) => {
-    onChange(v)
-    setOpen(false)
-  }
-  // Case-insensitive substring over labels; a group with no matches drops its header too.
-  const q = query.trim().toLowerCase()
-  const matches = (o: FilterOption) => o.label.toLowerCase().includes(q)
-  const shownOptions = options.filter(matches)
-  const shownGroups = (groups ?? [])
-    .map((g) => ({ label: g.label, options: g.options.filter(matches) }))
-    .filter((g) => g.options.length > 0)
-  const noHit = shownOptions.length === 0 && shownGroups.length === 0
-  // Escape closes; outside clicks land on the .fscrim below.
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
-  // The menu reopens with an empty search.
-  useEffect(() => {
-    if (!open) setQuery('')
-  }, [open])
   return (
-    <div className={crumb ? 'relative min-w-0' : 'relative'}>
-      {crumb ? (
-        <button
-          type="button"
-          className={open ? CRUMB_ON : CRUMB}
-          aria-expanded={open}
-          data-filter={testId}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <span className="min-w-0 truncate">{selected?.label}</span>
-          <Icon name="chevron-down" size={13} color="var(--text-tertiary)" className="flex-none" />
-        </button>
-      ) : (
-        <button
-          type="button"
-          className={open ? 'selbtn on' : 'selbtn'}
-          aria-expanded={open}
-          data-filter={testId}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{selected?.face}</span>
-          <span className={`lbl ${mono ? 'font-mono' : ''}`}>{selected?.label}</span>
-        </button>
-      )}
-      {open && (
-        <>
-          <div className="fscrim" onClick={() => setOpen(false)} />
-          <div className="fmenu" role="listbox" aria-label={searchable ? undefined : ariaLabel}>
-            {searchable && (
-              <input
-                className="fsearch"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={placeholder}
-                autoFocus
-                aria-label={ariaLabel}
-              />
-            )}
-            {shownOptions.map((o) => (
-              <FilterOpt key={o.v} option={o} selected={o.v === value} mono={mono} onPick={() => pick(o.v)} />
-            ))}
-            {shownGroups.map((g, i) => (
-              <div key={g.label || `group-${i}`}>
-                {g.label ? (
-                  <div className="fhdr">{g.label}</div>
-                ) : (
-                  <div className="my-1 border-t border-(--border-subtle)" />
-                )}
-                {g.options.map((o) => (
-                  <FilterOpt key={o.v} option={o} selected={o.v === value} mono={mono} onPick={() => pick(o.v)} />
-                ))}
-              </div>
-            ))}
-            {noHit && <div className="fnohit">{t('noMatches')}</div>}
-          </div>
-        </>
-      )}
-    </div>
+    <Select
+      ariaLabel={ariaLabel}
+      value={value}
+      options={all}
+      onChange={onChange}
+      searchable={searchable}
+      searchPlaceholder={placeholder}
+      emptyText={t('noMatches')}
+      triggerClassName={crumb ? 'flex min-w-0' : 'inline-flex'}
+      groupHeader={(group) =>
+        groups?.[Number(group)]?.label ? (
+          <div className="fhdr">{groups[Number(group)]!.label}</div>
+        ) : (
+          <div className="my-1 border-t border-(--border-subtle)" />
+        )
+      }
+      trigger={(props, open) =>
+        crumb ? (
+          <button {...props} className={open ? CRUMB_ON : CRUMB} data-filter={testId}>
+            <span className="min-w-0 truncate">{selected?.label}</span>
+            <Icon name="chevron-down" size={13} color="var(--text-tertiary)" className="flex-none" />
+          </button>
+        ) : (
+          <button {...props} className={open ? 'selbtn on' : 'selbtn'} data-filter={testId}>
+            <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{selected?.face}</span>
+            <span className={`lbl ${mono ? 'font-mono' : ''}`}>{selected?.label}</span>
+          </button>
+        )
+      }
+      renderOption={(option, isSelected) => <FilterOptBody option={option} selected={isSelected} mono={mono} />}
+    />
   )
 }

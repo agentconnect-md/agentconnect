@@ -208,6 +208,13 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     with an explicit `hidden` condition. Route links use a named `nav` and
     `aria-current="page"` on the current link. Keep SessionDock's own keyboard handling.
 
+21. **Use `Select` for a custom single-choice dropdown.** Draw the trigger
+    `<button>` and each row's content; `Select` owns the list, the arrow keys,
+    Enter, Escape and where it opens. Add `searchable` for a long list. Do not
+    write another `.fmenu` with its own key handling: it clips inside a scroll
+    container, and one that forgets Escape closes the dialog around it. A native
+    `<select>` stays the first choice when plain text rows are enough.
+
 ## Worked example
 
 ```tsx
