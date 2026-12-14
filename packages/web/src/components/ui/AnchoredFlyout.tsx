@@ -20,11 +20,14 @@ interface AnchoredFlyoutProps {
   trigger: (controls: AnchoredFlyoutControls) => ReactNode
   children: (controls: Pick<AnchoredFlyoutControls, 'close'>) => ReactNode
   ariaLabel: string
-  role?: 'menu' | 'dialog'
+  /** `group` is a passive surface whose children own the popup role and the keys, as a listbox does. */
+  role?: 'menu' | 'dialog' | 'group'
   width?: number
   /** Grow to the trigger's width when it is wider than `width` — a full-width mobile control. */
   matchTriggerWidth?: boolean
   estimatedHeight?: number
+  /** Caps the height below the room the viewport leaves. */
+  maxHeight?: number
   align?: 'start' | 'end'
   gap?: number
   viewportMargin?: number
@@ -40,6 +43,7 @@ export function placeAnchoredFlyout(
     width: number
     matchTriggerWidth?: boolean
     estimatedHeight: number
+    maxHeight?: number
     align: 'start' | 'end'
     gap: number
     margin: number
@@ -52,11 +56,12 @@ export function placeAnchoredFlyout(
   const left = Math.min(Math.max(options.margin, alignedLeft), maxLeft)
   const roomBelow = Math.max(0, viewport.height - trigger.bottom - options.gap - options.margin)
   const roomAbove = Math.max(0, trigger.top - options.gap - options.margin)
+  const cap = options.maxHeight ?? Infinity
 
   if (roomBelow >= options.estimatedHeight || roomBelow >= roomAbove) {
-    return { left, top: trigger.bottom + options.gap, width, maxHeight: roomBelow }
+    return { left, top: trigger.bottom + options.gap, width, maxHeight: Math.min(roomBelow, cap) }
   }
-  return { left, bottom: viewport.height - trigger.top + options.gap, width, maxHeight: roomAbove }
+  return { left, bottom: viewport.height - trigger.top + options.gap, width, maxHeight: Math.min(roomAbove, cap) }
 }
 
 /** Shared body-portaled menu surface for controls inside clipped cards,
@@ -70,6 +75,7 @@ export function AnchoredFlyout({
   width = 280,
   matchTriggerWidth = false,
   estimatedHeight = 160,
+  maxHeight,
   align = 'end',
   gap = 5,
   viewportMargin = 8,
@@ -98,10 +104,10 @@ export function AnchoredFlyout({
       placeAnchoredFlyout(
         anchor.getBoundingClientRect(),
         { width: window.innerWidth, height: window.innerHeight },
-        { width, matchTriggerWidth, estimatedHeight, align, gap, margin: viewportMargin }
+        { width, matchTriggerWidth, estimatedHeight, maxHeight, align, gap, margin: viewportMargin }
       )
     )
-  }, [width, matchTriggerWidth, estimatedHeight, align, gap, viewportMargin])
+  }, [width, matchTriggerWidth, estimatedHeight, maxHeight, align, gap, viewportMargin])
 
   const toggle = () => (open ? close(true) : place())
 
