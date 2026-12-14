@@ -46,7 +46,7 @@ async function mount(options: StrategyOption[] = OPTIONS, disabledReason?: strin
 
 async function open(trigger: HTMLButtonElement) {
   await act(async () => trigger.click())
-  return [...container!.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
 }
 
 afterEach(async () => {
