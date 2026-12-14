@@ -11,11 +11,15 @@ export const HOVER_TOOL_BUTTON =
 /** The icon size of a hover menu's actions. */
 export const HOVER_TOOL_ICON = 13
 
-// Literal per group so Tailwind sees each variant: hover or keyboard focus shows it, never a clicked button's lingering focus, so one menu shows at a time.
+// Keep desktop buttons in the tab order as focus moves from the message into its menu.
 const SHOW = {
-  turn: 'desktop:group-hover/turn:flex desktop:group-has-[:focus-visible]/turn:flex',
-  card: 'desktop:group-hover/card:flex desktop:group-has-[:focus-visible]/card:flex'
+  turn: 'group-hover/turn:pointer-events-auto group-hover/turn:opacity-100 group-has-[:focus-visible]/turn:pointer-events-auto group-has-[:focus-visible]/turn:opacity-100',
+  card: 'group-hover/card:pointer-events-auto group-hover/card:opacity-100 group-has-[:focus-visible]/card:pointer-events-auto group-has-[:focus-visible]/card:opacity-100'
 } as const
+
+// A nested card with its own actions takes precedence over the message menu.
+const CARD_ACTIVE =
+  'group-has-[[data-task-card-hover]:hover_[data-task-card-toolbar],[data-task-card-hover]_:focus-visible]/turn:invisible'
 
 export function HoverToolbar({
   group,
@@ -35,7 +39,7 @@ export function HoverToolbar({
     <div
       role="toolbar"
       aria-label={label}
-      className={`absolute z-[5] hidden items-center gap-px rounded-[7px] border border-(--border-default) bg-(--surface-card) p-px shadow-(--shadow-md) ${SHOW[group]} ${className}`}
+      className={`pointer-events-none absolute z-[5] hidden items-center gap-px rounded-[7px] border border-(--border-default) bg-(--surface-card) p-px opacity-0 shadow-(--shadow-md) desktop:flex ${SHOW[group]} ${group === 'turn' ? CARD_ACTIVE : ''} ${className}`}
       {...attrs}
     >
       {children}

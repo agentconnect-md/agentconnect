@@ -129,6 +129,8 @@ export function UserTurnView({
   const tf = useTranslations('Common.followUp')
   // Only a message known to be the reader's own sits on the right, as a chat app draws it; everyone else's is on the left.
   const mine = turn.self === true
+  // A person's message stays plain when the coordinator forwards it to a task.
+  const body = turn.body?.sessionMessage?.kind === 'taskInput' ? undefined : turn.body
   const avatar = (
     <ParticipantAvatar
       agent={turn.agent}
@@ -175,18 +177,15 @@ export function UserTurnView({
           className={`mb-[3px] flex-wrap ${mine ? 'justify-end' : 'justify-start'}`}
           cards={messageCards(turn.images, turn.files)}
         />
-        {(turn.text || turn.body) && (
+        {(turn.text || body) && (
           <div className="relative max-w-full">
             <div className={mine ? SELF_BUBBLE : DELIVERED_BUBBLE}>
-              {turn.body?.sessionMessage && <SessionMessageCaption facts={turn.body.sessionMessage} />}
-              {turn.body ? (
-                <UserTurnDetails body={turn.body} platform={turn.platform}>
-                  {turn.body.followUpWake ? (
+              {body?.sessionMessage && <SessionMessageCaption facts={body.sessionMessage} />}
+              {body ? (
+                <UserTurnDetails body={body} platform={turn.platform}>
+                  {body.followUpWake ? (
                     // The daemon's note that a follow-up comes back: worded here, in the reader's language, from what it names.
-                    <MessageText
-                      text={tf('cameBack', { title: turn.body.followUpWake.title })}
-                      platform={turn.platform}
-                    />
+                    <MessageText text={tf('cameBack', { title: body.followUpWake.title })} platform={turn.platform} />
                   ) : turn.text ? (
                     <MessageText text={turn.text} platform={turn.platform} />
                   ) : null}
@@ -206,7 +205,7 @@ export function UserTurnView({
         )}
         {footer}
         {/* A message of attachments alone has no bubble: its menu sits on the column's top edge instead. */}
-        {turn.text || turn.body ? null : (
+        {turn.text || body ? null : (
           <MessageMenu onReply={onReply} onShare={onShare} className={mine ? 'top-0 left-0' : 'top-0 right-0'} />
         )}
       </ThreadRootPress>
