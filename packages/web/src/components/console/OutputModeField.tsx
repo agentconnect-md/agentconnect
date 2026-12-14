@@ -1,3 +1,4 @@
+import { Segmented } from '@/components/ui/Segmented'
 import { CompactFieldLabel } from '@/components/console/CompactFieldLabel'
 import { OutputModeHelp } from '@/components/console/OutputModeHelp'
 import { OUTPUT_CHROME_COPY, OUTPUT_MODE_OPTIONS, type OutputMode } from '@/lib/output-mode'
@@ -20,6 +21,10 @@ export function OutputModeField({
   className?: string
 }) {
   const t = useTranslations('Agents.outputMode')
+  const toggleOptions = [
+    { value: true, label: t('on') },
+    { value: false, label: t('off') }
+  ]
   return (
     <div
       className={
@@ -34,19 +39,14 @@ export function OutputModeField({
           <span className="fldlbl">{t('outputMode')}</span>
           <OutputModeHelp activeMode={value} />
         </div>
-        <div className="pillbar self-start">
-          {OUTPUT_MODE_OPTIONS.map((mode) => (
-            <button
-              key={mode.key}
-              type="button"
-              className={value === mode.key ? 'pill on px-[10px] py-1 text-[12px]' : 'pill px-[10px] py-1 text-[12px]'}
-              onClick={() => onChange(mode.key)}
-              aria-pressed={value === mode.key}
-            >
-              {mode.label}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          ariaLabel={t('outputMode')}
+          value={value || null}
+          onChange={onChange}
+          options={OUTPUT_MODE_OPTIONS.map(({ key, label }) => ({ value: key, label }))}
+          size="sm"
+          className="self-start"
+        />
       </div>
       <div className="fld min-w-0 desktop:items-end">
         <CompactFieldLabel
@@ -54,24 +54,14 @@ export function OutputModeField({
           tooltipAlign="right"
           detail={showFooter ? OUTPUT_CHROME_COPY.footer.on : OUTPUT_CHROME_COPY.footer.off}
         />
-        <div className="pillbar self-start desktop:self-end">
-          <button
-            type="button"
-            className={showFooter ? 'pill on px-[10px] py-1 text-[12px]' : 'pill px-[10px] py-1 text-[12px]'}
-            onClick={() => onShowFooterChange(true)}
-            aria-pressed={showFooter}
-          >
-            {t('on')}
-          </button>
-          <button
-            type="button"
-            className={showFooter ? 'pill px-[10px] py-1 text-[12px]' : 'pill on px-[10px] py-1 text-[12px]'}
-            onClick={() => onShowFooterChange(false)}
-            aria-pressed={!showFooter}
-          >
-            {t('off')}
-          </button>
-        </div>
+        <Segmented
+          ariaLabel={t('showFooter')}
+          value={showFooter}
+          onChange={onShowFooterChange}
+          options={toggleOptions}
+          size="sm"
+          className="self-start desktop:self-end"
+        />
       </div>
       <div className="fld min-w-0 desktop:items-end">
         <CompactFieldLabel
@@ -79,24 +69,14 @@ export function OutputModeField({
           tooltipAlign="right"
           detail={showStatusBar ? OUTPUT_CHROME_COPY.statusBar.on : OUTPUT_CHROME_COPY.statusBar.off}
         />
-        <div className="pillbar self-start desktop:self-end">
-          <button
-            type="button"
-            className={showStatusBar ? 'pill on px-[10px] py-1 text-[12px]' : 'pill px-[10px] py-1 text-[12px]'}
-            onClick={() => onShowStatusBarChange(true)}
-            aria-pressed={showStatusBar}
-          >
-            {t('on')}
-          </button>
-          <button
-            type="button"
-            className={showStatusBar ? 'pill px-[10px] py-1 text-[12px]' : 'pill on px-[10px] py-1 text-[12px]'}
-            onClick={() => onShowStatusBarChange(false)}
-            aria-pressed={!showStatusBar}
-          >
-            {t('off')}
-          </button>
-        </div>
+        <Segmented
+          ariaLabel={t('showStatusBar')}
+          value={showStatusBar}
+          onChange={onShowStatusBarChange}
+          options={toggleOptions}
+          size="sm"
+          className="self-start desktop:self-end"
+        />
       </div>
     </div>
   )

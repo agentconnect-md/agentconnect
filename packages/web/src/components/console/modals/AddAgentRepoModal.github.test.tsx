@@ -124,7 +124,7 @@ describe('AddAgentRepoModal, GitHub checkout', () => {
   it('offers Always, By decision and On demand; By decision waits for a ready provider', async () => {
     await render({ initialRepo: 'example-org/example-repo' })
 
-    const group = document.querySelector('[role="group"][aria-label="Checkout"]')
+    const group = document.querySelector('[role="radiogroup"][aria-label="Checkout"]')
     const buttons = Array.from(group?.querySelectorAll('button') ?? [])
     expect(buttons.map((button) => button.textContent)).toEqual(['Always', 'By decision', 'On demand'])
     expect(buttons[1]?.disabled).toBe(true)
@@ -135,7 +135,7 @@ describe('AddAgentRepoModal, GitHub checkout', () => {
     window.__AC_ENV = {}
     await render({ initialRepo: 'example-org/example-repo' })
 
-    const group = document.querySelector('[role="group"][aria-label="Checkout"]')
+    const group = document.querySelector('[role="radiogroup"][aria-label="Checkout"]')
     const buttons = Array.from(group?.querySelectorAll('button') ?? [])
     expect(buttons.map((button) => button.textContent)).toEqual(['Always', 'On demand'])
   })

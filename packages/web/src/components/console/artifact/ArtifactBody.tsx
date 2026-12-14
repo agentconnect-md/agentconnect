@@ -1,6 +1,7 @@
 'use client'
 
 // A revision's entry by media type (artifacts.md §5.5, §9): HTML on the content domain, the rest from bytes; nothing renders on the store's origin.
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
@@ -396,20 +397,15 @@ function ArtifactDelimited({
       data-artifact-view-switch=""
       className="flex flex-none items-center border-b border-(--border-subtle) bg-(--surface-sunken) px-3 py-[6px]"
     >
-      <div className="pillbar" role="radiogroup" aria-label={t('viewAs')}>
-        {(['table', 'source'] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={view === value}
-            className={view === value ? 'pill on' : 'pill'}
-            onClick={() => setView(value)}
-          >
-            {t(value === 'table' ? 'viewTable' : 'viewSource')}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        ariaLabel={t('viewAs')}
+        value={view}
+        onChange={setView}
+        options={[
+          { value: 'table', label: t('viewTable') },
+          { value: 'source', label: t('viewSource') }
+        ]}
+      />
     </div>
   )
   if (view === 'source')

@@ -2,6 +2,7 @@
 
 // Knowledge (`/knowledge`): the Handbook, the organization record's three entries, above the Library and its Suggestions (organization-knowledge.md §2, §15.5).
 
+import { Segmented } from '@/components/ui/Segmented'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useState, type ReactNode } from 'react'
@@ -329,18 +330,12 @@ export default function KnowledgeView() {
         ) : (
           <div className="card">
             <div className="cardhead justify-between gap-3">
-              <div className="pillbar">
-                {SUGGESTION_STATES.map((state) => (
-                  <button
-                    key={state}
-                    type="button"
-                    className={suggestionState === state ? 'pill on' : 'pill'}
-                    onClick={() => setSuggestionState(state)}
-                  >
-                    {t(`states.${state}`)}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                ariaLabel={t('stateLabel')}
+                value={suggestionState}
+                onChange={setSuggestionState}
+                options={SUGGESTION_STATES.map((value) => ({ value, label: t(`states.${value}`) }))}
+              />
               {!!suggestions.data?.length && (
                 <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-tertiary) desktop:inline">
                   {t('suggestionCount', { count: suggestions.data.length })}

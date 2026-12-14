@@ -147,7 +147,7 @@ const pick = async (label: string) => {
 
 const accessOf = (title: 'Read only' | 'Read & write', name = 'example-org/example-repo') =>
   document.querySelector<HTMLButtonElement>(
-    `[role="group"][aria-label="Access for ${name}"] button[aria-label="${title}"]`
+    `[role="radiogroup"][aria-label="Access for ${name}"] button[aria-label="${title}"]`
   )
 
 describe('EditWorkspaceModal repository access toggle', () => {
@@ -239,10 +239,10 @@ describe('EditWorkspaceModal repository access toggle', () => {
 
   it('replaces the static tier badge, pressing neither segment for a legacy comment row', async () => {
     await render([row(), row({ id: 'repo-auth-2', repoFullName: 'example-org/legacy', access: 'comment' })])
-    expect(accessOf('Read only')?.getAttribute('aria-pressed')).toBe('true')
-    expect(accessOf('Read & write')?.getAttribute('aria-pressed')).toBe('false')
-    expect(accessOf('Read only', 'example-org/legacy')?.getAttribute('aria-pressed')).toBe('false')
-    expect(accessOf('Read & write', 'example-org/legacy')?.getAttribute('aria-pressed')).toBe('false')
+    expect(accessOf('Read only')?.getAttribute('aria-checked')).toBe('true')
+    expect(accessOf('Read & write')?.getAttribute('aria-checked')).toBe('false')
+    expect(accessOf('Read only', 'example-org/legacy')?.getAttribute('aria-checked')).toBe('false')
+    expect(accessOf('Read & write', 'example-org/legacy')?.getAttribute('aria-checked')).toBe('false')
     expect(document.body.innerHTML).not.toContain('>read<')
   })
 
@@ -253,7 +253,7 @@ describe('EditWorkspaceModal repository access toggle', () => {
     await act(async () => accessOf('Read & write')?.click())
     expect(mocks.updateAgentRepo).toHaveBeenCalledWith('agent-a', 'repo-auth-1', { access: 'write' })
     expect(onAuthorizedChange).toHaveBeenLastCalledWith([row({ access: 'write' })])
-    expect(accessOf('Read & write')?.getAttribute('aria-pressed')).toBe('true')
+    expect(accessOf('Read & write')?.getAttribute('aria-checked')).toBe('true')
 
     expect(accessOf('Read only')?.disabled).toBe(true)
     expect(accessOf('Read only')?.title).toBe('Revoke and authorize again to lower access')
@@ -267,7 +267,7 @@ describe('EditWorkspaceModal repository access toggle', () => {
     await act(async () => accessOf('Read & write')?.click())
 
     expect(document.body.textContent).toContain('you need write permission on example-org/example-repo')
-    expect(accessOf('Read only')?.getAttribute('aria-pressed')).toBe('true')
+    expect(accessOf('Read only')?.getAttribute('aria-checked')).toBe('true')
   })
 })
 
@@ -279,7 +279,7 @@ describe('EditWorkspaceModal repository checkout', () => {
     ])
     expect(checkoutOf()?.textContent).toBe('Always')
     expect(checkoutOf('example-org/second')?.textContent).toBe('On demand')
-    expect(document.querySelector('[role="group"][aria-label="Checkout"]')).toBeNull()
+    expect(document.querySelector('[role="radiogroup"][aria-label="Checkout"]')).toBeNull()
     // No provider is ready where the agent runs, so By decision is offered but cannot be chosen.
     await act(async () => checkoutOf()?.click())
     expect(choice('By decision')?.getAttribute('aria-disabled')).toBe('true')

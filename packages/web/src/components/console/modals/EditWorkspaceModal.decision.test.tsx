@@ -147,7 +147,7 @@ const click = async (node: Element | null | undefined) => {
 const button = (text: string, scope: ParentNode = document) =>
   Array.from(scope.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === text)
 // The add and authorize steps' segmented choice; list rows use a menu instead.
-const checkoutOf = (scope: ParentNode) => scope.querySelector('[role="group"][aria-label="Checkout"]')!
+const checkoutOf = (scope: ParentNode) => scope.querySelector('[role="radiogroup"][aria-label="Checkout"]')!
 const rowCheckout = (name = 'example-org/example-repo') =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="Checkout for ${name}"]`)
 const choices = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))

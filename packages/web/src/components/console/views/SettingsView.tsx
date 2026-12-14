@@ -10,6 +10,7 @@
 // Integrations page (IntegrationsView), which unlike Settings is reachable in
 // no-auth mode.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -407,35 +408,17 @@ function AgentVisibilityCard({
             {selected?.sub}
           </div>
         </div>
-        <div
-          className="pillbar self-start desktop:flex-none desktop:self-auto"
-          role="radiogroup"
-          aria-label={t('title')}
-          aria-busy={busy}
+        <Segmented
+          ariaLabel={t('title')}
+          value={policy}
+          onChange={setPolicy}
+          options={options.map(({ key, label }) => ({ value: key, label }))}
+          busy={busy}
+          disabled={disabled}
           title={isOwner ? undefined : t('ownerOnly')}
-        >
-          {options.map((option) => (
-            <button
-              key={option.key}
-              type="button"
-              role="radio"
-              disabled={disabled}
-              aria-checked={policy === option.key}
-              onClick={() => void setPolicy(option.key)}
-              className={
-                policy === option.key
-                  ? disabled
-                    ? 'pill on cursor-not-allowed opacity-50'
-                    : 'pill on'
-                  : disabled
-                    ? 'pill cursor-not-allowed opacity-50'
-                    : 'pill'
-              }
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+          className="self-start desktop:flex-none desktop:self-auto"
+          itemClassName="disabled:cursor-not-allowed disabled:opacity-50"
+        />
       </div>
       {error && (
         <div

@@ -1,5 +1,7 @@
 'use client'
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { Segmented } from '@/components/ui/Segmented'
 import { useState } from 'react'
 import useSWR from 'swr'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -267,33 +269,33 @@ export default function UsageView() {
           <p className="psub mt-0">{t('description')}</p>
         </div>
         {showSourceFilter && (
-          <div className="pillbar">
-            {sourceOptions.map((s) => (
-              <button
-                key={s.key}
-                className={sourceFilter === s.key ? 'pill on' : 'pill'}
-                onClick={() => selectSource(s.key)}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            ariaLabel={t('sourceLabel')}
+            value={sourceFilter}
+            onChange={selectSource}
+            options={sourceOptions.map(({ key, label }) => ({ value: key, label }))}
+          />
         )}
-        <div className="pillbar">
-          {RANGES.map((r) => (
-            <button key={r.key} className={range === r.key ? 'pill on' : 'pill'} onClick={() => selectRange(r.key)}>
-              {t(`ranges.${r.key}`)}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          ariaLabel={t('rangeLabel')}
+          value={range}
+          onChange={selectRange}
+          options={RANGES.map(({ key }) => ({ value: key, label: t(`ranges.${key}`) }))}
+        />
       </div>
 
       {/* Mobile segmented range control (3 segments, no 90-day) */}
-      <div className="mx-4 mt-3 grid h-11 grid-cols-3 gap-1 rounded-md border border-(--border-subtle) bg-(--gray-100) p-1 desktop:hidden">
+      <RadioGroup
+        value={range}
+        aria-label={t('rangeLabel')}
+        orientation="horizontal"
+        className="mx-4 mt-3 grid h-11 grid-cols-3 gap-1 rounded-md border border-(--border-subtle) bg-(--gray-100) p-1 desktop:hidden"
+      >
         {MOBILE_RANGES.map((r) => {
           const on = range === r.key
           return (
-            <button
+            <RadioItem
+              value={r.key}
               key={r.key}
               onClick={() => selectRange(r.key)}
               className={`cursor-pointer rounded-sm border-0 font-sans text-[14px] leading-normal ${
@@ -303,18 +305,24 @@ export default function UsageView() {
               }`}
             >
               {t(`mobileRanges.${r.key}`)}
-            </button>
+            </RadioItem>
           )
         })}
-      </div>
+      </RadioGroup>
 
       {/* Mobile source-filter segmented control (mirrors the desktop pillbar) */}
       {showSourceFilter && (
-        <div className="mx-4 mt-2 grid h-11 grid-cols-3 gap-1 rounded-md border border-(--border-subtle) bg-(--gray-100) p-1 desktop:hidden">
+        <RadioGroup
+          value={sourceFilter}
+          aria-label={t('sourceLabel')}
+          orientation="horizontal"
+          className="mx-4 mt-2 grid h-11 grid-cols-3 gap-1 rounded-md border border-(--border-subtle) bg-(--gray-100) p-1 desktop:hidden"
+        >
           {sourceOptions.map((s) => {
             const on = sourceFilter === s.key
             return (
-              <button
+              <RadioItem
+                value={s.key}
                 key={s.key}
                 onClick={() => selectSource(s.key)}
                 className={`cursor-pointer rounded-sm border-0 font-sans text-[14px] leading-normal ${
@@ -324,10 +332,10 @@ export default function UsageView() {
                 }`}
               >
                 {s.label}
-              </button>
+              </RadioItem>
             )
           })}
-        </div>
+        </RadioGroup>
       )}
 
       {/* Mobile compact 3-metric strip (Sessions / Tokens / Spend — no fabricated
@@ -606,13 +614,12 @@ export default function UsageView() {
       <div className="card max-desktop:mx-4 max-desktop:overflow-hidden max-desktop:rounded-lg">
         {/* Group-by toolbar (both form factors): switch the rollup dimension. */}
         <div className="flex items-center gap-3 border-b border-(--border-subtle) px-4 py-3 desktop:px-[18px] desktop:py-[10px]">
-          <div className="pillbar">
-            {GROUPS.map((g) => (
-              <button key={g.key} className={groupBy === g.key ? 'pill on' : 'pill'} onClick={() => selectGroup(g.key)}>
-                {t(`groups.${g.key}`)}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            ariaLabel={t('groupLabel')}
+            value={groupBy}
+            onChange={selectGroup}
+            options={GROUPS.map(({ key }) => ({ value: key, label: t(`groups.${key}`) }))}
+          />
         </div>
 
         {/* Desktop table header */}

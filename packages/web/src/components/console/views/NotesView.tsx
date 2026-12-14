@@ -1,6 +1,7 @@
 'use client'
 
 // The Notes list (`/notes`, notes.md §7.2): one row per set of notes the viewer can see, filtered by kind.
+import { Segmented } from '@/components/ui/Segmented'
 import { useCallback, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -89,20 +90,16 @@ function NotesFiltersBar({ filters, onFilters }: { filters: NotesFilters; onFilt
   ]
   return (
     <div className="mb-4 flex flex-wrap items-center gap-[10px] max-desktop:mx-4" data-notes-filters="">
-      <div className="pillbar" role="group" aria-label={t('kind.label')}>
-        {kinds.map((option) => (
-          <button
-            key={option.v ?? 'all'}
-            type="button"
-            className={filters.kind === option.v ? 'pill on' : 'pill'}
-            aria-pressed={filters.kind === option.v}
-            data-kind={option.v ?? 'all'}
-            onClick={() => onFilters({ ...filters, kind: option.v })}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        ariaLabel={t('kind.label')}
+        value={filters.kind ?? 'all'}
+        onChange={(next) => onFilters({ ...filters, kind: next === 'all' ? null : next })}
+        options={kinds.map(({ v, label }) => ({
+          value: v ?? ('all' as const),
+          label,
+          data: { 'data-kind': v ?? 'all' }
+        }))}
+      />
     </div>
   )
 }

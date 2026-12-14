@@ -1858,6 +1858,7 @@
     }
   },
   "Home": {
+    "recentScopeLabel": "Recent session scope",
     "greeting": {
       "morning": "Good morning",
       "afternoon": "Good afternoon",
@@ -2934,6 +2935,9 @@
     }
   },
   "Agents": {
+    "viewLabel": "Agent view",
+    "scopeLabel": "Agent scope",
+    "statusLabel": "Agent status",
     "description": "AI agents running across your daemons. Click one to inspect its sessions.",
     "addAgent": "Add agent",
     "add": "Add",
@@ -3044,6 +3048,7 @@
       "showFewer": "Show fewer"
     },
     "workspaceFiles": {
+      "displayLabel": "File view",
       "rendering": "Rendering…",
       "directoryLoadError": "Couldn't load directory. The daemon may be offline.",
       "loading": "Loading…",
@@ -5180,6 +5185,7 @@
     }
   },
   "Knowledge": {
+    "stateLabel": "Suggestion status",
     "memoryHistory": {
       "kinds": {
         "created": "Created",
@@ -5477,6 +5483,9 @@
     "publishedAs": "Published without review as rev {revision}"
   },
   "Usage": {
+    "sourceLabel": "Usage source",
+    "rangeLabel": "Time range",
+    "groupLabel": "Group by",
     "metadata": {
       "title": "Analytics · AgentConnect"
     },
@@ -5551,6 +5560,7 @@
     }
   },
   "Billing": {
+    "sideLabel": "Transaction type",
     "metadata": {
       "title": "Billing · AgentConnect"
     },
@@ -5620,6 +5630,8 @@
       "close": "Close"
     },
     "activity": {
+      "rangeLabel": "Time range",
+      "modeLabel": "Activity type",
       "title": "Activity",
       "lastPeriod": "last {period}",
       "modeUsage": "Usage",

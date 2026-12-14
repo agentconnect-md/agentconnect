@@ -4,6 +4,7 @@
 // The tree and git-status read model is `workspace-tree.tsx`, shared with the dock's Files panel; this file owns the preview, the editor and the pull, and file bytes are proxied live from the owning daemon (body-locality), so a 503 is an expected state rendered as a notice.
 // It projects the git read model into a <WorkspaceHeaderInfo> for `renderHeader` rather than drawing the card, which also carries source and repository-authorization controls needing agent-level data this component has no business fetching.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
@@ -1032,20 +1033,17 @@ function FilePreview({
           isMd && isText ? (
             <span className="flex flex-none items-center gap-2">
               {download}
-              <span className="pillbar flex-none">
-                <button
-                  className={mode === 'preview' ? 'pill on py-[3px]' : 'pill py-[3px]'}
-                  onClick={() => setMode('preview')}
-                >
-                  {t('preview')}
-                </button>
-                <button
-                  className={mode === 'code' ? 'pill on py-[3px]' : 'pill py-[3px]'}
-                  onClick={() => setMode('code')}
-                >
-                  {t('code')}
-                </button>
-              </span>
+              <Segmented
+                ariaLabel={t('displayLabel')}
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: 'preview', label: t('preview') },
+                  { value: 'code', label: t('code') }
+                ]}
+                className="flex-none"
+                itemClassName="py-[3px]"
+              />
             </span>
           ) : (
             (download ?? undefined)
