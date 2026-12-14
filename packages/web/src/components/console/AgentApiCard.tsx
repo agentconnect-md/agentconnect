@@ -2,6 +2,7 @@
 
 // The API card on an agent's Integrations tab: a row per added chat API, each with its Quickstart (shared-bot-relay.md §10.4).
 
+import { Tabs, TabList, TabTrigger, TabPanel } from '@/components/ui/Tabs'
 import { useEffect, useState } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
@@ -382,40 +383,37 @@ function QuickstartDialog({
       </DialogHeader>
       <div className="modalbody flex flex-col gap-4">
         {chatUrl && examples && (
-          <div className="flex flex-col gap-2">
+          <Tabs value={tab} onValueChange={(next) => setTab(next as QuickstartTab)} className="flex flex-col gap-2">
             <span className="fldlbl">{t('chatEndpoint')}</span>
             {endpoint(t('chatEndpoint'), chatUrl)}
-            <div className="pillbar mt-2 self-start" role="tablist" aria-label={t('examples')}>
+            <TabList className="pillbar mt-2 self-start" aria-label={t('examples')}>
               {QUICKSTART_TABS.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === id}
-                  className={`pill${tab === id ? ' on' : ''}`}
-                  onClick={() => setTab(id)}
-                >
+                <TabTrigger value={id} key={id} className={`pill${tab === id ? ' on' : ''}`}>
                   {t(`tabs.${id}`)}
-                </button>
+                </TabTrigger>
               ))}
-            </div>
-            {examples[tab].map(({ file, code }) => (
-              <div key={file} className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <span className="mono text-[12px] text-(--text-secondary)">{file}</span>
-                  <button
-                    className="iconbtn"
-                    title={t('copy')}
-                    aria-label={`${t('copySnippet')}: ${file}`}
-                    onClick={() => void copy(file, code)}
-                  >
-                    <Icon name={copied === file ? 'check' : 'copy'} size={14} />
-                  </button>
-                </div>
-                <SnippetBlock code={code} file={file} />
-              </div>
+            </TabList>
+            {QUICKSTART_TABS.map((id) => (
+              <TabPanel key={id} value={id} className="flex flex-col gap-2">
+                {examples[id].map(({ file, code }) => (
+                  <div key={file} className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <span className="mono text-[12px] text-(--text-secondary)">{file}</span>
+                      <button
+                        className="iconbtn"
+                        title={t('copy')}
+                        aria-label={`${t('copySnippet')}: ${file}`}
+                        onClick={() => void copy(file, code)}
+                      >
+                        <Icon name={copied === file ? 'check' : 'copy'} size={14} />
+                      </button>
+                    </div>
+                    <SnippetBlock code={code} file={file} />
+                  </div>
+                ))}
+              </TabPanel>
             ))}
-          </div>
+          </Tabs>
         )}
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">

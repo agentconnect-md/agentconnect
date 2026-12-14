@@ -3588,6 +3588,7 @@
       }
     },
     "detail": {
+      "navLabel": "Agent sections",
       "on": "On",
       "modelByDecision": "By decision",
       "dreams": {
@@ -6025,6 +6026,7 @@
     }
   },
   "Settings": {
+    "navLabel": "Organization settings",
     "tabs": {
       "general": "General",
       "members": "Members",
@@ -8301,6 +8303,7 @@
     }
   },
   "Computers": {
+    "sectionsLabel": "Computer sections",
     "title": "Computers",
     "description": "Desktops that members register for agents to view and control. Each runs the desktop daemon in a signed-in graphical session or a desktop container.",
     "addComputer": "Add computer",

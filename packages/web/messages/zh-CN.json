@@ -3588,6 +3588,7 @@
       }
     },
     "detail": {
+      "navLabel": "Agent 详情导航",
       "on": "开启",
       "modelByDecision": "由 Decision 选择",
       "dreams": {
@@ -6025,6 +6026,7 @@
     }
   },
   "Settings": {
+    "navLabel": "组织设置",
     "tabs": {
       "general": "常规",
       "members": "成员",
@@ -8301,6 +8303,7 @@
     }
   },
   "Computers": {
+    "sectionsLabel": "电脑详情导航",
     "title": "电脑",
     "description": "成员为 Agent 注册的桌面，供 Agent 查看和操作。每台电脑在已登录的图形会话或桌面容器中运行桌面 Daemon。",
     "addComputer": "添加电脑",

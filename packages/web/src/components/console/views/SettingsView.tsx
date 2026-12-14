@@ -836,8 +836,8 @@ export default function SettingsView() {
   return (
     <div className="wrap max-w-[900px] max-desktop:p-4">
       {/* Same strip as the agent detail tabs: `.tab` on desktop, a full-bleed scrollable row on a phone. */}
-      <div
-        role="tablist"
+      <nav
+        aria-label={t('navLabel')}
         className="flex gap-6 overflow-x-auto border-b border-(--border-default) bg-(--surface-card) px-4 [-webkit-overflow-scrolling:touch] max-desktop:-mx-4 max-desktop:-mt-4 desktop:gap-0 desktop:overflow-x-visible desktop:bg-transparent desktop:px-0"
       >
         {tabs.map((id) => {
@@ -846,8 +846,7 @@ export default function SettingsView() {
             <Link
               key={id}
               href={orgPath(settingsTabHref(id))}
-              role="tab"
-              aria-selected={on}
+              aria-current={on ? 'page' : undefined}
               className={`${on ? 'tab on' : 'tab'} whitespace-nowrap no-underline max-desktop:-mb-px max-desktop:mr-0 max-desktop:flex-none max-desktop:border-solid max-desktop:border-b-2 max-desktop:px-0 max-desktop:pt-3 max-desktop:pb-[10px] max-desktop:text-[14px] ${
                 on
                   ? 'max-desktop:border-b-(--brand) max-desktop:after:hidden'
@@ -858,7 +857,7 @@ export default function SettingsView() {
             </Link>
           )
         })}
-      </div>
+      </nav>
 
       {/* Card ids are GlobalSearch anchor targets — keep in sync with nav.ts SETTING_CARDS. */}
       {tab === 'general' && (

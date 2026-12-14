@@ -1,6 +1,7 @@
 'use client'
 
 // The embedded viewer (computer-use.md §7, §10), on the Computer detail and in the session dock: watch, take over and release; media never crosses the CP.
+import { Tabs, TabList, TabTrigger, TabPanel } from '@/components/ui/Tabs'
 import {
   useCallback,
   useEffect,
@@ -72,15 +73,7 @@ export function DesktopPicker({
 }
 
 /** The Computer detail's segmented desktop switch: each desktop with who works on it. */
-export function DesktopTabs({
-  computer,
-  value,
-  onChange
-}: {
-  computer: ComputerDto
-  value: string
-  onChange: (desktop: string) => void
-}) {
+function DesktopTabs({ computer, value }: { computer: ComputerDto; value: string }) {
   const t = useTranslations('Computers.viewer')
   const agentName = useAgentName()
   if (!computer.desktops) return null
@@ -100,8 +93,7 @@ export function DesktopTabs({
     }))
   ]
   return (
-    <div
-      role="tablist"
+    <TabList
       aria-label={t('desktop.tabs')}
       className="inline-flex max-w-full min-w-0 flex-none items-center gap-[2px] overflow-x-auto rounded-[7px] bg-(--surface-sunken) p-[2px]"
       data-desktop-tabs
@@ -109,13 +101,10 @@ export function DesktopTabs({
       {tabs.map((tab) => {
         const selected = tab.id === value
         return (
-          <button
+          <TabTrigger
+            value={tab.id}
             key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
             data-desktop-tab={tab.id}
-            onClick={() => onChange(tab.id)}
             className={
               selected
                 ? 'inline-flex h-6 flex-none cursor-pointer items-center gap-[6px] rounded-[5px] border-0 bg-(--surface-card) px-[9px] font-sans text-[12px] font-medium leading-normal whitespace-nowrap text-(--text-primary) shadow-(--shadow-sm)'
@@ -128,10 +117,10 @@ export function DesktopTabs({
             />
             {tab.label}
             <span className="font-normal text-(--text-tertiary)">{tab.sub}</span>
-          </button>
+          </TabTrigger>
         )
       })}
-    </div>
+    </TabList>
   )
 }
 
@@ -191,10 +180,16 @@ export function ComputerViewerCard({
     setControls(null)
   }
   return (
-    <div className="card overflow-hidden max-desktop:rounded-lg" data-computer-viewer title={t('privacy')}>
+    <Tabs
+      value={desktop}
+      onValueChange={onDesktop}
+      className="card overflow-hidden max-desktop:rounded-lg"
+      data-computer-viewer
+      title={t('privacy')}
+    >
       <div className="cardhead flex-wrap gap-2">
         <span className="cardtitle flex-none">{t('title')}</span>
-        {onDesktop && computer.desktops && <DesktopTabs computer={computer} value={desktop} onChange={onDesktop} />}
+        {onDesktop && computer.desktops && <DesktopTabs computer={computer} value={desktop} />}
         <div className="empty:hidden" ref={setModeTarget} />
         <span className="ml-[6px] flex min-w-0 flex-1 items-center gap-[6px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
           {control}
@@ -241,27 +236,32 @@ export function ComputerViewerCard({
           )}
         </span>
       </div>
-      {open ? (
-        <ComputerViewerScreen
-          key={desktop}
-          computer={computer}
-          desktop={desktop}
-          overlay
-          modeTarget={modeTarget}
-          expanded={fullscreen}
-          onExpanded={setFullscreen}
-          onControls={setControls}
-          {...(createSession ? { createSession } : {})}
-        />
-      ) : (
-        <div className="flex aspect-[16/10] flex-col items-center justify-center gap-[10px] bg-[#15111a] px-6">
-          <Icon name={idle.icon} size={26} color="#6f6779" />
-          <span className="max-w-[360px] text-center font-sans text-[13px] font-normal leading-[1.5] text-[#b8b0c4]">
-            {idle.text}
-          </span>
-        </div>
-      )}
-    </div>
+      <TabPanel
+        value={desktop}
+        values={onDesktop && computer.desktops ? ['main', ...computer.desktops.map((item) => item.id)] : []}
+      >
+        {open ? (
+          <ComputerViewerScreen
+            key={desktop}
+            computer={computer}
+            desktop={desktop}
+            overlay
+            modeTarget={modeTarget}
+            expanded={fullscreen}
+            onExpanded={setFullscreen}
+            onControls={setControls}
+            {...(createSession ? { createSession } : {})}
+          />
+        ) : (
+          <div className="flex aspect-[16/10] flex-col items-center justify-center gap-[10px] bg-[#15111a] px-6">
+            <Icon name={idle.icon} size={26} color="#6f6779" />
+            <span className="max-w-[360px] text-center font-sans text-[13px] font-normal leading-[1.5] text-[#b8b0c4]">
+              {idle.text}
+            </span>
+          </div>
+        )}
+      </TabPanel>
+    </Tabs>
   )
 }
 
