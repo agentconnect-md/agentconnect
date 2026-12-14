@@ -2023,7 +2023,7 @@ does not publish that report. Automatic completion selects the runtime's final a
 leaving progress in the task transcript. The visible answer carries structured task provenance
 in live delivery and saved history. Replayed inputs and results are not shown twice.
 In a Web coordinator conversation, the creation card keeps its place and task link and
-shows “Start a task” when a creation call runs, then “Started a new task: …” after confirmed
+shows “Starting a new task…” when a creation call runs, then “Started a new task: …” after confirmed
 success, never a summary, result or copy of the user's message. Both creation phases show only
 the action, task name where available, state icon and existing task link. A root message
 forwarded to an existing task stays on the user's side and gets a separate coordinator card

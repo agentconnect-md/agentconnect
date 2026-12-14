@@ -461,7 +461,7 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
     ]
     await open()
     expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
-    expect(q('[data-task-card-caption]')?.textContent).toBe('Start a task')
+    expect(q('[data-task-card-caption]')?.textContent).toBe('Starting a new task…')
     expect(container?.textContent).not.toContain('Started a new task')
   })
 
@@ -511,7 +511,7 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
       expect(container?.querySelector('[data-task-result-card]')).toBeNull()
       await update('in_progress')
       expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
-      expect(q('[data-task-card-caption]')?.textContent).toBe('Start a task')
+      expect(q('[data-task-card-caption]')?.textContent).toBe('Starting a new task…')
       expect(q('[data-task-card-result]')).toBeNull()
       expect(container?.textContent?.split('Check the price')).toHaveLength(2)
       expect(container?.textContent).not.toContain('Private coordinator background')
