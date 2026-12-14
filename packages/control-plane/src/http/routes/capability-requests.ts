@@ -5,6 +5,7 @@ import {
   CAPABILITY_NOTE_MAX,
   CapabilityKind,
   type CapabilityAsk,
+  type CapabilityAsker,
   type CapabilityDecider
 } from '@agentconnect.md/protocol'
 import { assistantResponsibleUser } from '../../agents/assistant-mode.js'
@@ -90,6 +91,15 @@ export type CapabilityRequestDtoT = z.infer<typeof CapabilityRequestDto>
 /** The MCP server a kind is completed on, whose editors hold the authority (§4.2). */
 const memberName = (m: Pick<OrgMemberRecord, 'displayName' | 'email'>): string =>
   m.displayName?.trim() || m.email || 'A member'
+
+/** An asker's name: as recorded, else a console asker's member name (webchat records none); null when neither is known. */
+function askerName(asker: CapabilityAsker, members: readonly OrgMemberRecord[]): string | null {
+  const recorded = asker.name?.trim()
+  if (recorded) return recorded
+  if (asker.kind !== 'console') return null
+  const member = members.find((m) => m.userId === asker.userId)
+  return member?.displayName?.trim() || member?.email || null
+}
 
 /** A chat decider shows only their platform and name; their platform id stays out of the page. */
 function settledByDto(by: CapabilityDecider | null): CapabilityRequestDtoT['settledBy'] {
@@ -187,7 +197,7 @@ export function capabilityRequestRoutes(deps: HttpDeps) {
           askers: origin.askers.people.map((asker) => ({
             kind: asker.kind,
             userId: asker.userId,
-            name: asker.name ?? null,
+            name: askerName(asker, members),
             platform: asker.kind === 'member' ? asker.platform : null
           })),
           nobody: origin.askers.nobody,

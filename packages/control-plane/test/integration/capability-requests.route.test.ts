@@ -279,6 +279,36 @@ describe('capability request routes', () => {
     expect(again.json()).toMatchObject({ status: 'completed' })
   })
 
+  it('names a webchat asker by their member name, and an unknown one by no name rather than their id', async () => {
+    await seedDaemon(prisma, DAEMON)
+    const agentId = randomUUID()
+    await seedAgent(prisma, agentId, { daemonId: DAEMON, runtime: 'claude-acp' })
+    const editor = await member('collaborator', 'Ana')
+    const capabilityRequests = service({ reopened: [], forwarded: [] })
+    const agent = (await new PgAgentRepo(prisma).get(OrgId(DEFAULT_ORG_ID), AgentId(agentId)))!
+    // A webchat turn records its console asker without a name.
+    const asked = await capabilityRequests.request(agent, {
+      ...ask(agentId, { permissionMode: 'bypassPermissions' }),
+      sessionKey: 'webchat:c1',
+      platform: 'webchat',
+      askers: {
+        people: [
+          { kind: 'console', userId: editor },
+          { kind: 'console', userId: 'departed-user' }
+        ],
+        nobody: false
+      }
+    })
+    const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: editor }, undefined, undefined, { capabilityRequests })
+    running.push(app)
+    const page = await app.app.inject({ method: 'GET', url: `${ORG}/capability-requests/${asked.requestId!}` })
+    expect(page.statusCode, page.body).toBe(200)
+    expect(page.json().origins[0].askers).toEqual([
+      { kind: 'console', userId: editor, name: 'Ana', platform: null },
+      { kind: 'console', userId: 'departed-user', name: null, platform: null }
+    ])
+  })
+
   it('answers 404 for a request on an agent the caller cannot see', async () => {
     await seedDaemon(prisma, DAEMON)
     const agentId = randomUUID()

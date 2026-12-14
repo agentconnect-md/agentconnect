@@ -135,7 +135,10 @@ export function askedBy(request: Pick<CapabilityRequestDto, 'origins'>): Capabil
   return request.origins[0]?.askers ?? []
 }
 
-/** How a person behind a conversation is named, falling back to their id when no name was recorded. */
-export function askerName(asker: CapabilityRequestAskerDto): string {
-  return asker.name?.trim() || asker.userId
+/** The neutral words for a person whose name is unknown: an id is never shown to people. */
+export type UnnamedAskerLabels = { console: string; member: string }
+
+/** How a person behind a conversation is named, falling back to a neutral label when no name is known. */
+export function askerName(asker: CapabilityRequestAskerDto, unnamed: UnnamedAskerLabels): string {
+  return asker.name?.trim() || unnamed[asker.kind]
 }

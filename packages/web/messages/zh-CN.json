@@ -8737,6 +8737,8 @@
       "heading": "{agent} 请求新增能力",
       "askedBy": "请求人：{people}",
       "askedByNobody": "在无人值守任务中发起",
+      "askerUnnamedConsole": "一位成员",
+      "askerUnnamedMember": "对话中的某人",
       "externalPlace": "外部会话",
       "openConversation": "打开会话",
       "askedAt": "请求于 {time}",

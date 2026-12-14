@@ -68,7 +68,7 @@ describe('splitSkillRef', () => {
 })
 
 describe('askedBy', () => {
-  it('heads the request with the first conversation’s people, named or by id', () => {
+  it('heads the request with the first conversation’s people, named or by a neutral label, never by id', () => {
     const origin = (userId: string, name: string | null) => ({
       sessionId: userId,
       platform: 'slack',
@@ -81,8 +81,13 @@ describe('askedBy', () => {
       wakeReason: null
     })
     const people = askedBy({ origins: [origin('U1', 'Ana'), origin('U2', 'Bob')] })
-    expect(people.map(askerName)).toEqual(['Ana'])
-    expect(askedBy({ origins: [origin('U3', null)] }).map(askerName)).toEqual(['U3'])
+    const unnamed = { console: 'A member', member: 'Someone in the conversation' }
+    expect(people.map((p) => askerName(p, unnamed))).toEqual(['Ana'])
+    expect(askedBy({ origins: [origin('U3', null)] }).map((p) => askerName(p, unnamed))).toEqual([
+      'Someone in the conversation'
+    ])
+    // A webchat asker the server found no member name for.
+    expect(askerName({ kind: 'console', userId: 'cmx0', name: '  ', platform: null }, unnamed)).toBe('A member')
     expect(askedBy({ origins: [] })).toEqual([])
   })
 })

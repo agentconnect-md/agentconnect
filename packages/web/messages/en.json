@@ -8737,6 +8737,8 @@
       "heading": "{agent} requested a capability",
       "askedBy": "Asked by {people}",
       "askedByNobody": "Requested during an unattended run",
+      "askerUnnamedConsole": "A member",
+      "askerUnnamedMember": "Someone in the conversation",
       "externalPlace": "An external conversation",
       "openConversation": "Open conversation",
       "askedAt": "Asked {time}",
