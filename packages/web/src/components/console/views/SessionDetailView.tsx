@@ -4401,9 +4401,10 @@ export default function SessionDetailView() {
         <div
           data-transcript-scroll=""
           ref={setTranscriptScroller}
+          // A taken pane keeps `.content`'s 30px off the inline dock too, so its card never touches the dock's border.
           className={
             paneTaken
-              ? 'flex min-h-0 min-w-0 flex-1 flex-col desktop:pt-[10px]'
+              ? 'flex min-h-0 min-w-0 flex-1 flex-col desktop:pt-[10px] wide:pr-[30px]'
               : '@container flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto desktop:max-wide:-mr-[30px] desktop:-ml-1 desktop:pt-[10px] desktop:pl-1 desktop:max-wide:pr-[30px] wide:pr-[10px]'
           }
         >
