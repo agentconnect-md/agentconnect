@@ -19,6 +19,8 @@ import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentRepositorySelector } from '@agentconnect.md/protocol/decision'
 import { GithubMark, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { EscapeLayer } from '@/components/console/Scrim'
+import { pickerTrigger, roveSearchList } from '@/lib/menu-keys'
 import { CODE_HOST_PROJECTION, PICKABLE_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { agentLabel, type Agent } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
@@ -196,6 +198,11 @@ export default function AddAgentRepoModal({
   const [pickInstallation, setPickInstallation] = useState<number | null>(initialInstallationId ?? null)
   const [pickOpen, setPickOpen] = useState(false)
   const [q, setQ] = useState('')
+  const pickTrigger = useRef<HTMLDivElement>(null)
+  const togglePick = () => {
+    setQ('')
+    setPickOpen((v) => !v)
+  }
   const [access, setAccess] = useState<RepoAccess>(initialAccess ?? 'read')
   const [materialize, setMaterialize] = useState<RepoMaterialize>(
     initialInstallationId !== undefined ? 'on-demand' : 'always'
@@ -729,12 +736,10 @@ export default function AddAgentRepoModal({
           <div className="fld relative mb-[18px] min-w-0">
             <span className="fldlbl">{t('repository')}</span>
             <div
+              ref={pickTrigger}
+              {...(fixedRepo ? {} : pickerTrigger(pickOpen, togglePick))}
               className={fixedRepo ? 'inp min-w-0 cursor-default gap-2' : 'inp min-w-0 cursor-pointer gap-2'}
-              onClick={() => {
-                if (fixedRepo) return
-                setQ('')
-                setPickOpen((v) => !v)
-              }}
+              onClick={() => fixedRepo || togglePick()}
             >
               <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
                 {pickedInstallation ? (
@@ -779,7 +784,17 @@ export default function AddAgentRepoModal({
             {!fixedRepo && pickOpen && (
               <>
                 <div className="fscrim" onClick={() => setPickOpen(false)} />
-                <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
+                <EscapeLayer
+                  // Escape closes the list alone, not the dialog under it, and hands focus back to the trigger.
+                  onEscape={() => {
+                    setPickOpen(false)
+                    pickTrigger.current?.focus()
+                  }}
+                />
+                <div
+                  className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
+                  onKeyDown={roveSearchList}
+                >
                   <input
                     className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                     value={q}

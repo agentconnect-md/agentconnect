@@ -8,6 +8,8 @@ import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/prot
 import type { LarkFeishuTarget } from '@/components/LarkFeishuSwitcher'
 import { ApiProtocolMark, GithubMark, LoadingState, MarkSlot, PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { EscapeLayer } from '@/components/console/Scrim'
+import { pickerTrigger, roveSearchList } from '@/lib/menu-keys'
 import { AgentPicker } from '@/components/console/AgentPicker'
 import { useAgentGithubAppDialog } from '@/components/console/GithubAppDialog'
 import { GithubReviewSettings } from '@/components/console/GithubReviewSettings'
@@ -574,6 +576,11 @@ export default function AddIntegrationModal({
   )
   const [ghRepoOpen, setGhRepoOpen] = useState(false)
   const [ghQ, setGhQ] = useState('')
+  const ghRepoTrigger = useRef<HTMLDivElement>(null)
+  const toggleGhRepo = () => {
+    setGhQ('')
+    setGhRepoOpen((v) => !v)
+  }
   const [ghExactRepoLoading, setGhExactRepoLoading] = useState(false)
   const [ghFams, setGhFams] = useState<Set<GhFamily>>(new Set(GH_DEFAULT_FAMILIES))
   // Cadence is per SUBJECT — one hook row per family, each with its own trigger.
@@ -2092,11 +2099,10 @@ export default function AddIntegrationModal({
                     <div className="fld relative mb-[18px] min-w-0">
                       <span className="fldlbl">{t('repository')}</span>
                       <div
+                        ref={ghRepoTrigger}
+                        {...pickerTrigger(ghRepoOpen, toggleGhRepo)}
                         className="inp min-w-0 cursor-pointer gap-2"
-                        onClick={() => {
-                          setGhQ('')
-                          setGhRepoOpen((v) => !v)
-                        }}
+                        onClick={toggleGhRepo}
                       >
                         <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
                           {ghPickAccount ? (
@@ -2143,7 +2149,17 @@ export default function AddIntegrationModal({
                       {ghRepoOpen && (
                         <>
                           <div className="fscrim" onClick={() => setGhRepoOpen(false)} />
-                          <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
+                          <EscapeLayer
+                            // Escape closes the list alone, not the dialog under it, and hands focus back to the trigger.
+                            onEscape={() => {
+                              setGhRepoOpen(false)
+                              ghRepoTrigger.current?.focus()
+                            }}
+                          />
+                          <div
+                            className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
+                            onKeyDown={roveSearchList}
+                          >
                             <input
                               className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                               value={ghQ}
