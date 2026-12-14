@@ -30,6 +30,10 @@ import { organizationSuggestionSnapshotToken } from '../../organization-knowledg
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import { bumpAgentsReferencingManagedSkill } from './organization-environment-fence.js'
 
+/** Why a suggestion revising About, Channels or People is rejected as it arrives (organization-knowledge.md §15.2). */
+export const RECORD_TARGET_REFUSAL =
+  'About, Channels and People are written through organization.md, channels.md and members.md, not through suggestions'
+
 type KnowledgeWithRevision = OrganizationKnowledge & { revisions: OrganizationKnowledgeRevision[] }
 type SkillWithRevision = ManagedSkill & { revisions: ManagedSkillRevision[] }
 
@@ -606,6 +610,18 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
                          ORDER BY "id" FOR SHARE`
             )
       const switchedOn = new Set(switches.filter((row) => row.autoPublishKnowledge).map((row) => row.id))
+      // A record entry is written directly, never through a suggestion (§15.2), so an update targeting one is refused here.
+      const targetIds = [...new Set(suggestions.flatMap((s) => (s.targetId ? [s.targetId] : [])))]
+      const recordTargets = new Set(
+        targetIds.length === 0
+          ? []
+          : (
+              await tx.organizationKnowledge.findMany({
+                where: { id: { in: targetIds }, orgId, kind: { not: 'entry' } },
+                select: { id: true }
+              })
+            ).map((row) => row.id)
+      )
       const ordered = [...suggestions].sort((left, right) => {
         const a = `${left.sourceAgentId}:${left.dreamId}:${left.candidateId}`
         const b = `${right.sourceAgentId}:${right.dreamId}:${right.candidateId}`
@@ -660,14 +676,24 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
           sessionIds: suggestion.sessionIds,
           createdAt: new Date(suggestion.createdAt)
         }
+        const refused = suggestion.targetId !== undefined && recordTargets.has(suggestion.targetId)
+        const refusal = refused
+          ? {
+              state: 'rejected' as const,
+              reviewedAt: new Date(),
+              reviewReason: RECORD_TARGET_REFUSAL,
+              autoPublish: false
+            }
+          : {}
         // Who wrote it and whether it is published without review are set once; a skill never is.
         const row = existing
-          ? await tx.organizationSuggestion.update({ where: { id: existing.id }, data })
+          ? await tx.organizationSuggestion.update({ where: { id: existing.id }, data: { ...data, ...refusal } })
           : await tx.organizationSuggestion.create({
               data: {
                 ...data,
                 source: suggestion.source ?? 'dream',
-                autoPublish: suggestion.kind === 'knowledge' && switchedOn.has(suggestion.sourceAgentId)
+                autoPublish: suggestion.kind === 'knowledge' && switchedOn.has(suggestion.sourceAgentId),
+                ...refusal
               }
             })
         records.push(toSuggestion(row))
