@@ -28,7 +28,7 @@ interface CallState {
   server?: string
   /** A Claude Auto record follows this call's arguments until the classifier refuses it. */
   following?: boolean
-  /** A Codex Guardian review's target call. */
+  /** A Codex Guardian review's target call, named by its `targetItemId` or linked by timing. */
   reviews?: string
   /** This review was linked to its target by server, tool and timing, so its status is its verdict. */
   linked?: boolean
@@ -146,9 +146,14 @@ export class McpApprovalGate {
       call.rawInput = update.rawInput
       call.seenAt = (this.deps.now ?? Date.now)()
       if (meta.server) call.server = meta.server
-      const target = isObject(update.rawInput) ? update.rawInput.targetItemId : undefined
-      if (typeof target === 'string') call.reviews = target
-      else if (this.deps.runtime === 'codex') this.linkGuardianReview(sessionId, id, call)
+      const input = isObject(update.rawInput) ? update.rawInput : undefined
+      // A review that names its target links to it; only an adapter that names none gets the server, tool and timing link.
+      if (typeof input?.targetItemId === 'string') {
+        call.reviews = input.targetItemId
+        const target = calls.get(input.targetItemId)
+        if (target) target.claimed = true
+      } else if (this.deps.runtime === 'codex' && !(input && 'targetItemId' in input))
+        this.linkGuardianReview(sessionId, id, call)
       calls.delete(id)
       calls.set(id, call)
       for (const old of calls.keys()) {
@@ -201,8 +206,9 @@ export class McpApprovalGate {
     const output = isObject(update.rawOutput) ? update.rawOutput : undefined
     const input = isObject(update.rawInput) ? update.rawInput : undefined
     const review = isObject(output?.review) ? output.review : isObject(input?.review) ? input.review : undefined
-    // An AIR client's review carries no verdict object; Codex marks only an approved review `completed`.
-    if (call.linked ? update.status !== 'completed' : review?.status !== 'approved') return
+    // The fork's AIR report names the status in `reviewStatus`; an older one only marks an approved review `completed`.
+    const status = typeof input?.reviewStatus === 'string' ? input.reviewStatus : review?.status
+    if (call.linked ? update.status !== 'completed' : status !== 'approved') return
     const targetId = typeof output?.targetItemId === 'string' ? output.targetItemId : call.reviews
     if (targetId !== call.reviews) return
     const target = this.calls(sessionId).get(targetId)
@@ -217,7 +223,7 @@ export class McpApprovalGate {
     })
   }
 
-  /** Link an AIR Guardian review, which names no target, to the one open, unclaimed call of its server and tool that just started. */
+  /** Link an older adapter's AIR Guardian review, which names no target, to the one open, unclaimed call of its server and tool that just started. */
   private linkGuardianReview(sessionId: string, id: string, review: CallState): void {
     if (!id.startsWith('guardian_assessment:') || !isObject(review.rawInput)) return
     const action = review.rawInput.action
