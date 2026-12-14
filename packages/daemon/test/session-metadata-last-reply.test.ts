@@ -99,6 +99,54 @@ describe('a webchat snapshot reports its agent’s last reply', () => {
     await w.store.close()
   })
 
+  it('reads the reply time from the session row, walking the conversation once at most', async () => {
+    const w = await world()
+    const a = await w.member(A)
+    const b = await w.member(B)
+    const walk = vi.spyOn(w.store, 'lastReplyEventTimeUs')
+    const first = Date.parse('2026-12-07T11:41:49.010Z')
+    await w.post(A, first, [a, b])
+    // A's post stamped its row; B's row was never stamped, so its first read walks and records none.
+    expect((await w.report(a)).lastReplyAt).toBe(new Date(first).toISOString())
+    expect((await w.report(b)).lastReplyAt).toBeNull()
+    expect(walk).toHaveBeenCalledTimes(1)
+    expect(Number((await w.store.getSession(b.key))?.lastReplyUs)).toBe(0)
+    const later = first + 5_000
+    await w.post(B, later, [a, b])
+    await w.post(A, later + 1_000, [a, b])
+    expect((await w.report(b)).lastReplyAt).toBe(new Date(later).toISOString())
+    expect((await w.report(a)).lastReplyAt).toBe(new Date(later + 1_000).toISOString())
+    expect(walk).toHaveBeenCalledTimes(1)
+    w.outbox.dispose()
+    await w.store.close()
+  })
+
+  it('finds a reply posted before its session row existed', async () => {
+    const w = await world()
+    const replied = Date.parse('2026-12-07T11:41:49.010Z')
+    await appendChatTextRow(w.store, CHAT, THREAD, String(replied), { sender: A, text: 'early', postId: 'early' })
+    const a = await w.member(A)
+    expect((await w.report(a)).lastReplyAt).toBe(new Date(replied).toISOString())
+    w.outbox.dispose()
+    await w.store.close()
+  })
+
+  it('stamps a reply admitted to the session from a thread of its own', async () => {
+    const w = await world()
+    const a = await w.member(A)
+    expect((await w.report(a)).lastReplyAt).toBeNull()
+    const replied = Date.parse('2026-12-07T11:41:49.010Z')
+    await appendChatTextRow(w.store, CHAT, '22222222-2222-4222-8222-222222222222', String(replied), {
+      sender: A,
+      text: 'in a thread',
+      postId: 'threaded',
+      admission: { agentId: A, sessionKey: a.key }
+    })
+    expect((await w.report(a)).lastReplyAt).toBe(new Date(replied).toISOString())
+    w.outbox.dispose()
+    await w.store.close()
+  })
+
   it('reports nothing for another platform', async () => {
     const w = await world()
     const slack = await w.member(A, 'slack', 'C1', 'T1')

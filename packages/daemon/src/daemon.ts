@@ -18251,23 +18251,11 @@ export class Daemon {
 
   /** Re-send these sessions' metadata, which names the session owning each as a task now; one that never ran reports it with its first turn (auto-session-mode.md §6.2). */
   private async reportTaskOwners(agentId: string, keys: readonly string[]): Promise<void> {
-    for (const key of keys) {
-      const rec = await this.store.getSession(key).catch(() => undefined)
-      if (!rec?.acpSessionId) continue
-      await this.sessionMetadataOutbox
-        .emitSessionMetadataSnapshot({
-          sessionId: rec.acpSessionId,
-          sessionKey: key,
-          agentId,
-          phase: 'plan',
-          // Durably queued: a release during a Control Plane outage must still clear the lock once it reconnects.
-          ordered: true,
-          platform: rec.platform as SessionKey['platform'],
-          channel: rec.channel,
-          thread: rec.thread
-        })
-        .catch((err) => this.log.warn(`task ${key}: reporting its owner failed: ${formatErr(err)}`))
-    }
+    // Durably queued: a release during a Control Plane outage must still clear the lock once it reconnects.
+    for (const key of keys)
+      await this.reportSessionMetadata(agentId, key).catch((err: unknown) =>
+        this.log.warn(`task ${key}: reporting its owner failed: ${formatErr(err)}`)
+      )
   }
 
   /** A threaded task's turn starts, a page task's too: it runs again until the turn ends (auto-session-mode.md §6.2, §10). */
@@ -18579,6 +18567,7 @@ export class Daemon {
     const thread = answered !== undefined && UUID_RE.test(answered) ? answered : undefined
     const previous = taskReply ? await this.store.transcriptPostStamp(conversationId, postId, agentId) : undefined
     if (previous !== undefined) return postId
+    const key = sessionKey(msg.platform, conversationId, sessionThreadOf(msg), agentId, msg.transportScope)
     const at = await chatTurnOutput.appendChatTextRow(
       this.store,
       transcriptChannelKey(conversationId, undefined),
@@ -18587,10 +18576,7 @@ export class Daemon {
       {
         postId,
         sender: agentId,
-        admission: {
-          agentId,
-          sessionKey: sessionKey(msg.platform, conversationId, sessionThreadOf(msg), agentId, msg.transportScope)
-        },
+        admission: { agentId, sessionKey: key },
         text,
         ...(taskLink || thread || taskReply
           ? {
@@ -18618,7 +18604,27 @@ export class Daemon {
       },
       initiator: 'agent'
     })
+    // A post outside a turn reaches the CP's reply time now, not with the session's next snapshot (mobile-push.md §2.3).
+    await this.reportSessionMetadata(agentId, key).catch((err: unknown) =>
+      this.log.warn(`agent ${agentId}: reporting its post ${postId} failed: ${formatErr(err)}`)
+    )
     return postId
+  }
+
+  /** Re-send one session's metadata through the acknowledged outbox; a session that never ran reports with its first turn. */
+  private async reportSessionMetadata(agentId: string, key: string): Promise<void> {
+    const rec = await this.store.getSession(key)
+    if (!rec?.acpSessionId) return
+    await this.sessionMetadataOutbox.emitSessionMetadataSnapshot({
+      sessionId: rec.acpSessionId,
+      sessionKey: key,
+      agentId,
+      phase: 'plan',
+      ordered: true,
+      platform: rec.platform as SessionKey['platform'],
+      channel: rec.channel,
+      thread: rec.thread
+    })
   }
 
   private onInbound(msg: NormalizedMessage, srcIntegrationIds?: string[]): void {

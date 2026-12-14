@@ -384,6 +384,8 @@ export interface SessionRecord {
   retentionRecheckAt?: number | null
   // When retention reclaimed its workspace and sandbox while keeping the row; written by `markSessionWorkspaceReclaimed`.
   workspaceReclaimedAt?: number | null
+  // When its own agent last posted a text row in it, in epoch microseconds; 0 for never, null until first read (mobile-push.md §2.3).
+  lastReplyUs?: number | null
 }
 
 /** A session's birth verdict (session-executors.md §5, §7): where it executes or why it stayed home, and the strategy it was born with. */
@@ -734,6 +736,13 @@ export function transcriptChannelKey(channel: string, transportScope?: string | 
 
 /** The U+001F that {@link transcriptChannelKey} joins a channel to its physical-bot scope with. */
 export const TRANSCRIPT_SCOPE_SEPARATOR = '\u001f'
+
+/** A stored row's time in epoch microseconds, from its event time or else its millisecond `ts`. */
+function storedRowTimeUs(row: { eventTimeUs: number | string | null; ts: string | null }): number | undefined {
+  if (row.eventTimeUs != null) return Number(row.eventTimeUs)
+  const ms = Number(row.ts)
+  return Number.isFinite(ms) && ms > 0 ? ms * 1000 : undefined
+}
 
 /** Display names for ids of several bots, each read with its own bot's transport scope; the result gives one bot's names. */
 export async function displayNamesPerScope(
@@ -1470,7 +1479,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 93
+export const SCHEMA_VERSION = 94
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2326,6 +2335,12 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     }
     const columns = (await db.query('PRAGMA table_info(notes_conversation)', [])).rows as { name: string }[]
     if (columns.some((c) => c.name === 'week')) await db.exec('ALTER TABLE notes_conversation DROP COLUMN week')
+  },
+  // v94 keeps when a session's agent last posted on its row, stamped by each text append (mobile-push.md §2.3).
+  async (db, store) => {
+    await addColumn(db, store.postgres, 'sessions', 'lastReplyUs', 'INTEGER')
+    if (await tableExists(db, store.postgres, 'sessions'))
+      await db.exec('CREATE INDEX IF NOT EXISTS sessions_agent_thread ON sessions (agentId, thread)')
   }
 ]
 
@@ -3319,11 +3334,12 @@ export class LocalStore {
         executorDaemonId TEXT, stayedHomeReason TEXT,
         onDemandClones INTEGER, birthStrategy TEXT, selectedRepos TEXT, replyChannel TEXT, replyThread TEXT,
         standingDigest TEXT, toolDigests TEXT, retentionKeptAt INTEGER, retentionRecheckAt INTEGER,
-        workspaceReclaimedAt INTEGER
+        workspaceReclaimedAt INTEGER, lastReplyUs INTEGER
       );
       -- A session is looked up by its agent and one of its ids; without these each lookup reads the whole table.
       CREATE INDEX IF NOT EXISTS sessions_agent_session ON sessions (agentId, sessionId);
       CREATE INDEX IF NOT EXISTS sessions_agent_acp_session ON sessions (agentId, acpSessionId);
+      CREATE INDEX IF NOT EXISTS sessions_agent_thread ON sessions (agentId, thread);
       -- A !stop can arrive while a cold session is still materializing, before the
       -- sessions row exists. Keep the mute independently keyed so that stop survives a
       -- daemon restart and is applied when the session row is eventually created.
@@ -7493,6 +7509,47 @@ export class LocalStore {
         admitted.map((r) => r.sessionKey)
       )
     }
+    // A new text row, or an existing one newly admitted or re-timed, may be a session's latest reply.
+    if (e.kind !== 'text') return
+    if (inserted === 1) {
+      await this.stampSessionReply(e, e.sender, e.eventTimeUs ?? transcriptEventTimeUs(e.ts))
+    } else if (delivered === 1 || Number(eventTimeUpgraded?.changes ?? 0) === 1) {
+      const stored = (await this.lockedDb
+        .prepare(
+          "SELECT sender, eventTimeUs, ts FROM transcript WHERE orgId = ? AND channel = ? AND ts = ? AND kind = 'text'"
+        )
+        .get(orgId, e.channel, e.ts)) as { sender: string; eventTimeUs: number | string | null; ts: string } | undefined
+      const us = stored ? storedRowTimeUs(stored) : undefined
+      if (stored && us !== undefined) await this.stampSessionReply(e, stored.sender, us)
+    }
+  }
+
+  /** Move the reply time of every session this text row belongs to — its sender's at the row's coordinates or the one admitting it — to the row's time when later (mobile-push.md §2.3). */
+  private async stampSessionReply(
+    e: Pick<TranscriptEntry, 'channel' | 'thread' | 'admission'>,
+    sender: string,
+    replyUs: number
+  ): Promise<void> {
+    // A null time is a row never read yet: the newest reply is its value, whatever came before.
+    const later = 'lastReplyUs = CASE WHEN lastReplyUs IS NULL OR lastReplyUs < ? THEN ? ELSE lastReplyUs END'
+    const separator = e.channel.indexOf(TRANSCRIPT_SCOPE_SEPARATOR)
+    const channel = separator < 0 ? e.channel : e.channel.slice(0, separator)
+    const scope = separator < 0 ? '' : e.channel.slice(separator + 1)
+    const statements: StoreBatchStatement[] = []
+    if (e.thread)
+      statements.push({
+        kind: 'run',
+        sql: `UPDATE sessions SET ${later}
+               WHERE agentId = ? AND thread = ? AND channel = ? AND COALESCE(transportScope, '') = ?`,
+        params: [replyUs, replyUs, sender, e.thread, channel, scope]
+      })
+    if (e.admission)
+      statements.push({
+        kind: 'run',
+        sql: `UPDATE sessions SET ${later} WHERE key = ? AND agentId = ?`,
+        params: [replyUs, replyUs, e.admission.sessionKey, sender]
+      })
+    if (statements.length > 0) await this.lockedDb.batch(statements)
   }
 
   /** Write one elicitation card's row (the question in `text`, the serialized `ElicitBody` in
@@ -9188,6 +9245,36 @@ export class LocalStore {
   }
 
   /** When the session's own agent last posted a text row in it, in epoch microseconds; undefined for never (mobile-push.md §2.3). */
+  async sessionLastReplyUs(
+    session: Pick<SessionRecord, 'key' | 'agentId' | 'channel' | 'thread' | 'transportScope' | 'lastReplyUs'>
+  ): Promise<number | undefined> {
+    let us = session.lastReplyUs == null ? undefined : Number(session.lastReplyUs)
+    if (us === undefined) {
+      // A row the appends have not stamped yet reads its conversation once; a stamp landing meanwhile wins the CAS.
+      const walked =
+        (await this.lastReplyEventTimeUs({
+          transcriptChannel: transcriptChannelKey(session.channel, session.transportScope),
+          coordinate: session.thread,
+          sessionKey: session.key,
+          agentId: session.agentId
+        })) ?? 0
+      const set = await this.db
+        .prepare('UPDATE sessions SET lastReplyUs = ? WHERE key = ? AND lastReplyUs IS NULL')
+        .run(walked, session.key)
+      us =
+        Number(set.changes) === 1
+          ? walked
+          : Number(
+              (
+                (await this.db.prepare('SELECT lastReplyUs FROM sessions WHERE key = ?').get(session.key)) as
+                  { lastReplyUs: number | string | null } | undefined
+              )?.lastReplyUs ?? walked
+            )
+    }
+    return us > 0 ? us : undefined
+  }
+
+  /** The walk {@link sessionLastReplyUs} reads once per session row: its agent's newest text row in it. */
   async lastReplyEventTimeUs(scope: TranscriptSessionScope): Promise<number | undefined> {
     const row = (await this.db
       .prepare(
@@ -9201,10 +9288,7 @@ export class LocalStore {
         scope.coordinate,
         scope.sessionKey
       )) as { ts: string | null; eventTimeUs: number | string | null } | undefined
-    if (!row) return undefined
-    if (row.eventTimeUs != null) return Number(row.eventTimeUs)
-    const ms = Number(row.ts)
-    return Number.isFinite(ms) && ms > 0 ? ms * 1000 : undefined
+    return row ? storedRowTimeUs(row) : undefined
   }
 
   /** The earliest inbound (non-agent) `text` message in a thread — the triggering user

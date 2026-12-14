@@ -142,9 +142,14 @@ the daemon reports, on each webchat snapshot, when the session's own agent last 
 in it (`null` before its first), and the CP keeps the newest. Only `text` rows count: a reply, a
 committed post such as a reminder or a task's root post, and the agent's own notices (turn failed,
 cancelled, loop guard); a turn whose only output is another kind of row, an `app` card for example,
-does not read unread. The daemon reads it exactly on every snapshot, which for a member that never posts walks the
-conversation's rows; a reply time kept on the daemon's session row would make it a constant read
-(open). A row from a daemon that does not
+does not read unread. The daemon keeps the time on the session's own row (`sessions.lastReplyUs`): each
+append of a text row moves it forward for the sender's session at the row's coordinates and for the
+session that admits it, so a snapshot reads one column on both stores. A row the appends have not
+stamped yet, one from before the column or a session whose row came after its agent's post, reads
+its conversation once and records the answer (`0` for none), so the read stays exact without a
+bounded window. A post outside a turn (a reminder, a task's root post, a coordinator's message, all
+through `postWebchatAgentMessage`) re-sends the session's snapshot through the acknowledged outbox,
+so the CP learns of it then rather than with the session's next turn. A row from a daemon that does not
 report it (`lastReplyAt` null in `session_meta`) falls back to `lastActivityAt`. One rule
 (`persistence/unread.ts`) serves the `reply` push, the badge, and the session list's `unread` on
 web and in the app, so they agree; a coordinator's tasks count as before.

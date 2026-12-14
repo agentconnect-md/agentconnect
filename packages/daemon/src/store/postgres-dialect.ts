@@ -256,6 +256,7 @@ export const canonicalColumns = [
   'repoId',
   'refHash',
   'lastReadAt',
+  'lastReplyUs',
   'liftedAt',
   'unpointedAt',
   'targetKey',

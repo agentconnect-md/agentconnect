@@ -59,7 +59,12 @@ describe('coordinator task results', () => {
     const key = sessionKey('webchat', channel, coordinate, agentId)
     const taskReply = { taskId: 'task-1', title: 'Check build', messageId: 'msg-result', inReplyTo: 'msg-input' }
     const sent: { post: unknown }[] = []
-    const host = { store, relays: { sendWebchatPost: (post: { post: unknown }) => sent.push(post) } }
+    const reportSessionMetadata = vi.fn(async () => {})
+    const host = {
+      store,
+      relays: { sendWebchatPost: (post: { post: unknown }) => sent.push(post) },
+      reportSessionMetadata
+    }
     const post = (
       Daemon.prototype as unknown as {
         postWebchatAgentMessage(
@@ -94,6 +99,8 @@ describe('coordinator task results', () => {
       const first = await post.call(host, agentId, msg, 'Build passed', undefined, taskReply)
       expect(await post.call(host, agentId, msg, 'A replay must not post again', undefined, taskReply)).toBe(first)
       expect(sent).toHaveLength(1)
+      // The post reaches the Control Plane's reply time with a snapshot of its own (mobile-push.md §2.3).
+      expect(reportSessionMetadata.mock.calls).toEqual([[agentId, key]])
       expect(WebchatPost.parse(sent[0]!.post).taskReply).toEqual(taskReply)
       const rows = await store.transcriptSince(
         { transcriptChannel: channel, coordinate, sessionKey: key, agentId },
