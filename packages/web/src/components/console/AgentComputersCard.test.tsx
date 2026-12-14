@@ -159,7 +159,7 @@ describe('AgentComputersCard', () => {
     const el = render(true, false)
     expect(el.textContent).toContain('Created on its first use')
     expect(el.textContent).toContain('Only editors of this agent can change this')
-    const pills = [...el.querySelectorAll<HTMLButtonElement>('[data-managed-mode] button[aria-pressed]')]
+    const pills = [...el.querySelectorAll<HTMLButtonElement>('[data-managed-mode] button[role="radio"]')]
     expect(pills.map((b) => b.textContent)).toEqual(['Off', 'New each session', 'One for this agent'])
     expect(pills.every((b) => b.disabled)).toBe(true)
     await act(async () => pills[1]!.click())

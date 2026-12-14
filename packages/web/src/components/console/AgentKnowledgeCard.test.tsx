@@ -94,7 +94,7 @@ async function render(
 }
 
 const segment = (label: string) =>
-  [...host.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find((b) => b.textContent === label)
+  [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] button')].find((b) => b.textContent === label)
 const rows = () => [...host.querySelectorAll('[data-knowledge-entries] label')].map((row) => row.textContent)
 
 beforeEach(() => {
@@ -119,7 +119,7 @@ describe('which knowledge an agent reads (organization-knowledge.md §17)', () =
 
   it('reads all knowledge by default and lists nothing to choose', async () => {
     await render('all')
-    expect(segment('All knowledge')?.getAttribute('aria-pressed')).toBe('true')
+    expect(segment('All knowledge')?.getAttribute('aria-checked')).toBe('true')
     expect(host.querySelector('[data-knowledge-entries]')).toBeNull()
     expect(host.querySelector('[data-knowledge-auto-publish]')).not.toBeNull()
   })
@@ -153,14 +153,14 @@ describe('which knowledge an agent reads (organization-knowledge.md §17)', () =
 
   it('shows a viewer the chosen entries with nothing to change', async () => {
     await render('selected', ['pricing'], { canEdit: false })
-    expect(host.querySelector('[role="group"]')).toBeNull()
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull()
     expect(rows()).toEqual(['Pricing FAQWhat we quote'])
     expect(host.querySelector('[data-knowledge-entries] input')).toBeNull()
   })
 
   it('reads all knowledge in assistant mode, whatever is stored', async () => {
     await render('selected', ['pricing'], { assistant: true })
-    expect(host.querySelector('[role="group"]')).toBeNull()
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull()
     expect(host.textContent).toContain('All knowledge')
     expect(host.querySelector('[title="Assistant mode reads all knowledge"]')).not.toBeNull()
     expect(host.querySelector('[data-knowledge-entries]')).toBeNull()

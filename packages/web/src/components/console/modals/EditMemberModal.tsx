@@ -2,6 +2,7 @@
 
 // Owners manage members; self-removal is allowed unless it would remove the last owner.
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Avatar, Button, Icon } from '@/components/ui'
@@ -177,15 +178,17 @@ export default function EditMemberModal({
       </DialogHeader>
       <div className="modalbody">
         <div className="fldlbl mb-2">{t('role')}</div>
-        <div className="flex flex-col gap-[10px]">
+        <RadioGroup value={role} aria-label={t('role')} className="flex flex-col gap-[10px]">
           {roleTiles.map((tile) => {
             const on = role === tile.role
             // The last owner can't leave the owner role — the org would orphan.
             const locked = !canEditRole || (member.lastOwner && tile.role !== 'owner')
             return (
-              <div
+              <RadioItem
+                value={tile.role}
+                disabled={locked}
                 key={tile.role}
-                className={`${on ? 'ptile on' : 'ptile'} items-start ${
+                className={`${on ? 'ptile on text-left' : 'ptile text-left'} items-start ${
                   locked ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'
                 }`}
                 title={!canEditRole ? t('ownerOnly') : locked ? t('ownerRequired') : undefined}
@@ -205,10 +208,10 @@ export default function EditMemberModal({
                   </div>
                 </div>
                 <span className={on ? dotOn : dotOff} />
-              </div>
+              </RadioItem>
             )
           })}
-        </div>
+        </RadioGroup>
         <div className="mt-[18px] flex items-center gap-[11px] rounded-[9px] border border-[rgba(220,75,75,.28)] bg-(--status-error-soft) px-[13px] py-3">
           <Icon name="user-minus" size={16} color="var(--status-error)" className="flex-none" />
           <div className="flex-1">

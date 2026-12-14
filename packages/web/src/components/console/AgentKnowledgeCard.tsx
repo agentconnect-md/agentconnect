@@ -2,6 +2,7 @@
 
 // An agent's knowledge settings on its Memory tab (organization-knowledge.md §17, §16.2): which entries it reads, and whether its suggestions skip review.
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
@@ -102,24 +103,24 @@ export function AgentKnowledgeCard({
       <div className="flex items-center justify-between gap-4 border-b border-(--border-subtle) px-4 py-3">
         <span className="font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">{t('reads')}</span>
         {editable ? (
-          <div
+          <RadioGroup
+            value={shown.scope}
+            orientation="horizontal"
             className="flex h-7 flex-none gap-[2px] rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken) p-[3px]"
-            role="group"
             aria-label={t('reads')}
           >
             {(['all', 'selected'] as const).map((scope) => (
-              <button
+              <RadioItem
+                value={scope}
                 key={scope}
-                type="button"
-                aria-pressed={shown.scope === scope}
                 disabled={busy}
                 onClick={() => pick(scope)}
                 className={shown.scope === scope ? segOn : segOff}
               >
                 {label(scope)}
-              </button>
+              </RadioItem>
             ))}
-          </div>
+          </RadioGroup>
         ) : (
           <span
             title={assistant ? t('assistantReadsAll') : undefined}

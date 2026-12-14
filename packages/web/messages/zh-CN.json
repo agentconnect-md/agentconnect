@@ -2459,6 +2459,7 @@
       "builtin": "内置"
     },
     "dialog": {
+      "identityLabel": "机器人身份",
       "workspaceFields": {
         "workspace": "工作区",
         "scratch": "空白工作区",

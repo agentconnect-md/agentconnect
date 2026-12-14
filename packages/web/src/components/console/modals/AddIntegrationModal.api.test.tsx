@@ -93,8 +93,8 @@ describe('AddIntegrationModal, API', () => {
     expect(workflow?.textContent).toContain('API')
     expect(protocol('AI SDK UI').getAttribute('aria-checked')).toBe('true')
     expect(protocol('AG-UI').getAttribute('aria-checked')).toBe('false')
-    expect(protocol('AG-UI').getAttribute('aria-disabled')).toBe('false')
-    expect(protocol('ACP 2').getAttribute('aria-disabled')).toBe('true')
+    expect(protocol('AG-UI').hasAttribute('disabled')).toBe(false)
+    expect(protocol('ACP 2').hasAttribute('disabled')).toBe(true)
     await act(async () => {
       addButton().click()
     })
@@ -118,7 +118,7 @@ describe('AddIntegrationModal, API', () => {
     mocks.entries = [{ protocol: 'ai-sdk-ui', createdBy: null, createdAt: '2026-09-01T00:00:00.000Z' }]
     await render()
     expect(protocol('AI SDK UI').textContent).toContain('Added')
-    expect(protocol('AI SDK UI').getAttribute('aria-disabled')).toBe('true')
+    expect(protocol('AI SDK UI').hasAttribute('disabled')).toBe(true)
     expect(protocol('AG-UI').getAttribute('aria-checked')).toBe('true')
     await act(async () => {
       addButton().click()
@@ -135,7 +135,7 @@ describe('AddIntegrationModal, API', () => {
     await render()
     expect(protocol('AI SDK UI').textContent).toContain('Added')
     expect(protocol('AG-UI').textContent).toContain('Added')
-    expect(protocol('AG-UI').getAttribute('aria-disabled')).toBe('true')
+    expect(protocol('AG-UI').hasAttribute('disabled')).toBe(true)
     await act(async () => {
       addButton().click()
     })

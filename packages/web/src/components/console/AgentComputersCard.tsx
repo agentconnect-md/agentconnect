@@ -205,6 +205,7 @@ function ManagedComputer({
       </p>
       {isMobile ? (
         <ChoicePills
+          ariaLabel={t('title')}
           value={shown}
           onPick={(v) => void pick(v)}
           options={options}
@@ -212,6 +213,7 @@ function ManagedComputer({
         />
       ) : (
         <ChoiceTiles
+          ariaLabel={t('title')}
           value={shown}
           onPick={(v) => void pick(v)}
           options={options}

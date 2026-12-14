@@ -2459,6 +2459,7 @@
       "builtin": "builtin"
     },
     "dialog": {
+      "identityLabel": "Bot identity",
       "workspaceFields": {
         "workspace": "Workspace",
         "scratch": "Scratch",

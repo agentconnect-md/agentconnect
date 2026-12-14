@@ -1,3 +1,4 @@
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -395,15 +396,18 @@ export function WorkspaceModeField<M extends WorkspaceMode = WorkspaceMode>({
   return (
     <div className={fieldClassName}>
       {label !== null && <span className="fldlbl">{label ?? t('workspace')}</span>}
-      <div className="grid grid-cols-2 gap-2 desktop:grid-cols-5">
+      <RadioGroup
+        value={value}
+        aria-label={label ?? t('workspace')}
+        className="grid grid-cols-2 gap-2 desktop:grid-cols-5"
+      >
         {options.map((option) => {
           const selected = value === option.value
           return (
-            <button
+            <RadioItem
+              value={option.value}
               key={option.value}
-              type="button"
               title={option.hint}
-              aria-pressed={selected}
               className={
                 selected
                   ? 'ptile on min-h-[46px] min-w-0 justify-center gap-[7px] px-2 py-[7px]'
@@ -415,10 +419,10 @@ export function WorkspaceModeField<M extends WorkspaceMode = WorkspaceMode>({
               <span className="min-w-0 whitespace-normal text-left font-sans text-[13px] font-semibold leading-[15px]">
                 {option.label}
               </span>
-            </button>
+            </RadioItem>
           )
         })}
-      </div>
+      </RadioGroup>
     </div>
   )
 }

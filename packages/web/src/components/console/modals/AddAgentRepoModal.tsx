@@ -11,6 +11,7 @@
 //
 // Its own Dialog, because Edit workspace shows it over another editor that stays mounted; Escape closes only this layer.
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
@@ -648,13 +649,14 @@ export default function AddAgentRepoModal({
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
-          <div className="mb-4 flex flex-col gap-[9px]">
+          <RadioGroup value={access} aria-label={t('access')} className="mb-4 flex flex-col gap-[9px]">
             {GITEA_TIERS.map((tier) => {
               const on = access === tier.v
               return (
-                <div
+                <RadioItem
+                  value={tier.v}
                   key={tier.v}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] ${
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] text-left ${
                     on
                       ? 'border-(--border-strong) bg-(--surface-hover)'
                       : 'border-(--border-subtle) bg-(--surface-card)'
@@ -679,10 +681,10 @@ export default function AddAgentRepoModal({
                   >
                     {on && <span className="h-2 w-2 rounded-full bg-(--brand)" />}
                   </span>
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
           <RepositoryMaterializeField value={materialize} decisionBlock={decisionBlock} onChange={setMaterialize} />
         </>
       ),
@@ -855,13 +857,14 @@ export default function AddAgentRepoModal({
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
-          <div className="mb-4 flex flex-col gap-[9px]">
+          <RadioGroup value={access} aria-label={t('access')} className="mb-4 flex flex-col gap-[9px]">
             {TIERS.map((t) => {
               const on = access === t.v
               return (
-                <div
+                <RadioItem
+                  value={t.v}
                   key={t.v}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] ${
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] text-left ${
                     on
                       ? 'border-(--border-strong) bg-(--surface-hover)'
                       : 'border-(--border-subtle) bg-(--surface-card)'
@@ -884,10 +887,10 @@ export default function AddAgentRepoModal({
                   >
                     {on && <span className="h-2 w-2 rounded-full bg-(--brand)" />}
                   </span>
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
           <RepositoryMaterializeField
             value={materialize}
             {...(pickedInstallation ? { options: INSTALLATION_MATERIALIZE_OPTIONS } : {})}
@@ -972,13 +975,14 @@ export default function AddAgentRepoModal({
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
-          <div className="mb-4 flex flex-col gap-[9px]">
+          <RadioGroup value={access} aria-label={t('access')} className="mb-4 flex flex-col gap-[9px]">
             {GITLAB_TIERS.map((tier) => {
               const on = access === tier.v
               return (
-                <div
+                <RadioItem
+                  value={tier.v}
                   key={tier.v}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] ${
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] text-left ${
                     on
                       ? 'border-(--border-strong) bg-(--surface-hover)'
                       : 'border-(--border-subtle) bg-(--surface-card)'
@@ -1003,10 +1007,10 @@ export default function AddAgentRepoModal({
                   >
                     {on && <span className="h-2 w-2 rounded-full bg-(--brand)" />}
                   </span>
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
           <RepositoryMaterializeField value={materialize} decisionBlock={decisionBlock} onChange={setMaterialize} />
         </>
       ),
@@ -1073,13 +1077,14 @@ export default function AddAgentRepoModal({
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
-          <div className="mb-4 flex flex-col gap-[9px]">
+          <RadioGroup value={access} aria-label={t('access')} className="mb-4 flex flex-col gap-[9px]">
             {AZURE_DEVOPS_TIERS.map((tier) => {
               const on = access === tier
               return (
-                <div
+                <RadioItem
+                  value={tier}
                   key={tier}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] ${
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] text-left ${
                     on
                       ? 'border-(--border-strong) bg-(--surface-hover)'
                       : 'border-(--border-subtle) bg-(--surface-card)'
@@ -1108,10 +1113,10 @@ export default function AddAgentRepoModal({
                   >
                     {on && <span className="h-2 w-2 rounded-full bg-(--brand)" />}
                   </span>
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
           <RepositoryMaterializeField value={materialize} decisionBlock={decisionBlock} onChange={setMaterialize} />
         </>
       )

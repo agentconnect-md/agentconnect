@@ -1,5 +1,6 @@
 // Client-only imports keep callbacks inside the client boundary without a 'use client' entry point.
 // Sharing stores explicit selections; organization owners also have access without joining that selection.
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Avatar, Icon } from '@/components/ui'
 import { AgentIconView } from '@/components/marks'
@@ -103,9 +104,9 @@ export function VisibilityField({
     <div className="fld mt-[14px]">
       <span className="fldlbl">{label ?? t('label')}</span>
       {isMobile ? (
-        <VisibilityPills restricted={restricted} onPick={pick} />
+        <VisibilityPills ariaLabel={label ?? t('label')} restricted={restricted} onPick={pick} />
       ) : (
-        <VisibilityTiles restricted={restricted} onPick={pick} />
+        <VisibilityTiles ariaLabel={label ?? t('label')} restricted={restricted} onPick={pick} />
       )}
       {restricted &&
         (isMobile ? (
@@ -120,10 +121,12 @@ export function VisibilityField({
 // ── desktop: two tiles ───────────────────────────────────────────────────────
 
 function VisibilityTiles({
+  ariaLabel,
   restricted,
   onPick,
   labels
 }: {
+  ariaLabel: string
   restricted: boolean
   onPick: (v: ResourceVisibility) => void
   labels?: { everyone: string; everyoneDescription: string; selected: string; selectedDescription: string }
@@ -131,6 +134,7 @@ function VisibilityTiles({
   const t = useTranslations('Common.visibility')
   return (
     <ChoiceTiles<ResourceVisibility>
+      ariaLabel={ariaLabel}
       value={restricted ? 'restricted' : 'org'}
       onPick={onPick}
       options={[
@@ -161,11 +165,13 @@ export interface ChoiceOption<T extends string> {
 
 /** The desktop radio tiles visibility uses, for any small set of choices. */
 export function ChoiceTiles<T extends string>({
+  ariaLabel,
   options,
   value,
   onPick,
   disabled
 }: {
+  ariaLabel: string
   options: readonly ChoiceOption<T>[]
   value: T
   onPick: (v: T) => void
@@ -173,23 +179,26 @@ export function ChoiceTiles<T extends string>({
 }) {
   return (
     // 280px is the narrowest tile that keeps the longest description on one line beside its icon and radio.
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,280px),1fr))] gap-[10px]">
+    <RadioGroup
+      value={value}
+      aria-label={ariaLabel}
+      className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,280px),1fr))] gap-[10px]"
+    >
       {options.map((option) => {
         const on = option.value === value
         return (
-          <div
+          <RadioItem
+            value={option.value}
             key={option.value}
-            role="radio"
-            aria-checked={on}
-            aria-disabled={disabled}
+            disabled={disabled}
             className={
               disabled
                 ? on
-                  ? 'ptile on cursor-default items-start'
-                  : 'ptile cursor-default items-start opacity-60'
+                  ? 'ptile text-left on cursor-default items-start'
+                  : 'ptile text-left cursor-default items-start opacity-60'
                 : on
-                  ? 'ptile on items-start'
-                  : 'ptile items-start'
+                  ? 'ptile text-left on items-start'
+                  : 'ptile text-left items-start'
             }
             onClick={() => {
               if (!disabled) onPick(option.value)
@@ -205,10 +214,10 @@ export function ChoiceTiles<T extends string>({
               </div>
             </div>
             <span className={on ? dotOn : dotOff} />
-          </div>
+          </RadioItem>
         )
       })}
-    </div>
+    </RadioGroup>
   )
 }
 
@@ -346,10 +355,12 @@ function ShareWithList({ selected, onToggle }: { selected: string[]; onToggle: (
 // ── mobile: pills ────────────────────────────────────────────────────────────
 
 function VisibilityPills({
+  ariaLabel,
   restricted,
   onPick,
   labels
 }: {
+  ariaLabel: string
   restricted: boolean
   onPick: (v: ResourceVisibility) => void
   labels?: { everyone: string; selected: string }
@@ -357,6 +368,7 @@ function VisibilityPills({
   const t = useTranslations('Common.visibility')
   return (
     <ChoicePills<ResourceVisibility>
+      ariaLabel={ariaLabel}
       value={restricted ? 'restricted' : 'org'}
       onPick={onPick}
       options={[
@@ -369,25 +381,26 @@ function VisibilityPills({
 
 /** The phone form of {@link ChoiceTiles}: one pill per choice. */
 export function ChoicePills<T extends string>({
+  ariaLabel,
   options,
   value,
   onPick,
   disabled
 }: {
+  ariaLabel: string
   options: readonly Pick<ChoiceOption<T>, 'value' | 'title'>[]
   value: T
   onPick: (v: T) => void
   disabled?: boolean
 }) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <RadioGroup value={value} aria-label={ariaLabel} className="flex flex-wrap gap-2">
       {options.map((option) => {
         const on = option.value === value
         return (
-          <button
+          <RadioItem
+            value={option.value}
             key={option.value}
-            type="button"
-            aria-pressed={on}
             disabled={disabled}
             onClick={() => onPick(option.value)}
             className={
@@ -397,10 +410,10 @@ export function ChoicePills<T extends string>({
             }
           >
             {option.title}
-          </button>
+          </RadioItem>
         )
       })}
-    </div>
+    </RadioGroup>
   )
 }
 
@@ -555,9 +568,9 @@ export function AgentVisibilityField({
     <div className="fld mt-[14px]">
       <span className="fldlbl">{t('agentsLabel')}</span>
       {isMobile ? (
-        <VisibilityPills restricted={selected} onPick={pick} labels={labels} />
+        <VisibilityPills ariaLabel={t('agentsLabel')} restricted={selected} onPick={pick} labels={labels} />
       ) : (
-        <VisibilityTiles restricted={selected} onPick={pick} labels={labels} />
+        <VisibilityTiles ariaLabel={t('agentsLabel')} restricted={selected} onPick={pick} labels={labels} />
       )}
       {selected && <AgentReaders selected={value.readers} onToggle={toggle} />}
     </div>

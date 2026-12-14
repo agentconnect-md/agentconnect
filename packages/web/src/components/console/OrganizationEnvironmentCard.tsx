@@ -23,6 +23,7 @@
 // Bindings are edited ONE AGENT AT A TIME against the idempotent per-agent
 // endpoints, so two owners adding different agents cannot overwrite each other.
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
@@ -402,13 +403,11 @@ function EntrySheet({
 
           <div className="flex flex-col gap-[6px]">
             <span className={LABEL}>{t('type')}</span>
-            <div className="grid grid-cols-2 gap-[6px]" role="radiogroup" aria-label={t('type')}>
+            <RadioGroup value={kind} className="grid grid-cols-2 gap-[6px]" aria-label={t('type')}>
               {(['variable', 'secret'] as const).map((option) => (
-                <button
+                <RadioItem
+                  value={option}
                   key={option}
-                  type="button"
-                  role="radio"
-                  aria-checked={kind === option}
                   disabled={editing !== null}
                   onClick={() => setKind(option)}
                   className={`flex flex-col items-start gap-[1px] rounded-md border px-[11px] py-[8px] text-left ${
@@ -423,9 +422,9 @@ function EntrySheet({
                   <span className="font-sans text-[11px] font-normal leading-[1.4] text-(--text-tertiary)">
                     {option === 'variable' ? t('variableDescription') : t('secretDescription')}
                   </span>
-                </button>
+                </RadioItem>
               ))}
-            </div>
+            </RadioGroup>
           </div>
 
           <label className="flex flex-col gap-[6px]">
@@ -469,13 +468,11 @@ function EntrySheet({
 
           <div className="flex flex-col gap-[6px]">
             <span className={LABEL}>{t('appliesTo')}</span>
-            <div className="grid grid-cols-2 gap-[6px]" role="radiogroup" aria-label={t('appliesTo')}>
+            <RadioGroup value={audience} className="grid grid-cols-2 gap-[6px]" aria-label={t('appliesTo')}>
               {(['all', 'selected'] as const).map((option) => (
-                <button
+                <RadioItem
+                  value={option}
                   key={option}
-                  type="button"
-                  role="radio"
-                  aria-checked={audience === option}
                   onClick={() => setAudience(option)}
                   className={`flex cursor-pointer flex-col items-start gap-[1px] rounded-md border px-[11px] py-[8px] text-left ${
                     audience === option
@@ -489,9 +486,9 @@ function EntrySheet({
                   <span className="font-sans text-[11px] font-normal leading-[1.4] text-(--text-tertiary)">
                     {option === 'all' ? t('audiences.all.description') : t('audiences.selected.description')}
                   </span>
-                </button>
+                </RadioItem>
               ))}
-            </div>
+            </RadioGroup>
             {audience === 'all' && <span className={HELP}>{pickerHelp}</span>}
           </div>
 
