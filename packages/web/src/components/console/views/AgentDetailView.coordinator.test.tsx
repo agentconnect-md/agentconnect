@@ -127,7 +127,7 @@ describe("an agent's Playground", () => {
       await act(async () => buttons[index]!.click())
       expect(mocks.openPlayground).not.toHaveBeenCalled()
       expect(mocks.push).not.toHaveBeenCalled()
-      expect(host!.querySelector('[role="alert"]')?.textContent).toContain('Could not open this conversation')
+      expect(host!.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t open this conversation')
       mocks.openCoordinator.mockResolvedValueOnce({ conversationId: 'conv-co' })
       const retry = [...host!.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
       await act(async () => retry.click())

@@ -1270,7 +1270,7 @@
       "jumpToLatest": "跳到最新",
       "attachFailed": "无法处理这张图片。",
       "fillOpenFailed": "无法在这里打开这张填写卡片：{reason}",
-      "coordinatorUnavailable": "无法打开此对话，请重试。"
+      "coordinatorUnavailable": "无法打开此对话。"
     },
     "share": {
       "share": "分享",
@@ -4363,7 +4363,7 @@
         "saving": "正在保存…",
         "returnToFull": "恢复完全访问"
       },
-      "playgroundUnavailable": "无法打开此对话，请重试。",
+      "playgroundUnavailable": "无法打开此对话。",
       "tryAgain": "重试"
     }
   },
@@ -8761,7 +8761,7 @@
       "askedBy": "请求人：{people}",
       "askedByNobody": "在无人值守任务中发起",
       "askerUnnamedConsole": "一位成员",
-      "askerUnnamedMember": "对话中的某人",
+      "askerUnnamedMember": "会话中的某人",
       "externalPlace": "外部会话",
       "openConversation": "打开会话",
       "askedAt": "请求于 {time}",
