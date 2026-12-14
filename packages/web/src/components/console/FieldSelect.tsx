@@ -132,7 +132,9 @@ function FieldSelectMenu<T extends string>({
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Tab') return
+    // Stopped as well, so a dialog's focus loop does not move focus on from the trigger it was just handed back to.
     event.preventDefault()
+    event.stopPropagation()
     onDismiss()
   }
 
