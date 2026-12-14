@@ -459,7 +459,7 @@ function BotsCard({
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                className={`${selected ? 'tab on' : 'tab'} mr-[5px] flex items-center gap-[5px] whitespace-nowrap last:mr-0 desktop:mr-[22px] desktop:gap-[6px]`}
+                className={`${selected ? 'tab on' : 'tab'} mr-[5px] flex items-center gap-[5px] whitespace-nowrap font-medium last:mr-0 desktop:mr-[22px] desktop:gap-[6px]`}
                 onClick={() => {
                   setPlatformTabKey(item.key)
                   setOpenBotId(null)
