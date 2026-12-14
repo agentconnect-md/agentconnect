@@ -5,6 +5,7 @@
 // an unknown address becomes an invited row that its owner claims the first
 // time they sign in with SSO; an existing user gains access immediately.
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -85,13 +86,16 @@ export default function InviteMembersModal({ onClose, onAdded }: { onClose: () =
           </span>
         </div>
         <div className="fldlbl mx-0 mt-[18px] mb-2">{t('role')}</div>
-        <div className="flex flex-col gap-[10px]">
+        <RadioGroup value={role} aria-label={t('role')} className="flex flex-col gap-[10px]">
           {roleTiles.map((tile) => {
             const on = role === tile.role
             return (
-              <div
+              <RadioItem
+                value={tile.role}
                 key={tile.role}
-                className={on ? 'ptile on cursor-pointer items-start' : 'ptile cursor-pointer items-start'}
+                className={
+                  on ? 'ptile on text-left cursor-pointer items-start' : 'ptile text-left cursor-pointer items-start'
+                }
                 onClick={() => setRole(tile.role)}
               >
                 <span
@@ -113,10 +117,10 @@ export default function InviteMembersModal({ onClose, onAdded }: { onClose: () =
                   </div>
                 </div>
                 <span className={on ? dotOn : dotOff} />
-              </div>
+              </RadioItem>
             )
           })}
-        </div>
+        </RadioGroup>
         <div className="mt-[14px] flex items-start gap-2 rounded-md bg-(--surface-sunken) px-3 py-[11px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
           <Icon name="mail" size={14} className="mt-[1px] flex-none" />
           <span>{t('noEmail')}</span>

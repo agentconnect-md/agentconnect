@@ -1,5 +1,6 @@
 'use client'
 
+import { Tabs, TabList, TabTrigger, TabPanel } from '@/components/ui/Tabs'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
@@ -181,43 +182,36 @@ export function ChatWithPicker({
       {open && (
         <>
           <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => onOpenChange(false)} />
-          <div
+          <Tabs
+            value={tab}
+            onValueChange={(next) => {
+              setTab(next as Tab)
+              setQuery('')
+            }}
             id={menuId}
             role="dialog"
             aria-label={t('chatWith')}
             className="absolute top-[calc(100%+8px)] left-0 z-50 w-[288px] max-w-[calc(100vw-32px)] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
             onKeyDown={onKeyDown}
           >
-            <div role="tablist" aria-label={t('chatWith')} className="pillbar mb-1 flex w-full">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'agents'}
+            <TabList aria-label={t('chatWith')} className="pillbar mb-1 flex w-full">
+              <TabTrigger
+                value="agents"
                 className={
                   tab === 'agents' ? 'pill on flex-1 px-2 py-1 text-[12px]' : 'pill flex-1 px-2 py-1 text-[12px]'
                 }
-                onClick={() => {
-                  setTab('agents')
-                  setQuery('')
-                }}
               >
                 {t('agentsTab')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'people'}
+              </TabTrigger>
+              <TabTrigger
+                value="people"
                 className={
                   tab === 'people' ? 'pill on flex-1 px-2 py-1 text-[12px]' : 'pill flex-1 px-2 py-1 text-[12px]'
                 }
-                onClick={() => {
-                  setTab('people')
-                  setQuery('')
-                }}
               >
                 {t('peopleTab')}
-              </button>
-            </div>
+              </TabTrigger>
+            </TabList>
             <div className="px-1 pt-[3px]">
               <input
                 type="search"
@@ -230,146 +224,148 @@ export function ChatWithPicker({
                 onChange={(event) => setQuery(event.target.value)}
               />
             </div>
-            <ul className="m-0 max-h-[300px] list-none overflow-x-hidden overflow-y-auto p-0">
-              {tab === 'agents'
-                ? visibleAgents.map((a) => {
-                    const isPrimary = a.id === primaryId
-                    const isAdded = addedIds.includes(a.id)
-                    return (
-                      <li
-                        key={a.id}
-                        data-picker-agent={a.id}
-                        className={`group flex items-center rounded-md hover:bg-(--surface-hover) ${isPrimary ? 'bg-(--surface-hover)' : ''}`}
-                      >
-                        <button
-                          type="button"
-                          data-picker-row
-                          aria-current={isPrimary ? 'true' : undefined}
-                          title={a.unavailable}
-                          className={`${ROW_BUTTON} ${a.unavailable ? 'opacity-55' : ''}`}
-                          onClick={() => switchTo(a.id)}
+            <TabPanel value={tab} values={['agents', 'people']} tabIndex={-1}>
+              <ul className="m-0 max-h-[300px] list-none overflow-x-hidden overflow-y-auto p-0">
+                {tab === 'agents'
+                  ? visibleAgents.map((a) => {
+                      const isPrimary = a.id === primaryId
+                      const isAdded = addedIds.includes(a.id)
+                      return (
+                        <li
+                          key={a.id}
+                          data-picker-agent={a.id}
+                          className={`group flex items-center rounded-md hover:bg-(--surface-hover) ${isPrimary ? 'bg-(--surface-hover)' : ''}`}
                         >
-                          <span className="relative flex-none">
-                            <span className="av h-[18px] w-[18px] rounded-xs">
-                              <AgentIconView icon={a.icon} runtime={a.runtime} size={18} />
+                          <button
+                            type="button"
+                            data-picker-row
+                            aria-current={isPrimary ? 'true' : undefined}
+                            title={a.unavailable}
+                            className={`${ROW_BUTTON} ${a.unavailable ? 'opacity-55' : ''}`}
+                            onClick={() => switchTo(a.id)}
+                          >
+                            <span className="relative flex-none">
+                              <span className="av h-[18px] w-[18px] rounded-xs">
+                                <AgentIconView icon={a.icon} runtime={a.runtime} size={18} />
+                              </span>
+                              {a.unavailable ? (
+                                <span
+                                  className="dot absolute -right-[2px] -bottom-[2px] h-[7px] w-[7px] ring-2 ring-(--surface-card)"
+                                  style={{ background: 'var(--status-error)' }}
+                                />
+                              ) : null}
                             </span>
-                            {a.unavailable ? (
-                              <span
-                                className="dot absolute -right-[2px] -bottom-[2px] h-[7px] w-[7px] ring-2 ring-(--surface-card)"
-                                style={{ background: 'var(--status-error)' }}
+                            <span className="min-w-0 flex-1 truncate">{a.label}</span>
+                          </button>
+                          {isPrimary ? (
+                            <Icon name="check" size={14} color="var(--brand)" className="mx-2 flex-none" />
+                          ) : isAdded ? (
+                            <button
+                              type="button"
+                              data-picker-remove={a.id}
+                              aria-label={t('removeAgent', { agent: a.label })}
+                              className={`${CHIP} border-transparent bg-transparent text-(--text-tertiary) group-hover:border-(--border-default) group-hover:bg-(--surface-card) group-hover:text-(--text-secondary) group-has-focus-visible:border-(--border-default) group-has-focus-visible:bg-(--surface-card)`}
+                              onClick={() => onToggleAgent(a.id)}
+                            >
+                              <span className="inline-flex items-center gap-[3px] group-has-focus-visible:hidden group-hover:hidden [@media(hover:none)]:hidden">
+                                <Icon name="check" size={12} />
+                                {t('added')}
+                              </span>
+                              <span className="hidden group-has-focus-visible:inline group-hover:inline [@media(hover:none)]:inline">
+                                {t('remove')}
+                              </span>
+                            </button>
+                          ) : !a.unavailable ? (
+                            <button
+                              type="button"
+                              data-picker-add={a.id}
+                              aria-label={t('addAgent', { agent: a.label })}
+                              className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) opacity-0 group-has-focus-visible:opacity-100 group-hover:opacity-100 hover:border-(--border-strong) hover:text-(--text-primary) [@media(hover:none)]:opacity-100`}
+                              onClick={() => onToggleAgent(a.id)}
+                            >
+                              <Icon name="plus" size={12} />
+                              {t('add')}
+                            </button>
+                          ) : null}
+                        </li>
+                      )
+                    })
+                  : visiblePeople.map((p) => {
+                      const on = pickedIds.includes(p.member.userId)
+                      const name = memberDisplayName(p.member)
+                      const toggle = () => onTogglePerson(p.member.userId)
+                      return (
+                        <li
+                          key={p.member.userId}
+                          className="group flex items-center rounded-md hover:bg-(--surface-hover)"
+                        >
+                          <button
+                            type="button"
+                            data-picker-row
+                            data-picker-person={p.member.userId}
+                            aria-pressed={on}
+                            title={p.cantUse ? t('cantUseAgent', { person: name, agent: p.cantUse }) : undefined}
+                            className={ROW_BUTTON}
+                            onClick={toggle}
+                          >
+                            <ShareAvatar member={p.member} account={p.account} size={18} fontSize={8} />
+                            <span className="min-w-0 flex-1 truncate">{name}</span>
+                            {p.cantUse ? (
+                              <Icon
+                                name="triangle-exclamation-point"
+                                size={14}
+                                color="var(--status-paused)"
+                                className="flex-none"
                               />
                             ) : null}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">{a.label}</span>
-                        </button>
-                        {isPrimary ? (
-                          <Icon name="check" size={14} color="var(--brand)" className="mx-2 flex-none" />
-                        ) : isAdded ? (
-                          <button
-                            type="button"
-                            data-picker-remove={a.id}
-                            aria-label={t('removeAgent', { agent: a.label })}
-                            className={`${CHIP} border-transparent bg-transparent text-(--text-tertiary) group-hover:border-(--border-default) group-hover:bg-(--surface-card) group-hover:text-(--text-secondary) group-has-focus-visible:border-(--border-default) group-has-focus-visible:bg-(--surface-card)`}
-                            onClick={() => onToggleAgent(a.id)}
-                          >
-                            <span className="inline-flex items-center gap-[3px] group-has-focus-visible:hidden group-hover:hidden [@media(hover:none)]:hidden">
-                              <Icon name="check" size={12} />
-                              {t('added')}
-                            </span>
-                            <span className="hidden group-has-focus-visible:inline group-hover:inline [@media(hover:none)]:inline">
-                              {t('remove')}
-                            </span>
                           </button>
-                        ) : !a.unavailable ? (
-                          <button
-                            type="button"
-                            data-picker-add={a.id}
-                            aria-label={t('addAgent', { agent: a.label })}
-                            className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) opacity-0 group-has-focus-visible:opacity-100 group-hover:opacity-100 hover:border-(--border-strong) hover:text-(--text-primary) [@media(hover:none)]:opacity-100`}
-                            onClick={() => onToggleAgent(a.id)}
-                          >
-                            <Icon name="plus" size={12} />
-                            {t('add')}
-                          </button>
-                        ) : null}
-                      </li>
-                    )
-                  })
-                : visiblePeople.map((p) => {
-                    const on = pickedIds.includes(p.member.userId)
-                    const name = memberDisplayName(p.member)
-                    const toggle = () => onTogglePerson(p.member.userId)
-                    return (
-                      <li
-                        key={p.member.userId}
-                        className="group flex items-center rounded-md hover:bg-(--surface-hover)"
-                      >
-                        <button
-                          type="button"
-                          data-picker-row
-                          data-picker-person={p.member.userId}
-                          aria-pressed={on}
-                          title={p.cantUse ? t('cantUseAgent', { person: name, agent: p.cantUse }) : undefined}
-                          className={ROW_BUTTON}
-                          onClick={toggle}
-                        >
-                          <ShareAvatar member={p.member} account={p.account} size={18} fontSize={8} />
-                          <span className="min-w-0 flex-1 truncate">{name}</span>
                           {p.cantUse ? (
-                            <Icon
-                              name="triangle-exclamation-point"
-                              size={14}
-                              color="var(--status-paused)"
-                              className="flex-none"
-                            />
-                          ) : null}
-                        </button>
-                        {p.cantUse ? (
-                          <button
-                            type="button"
-                            data-picker-person-remove={p.member.userId}
-                            aria-label={t('removePerson', { person: name })}
-                            className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) hover:border-(--border-strong) hover:text-(--text-primary)`}
-                            onClick={toggle}
-                          >
-                            {t('remove')}
-                          </button>
-                        ) : on ? (
-                          <button
-                            type="button"
-                            data-picker-person-remove={p.member.userId}
-                            aria-label={t('removePerson', { person: name })}
-                            className={`${CHIP} border-transparent bg-transparent text-(--text-tertiary) group-hover:border-(--border-default) group-hover:bg-(--surface-card) group-hover:text-(--text-secondary) group-has-focus-visible:border-(--border-default) group-has-focus-visible:bg-(--surface-card)`}
-                            onClick={toggle}
-                          >
-                            <span className="inline-flex items-center gap-[3px] group-has-focus-visible:hidden group-hover:hidden [@media(hover:none)]:hidden">
-                              <Icon name="check" size={12} />
-                              {t('added')}
-                            </span>
-                            <span className="hidden group-has-focus-visible:inline group-hover:inline [@media(hover:none)]:inline">
+                            <button
+                              type="button"
+                              data-picker-person-remove={p.member.userId}
+                              aria-label={t('removePerson', { person: name })}
+                              className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) hover:border-(--border-strong) hover:text-(--text-primary)`}
+                              onClick={toggle}
+                            >
                               {t('remove')}
-                            </span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            data-picker-person-add={p.member.userId}
-                            aria-label={t('addPerson', { person: name })}
-                            className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) opacity-0 group-has-focus-visible:opacity-100 group-hover:opacity-100 hover:border-(--border-strong) hover:text-(--text-primary) [@media(hover:none)]:opacity-100`}
-                            onClick={toggle}
-                          >
-                            <Icon name="plus" size={12} />
-                            {t('add')}
-                          </button>
-                        )}
-                      </li>
-                    )
-                  })}
-              {(tab === 'agents' ? visibleAgents : visiblePeople).length === 0 ? (
-                <li className="fnohit">{tm('noMatches')}</li>
-              ) : null}
-            </ul>
-          </div>
+                            </button>
+                          ) : on ? (
+                            <button
+                              type="button"
+                              data-picker-person-remove={p.member.userId}
+                              aria-label={t('removePerson', { person: name })}
+                              className={`${CHIP} border-transparent bg-transparent text-(--text-tertiary) group-hover:border-(--border-default) group-hover:bg-(--surface-card) group-hover:text-(--text-secondary) group-has-focus-visible:border-(--border-default) group-has-focus-visible:bg-(--surface-card)`}
+                              onClick={toggle}
+                            >
+                              <span className="inline-flex items-center gap-[3px] group-has-focus-visible:hidden group-hover:hidden [@media(hover:none)]:hidden">
+                                <Icon name="check" size={12} />
+                                {t('added')}
+                              </span>
+                              <span className="hidden group-has-focus-visible:inline group-hover:inline [@media(hover:none)]:inline">
+                                {t('remove')}
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              data-picker-person-add={p.member.userId}
+                              aria-label={t('addPerson', { person: name })}
+                              className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) opacity-0 group-has-focus-visible:opacity-100 group-hover:opacity-100 hover:border-(--border-strong) hover:text-(--text-primary) [@media(hover:none)]:opacity-100`}
+                              onClick={toggle}
+                            >
+                              <Icon name="plus" size={12} />
+                              {t('add')}
+                            </button>
+                          )}
+                        </li>
+                      )
+                    })}
+                {(tab === 'agents' ? visibleAgents : visiblePeople).length === 0 ? (
+                  <li className="fnohit">{tm('noMatches')}</li>
+                ) : null}
+              </ul>
+            </TabPanel>
+          </Tabs>
         </>
       )}
     </div>

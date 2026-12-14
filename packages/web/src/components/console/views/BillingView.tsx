@@ -7,6 +7,7 @@
 // the purchase until the service says the payment settled. The return redirect
 // itself is never treated as proof of payment.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -952,21 +953,21 @@ function ActivityCard({ orgId }: { orgId: string }) {
           </span>
         </span>
         <span className="flex items-center gap-2">
-          <span className="pillbar">
-            {ACTIVITY_RANGES.map((r) => (
-              <button key={r.key} className={range === r.key ? 'pill on' : 'pill'} onClick={() => setRange(r.key)}>
-                {t(`ranges.${r.key}.label`)}
-              </button>
-            ))}
-          </span>
-          <span className="pillbar">
-            <button className={mode === 'usage' ? 'pill on' : 'pill'} onClick={() => setMode('usage')}>
-              {t('modeUsage')}
-            </button>
-            <button className={mode === 'topups' ? 'pill on' : 'pill'} onClick={() => setMode('topups')}>
-              {t('modeTopups')}
-            </button>
-          </span>
+          <Segmented
+            ariaLabel={t('rangeLabel')}
+            value={range}
+            onChange={setRange}
+            options={ACTIVITY_RANGES.map(({ key }) => ({ value: key, label: t(`ranges.${key}.label`) }))}
+          />
+          <Segmented
+            ariaLabel={t('modeLabel')}
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'usage', label: t('modeUsage') },
+              { value: 'topups', label: t('modeTopups') }
+            ]}
+          />
         </span>
       </div>
       {rows.error ? (
@@ -1635,13 +1636,13 @@ export default function BillingView() {
                 {/* `self-center`: the group stays baseline-aligned so the title and the count
                     keep sitting on one line, while the pillbar — a control with its own box,
                     taller than both — centres in the line instead of hanging off its text. */}
-                <span className="pillbar self-center">
-                  {TX_SIDES.map((s) => (
-                    <button key={s.key} className={side === s.key ? 'pill on' : 'pill'} onClick={() => setSide(s.key)}>
-                      {t(`transactions.sides.${s.key}`)}
-                    </button>
-                  ))}
-                </span>
+                <Segmented
+                  ariaLabel={t('sideLabel')}
+                  value={side}
+                  onChange={setSide}
+                  options={TX_SIDES.map(({ key }) => ({ value: key, label: t(`transactions.sides.${key}`) }))}
+                  className="self-center"
+                />
                 {transactions.data && (
                   <span className="mono text-[11.5px] text-(--text-tertiary)">
                     {t('transactions.loadedCount', { count: txItems.length })}

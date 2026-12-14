@@ -194,6 +194,20 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     dialogs, and the heads whose title is not 16px (Change plan and its plan
     picker, the two share dialogs, keyboard shortcuts, Connect your AI).
 
+18. **Use `Segmented` for a single choice in a pill bar.** Give it a localized
+    `ariaLabel`, a controlled `value`, `onChange` and `options`. Use `size="sm"`
+    for compact fields. Keep independent toggles and multi-select controls separate.
+
+19. **Use `RadioGroup` and `RadioItem` for single-choice cards.** Name the group
+    with `aria-label` or `aria-labelledby`. Keep layout and styling at the call
+    site. Put independent actions, such as a documentation link, beside the item.
+
+20. **Use `Tabs`, `TabList`, `TabTrigger` and `TabPanel` for in-page tabs.**
+    Name the list. Match panel values to triggers. A shared panel takes the full
+    list of `values`. For drafts that must survive a switch, use `forceMount`
+    with an explicit `hidden` condition. Route links use a named `nav` and
+    `aria-current="page"` on the current link. Keep SessionDock's own keyboard handling.
+
 ## Worked example
 
 ```tsx

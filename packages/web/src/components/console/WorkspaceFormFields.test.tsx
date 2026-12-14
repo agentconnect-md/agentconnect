@@ -79,7 +79,7 @@ describe('WorkspaceFormFields', () => {
       'Clone a repo on a branch.',
       'Clone any Git server anonymously.'
     ])
-    expect(buttons.map((button) => button.getAttribute('aria-pressed'))).toEqual([
+    expect(buttons.map((button) => button.getAttribute('aria-checked'))).toEqual([
       'true',
       'false',
       'false',
@@ -124,7 +124,7 @@ describe('WorkspaceFormFields', () => {
       'Gitea',
       'Git URL'
     ])
-    expect(buttons[5]?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttons[5]?.getAttribute('aria-checked')).toBe('true')
   })
 
   it('returns the shared repository access vocabulary', async () => {

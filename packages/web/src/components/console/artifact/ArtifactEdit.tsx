@@ -1,6 +1,7 @@
 'use client'
 
 // Open session and Fork on the Artifacts page and the standalone page (artifacts.md §11.7, D29, D49); share pages never offer either.
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -148,13 +149,15 @@ function AgentChoices({
       {choices.length === 0 ? (
         <p className="m-0 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary)">{empty}</p>
       ) : (
-        <div role="radiogroup" aria-label={label} className="flex max-h-[240px] flex-col gap-[6px] overflow-y-auto">
+        <RadioGroup
+          value={picked ?? null}
+          aria-label={label}
+          className="flex max-h-[240px] flex-col gap-[6px] overflow-y-auto"
+        >
           {choices.map((agent) => (
-            <button
+            <RadioItem
+              value={agent.id}
               key={agent.id}
-              type="button"
-              role="radio"
-              aria-checked={picked === agent.id}
               disabled={disabled}
               data-pick-agent={agent.id}
               className={`flex w-full cursor-pointer items-center gap-3 rounded-[10px] border px-3 py-[10px] text-left transition-colors disabled:cursor-default ${
@@ -169,9 +172,9 @@ function AgentChoices({
                 {agentLabel(agent)}
               </span>
               {picked === agent.id ? <Icon name="check" size={15} color="var(--text-secondary)" /> : null}
-            </button>
+            </RadioItem>
           ))}
-        </div>
+        </RadioGroup>
       )}
     </div>
   )

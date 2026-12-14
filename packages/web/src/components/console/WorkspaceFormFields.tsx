@@ -1,3 +1,5 @@
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { KeyboardEvent, ReactNode } from 'react'
@@ -146,38 +148,30 @@ export function RepositoryAccessToggle({
 }) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
   return (
-    <span
-      role="group"
-      aria-label={t('accessFor', { name })}
-      className={disabled ? 'pillbar flex-none gap-[2px] p-[2px] opacity-60' : 'pillbar flex-none gap-[2px] p-[2px]'}
-    >
-      {ACCESS_TOGGLE.map((option) => {
-        // Lowering is revoke and authorize again, so read is offered only to a row that has it.
+    <Segmented
+      ariaLabel={t('accessFor', { name })}
+      value={value === 'comment' ? null : value}
+      onChange={onChange}
+      options={ACCESS_TOGGLE.map((option) => {
         const lowers = option.value === 'read' && value !== 'read'
-        return (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={value === option.value}
-            aria-label={t(option.label)}
-            title={lowers ? t('lowerAccessRevoke') : t(option.label)}
-            disabled={disabled || lowers}
-            className={
-              value === option.value
-                ? 'pill on flex h-[22px] w-[26px] cursor-default items-center justify-center p-0'
-                : lowers
-                  ? 'pill flex h-[22px] w-[26px] cursor-not-allowed items-center justify-center p-0 opacity-50'
-                  : 'pill flex h-[22px] w-[26px] items-center justify-center p-0 disabled:cursor-default'
-            }
-            onClick={() => {
-              if (value !== option.value) onChange(option.value)
-            }}
-          >
-            <Icon name={option.icon} size={13} />
-          </button>
-        )
+        return {
+          value: option.value,
+          label: <Icon name={option.icon} size={13} />,
+          ariaLabel: t(option.label),
+          title: lowers ? t('lowerAccessRevoke') : t(option.label),
+          disabled: lowers,
+          className:
+            value === option.value
+              ? 'cursor-default'
+              : lowers
+                ? 'cursor-not-allowed opacity-50'
+                : 'disabled:cursor-default'
+        }
       })}
-    </span>
+      disabled={disabled}
+      className={disabled ? 'flex-none gap-[2px] p-[2px] opacity-60' : 'flex-none gap-[2px] p-[2px]'}
+      itemClassName="flex h-[22px] w-[26px] items-center justify-center p-0"
+    />
   )
 }
 
@@ -211,26 +205,22 @@ function RepositoryMaterializeSwitch({
   const t = useTranslations('Integrations.dialog.workspaceFields')
   const offered = useOfferedMaterialize(options, value)
   return (
-    <span className="pillbar self-start" role="group" aria-label={t('checkout')}>
-      {offered.map((option) => {
+    <Segmented
+      ariaLabel={t('checkout')}
+      value={value}
+      onChange={onChange}
+      options={offered.map((option) => {
         const blocked = option === 'decision' && value !== 'decision' ? decisionBlock : null
-        return (
-          <button
-            key={option}
-            type="button"
-            className={value === option ? 'pill on' : 'pill disabled:cursor-default disabled:opacity-50'}
-            aria-pressed={value === option}
-            title={t(blocked ? DECISION_BLOCK_TITLE[blocked] : MATERIALIZE_COPY[option].title)}
-            disabled={!!blocked}
-            onClick={() => {
-              if (value !== option) onChange(option)
-            }}
-          >
-            {t(MATERIALIZE_COPY[option].label)}
-          </button>
-        )
+        return {
+          value: option,
+          label: t(MATERIALIZE_COPY[option].label),
+          title: t(blocked ? DECISION_BLOCK_TITLE[blocked] : MATERIALIZE_COPY[option].title),
+          disabled: !!blocked
+        }
       })}
-    </span>
+      className="self-start"
+      itemClassName="disabled:cursor-default disabled:opacity-50"
+    />
   )
 }
 
@@ -406,15 +396,18 @@ export function WorkspaceModeField<M extends WorkspaceMode = WorkspaceMode>({
   return (
     <div className={fieldClassName}>
       {label !== null && <span className="fldlbl">{label ?? t('workspace')}</span>}
-      <div className="grid grid-cols-2 gap-2 desktop:grid-cols-5">
+      <RadioGroup
+        value={value}
+        aria-label={label ?? t('workspace')}
+        className="grid grid-cols-2 gap-2 desktop:grid-cols-5"
+      >
         {options.map((option) => {
           const selected = value === option.value
           return (
-            <button
+            <RadioItem
+              value={option.value}
               key={option.value}
-              type="button"
               title={option.hint}
-              aria-pressed={selected}
               className={
                 selected
                   ? 'ptile on min-h-[46px] min-w-0 justify-center gap-[7px] px-2 py-[7px]'
@@ -426,10 +419,10 @@ export function WorkspaceModeField<M extends WorkspaceMode = WorkspaceMode>({
               <span className="min-w-0 whitespace-normal text-left font-sans text-[13px] font-semibold leading-[15px]">
                 {option.label}
               </span>
-            </button>
+            </RadioItem>
           )
         })}
-      </div>
+      </RadioGroup>
     </div>
   )
 }

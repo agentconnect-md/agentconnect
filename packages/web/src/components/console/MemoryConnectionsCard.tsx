@@ -2,6 +2,7 @@
 
 // External-memory administration on Knowledge (memory-evolution.md §3.3.1, §6): one row per connection, details on demand.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -912,22 +913,16 @@ function CreateMemoryConnectionModal({
                 </label>
                 <div className="fld">
                   <span className="fldlbl">{t('runs')}</span>
-                  <div className="pillbar self-start">
-                    <button
-                      type="button"
-                      className={transport === 'streamable-http' ? 'pill on' : 'pill'}
-                      onClick={() => setTransport('streamable-http')}
-                    >
-                      {t('remote')}
-                    </button>
-                    <button
-                      type="button"
-                      className={transport === 'stdio' ? 'pill on' : 'pill'}
-                      onClick={() => setTransport('stdio')}
-                    >
-                      {t('local')}
-                    </button>
-                  </div>
+                  <Segmented
+                    ariaLabel={t('runs')}
+                    value={transport}
+                    onChange={setTransport}
+                    options={[
+                      { value: 'streamable-http', label: t('remote') },
+                      { value: 'stdio', label: t('local') }
+                    ]}
+                    className="self-start"
+                  />
                 </div>
               </div>
               {transport === 'stdio' ? (

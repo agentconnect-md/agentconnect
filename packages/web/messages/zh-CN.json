@@ -1858,6 +1858,7 @@
     }
   },
   "Home": {
+    "recentScopeLabel": "最近会话范围",
     "greeting": {
       "morning": "早上好",
       "afternoon": "下午好",
@@ -2458,6 +2459,7 @@
       "builtin": "内置"
     },
     "dialog": {
+      "identityLabel": "机器人身份",
       "workspaceFields": {
         "workspace": "工作区",
         "scratch": "空白工作区",
@@ -2934,6 +2936,9 @@
     }
   },
   "Agents": {
+    "viewLabel": "Agent 视图",
+    "scopeLabel": "Agent 范围",
+    "statusLabel": "Agent 状态",
     "description": "运行在 Daemon 上的 AI Agent。点击任意 Agent 查看其会话。",
     "addAgent": "添加 Agent",
     "add": "添加",
@@ -3044,6 +3049,7 @@
       "showFewer": "收起"
     },
     "workspaceFiles": {
+      "displayLabel": "文件视图",
       "rendering": "正在渲染…",
       "directoryLoadError": "无法加载目录，Daemon 可能已离线。",
       "loading": "加载中…",
@@ -3582,6 +3588,7 @@
       }
     },
     "detail": {
+      "navLabel": "Agent 详情导航",
       "on": "开启",
       "modelByDecision": "由 Decision 选择",
       "dreams": {
@@ -5180,6 +5187,7 @@
     }
   },
   "Knowledge": {
+    "stateLabel": "建议状态",
     "memoryHistory": {
       "kinds": {
         "created": "已创建",
@@ -5477,6 +5485,9 @@
     "publishedAs": "已不经审核发布为版本 {revision}"
   },
   "Usage": {
+    "sourceLabel": "用量来源",
+    "rangeLabel": "时间范围",
+    "groupLabel": "分组方式",
     "metadata": {
       "title": "分析 · AgentConnect"
     },
@@ -5551,6 +5562,7 @@
     }
   },
   "Billing": {
+    "sideLabel": "交易类型",
     "metadata": {
       "title": "账单 · AgentConnect"
     },
@@ -5620,6 +5632,8 @@
       "close": "关闭"
     },
     "activity": {
+      "rangeLabel": "时间范围",
+      "modeLabel": "活动类型",
       "title": "活动",
       "lastPeriod": "过去{period}",
       "modeUsage": "用量",
@@ -6012,6 +6026,7 @@
     }
   },
   "Settings": {
+    "navLabel": "组织设置",
     "tabs": {
       "general": "常规",
       "members": "成员",
@@ -8288,6 +8303,7 @@
     }
   },
   "Computers": {
+    "sectionsLabel": "电脑详情导航",
     "title": "电脑",
     "description": "成员为 Agent 注册的桌面，供 Agent 查看和操作。每台电脑在已登录的图形会话或桌面容器中运行桌面 Daemon。",
     "addComputer": "添加电脑",
@@ -8319,6 +8335,7 @@
       "mintError": "无法生成命令：{message}",
       "saveError": "无法保存可见范围：{message}",
       "shownOnce": "该命令只显示一次",
+      "installMethod": "安装方式",
       "cancel": "取消",
       "minting": "正在生成命令…",
       "open": "打开电脑",

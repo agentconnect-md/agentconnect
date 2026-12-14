@@ -691,7 +691,7 @@ describe('MemoryPanel memory home', () => {
   it('moves daemon → control-plane from the selector, but only after the confirmation', async () => {
     const host = await mount()
     await openSettings(host)
-    expect(homePill(host, 'daemon')?.getAttribute('aria-pressed')).toBe('true')
+    expect(homePill(host, 'daemon')?.getAttribute('aria-checked')).toBe('true')
     expect(homePill(host, 'daemon')?.disabled).toBe(false)
     expect(homePill(host, 'control-plane')?.disabled).toBe(false)
 
@@ -721,7 +721,7 @@ describe('MemoryPanel memory home', () => {
     const host = await mount({ memoryHome: 'control-plane' })
     await openSettings(host)
     expect(homePill(host, 'daemon')).toBeNull()
-    expect(homePill(host, 'control-plane')?.getAttribute('aria-pressed')).toBe('true')
+    expect(homePill(host, 'control-plane')?.getAttribute('aria-checked')).toBe('true')
 
     await clickButton(host, 'Move memory back to the daemon')
     expect(mocks.updateAgent).not.toHaveBeenCalled()
@@ -751,7 +751,7 @@ describe('MemoryPanel memory home', () => {
     await openSettings(host)
     expect(homePill(host, 'daemon')).toBeNull()
     expect(homePill(host, 'control-plane')?.disabled).toBe(true)
-    expect(homePill(host, 'control-plane')?.getAttribute('aria-pressed')).toBe('true')
+    expect(homePill(host, 'control-plane')?.getAttribute('aria-checked')).toBe('true')
     expect(host.querySelector('[data-memory-home-reason]')?.textContent).toContain('a group or the managed pool')
     expect(host.textContent).not.toContain('Move memory back to the daemon')
 
@@ -770,7 +770,7 @@ describe('MemoryPanel memory home', () => {
     await openSettings(host)
     expect(homePill(host, 'daemon')).toBeNull()
     expect(homePill(host, 'control-plane')?.disabled).toBe(true)
-    expect(homePill(host, 'control-plane')?.getAttribute('aria-pressed')).toBe('true')
+    expect(homePill(host, 'control-plane')?.getAttribute('aria-checked')).toBe('true')
     expect(host.querySelector('[data-memory-home-reason]')?.textContent).toContain('Turn assistant mode off')
     expect(host.textContent).not.toContain('Move memory back to the daemon')
     const providerPill = (value: string) => host.querySelector<HTMLButtonElement>(`[data-memory-provider="${value}"]`)

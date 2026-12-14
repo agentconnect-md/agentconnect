@@ -1,5 +1,6 @@
 'use client'
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
 import {
@@ -266,21 +267,15 @@ export function McpToolPermissionsPanel({
 
           <div className="fld">
             <span className="fldlbl">{t('presetLabel')}</span>
-            <div className="pillbar max-w-full flex-wrap self-start" role="radiogroup" aria-label={t('presetLabel')}>
-              {MCP_TOOL_PRESETS.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  role="radio"
-                  aria-checked={preset === p}
-                  disabled={busy}
-                  className={preset === p ? 'pill on whitespace-nowrap' : 'pill whitespace-nowrap'}
-                  onClick={() => choosePreset(p)}
-                >
-                  {t(`presets.${p}`)}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              ariaLabel={t('presetLabel')}
+              value={preset}
+              onChange={choosePreset}
+              options={MCP_TOOL_PRESETS.map((value) => ({ value, label: t(`presets.${value}`) }))}
+              disabled={busy}
+              className="max-w-full flex-wrap self-start"
+              itemClassName="whitespace-nowrap"
+            />
             <span className="font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
               {t(`presetHints.${preset}`)}
             </span>

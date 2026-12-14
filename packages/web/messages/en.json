@@ -1858,6 +1858,7 @@
     }
   },
   "Home": {
+    "recentScopeLabel": "Recent session scope",
     "greeting": {
       "morning": "Good morning",
       "afternoon": "Good afternoon",
@@ -2458,6 +2459,7 @@
       "builtin": "builtin"
     },
     "dialog": {
+      "identityLabel": "Bot identity",
       "workspaceFields": {
         "workspace": "Workspace",
         "scratch": "Scratch",
@@ -2934,6 +2936,9 @@
     }
   },
   "Agents": {
+    "viewLabel": "Agent view",
+    "scopeLabel": "Agent scope",
+    "statusLabel": "Agent status",
     "description": "AI agents running across your daemons. Click one to inspect its sessions.",
     "addAgent": "Add agent",
     "add": "Add",
@@ -3044,6 +3049,7 @@
       "showFewer": "Show fewer"
     },
     "workspaceFiles": {
+      "displayLabel": "File view",
       "rendering": "Rendering…",
       "directoryLoadError": "Couldn't load directory. The daemon may be offline.",
       "loading": "Loading…",
@@ -3582,6 +3588,7 @@
       }
     },
     "detail": {
+      "navLabel": "Agent sections",
       "on": "On",
       "modelByDecision": "By decision",
       "dreams": {
@@ -5180,6 +5187,7 @@
     }
   },
   "Knowledge": {
+    "stateLabel": "Suggestion status",
     "memoryHistory": {
       "kinds": {
         "created": "Created",
@@ -5477,6 +5485,9 @@
     "publishedAs": "Published without review as rev {revision}"
   },
   "Usage": {
+    "sourceLabel": "Usage source",
+    "rangeLabel": "Time range",
+    "groupLabel": "Group by",
     "metadata": {
       "title": "Analytics · AgentConnect"
     },
@@ -5551,6 +5562,7 @@
     }
   },
   "Billing": {
+    "sideLabel": "Transaction type",
     "metadata": {
       "title": "Billing · AgentConnect"
     },
@@ -5620,6 +5632,8 @@
       "close": "Close"
     },
     "activity": {
+      "rangeLabel": "Time range",
+      "modeLabel": "Activity type",
       "title": "Activity",
       "lastPeriod": "last {period}",
       "modeUsage": "Usage",
@@ -6012,6 +6026,7 @@
     }
   },
   "Settings": {
+    "navLabel": "Organization settings",
     "tabs": {
       "general": "General",
       "members": "Members",
@@ -8288,6 +8303,7 @@
     }
   },
   "Computers": {
+    "sectionsLabel": "Computer sections",
     "title": "Computers",
     "description": "Desktops that members register for agents to view and control. Each runs the desktop daemon in a signed-in graphical session or a desktop container.",
     "addComputer": "Add computer",
@@ -8319,6 +8335,7 @@
       "mintError": "Couldn't create the command: {message}",
       "saveError": "Couldn't save visibility: {message}",
       "shownOnce": "The command is shown only once",
+      "installMethod": "Install method",
       "cancel": "Cancel",
       "minting": "Creating the command…",
       "open": "Open computer",

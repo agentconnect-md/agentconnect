@@ -90,10 +90,10 @@ async function render(query = '') {
 }
 
 const tabs = () =>
-  [...host.querySelectorAll('[role="tab"]')].map((tab) => [
+  [...host.querySelectorAll('nav a')].map((tab) => [
     tab.textContent,
     tab.getAttribute('href'),
-    tab.getAttribute('aria-selected')
+    tab.getAttribute('aria-current')
   ])
 const cards = () => [...host.querySelectorAll('.card[id]')].map((card) => card.id)
 
@@ -120,9 +120,9 @@ describe('organization settings tabs', () => {
   it('opens General on the bare path', async () => {
     await render()
     expect(tabs()).toEqual([
-      ['General', '/acme/settings', 'true'],
-      ['Members', '/acme/settings?tab=members', 'false'],
-      ['Single sign-on', '/acme/settings?tab=sso', 'false']
+      ['General', '/acme/settings', 'page'],
+      ['Members', '/acme/settings?tab=members', null],
+      ['Single sign-on', '/acme/settings?tab=sso', null]
     ])
     expect(cards()).toEqual([
       'organization',

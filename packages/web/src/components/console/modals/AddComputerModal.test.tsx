@@ -139,6 +139,7 @@ describe('AddComputerModal', () => {
     mocks.createComputerRegistration.mockResolvedValue(registration)
     mocks.fetchComputerRegistration.mockResolvedValue({ registrationId: 'r1', computerId: null })
     const host = await render()
+    expect(host.querySelector('[role="tablist"]')!.getAttribute('aria-label')).toBe('Install method')
     act(() => button('Docker').click())
     expect(host.textContent).toContain('Docker')
     expect(host.textContent).toContain(

@@ -1,5 +1,6 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
@@ -373,7 +374,8 @@ function FamilyCards<F extends string, M extends string>({
                 <div className="flex flex-col gap-3 border-t border-(--border-strong) bg-(--surface-card) px-3 py-3">
                   <div>
                     <div className="fldlbl mb-2">{t('triggerWhen')}</div>
-                    <div
+                    <RadioGroup
+                      value={active ?? null}
                       // One column per tile: a one- or two-cadence subject must not leave a hole in a 3-up grid.
                       className={`grid grid-cols-1 gap-2 ${
                         tilesOf(row.fam).length === 1
@@ -382,17 +384,15 @@ function FamilyCards<F extends string, M extends string>({
                             ? 'desktop:grid-cols-2'
                             : 'desktop:grid-cols-3'
                       }`}
-                      role="group"
                       aria-label={t('triggerFor', { subject: row.pill })}
                     >
                       {tilesOf(row.fam).map((tile) => {
                         const picked = tile.mode === active
                         return (
-                          <button
+                          <RadioItem
+                            value={tile.mode}
                             key={tile.mode}
-                            type="button"
                             {...{ [triggerAttr]: `${row.fam}:${tile.mode}` }}
-                            aria-pressed={picked}
                             title={titleOf(tile.mode, row.fam)}
                             className={`flex min-w-0 cursor-pointer items-start gap-[9px] rounded-[9px] border px-3 py-[10px] text-left ${
                               picked
@@ -416,10 +416,10 @@ function FamilyCards<F extends string, M extends string>({
                                 {tile.desc}
                               </span>
                             </span>
-                          </button>
+                          </RadioItem>
                         )
                       })}
-                    </div>
+                    </RadioGroup>
                   </div>
                   {extra && <div className="border-t border-(--border-subtle) pt-3">{extra}</div>}
                 </div>
@@ -1899,56 +1899,59 @@ export default function AddIntegrationModal({
         {platform === 'api' && (
           <div className="mb-4">
             <div className="fldlbl mb-2">{t('api.protocol')}</div>
-            <div className="flex flex-col gap-2" role="radiogroup" aria-label={t('api.protocol')}>
+            <RadioGroup
+              value={apiAdded.has(apiProtocol) ? null : apiProtocol}
+              className="flex flex-col gap-2"
+              aria-label={t('api.protocol')}
+            >
               {availableApiProtocols().map((p) => {
                 const added = apiAdded.has(p.id)
                 const selectable = p.available && !added
                 const on = selectable && apiProtocol === p.id
                 return (
-                  <div
-                    key={p.id}
-                    role="radio"
-                    aria-checked={on}
-                    aria-disabled={!selectable}
-                    tabIndex={selectable ? 0 : -1}
-                    onClick={selectable ? () => setApiPick(p.id as AgentApiProtocol) : undefined}
-                    className={`flex items-start gap-[11px] rounded-md border px-[13px] py-[11px] ${
-                      on
-                        ? 'border-(--border-strong) bg-(--surface-hover)'
-                        : 'border-(--border-default) bg-(--surface-card)'
-                    } ${selectable ? 'cursor-pointer' : 'cursor-default opacity-55'}`}
-                  >
-                    <span
-                      className={`mt-[2px] h-[14px] w-[14px] flex-none rounded-full bg-(--surface-card) ${
-                        on ? 'border-4 border-(--brand)' : 'border-[1.5px] border-(--border-strong)'
-                      }`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-[7px]">
-                        <MarkSlot>
-                          <ApiProtocolMark protocol={p.id} />
-                        </MarkSlot>
-                        <span className="font-sans text-[13px] font-semibold leading-normal">{p.label}</span>
-                        {!p.available && (
-                          <span className="badge bg-(--surface-active) text-(--text-tertiary)">
-                            {p.id === 'ahp' ? t('api.ahpOff') : t('api.soon')}
-                          </span>
-                        )}
-                        {p.id === 'ahp' && p.available && ahpDeploymentAccess() === 'pilot' && (
-                          <span className="badge bg-(--surface-active) text-(--text-tertiary)">
-                            {t('api.ahpPilot')}
-                          </span>
-                        )}
-                        {added && (
-                          <span className="badge bg-(--surface-active) text-(--text-tertiary)">{t('api.added')}</span>
-                        )}
+                  <div key={p.id} className="relative">
+                    <RadioItem
+                      value={p.id}
+                      disabled={!selectable}
+                      onClick={selectable ? () => setApiPick(p.id as AgentApiProtocol) : undefined}
+                      className={`flex w-full text-left items-start gap-[11px] rounded-md border pl-[13px] pr-20 py-[11px] ${
+                        on
+                          ? 'border-(--border-strong) bg-(--surface-hover)'
+                          : 'border-(--border-default) bg-(--surface-card)'
+                      } ${selectable ? 'cursor-pointer' : 'cursor-default opacity-55'}`}
+                    >
+                      <span
+                        className={`mt-[2px] h-[14px] w-[14px] flex-none rounded-full bg-(--surface-card) ${
+                          on ? 'border-4 border-(--brand)' : 'border-[1.5px] border-(--border-strong)'
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-[7px]">
+                          <MarkSlot>
+                            <ApiProtocolMark protocol={p.id} />
+                          </MarkSlot>
+                          <span className="font-sans text-[13px] font-semibold leading-normal">{p.label}</span>
+                          {!p.available && (
+                            <span className="badge bg-(--surface-active) text-(--text-tertiary)">
+                              {p.id === 'ahp' ? t('api.ahpOff') : t('api.soon')}
+                            </span>
+                          )}
+                          {p.id === 'ahp' && p.available && ahpDeploymentAccess() === 'pilot' && (
+                            <span className="badge bg-(--surface-active) text-(--text-tertiary)">
+                              {t('api.ahpPilot')}
+                            </span>
+                          )}
+                          {added && (
+                            <span className="badge bg-(--surface-active) text-(--text-tertiary)">{t('api.added')}</span>
+                          )}
+                        </div>
+                        <div className="mt-[2px] font-sans text-[12px] font-normal leading-[1.45] text-(--text-tertiary)">
+                          {t(`api.${p.descriptionKey}`)}
+                        </div>
                       </div>
-                      <div className="mt-[2px] font-sans text-[12px] font-normal leading-[1.45] text-(--text-tertiary)">
-                        {t(`api.${p.descriptionKey}`)}
-                      </div>
-                    </div>
+                    </RadioItem>
                     <a
-                      className="lnk flex-none text-[12px]"
+                      className="lnk absolute top-[11px] right-[13px] text-[12px]"
                       href={p.docsUrl}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -1960,7 +1963,7 @@ export default function AddIntegrationModal({
                   </div>
                 )
               })}
-            </div>
+            </RadioGroup>
           </div>
         )}
         {platform === 'github' && (
@@ -2818,7 +2821,11 @@ export default function AddIntegrationModal({
             reuse a freed / builtin one, or create a new bot for this platform.
             (Webhook and GitHub are bot-less — their bodies render above instead.) */}
         {wizard && !identityHidden && (
-          <div className="mb-3 grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
+          <RadioGroup
+            value={mode}
+            aria-label={t('identityLabel')}
+            className="mb-3 grid grid-cols-1 gap-[10px] desktop:grid-cols-2"
+          >
             {(
               [
                 {
@@ -2837,9 +2844,10 @@ export default function AddIntegrationModal({
             ).map((t) => {
               const on = mode === t.key
               return (
-                <div
+                <RadioItem
+                  value={t.key}
                   key={t.key}
-                  className={`${on ? 'ptile on' : 'ptile'} cursor-pointer items-start`}
+                  className={`${on ? 'ptile on' : 'ptile'} cursor-pointer items-start text-left`}
                   onClick={() => setModePick(t.key)}
                 >
                   <span
@@ -2860,10 +2868,10 @@ export default function AddIntegrationModal({
                       on ? 'border-4 border-(--brand)' : 'border-[1.5px] border-(--border-strong)'
                     }`}
                   />
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
         )}
         {wizard && mode === 'existing' && !identityHidden && (
           <div className="mb-4 overflow-hidden rounded-[9px] border border-(--border-subtle)">

@@ -1499,7 +1499,10 @@ function AgentDetail() {
       </div>
 
       {/* One tab strip: `.tab` styles desktop, `max-desktop:` utilities make it the phone's scrollable strip. */}
-      <div className="flex gap-6 overflow-x-auto border-b border-(--border-default) bg-(--surface-card) px-4 [-webkit-overflow-scrolling:touch] desktop:mb-[18px] desktop:gap-0 desktop:overflow-x-visible desktop:bg-transparent desktop:px-0">
+      <nav
+        aria-label={t('navLabel')}
+        className="flex gap-6 overflow-x-auto border-b border-(--border-default) bg-(--surface-card) px-4 [-webkit-overflow-scrolling:touch] desktop:mb-[18px] desktop:gap-0 desktop:overflow-x-visible desktop:bg-transparent desktop:px-0"
+      >
         {(
           [
             ['integrations', t('tabs.integrations')],
@@ -1514,6 +1517,7 @@ function AgentDetail() {
           return (
             <Link
               key={t}
+              aria-current={on ? 'page' : undefined}
               href={tabHref(t)}
               className={`${tabCls(t)} whitespace-nowrap no-underline max-desktop:-mb-px max-desktop:mr-0 max-desktop:flex-none max-desktop:border-solid max-desktop:border-b-2 max-desktop:px-0 max-desktop:pt-3 max-desktop:pb-[10px] max-desktop:text-[14px] ${
                 on
@@ -1525,7 +1529,7 @@ function AgentDetail() {
             </Link>
           )
         })}
-      </div>
+      </nav>
 
       {/* Config tab: mobile stacks the cards in flex order; desktop puts Basics + Runtime left and the rest right. */}
       {tab === 'config' && (

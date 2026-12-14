@@ -1,5 +1,6 @@
 // No 'use client' here: rendered only inside ModalProvider's tree (the client boundary).
 
+import { Tabs, TabList, TabTrigger, TabPanel } from '@/components/ui/Tabs'
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { PlatformMark } from '@/components/marks'
@@ -168,97 +169,99 @@ export function MattermostWizardBody({ agent, host }: { agent: Agent; host: Wiza
   if (host.mode !== 'create') return null
 
   return (
-    <div className="mb-4 rounded-[9px] border border-(--border-subtle) bg-(--surface-app) p-[14px]">
-      <div
-        role="tablist"
+    <Tabs
+      value={edition}
+      onValueChange={(next) => switchEdition(next as typeof edition)}
+      className="mb-4 rounded-[9px] border border-(--border-subtle) bg-(--surface-app) p-[14px]"
+    >
+      <TabList
         aria-label={t('brand')}
         className="mb-3 inline-flex rounded-lg border border-(--border-default) bg-(--surface-card) p-[3px]"
       >
         {(['selfHosted', 'cloud'] as const).map((item) => {
           const active = edition === item
           return (
-            <button
+            <TabTrigger
+              value={item}
               key={item}
-              type="button"
-              role="tab"
-              aria-selected={active}
               disabled={saving}
-              onClick={() => switchEdition(item)}
               className={`rounded-sm px-[11px] py-[5px] font-sans text-[12px] font-semibold leading-normal transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none ${
                 active ? 'bg-(--brand-soft) text-(--brand)' : 'bg-transparent text-(--text-tertiary)'
               }`}
             >
               {t(`editions.${item}`)}
-            </button>
+            </TabTrigger>
           )
         })}
-      </div>
-      <div className="mb-3 flex gap-[10px]">
-        <span className="mono mt-[1px] flex h-5 w-5 flex-none items-center justify-center rounded-full bg-(--surface-active) text-[11px] text-(--text-secondary)">
-          1
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start gap-2 font-sans text-[12.5px] font-medium leading-[1.45] text-(--text-secondary)">
-            <span className="imark mt-[1px] h-[18px] w-[18px] flex-none border-0 bg-transparent">
-              <PlatformMark platform="mattermost" />
-            </span>
-            <span>{edition === 'cloud' ? t('cloud.step1') : t('step1')}</span>
+      </TabList>
+      <TabPanel value={edition} values={['selfHosted', 'cloud']}>
+        <div className="mb-3 flex gap-[10px]">
+          <span className="mono mt-[1px] flex h-5 w-5 flex-none items-center justify-center rounded-full bg-(--surface-active) text-[11px] text-(--text-secondary)">
+            1
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start gap-2 font-sans text-[12.5px] font-medium leading-[1.45] text-(--text-secondary)">
+              <span className="imark mt-[1px] h-[18px] w-[18px] flex-none border-0 bg-transparent">
+                <PlatformMark platform="mattermost" />
+              </span>
+              <span>{edition === 'cloud' ? t('cloud.step1') : t('step1')}</span>
+            </div>
           </div>
         </div>
-      </div>
-      <div className="mt-[14px] mb-[11px] flex items-center gap-[10px] border-t border-dashed border-(--border-default) pt-[13px]">
-        <span className="mono flex h-5 w-5 flex-none items-center justify-center rounded-full bg-(--surface-active) text-[11px] text-(--text-secondary)">
-          2
-        </span>
-        <span className="font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)">
-          {edition === 'cloud' ? t('cloud.step2') : t('step2')}
-        </span>
-      </div>
-      <form
-        className="pl-[30px]"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void submit()
-        }}
-      >
-        <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
-          <label className="fld">
-            <span className="fldlbl">{edition === 'cloud' ? t('cloud.workspaceOrUrl') : t('fields.serverUrl')}</span>
-            <input
-              className={`inp mn ${serverUrlTrim !== '' && !serverUrlOk ? 'border-(--status-error)' : ''}`}
-              placeholder={
-                edition === 'cloud' ? t('cloud.workspaceOrUrlPlaceholder') : t('fields.serverUrlPlaceholder')
-              }
-              value={serverUrl}
-              onChange={(event) => setServerUrl(event.target.value)}
-              disabled={saving}
-            />
-          </label>
-          <label className="fld">
-            <span className="fldlbl">{t('fields.botToken')}</span>
-            <input
-              className="inp mn"
-              type="password"
-              autoComplete="new-password"
-              placeholder={t('fields.botTokenPlaceholder')}
-              value={botToken}
-              onChange={(event) => setBotToken(event.target.value)}
-              disabled={saving}
-            />
-          </label>
+        <div className="mt-[14px] mb-[11px] flex items-center gap-[10px] border-t border-dashed border-(--border-default) pt-[13px]">
+          <span className="mono flex h-5 w-5 flex-none items-center justify-center rounded-full bg-(--surface-active) text-[11px] text-(--text-secondary)">
+            2
+          </span>
+          <span className="font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)">
+            {edition === 'cloud' ? t('cloud.step2') : t('step2')}
+          </span>
         </div>
-        {cloudSlugExpanded && (
-          <p
-            data-testid="mm-cloud-resolved"
-            className="mt-1.5 mb-0 font-mono text-[11px] leading-normal text-(--text-secondary)"
-          >
-            → {resolvedUrl}
+        <form
+          className="pl-[30px]"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submit()
+          }}
+        >
+          <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
+            <label className="fld">
+              <span className="fldlbl">{edition === 'cloud' ? t('cloud.workspaceOrUrl') : t('fields.serverUrl')}</span>
+              <input
+                className={`inp mn ${serverUrlTrim !== '' && !serverUrlOk ? 'border-(--status-error)' : ''}`}
+                placeholder={
+                  edition === 'cloud' ? t('cloud.workspaceOrUrlPlaceholder') : t('fields.serverUrlPlaceholder')
+                }
+                value={serverUrl}
+                onChange={(event) => setServerUrl(event.target.value)}
+                disabled={saving}
+              />
+            </label>
+            <label className="fld">
+              <span className="fldlbl">{t('fields.botToken')}</span>
+              <input
+                className="inp mn"
+                type="password"
+                autoComplete="new-password"
+                placeholder={t('fields.botTokenPlaceholder')}
+                value={botToken}
+                onChange={(event) => setBotToken(event.target.value)}
+                disabled={saving}
+              />
+            </label>
+          </div>
+          {cloudSlugExpanded && (
+            <p
+              data-testid="mm-cloud-resolved"
+              className="mt-1.5 mb-0 font-mono text-[11px] leading-normal text-(--text-secondary)"
+            >
+              → {resolvedUrl}
+            </p>
+          )}
+          <p className="mt-2 mb-0 font-sans text-[11.5px] font-normal leading-[1.5] text-(--text-tertiary)">
+            {edition === 'cloud' ? t('cloud.tokenHint') : t('tokenHint')}
           </p>
-        )}
-        <p className="mt-2 mb-0 font-sans text-[11.5px] font-normal leading-[1.5] text-(--text-tertiary)">
-          {edition === 'cloud' ? t('cloud.tokenHint') : t('tokenHint')}
-        </p>
-      </form>
-    </div>
+        </form>
+      </TabPanel>
+    </Tabs>
   )
 }

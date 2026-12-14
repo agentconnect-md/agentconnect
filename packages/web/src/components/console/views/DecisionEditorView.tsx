@@ -2,6 +2,7 @@
 
 // The reusable question and standalone preview; consumers own their conditions.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -742,20 +743,17 @@ function DecisionEditor() {
             </div>
 
             <Field label={t('questionType')}>
-              <span className="pillbar self-start">
-                {(['choice', 'boolean', 'score'] as const).map((type) => (
-                  <button
-                    key={type}
-                    type="button"
-                    className={type === draft.type ? 'pill on' : 'pill'}
-                    aria-pressed={type === draft.type}
-                    title={t(`typeHint.${type}`)}
-                    onClick={() => setType(type)}
-                  >
-                    {t(`types.${type}`)}
-                  </button>
-                ))}
-              </span>
+              <Segmented
+                ariaLabel={t('questionType')}
+                value={draft.type}
+                onChange={setType}
+                options={(['choice', 'boolean', 'score'] as const).map((value) => ({
+                  value,
+                  label: t(`types.${value}`),
+                  title: t(`typeHint.${value}`)
+                }))}
+                className="self-start"
+              />
             </Field>
 
             <Field label={t('instructions')} hint={t('instructionsHelp')}>

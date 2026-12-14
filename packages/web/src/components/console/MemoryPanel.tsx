@@ -1,5 +1,6 @@
 'use client'
 
+import { Segmented } from '@/components/ui/Segmented'
 import { UnifiedMemoryPanel } from '@/components/console/UnifiedMemoryPanel'
 
 // Agent memory viewer/editor — the memory DIRECTORY at the agent root
@@ -80,23 +81,18 @@ function MemoryHomeField({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="font-sans text-[13px] font-semibold leading-normal">{t('memoryHome')}</span>
-        <span className="pillbar">
-          {options.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              disabled={!editable}
-              data-memory-home={option.value}
-              aria-pressed={home === option.value}
-              className={`pill ${home === option.value ? 'on' : ''} px-2 py-1 text-[12px] ${editable ? 'cursor-pointer' : 'cursor-not-allowed'}`}
-              onClick={() => {
-                if (editable) onChange(option.value)
-              }}
-            >
-              {option.value === 'daemon' ? t('onDaemon') : t('inControlPlane')}
-            </button>
-          ))}
-        </span>
+        <Segmented
+          ariaLabel={t('memoryHome')}
+          value={home}
+          onChange={onChange}
+          options={options.map(({ value }) => ({
+            value,
+            label: value === 'daemon' ? t('onDaemon') : t('inControlPlane'),
+            data: { 'data-memory-home': value }
+          }))}
+          disabled={!editable}
+          itemClassName="px-2 py-1 text-[12px] cursor-pointer disabled:cursor-not-allowed"
+        />
       </div>
       <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
         {home === 'daemon' ? t('onDaemonHelp') : t('inControlPlaneHelp')}

@@ -1,6 +1,7 @@
 'use client'
 
 // How agents use a Computer once they have access (computer-use.md §4.1, §4.2, §5.7): view or control, approvals, the command line, limits.
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import type { ComputerAdminPromptMode, ComputerPolicy } from '@agentconnect.md/protocol/computer'
@@ -219,7 +220,7 @@ export function ComputerPolicyCard({
 
       <Group title={t('accessTitle')} hint={t('accessHint')}>
         <Row label={t('mode')} detail={t('modeHint')}>
-          <Segmented
+          <PolicySegments
             label={t('mode')}
             value={draft.agentMode}
             disabled={!editable}
@@ -255,7 +256,7 @@ export function ComputerPolicyCard({
 
       <Group title={t('commandLineTitle')} hint={t('commandLineHint')}>
         <Row label={t('shell')} detail={draft.agentMode === 'view' ? t('shellViewOnly') : t('shellHint')}>
-          <Segmented
+          <PolicySegments
             label={t('shell')}
             value={draft.agentMode === 'view' ? 'off' : draft.shell}
             disabled={!editable || draft.agentMode === 'view'}
@@ -264,7 +265,7 @@ export function ComputerPolicyCard({
           />
         </Row>
         <Row label={t('files')} detail={t('filesHint')}>
-          <Segmented
+          <PolicySegments
             label={t('files')}
             value={draft.files}
             disabled={!editable}
@@ -393,7 +394,7 @@ function Row({ label, detail, children }: { label: string; detail: string; child
   )
 }
 
-function Segmented<V extends string>({
+function PolicySegments<V extends string>({
   label,
   value,
   options,
@@ -407,24 +408,14 @@ function Segmented<V extends string>({
   onChange: (next: V) => void
 }) {
   return (
-    <div className="pillbar max-w-full flex-wrap" role="radiogroup" aria-label={label}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={value === option.value}
-          disabled={disabled}
-          className={
-            value === option.value
-              ? 'pill on whitespace-nowrap disabled:cursor-default disabled:opacity-60'
-              : 'pill whitespace-nowrap disabled:cursor-default disabled:opacity-60'
-          }
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      ariaLabel={label}
+      value={value}
+      onChange={onChange}
+      options={options}
+      disabled={disabled}
+      className="max-w-full flex-wrap"
+      itemClassName="whitespace-nowrap disabled:cursor-default disabled:opacity-60"
+    />
   )
 }

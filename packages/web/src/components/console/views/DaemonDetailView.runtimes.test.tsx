@@ -122,7 +122,7 @@ describe.each([false, true])('runtime environment view (mobile: %s)', (mobile) =
 
   it('defaults to host and switches versions and warnings without changing the reported facts', async () => {
     await render()
-    expect(control()?.querySelector('[aria-pressed="true"]')?.textContent).toBe('Host')
+    expect(control()?.querySelector('[aria-checked="true"]')?.textContent).toBe('Host')
     expect(host.textContent).toContain('v2.0.0')
     expect(host.textContent).not.toContain('v9.0.0')
     expect(host.textContent).toContain('Login required')
@@ -345,7 +345,7 @@ describe.each([false, true])('one runtime tab per strategy in the daemon’s tab
       'SRT: process isolation with bubblewrap on Linux. For trusted internal development and automation.',
       'microsandbox: one microVM per session (requires KVM). For general-purpose tasks and less-trusted code.'
     ])
-    expect(control()?.querySelector('[aria-pressed="true"]')?.textContent).toBe('Host')
+    expect(control()?.querySelector('[aria-checked="true"]')?.textContent).toBe('Host')
   })
 
   it('lists the runtimes a strategy starts, with their models there and the agents that run in it', async () => {

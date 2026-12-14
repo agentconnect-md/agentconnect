@@ -1,5 +1,6 @@
 'use client'
 
+import { Segmented } from '@/components/ui/Segmented'
 import { SendButton } from '@/components/console/SendButton'
 import { RuntimeModelSelect } from '@/components/console/RuntimeModelSelect'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
@@ -99,8 +100,6 @@ const DASH_CARD =
   'rounded-lg shadow-none [&>.cardhead]:min-h-[42px] [&>.cardhead]:border-(--surface-active) [&>.cardhead]:px-[14px] [&>.cardhead]:py-2 desktop:[&>.cardhead]:h-[42px] desktop:[&>.cardhead]:py-0'
 const DASH_ROW =
   'relative min-h-14 border-b-0 px-[14px] py-2 after:pointer-events-none after:absolute after:inset-x-[14px] after:bottom-0 after:h-px after:bg-(--surface-active) last:after:hidden desktop:h-14 desktop:content-center desktop:py-0'
-const RECENT_SCOPE_BUTTON = 'pill rounded-sm px-2 py-1 text-[12px]'
-const SELECTED_RECENT_SCOPE_BUTTON = `${RECENT_SCOPE_BUTTON} on bg-(--surface-active) shadow-none`
 
 type RecentScope = 'mine' | 'all'
 const RECENT_SCOPE_KEY = 'ac.home.recent-scope'
@@ -934,24 +933,17 @@ export default function HomeView() {
           className={`${DASH_CARD} ${aligned ? '' : 'desktop:self-start'}`}
           replyPreview
           tabs={
-            <span className="pillbar flex-none border-0 bg-transparent p-0">
-              <button
-                type="button"
-                aria-pressed={mine}
-                className={mine ? SELECTED_RECENT_SCOPE_BUTTON : RECENT_SCOPE_BUTTON}
-                onClick={() => pickRecentScope('mine')}
-              >
-                {t('dashboard.scopeMine')}
-              </button>
-              <button
-                type="button"
-                aria-pressed={!mine}
-                className={mine ? RECENT_SCOPE_BUTTON : SELECTED_RECENT_SCOPE_BUTTON}
-                onClick={() => pickRecentScope('all')}
-              >
-                {t('dashboard.scopeAll')}
-              </button>
-            </span>
+            <Segmented
+              ariaLabel={t('recentScopeLabel')}
+              value={recentScope}
+              onChange={pickRecentScope}
+              options={[
+                { value: 'mine', label: t('dashboard.scopeMine') },
+                { value: 'all', label: t('dashboard.scopeAll') }
+              ]}
+              className="flex-none border-0 bg-transparent p-0"
+              itemClassName="rounded-sm px-2 py-1 text-[12px] data-[state=checked]:bg-(--surface-active) data-[state=checked]:shadow-none"
+            />
           }
         />
 

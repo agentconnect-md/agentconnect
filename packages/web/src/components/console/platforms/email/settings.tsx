@@ -1,5 +1,6 @@
 // No 'use client' here: rendered only inside the console views, a client tree.
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useId, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
@@ -113,12 +114,22 @@ export function EmailSettingsButton({ integration }: { integration: IntegrationR
 }
 
 /** A radio row: the dot, its label, and an optional quiet note after it. */
-function Radio({ on, label, note, onPick }: { on: boolean; label: string; note?: string; onPick: () => void }) {
+function Radio({
+  value,
+  on,
+  label,
+  note,
+  onPick
+}: {
+  value: string
+  on: boolean
+  label: string
+  note?: string
+  onPick: () => void
+}) {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={on}
+    <RadioItem
+      value={value}
       onClick={onPick}
       className="flex min-h-11 flex-none items-center gap-[10px] rounded-md text-left font-sans text-[13.5px] font-normal leading-normal text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none desktop:min-h-8 desktop:text-[13px]"
     >
@@ -131,7 +142,7 @@ function Radio({ on, label, note, onPick }: { on: boolean; label: string; note?:
       />
       {label}
       {note && <span className="text-(--text-tertiary)">{note}</span>}
-    </button>
+    </RadioItem>
   )
 }
 
@@ -197,28 +208,31 @@ export function EmailSettingsChoices({
         <div id={acceptId} className="fldlbl mb-1">
           {t('acceptFrom')}
         </div>
-        <div role="radiogroup" aria-labelledby={acceptId} className="flex flex-col">
+        <RadioGroup value={draft.whoMayWrite} aria-labelledby={acceptId} className="flex flex-col">
           <Radio
+            value="members"
             on={draft.whoMayWrite === 'members'}
             label={t('members')}
             onPick={() => set({ whoMayWrite: 'members' })}
           />
           <Radio
+            value="anyone"
             on={draft.whoMayWrite === 'anyone'}
             label={t('anyone')}
             onPick={() => set({ whoMayWrite: 'anyone' })}
           />
-        </div>
+        </RadioGroup>
       </div>
       {draft.whoMayWrite === 'anyone' && (
         <div>
           <div id={outsideId} className="fldlbl mb-1">
             {t('outsideViewers')}
           </div>
-          <div role="radiogroup" aria-labelledby={outsideId} className="flex flex-col">
+          <RadioGroup value={draft.outsideKind} aria-labelledby={outsideId} className="flex flex-col">
             {outsideChoices.map((choice) => (
               <div key={choice.kind} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <Radio
+                  value={choice.kind}
                   on={draft.outsideKind === choice.kind}
                   label={choice.label}
                   {...(choice.note ? { note: choice.note } : {})}
@@ -227,7 +241,7 @@ export function EmailSettingsChoices({
                 {choice.control}
               </div>
             ))}
-          </div>
+          </RadioGroup>
         </div>
       )}
     </>

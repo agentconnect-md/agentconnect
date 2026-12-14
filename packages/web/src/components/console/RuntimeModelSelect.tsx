@@ -1,5 +1,6 @@
 'use client'
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useState } from 'react'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { HoverCardRows, useHoverCard } from '@/components/ui/HoverCard'
@@ -537,24 +538,24 @@ export function RuntimeModelSelect({
               header={
                 coordinator &&
                 !coordinator.only && (
-                  <div className="pillbar mb-1 flex w-full" role="group" aria-label={t('target')}>
-                    {(['task', 'coordinator'] as const).map((key) => (
-                      <button
-                        key={key}
-                        type="button"
-                        className={`pill flex-1 px-0 py-1 text-[12px] ${tab === key ? 'on' : ''}`}
-                        aria-pressed={tab === key}
-                        onClick={() => {
-                          const runtime = key === 'coordinator' && co ? co.runtime : value.runtime
-                          setTab(key)
-                          setProvider(ids.includes(runtime) ? runtime : (ids[0] ?? ''))
-                          setSearch('')
-                        }}
-                      >
-                        {t(key)}
-                      </button>
-                    ))}
-                  </div>
+                  <Segmented
+                    ariaLabel={t('target')}
+                    value={tab}
+                    onChange={(key) => {
+                      const runtime = key === 'coordinator' && co ? co.runtime : value.runtime
+                      setTab(key)
+                      setProvider(ids.includes(runtime) ? runtime : (ids[0] ?? ''))
+                      setSearch('')
+                    }}
+                    options={
+                      [
+                        { value: 'task', label: t('task') },
+                        { value: 'coordinator', label: t('coordinator') }
+                      ] as const
+                    }
+                    className="mb-1 flex w-full"
+                    itemClassName="flex-1 px-0 py-1 text-[12px]"
+                  />
                 )
               }
             >

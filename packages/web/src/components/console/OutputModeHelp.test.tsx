@@ -34,7 +34,7 @@ describe('OutputModeHelp', () => {
       />
     )
     expect(html).toContain('Low</button>')
-    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain('aria-checked="true"')
     expect(html).toContain('aria-label="About Show footer"')
     expect(html).toContain('aria-label="About Show status bar"')
     expect(html).toContain('aria-describedby=')
@@ -42,7 +42,7 @@ describe('OutputModeHelp', () => {
     expect(html).toContain('group-focus-within:visible')
     expect(html).toContain('On</button>')
     expect(html).toContain('Off</button>')
-    expect(html).toContain('pill on px-[10px] py-1 text-[12px]" aria-pressed="true">On')
+    expect(html).toMatch(/<button[^>]*aria-checked="true"[^>]*>On<\/button>/)
     expect(html).toContain('desktop:grid-cols-[minmax(0,1fr)_auto_auto]')
     expect(html).toContain('fld min-w-0 desktop:items-end')
     expect(html).toContain('pillbar self-start desktop:self-end')

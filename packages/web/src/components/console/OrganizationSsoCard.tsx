@@ -2,6 +2,7 @@
 
 // An organization's domains and single sign-on (organization-sso.md §4.1, §4.3): the Domains and Connection cards, and the New members card.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -300,21 +301,15 @@ function MemberSourceRow({
   return (
     <div className={ROW}>
       {isOwner ? (
-        <div className="pillbar self-start" role="radiogroup" aria-label={t('label')}>
-          {options.map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={source === option}
-              disabled={busy}
-              className={source === option ? 'pill on whitespace-nowrap' : 'pill whitespace-nowrap'}
-              onClick={() => source !== option && onPick(option)}
-            >
-              {t(option)}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          ariaLabel={t('label')}
+          value={source}
+          onChange={onPick}
+          options={options.map((value) => ({ value, label: t(value) }))}
+          disabled={busy}
+          className="self-start"
+          itemClassName="whitespace-nowrap"
+        />
       ) : (
         <span className="font-sans text-[13px] font-medium leading-normal">{t(source)}</span>
       )}

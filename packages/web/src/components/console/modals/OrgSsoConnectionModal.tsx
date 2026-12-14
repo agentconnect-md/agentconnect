@@ -1,5 +1,6 @@
 // No 'use client' here: rendered only inside OrganizationSsoCard (a client component).
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -136,25 +137,15 @@ function Segments<V extends string>({
   onChange: (next: V) => void
 }) {
   return (
-    <div className="pillbar self-start" role="radiogroup" aria-label={label}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={value === option.value}
-          disabled={disabled}
-          className={
-            value === option.value
-              ? 'pill on whitespace-nowrap disabled:cursor-default'
-              : 'pill whitespace-nowrap disabled:cursor-default disabled:opacity-50'
-          }
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      ariaLabel={label}
+      value={value}
+      onChange={onChange}
+      options={options}
+      disabled={disabled}
+      className="self-start"
+      itemClassName="whitespace-nowrap disabled:cursor-default disabled:data-[state=unchecked]:opacity-50"
+    />
   )
 }
 
