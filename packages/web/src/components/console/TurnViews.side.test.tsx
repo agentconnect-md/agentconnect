@@ -65,6 +65,20 @@ it('draws only the reader’s own message on the right, and everyone else’s on
   expect(container.querySelector('[role="toolbar"]')?.className).toContain('right-[8px]')
 })
 
+it.each([true, false])('shows the full user message without task handoff details (startsTask=%s)', (startsTask) => {
+  draw(
+    message({
+      self: true,
+      body: {
+        sessionMessage: { kind: 'taskInput', startsTask, source: { agentId: 'agent-1' }, notes: ['Internal guidance'] }
+      }
+    })
+  )
+  expect(container.textContent).toContain('Is the deploy done?')
+  expect(container.querySelector('[data-turn-details], [data-folded-text]')).toBeNull()
+  expect(container.querySelector('[data-message-share]')).not.toBeNull()
+})
+
 it('words a follow-up coming back from what it names, in place of the daemon\u2019s own sentence', () => {
   draw(
     message({
