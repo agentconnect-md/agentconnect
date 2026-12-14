@@ -109,6 +109,13 @@ describe('RuntimeSelect', () => {
     expect(option('Claude Code').getAttribute('title')).toBeNull()
   })
 
+  it('marks no row as chosen while the agent has no runtime', async () => {
+    await mount(<Harness initial="" />)
+
+    expect(trigger().textContent).toContain('Select runtime')
+    expect(options().map((row) => row.getAttribute('aria-selected'))).toEqual(['false', 'false', 'false'])
+  })
+
   it('carries the warning on the closed trigger, where the menu text does not fit', async () => {
     await mount(<Harness initial="codex" needsLogin={['codex']} />)
     await act(async () => trigger().click()) // close

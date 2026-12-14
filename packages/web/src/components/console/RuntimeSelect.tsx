@@ -45,7 +45,7 @@ export function RuntimeSelect({
   return (
     <Select
       ariaLabel={label}
-      value={selected?.value ?? value}
+      value={value}
       options={rows}
       onChange={onChange}
       disabled={rows.length === 0}
