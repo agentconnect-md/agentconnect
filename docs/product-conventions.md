@@ -347,6 +347,13 @@ that safe move is unavailable and name the daemon the operator needs to bring on
 The target picker must not lead to a request that can only fail without explaining this
 first.
 
+Opening the member's coordinator after a move starts a new coordinator if the old
+session cannot continue there, including after a return to its former machine.
+Its conversation keeps its identity and its old history remains where it was written.
+A session that can continue from a shared store stays current. A failed coordinator
+open offers a retry and preserves an unsent message; it never silently opens an
+ordinary chat instead.
+
 A force reassign is disaster recovery, not another ordinary move mode. It becomes the
 move's behavior only when the operator chooses an online, compatible target while the
 current daemon is offline — there is no separate control to arm it. It bypasses only

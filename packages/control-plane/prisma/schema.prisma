@@ -2127,30 +2127,21 @@ model SessionExternalAccessPolicy {
 // stream and transcript remain daemon-local; this row only lets the CP prove
 // that a requested resume belongs to the authenticated human, agent, and org.
 model WebchatConversation {
-  id                   String   @id @db.Uuid
-  orgId                String
-  agentId              String   @db.Uuid
-  userId               String
-  delegationGeneration Int      @default(0)
-  // The exact ACP session currently installed for this conversation — the
-  // current-session fence for remote MCP authorization. Maintained ONLY by the
-  // session-milestone upsert, transactionally, under a lock on this row, so a
-  // replacement-session insert serializes with every authorization read that
-  // locks the conversation. `endedAt` cannot express this ("end" is stamped
-  // after every turn); identity must be explicit. SetNull fails closed if the
-  // session row disappears.
-  currentSessionId     String?
-  currentSessionRev    Int      @default(0) // bumped in the same tx as any pointer change
-  // Session-targeted continuation (webchat-cross-integration-continuation.md §6.2):
-  // non-null ⇒ this conversation adopts an existing integration-origin session
-  // (immutable after creation); null ⇒ ordinary webchat conversation. Cascade:
-  // a targeted conversation without its target has no purpose — metadata
-  // deletion removes the row; retention purge keeps it and every continuation
-  // gate rejects on the session's contentPurgedAt.
-  targetSessionId      String?
+  id                     String    @id @db.Uuid
+  orgId                  String
+  agentId                String    @db.Uuid
+  userId                 String
+  delegationGeneration   Int       @default(0)
+  // Milestones and coordinator recovery maintain this authorization fence under the conversation lock.
+  currentSessionId       String?
+  currentSessionRev      Int       @default(0) // bumped in the same tx as any pointer change
+  // Sessions born before a coordinator move reset remain history, even if their metadata is replayed later.
+  coordinatorResetBefore DateTime? @db.Timestamptz(6)
+  // An immutable continuation target; deletion cascades, while content purge keeps the row and refuses continuation.
+  targetSessionId        String?
   // The API key that opened it through the agent chat API (shared-bot-relay.md §10.4); null for a console conversation.
-  apiKeyId             String?
-  createdAt            DateTime @default(now()) @db.Timestamptz(6)
+  apiKeyId               String?
+  createdAt              DateTime  @default(now()) @db.Timestamptz(6)
 
   org            Org                        @relation(fields: [orgId], references: [id], onDelete: Cascade)
   agent          Agent                      @relation(fields: [agentId], references: [id], onDelete: Cascade)

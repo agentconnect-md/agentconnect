@@ -86,6 +86,6 @@ describe('openAgentPlayground', () => {
     vi.mocked(openCoordinatorConversation).mockResolvedValueOnce({ conversationId: 'conv-1' } as never)
     await expect(openAgentPlayground(input)).resolves.toBe('pg_agent-1_conv-1')
     vi.mocked(openCoordinatorConversation).mockRejectedValueOnce(new Error('offline'))
-    await expect(openAgentPlayground(input)).resolves.toBe('pg_agent-1_new')
+    await expect(openAgentPlayground(input)).rejects.toThrow('offline')
   })
 })

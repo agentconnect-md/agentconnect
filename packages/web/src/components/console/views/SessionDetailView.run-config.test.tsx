@@ -9,14 +9,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, DaemonRow, Session } from '@/lib/data'
 import type { SessionDetailDto } from '@/lib/api'
 
-const wire = vi.hoisted(() => ({ detail: null as unknown, setModelCalls: [] as string[], pg: undefined as unknown }))
+const wire = vi.hoisted(() => ({
+  detail: null as unknown,
+  setModelCalls: [] as string[],
+  pg: undefined as unknown,
+  id: 'session-1',
+  replace: vi.fn(),
+  openCoordinator: vi.fn(),
+  openPlayground: vi.fn(() => 'pg_new')
+}))
 
 vi.mock('next/navigation', () => ({
-  useParams: () => ({ id: 'session-1' }),
+  useParams: () => ({ id: wire.id }),
   usePathname: () => '/acme/sessions/session-1',
   useSearchParams: () => new URLSearchParams(''),
   useRouter: () => ({
-    replace: () => {},
+    replace: wire.replace,
     push: () => {},
     prefetch: () => {},
     back: () => {},
@@ -33,6 +41,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
     ...actual,
+    openCoordinatorConversation: wire.openCoordinator,
     fetchSessionMessages: vi.fn(() => Promise.resolve({ messages: [], nextCursor: null })),
     fetchSessionDetail: vi.fn(() => Promise.resolve(wire.detail)),
     fetchMySessionIdentity: vi.fn(() => Promise.reject(new Error('no identity'))),
@@ -152,7 +161,7 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     isPgBusy: () => false,
     isPgTurnUnstreamed: () => false,
     setPgImage: () => {},
-    openPlayground: () => 'pg_new',
+    openPlayground: wire.openPlayground,
     pgSend: () => {},
     pgAttach: () => {},
     getPgQueue: () => [],
@@ -245,6 +254,12 @@ const picker = () => container?.querySelector<HTMLButtonElement>('button[aria-la
 const details = () => container?.querySelector('[role="dialog"][aria-label="Session details"]')?.textContent ?? ''
 
 beforeEach(() => {
+  wire.id = 'session-1'
+  wire.replace.mockReset()
+  wire.openCoordinator.mockReset()
+  wire.openPlayground.mockClear()
+  daemons[0]!.caps!.features = []
+
   wire.detail = detail({})
   wire.setModelCalls = []
   wire.pg = undefined
@@ -272,6 +287,28 @@ afterEach(() => {
 })
 
 describe('an open session page after its run config changes', () => {
+  it('keeps a failed draft-page coordinator reopen retryable without creating ordinary chat', async () => {
+    wire.id = 'pg_agent-1_draft'
+    wire.detail = null
+    daemons[0]!.caps!.features = ['session-mode-auto-v1']
+    wire.openCoordinator.mockRejectedValueOnce(new Error('offline'))
+    await render()
+    await vi.waitFor(() =>
+      expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Could not open this conversation')
+    )
+    expect(wire.openPlayground).not.toHaveBeenCalled()
+    expect(wire.replace).not.toHaveBeenCalled()
+    wire.openCoordinator.mockResolvedValueOnce({ conversationId: 'coordinator-conversation' })
+    await act(async () => {
+      container!.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    })
+    expect(wire.openPlayground).toHaveBeenCalledWith(agent, undefined, {
+      conversationId: 'coordinator-conversation',
+      coordinator: true
+    })
+    expect(wire.replace).toHaveBeenCalledWith('/acme/sessions/pg_new')
+  })
+
   it('shows the runtime and model the Control Plane now records, in the composer and in Details', async () => {
     await render()
     expect(picker()?.textContent).toContain('model-a')

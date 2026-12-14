@@ -1256,6 +1256,7 @@ export class PgSessionRepo implements SessionRepo {
         WHERE c."id" = ${webchatConversationId}::uuid
           AND c."agentId" = ${ev.agentId}::uuid
           AND c."currentSessionId" IS DISTINCT FROM ${session.id}
+          AND (c."coordinatorResetBefore" IS NULL OR c."coordinatorResetBefore" < ${session.startedAt})
           AND NOT EXISTS (
             SELECT 1 FROM "session_meta" AS cur
             WHERE cur."id" = c."currentSessionId" AND cur."startedAt" >= ${session.startedAt}
@@ -1270,6 +1271,10 @@ export class PgSessionRepo implements SessionRepo {
           AND p."agentId" = ${ev.agentId}::uuid
           AND p."removedAt" IS NULL
           AND p."currentSessionId" IS DISTINCT FROM ${session.id}
+          AND NOT EXISTS (
+            SELECT 1 FROM "webchat_conversation" AS c WHERE c."id" = p."conversationId"
+              AND c."coordinatorResetBefore" >= ${session.startedAt}
+          )
           AND NOT EXISTS (
             SELECT 1 FROM "session_meta" AS cur
             WHERE cur."id" = p."currentSessionId" AND cur."startedAt" >= ${session.startedAt}
