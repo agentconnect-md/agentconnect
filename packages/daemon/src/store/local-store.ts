@@ -7346,7 +7346,8 @@ export class LocalStore {
       },
       // Written beside the row so it survives that dedup: the same message admitted by a second
       // agent leaves this daemon one row and two admissions (message-intake.md §4.2).
-      ...(admission ? [this.admissionStatement(e, orgId, admission)] : [])
+      ...(admission ? [this.admissionStatement(e, orgId, admission)] : []),
+      ...this.sessionReplyStatements(e, orgId)
     ])
     const inserted = changes[0] ?? 0
     const delivered = admission ? (changes[1] ?? 0) : 0
@@ -7509,29 +7510,20 @@ export class LocalStore {
         admitted.map((r) => r.sessionKey)
       )
     }
-    // A new text row, or an existing one newly admitted or re-timed, may be a session's latest reply.
-    if (e.kind !== 'text') return
-    if (inserted === 1) {
-      await this.stampSessionReply(e, e.sender, e.eventTimeUs ?? transcriptEventTimeUs(e.ts))
-    } else if (delivered === 1 || Number(eventTimeUpgraded?.changes ?? 0) === 1) {
-      const stored = (await this.lockedDb
-        .prepare(
-          "SELECT sender, eventTimeUs, ts FROM transcript WHERE orgId = ? AND channel = ? AND ts = ? AND kind = 'text'"
-        )
-        .get(orgId, e.channel, e.ts)) as { sender: string; eventTimeUs: number | string | null; ts: string } | undefined
-      const us = stored ? storedRowTimeUs(stored) : undefined
-      if (stored && us !== undefined) await this.stampSessionReply(e, stored.sender, us)
-    }
+    // A re-timed row moves the reply time its own batch stamped.
+    if (Number(eventTimeUpgraded?.changes ?? 0) === 1) await this.lockedDb.batch(this.sessionReplyStatements(e, orgId))
   }
 
-  /** Move the reply time of every session this text row belongs to — its sender's at the row's coordinates or the one admitting it — to the row's time when later (mobile-push.md §2.3). */
-  private async stampSessionReply(
-    e: Pick<TranscriptEntry, 'channel' | 'thread' | 'admission'>,
-    sender: string,
-    replyUs: number
-  ): Promise<void> {
-    // A null time is a row never read yet: the newest reply is its value, whatever came before.
-    const later = 'lastReplyUs = CASE WHEN lastReplyUs IS NULL OR lastReplyUs < ? THEN ? ELSE lastReplyUs END'
+  /** Move the reply time of every session a text row belongs to (its sender's at the row's coordinates, or the one admitting it) to the stored row's time when later (mobile-push.md §2.3). */
+  private sessionReplyStatements(
+    e: Pick<TranscriptEntry, 'channel' | 'thread' | 'ts' | 'kind' | 'sender' | 'admission'>,
+    orgId: string
+  ): StoreBatchStatement[] {
+    if (e.kind !== 'text') return []
+    // The stored row's time, so a duplicate append stamps what the row says; a null time leaves the row unstamped for its first read.
+    const stored = `(SELECT t.eventTimeUs FROM transcript t WHERE t.orgId = ? AND t.channel = ? AND t.ts = ? AND t.kind = 'text')`
+    const later = `lastReplyUs = CASE WHEN lastReplyUs IS NULL OR lastReplyUs < ${stored} THEN ${stored} ELSE lastReplyUs END`
+    const row = [orgId, e.channel, e.ts]
     const separator = e.channel.indexOf(TRANSCRIPT_SCOPE_SEPARATOR)
     const channel = separator < 0 ? e.channel : e.channel.slice(0, separator)
     const scope = separator < 0 ? '' : e.channel.slice(separator + 1)
@@ -7541,15 +7533,15 @@ export class LocalStore {
         kind: 'run',
         sql: `UPDATE sessions SET ${later}
                WHERE agentId = ? AND thread = ? AND channel = ? AND COALESCE(transportScope, '') = ?`,
-        params: [replyUs, replyUs, sender, e.thread, channel, scope]
+        params: [...row, ...row, e.sender, e.thread, channel, scope]
       })
     if (e.admission)
       statements.push({
         kind: 'run',
         sql: `UPDATE sessions SET ${later} WHERE key = ? AND agentId = ?`,
-        params: [replyUs, replyUs, e.admission.sessionKey, sender]
+        params: [...row, ...row, e.admission.sessionKey, e.sender]
       })
-    if (statements.length > 0) await this.lockedDb.batch(statements)
+    return statements
   }
 
   /** Write one elicitation card's row (the question in `text`, the serialized `ElicitBody` in
