@@ -69,6 +69,7 @@ import {
 import { RestrictedLock } from '@/components/console/VisibilityField'
 import { CoordinatorTag } from '@/components/console/CoordinatorTag'
 import { Avatar, Icon } from '@/components/ui'
+import { roveSearchList } from '@/lib/menu-keys'
 import { useOrgs } from '@/lib/org-context'
 
 type FilterKey = 'agent' | 'integration' | 'channel' | 'trigger'
@@ -1020,7 +1021,13 @@ function FilterMultiSelect({
       {open && (
         <>
           <div className="fscrim" onClick={() => setOpen(false)} />
-          <div className="fmenu" role="listbox" aria-multiselectable="true" aria-label={ariaLabel}>
+          <div
+            className="fmenu"
+            role="listbox"
+            aria-multiselectable="true"
+            aria-label={ariaLabel}
+            onKeyDown={roveSearchList}
+          >
             {options.map((o) => {
               const on = values.includes(o.v)
               return (
