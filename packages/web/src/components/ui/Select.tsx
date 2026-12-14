@@ -34,7 +34,8 @@ interface ListProps<T extends string, O extends SelectOption<T>> {
   renderOption: (option: O, selected: boolean) => ReactNode
   /** Drawn above a group's first visible option; `first` is true when nothing sits above it. */
   groupHeader?: (group: string, first: boolean) => ReactNode
-  optionClassName?: string
+  /** Extra classes for a row, fixed or chosen per option. */
+  optionClassName?: string | ((option: O, selected: boolean) => string)
   searchable?: boolean
   searchPlaceholder?: string
   /** Shown when the search leaves no option. */
@@ -189,9 +190,10 @@ function SelectList<T extends string, O extends SelectOption<T>>({
         tabIndex={-1}
         aria-selected={selected}
         aria-disabled={option.disabled || undefined}
+        disabled={option.disabled}
         title={option.title}
         data-option={option.value}
-        className={`fopt ${optionClassName} ${option === active ? 'bg-(--surface-hover)' : ''} ${option.disabled ? 'cursor-default opacity-55 hover:bg-transparent' : ''}`}
+        className={`fopt ${typeof optionClassName === 'string' ? optionClassName : optionClassName(option, selected)} ${option === active ? 'bg-(--surface-hover)' : ''} ${option.disabled ? 'cursor-default opacity-55 hover:bg-transparent' : ''}`}
         onMouseEnter={() => option.disabled || setWanted(option.value)}
         onClick={() => option.disabled || onPick(option.value)}
       >

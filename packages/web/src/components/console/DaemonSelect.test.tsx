@@ -45,9 +45,9 @@ describe('DaemonSelect', () => {
     await mount()
     const trigger = container!.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!
     await act(async () => trigger.click())
-    const rows = [...container!.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
 
-    expect(rows[0]?.dataset.pool).toBe('true')
+    expect(rows[0]?.querySelector('[data-pool]')).not.toBeNull()
     // The row is ONE line: the name, and a compact meta when there is one. The longer reason is a
     // tooltip, not a second line (the design's `.fopt`).
     expect(rows[0]?.textContent).toContain('AgentConnect Cloud')
@@ -77,7 +77,7 @@ describe('DaemonSelect', () => {
     )
     const trigger = container.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!
     await act(async () => trigger.click())
-    const rows = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
 
     expect(rows[3]?.querySelector('svg')?.getAttribute('class')).toContain('lucide-plus')
     await act(async () => rows[3]?.click())
@@ -88,7 +88,7 @@ describe('DaemonSelect', () => {
     await mount()
     const trigger = container!.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!
     await act(async () => trigger.click())
-    const list = container!.querySelector<HTMLDivElement>('[role="listbox"]')!
+    const list = document.querySelector<HTMLDivElement>('[role="listbox"]')!
     await act(async () => {
       list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     })
@@ -97,6 +97,6 @@ describe('DaemonSelect', () => {
     })
 
     expect(trigger.textContent).toContain('edge-1')
-    expect(container!.querySelector('[role="listbox"]')).toBeNull()
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
   })
 })
