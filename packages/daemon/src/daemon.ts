@@ -448,6 +448,7 @@ import { StoreRetentionSweeper, resolveStoreRetentionSettings } from './store/re
 import { TranscriptRecorder, type TranscriptEvent } from './session/transcript-recorder.js'
 import { TerminalOutputFolder } from './session/terminal-output-folder.js'
 import { WorkBoundary } from './messages/message-boundary.js'
+import { SYSTEM_SENDER_NAME, SYSTEM_SENDERS } from './messages/system-senders.js'
 import { FinalReplyCollector } from './session/final-reply.js'
 import { attachmentMention, type TransferSave } from './session/attachment-block.js'
 import { McpControlServer } from './mcp/control-server.js'
@@ -13952,7 +13953,7 @@ export class Daemon {
       // It answers in the thread it was taken in, whichever thread its session spoke in last.
       ...sessionWakeFields(rec, { replyChannel: item.origin.channel, replyThread: item.replyThread }),
       ...(rec.transportScope ? { transportScope: rec.transportScope } : {}),
-      sender: { id: 'follow-up', name: 'AgentConnect', isBot: true },
+      sender: { id: SYSTEM_SENDERS.followUp, name: SYSTEM_SENDER_NAME, isBot: true },
       // The model reads the whole note; a webchat shows one line in its place, worded by the console from the title, with `text` as the fallback.
       text: comeBackShownText(item),
       turnBody: { prompt: comeBackText(item, now), followUpWake: { title: item.title } },
@@ -14032,7 +14033,7 @@ export class Daemon {
       platform: rec.platform,
       ...sessionWakeFields(rec),
       ...(rec.transportScope ? { transportScope: rec.transportScope } : {}),
-      sender: { id: 'look-back', name: 'AgentConnect', isBot: true },
+      sender: { id: SYSTEM_SENDERS.lookBack, name: SYSTEM_SENDER_NAME, isBot: true },
       text: sentBackText(note),
       mentionedBots: this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto',
@@ -14649,7 +14650,7 @@ export class Daemon {
       platform: session.platform,
       ...sessionWakeFields(session),
       ...(session.transportScope ? { transportScope: session.transportScope } : {}),
-      sender: { id: 'capability-request', name: 'AgentConnect', isBot: true },
+      sender: { id: SYSTEM_SENDERS.capabilityRequest, name: SYSTEM_SENDER_NAME, isBot: true },
       text,
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],

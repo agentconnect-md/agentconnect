@@ -9,6 +9,7 @@ import { createSessionReader, previewAppBody, projectSessionRows } from '../src/
 import { sessionThreadUrlFor } from '../src/platforms/session-links.js'
 import { TranscriptRecorder } from '../src/session/transcript-recorder.js'
 import { canonicalPostId } from '../src/messages/post-id.js'
+import { SYSTEM_SENDERS } from '../src/messages/system-senders.js'
 import { SessionMessage } from '@agentconnect.md/protocol'
 
 /** The admission a session-internal row (tool / plan / card) always carries — its own sender's
@@ -484,6 +485,24 @@ describe('SessionReader', () => {
       ['U1', 'Dana Reyes', 'https://avatars.example.test/dana.png'],
       [AGENT, undefined, undefined] // agent-id senders have no cached provider profile → omitted
     ])
+    await s.close()
+  })
+
+  it('history names a capability reminder AgentConnect rather than leaving its sender unnamed', async () => {
+    const s = await store()
+    await seedHistorySession(s, { platform: 'webchat' })
+    await s.appendTranscript({
+      channel: 'C1',
+      thread: 'T1',
+      ts: '1',
+      sender: SYSTEM_SENDERS.capabilityRequest,
+      ...(await delivered(s, AGENT, 'C1', 'T1')),
+      kind: 'text',
+      text: '[AgentConnect · capability request cr_1] Declined.'
+    })
+    const reader = createSessionReader(s)
+    const { messages } = await reader.history({ agentId: AGENT, sessionId: 'acp-1', limit: 50 })
+    expect(messages.map((m) => [m.sender, m.senderName])).toEqual([[SYSTEM_SENDERS.capabilityRequest, 'AgentConnect']])
     await s.close()
   })
 
