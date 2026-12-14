@@ -8,6 +8,7 @@ import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { AzureDevOpsMark, GiteaMark, GithubMark, GitlabMark } from '@/components/marks'
 import { CodeHostMark } from '@/components/console/CodeHostMark'
 import { EscapeLayer } from '@/components/console/Scrim'
+import { roveSearchList } from '@/lib/menu-keys'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { useOverlayRoot } from '@/components/ui/Dialog'
@@ -711,7 +712,11 @@ function RepositoryPickerField({
           <>
             <div className="fixed inset-0 z-[1090]" onClick={onClose} />
             <EscapeLayer onEscape={closeToTrigger} />
-            <div className="fmenu fixed z-[1100] min-w-0 rounded-lg p-2 shadow-(--shadow-xl)" style={menuStyle}>
+            <div
+              className="fmenu fixed z-[1100] min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
+              style={menuStyle}
+              onKeyDown={roveSearchList}
+            >
               <input
                 className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                 value={query}
@@ -1464,7 +1469,10 @@ export function WorkspaceBranchField({
                   triggerRef.current?.focus()
                 }}
               />
-              <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
+              <div
+                className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
+                onKeyDown={roveSearchList}
+              >
                 <input
                   className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                   value={query}
