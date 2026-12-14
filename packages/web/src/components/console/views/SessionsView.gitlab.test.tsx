@@ -154,7 +154,7 @@ describe('SessionsView, GitLab triggers', () => {
     await render()
     await openFilterMenu('integrations')
 
-    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('.fmenu button'))
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-anchored-flyout] button'))
     const gitlab = options.find((option) => option.textContent?.includes('GitLab'))
     expect(gitlab).toBeDefined()
     // Negative control: the entry must be its own, not folded into the webhook one.

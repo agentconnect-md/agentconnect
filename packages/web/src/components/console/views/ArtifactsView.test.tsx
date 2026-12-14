@@ -202,7 +202,7 @@ async function openMenu(rowSelector: string) {
 const actionKeys = (items: Element[]) => items.map((el) => el.getAttribute('data-action'))
 const currentPlace = () => container.querySelector('[data-filter="place"]')?.textContent
 const placeOptions = () =>
-  [...container.querySelectorAll('[data-artifact-location-bar] [role="listbox"] [data-option]')].map((el) => [
+  [...document.querySelectorAll('[role="listbox"] [data-option]')].map((el) => [
     el.getAttribute('data-option'),
     el.textContent,
     el.getAttribute('aria-selected')
@@ -281,9 +281,9 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
       ['shared', 'Shared with me', 'true']
     ])
     // Two places need no search box.
-    expect(container.querySelector('[data-artifact-location-bar] [role="listbox"] input')).toBeNull()
+    expect(document.querySelector('[data-anchored-flyout] input')).toBeNull()
     expect(container.querySelector('[data-scope]')).toBeNull()
-    await click(container.querySelector('[data-artifact-location-bar] [data-option="mine"]'))
+    await click(document.querySelector('[data-option="mine"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts', { scroll: false })
   })
 
@@ -293,7 +293,7 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
     await renderView('place=shared')
     await click(container.querySelector('[data-filter="place"]'))
     expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared', 'public'])
-    await click(container.querySelector('[data-artifact-location-bar] [data-option="public"]'))
+    await click(document.querySelector('[data-option="public"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?tab=public&place=shared', { scroll: false })
   })
 })
@@ -362,10 +362,10 @@ describe('ArtifactsView list', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('type=page')
     await click(container.querySelector('[data-filter="place"]'))
-    await click(container.querySelector('[data-artifact-location-bar] [data-option="shared"]'))
+    await click(document.querySelector('[data-option="shared"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=shared&type=page', { scroll: false })
     await click(container.querySelector('[data-filter="agent"]'))
-    await click(container.querySelector(`[data-artifacts-filters] [data-option="${AGENT}"]`))
+    await click(document.querySelector(`[data-option="${AGENT}"]`))
     expect(nav.replace).toHaveBeenLastCalledWith(`/acme/artifacts?agent=${AGENT}&type=page`, { scroll: false })
   })
 
@@ -373,7 +373,7 @@ describe('ArtifactsView list', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView()
     await click(container.querySelector('[data-filter="agent"]'))
-    const menu = container.querySelector('[data-artifacts-filters] [role="listbox"]')!
+    const menu = document.querySelector('[data-anchored-flyout]')!
     const shown = () => [...menu.querySelectorAll('[data-option]')].map((el) => el.getAttribute('data-option'))
     const search = async (value: string) => {
       const input = menu.querySelector('input')!

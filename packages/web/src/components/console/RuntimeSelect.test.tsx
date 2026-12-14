@@ -25,7 +25,7 @@ function Harness({ initial = 'claude', needsLogin }: { initial?: string; needsLo
 }
 
 const trigger = () => container!.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!
-const options = () => [...container!.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+const options = () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
 const option = (label: string) => options().find((row) => row.textContent?.startsWith(label))!
 
 async function mount(node: React.ReactElement) {
@@ -120,7 +120,7 @@ describe('RuntimeSelect', () => {
   it('keeps arrow-key travel on every row', async () => {
     await mount(<Harness initial="cursor" needsLogin={['codex']} />)
 
-    const list = container!.querySelector<HTMLDivElement>('[role="listbox"]')!
+    const list = document.querySelector<HTMLDivElement>('[role="listbox"]')!
     await act(async () => {
       list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     })
