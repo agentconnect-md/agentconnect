@@ -1,11 +1,23 @@
 'use client'
 
-// Lazy-loaded Markdown preview: frontmatter as a table, raw HTML escaped, URLs sanitized unless a caller resolves them.
+// Lazy-loaded Markdown preview: frontmatter as a table, raw HTML sanitized to GitHub's allowlist, URLs sanitized unless a caller resolves them.
 
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkFrontmatter from 'remark-frontmatter'
+import rehypeRaw from 'rehype-raw'
+import rehypeSanitize, { defaultSchema, type Options as SanitizeSchema } from 'rehype-sanitize'
 import { frontmatterTableHandler } from '@/components/console/frontmatter'
+
+// No `<source>`: its `srcset` bypasses `urlTransform`, so `<picture>` falls back to its `<img>`.
+const sanitizeSchema: SanitizeSchema = {
+  ...defaultSchema,
+  tagNames: defaultSchema.tagNames?.filter((tag) => tag !== 'source'),
+  attributes: {
+    ...defaultSchema.attributes,
+    table: [...(defaultSchema.attributes?.table ?? []), ['className', 'md-frontmatter']]
+  }
+}
 
 export type MarkdownLinkResolution = { kind: 'action'; onActivate: () => void } | { kind: 'blocked' }
 
@@ -26,6 +38,7 @@ export default function MarkdownView({
     <div className="md-body">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkFrontmatter]}
+        rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema]]}
         urlTransform={(url, key, node) => {
           const image = key === 'src' && node.tagName === 'img'
           const resolved = image && resolveImage ? resolveImage(url) : undefined

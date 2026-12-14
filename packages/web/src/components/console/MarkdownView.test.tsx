@@ -77,3 +77,33 @@ describe('MarkdownView frontmatter', () => {
     expect(out.querySelector('h1')?.textContent).toBe('Title')
   })
 })
+
+describe('MarkdownView raw HTML', () => {
+  it('renders allowlisted HTML instead of printing the tags', () => {
+    const out = render(
+      '<h1 align="center"><a href="https://example.test"><picture><source srcset="dark.svg" /><img src="logo.svg" width="300" alt="Logo" /></picture></a></h1>\n\n<p align="center"><strong>Tagline</strong><br />next</p>\n'
+    )
+    expect(out.textContent).not.toContain('<h1')
+    expect(out.querySelector('h1')?.getAttribute('align')).toBe('center')
+    expect(out.querySelector('h1 a')?.getAttribute('target')).toBe('_blank')
+    expect(out.querySelector('img')?.getAttribute('width')).toBe('300')
+    expect(out.querySelector('source')).toBeNull()
+    expect(out.querySelector('p strong')?.textContent).toBe('Tagline')
+    expect(out.querySelector('p br')).not.toBeNull()
+  })
+
+  it('strips scripts, handlers, styles and javascript: URLs', () => {
+    const out = render(
+      '<script>alert(1)</script><img src="x.png" onerror="alert(1)" style="position:fixed" /><a href="javascript:alert(1)">x</a><iframe src="https://example.test"></iframe>\n'
+    )
+    expect(out.querySelector('script, iframe')).toBeNull()
+    expect(out.querySelector('img')?.hasAttribute('onerror')).toBe(false)
+    expect(out.querySelector('img')?.hasAttribute('style')).toBe(false)
+    expect(out.querySelector('a')?.getAttribute('href') ?? '').not.toContain('javascript')
+  })
+
+  it('still drops a raw image when remote images are off', () => {
+    act(() => root.render(<MarkdownView content={'<img src="https://example.test/a.png" />'} remoteImages={false} />))
+    expect(host.querySelector('img')?.getAttribute('src') ?? null).toBeNull()
+  })
+})
