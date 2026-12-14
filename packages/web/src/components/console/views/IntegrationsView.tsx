@@ -486,6 +486,7 @@ function BotsCard({
         </label>
       </div>
       <TabPanel value={platformTab.key} values={tabs.map((item) => item.key)}>
+        {/* gap must match the data rows' or the narrow tracks drift out of line. */}
         <div className={`row h ${BOT_GRID} gap-[11px]`}>
           {/* `.row.h` uppercases, so the module's lower-case noun renders as the
             heading did when the host picked between two literals. */}

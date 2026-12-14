@@ -1,7 +1,7 @@
 'use client'
 
 // The Computers an agent may use (computer-use.md §4.1), given and taken away only here, and its managed computer mode (§15.1).
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { addComputerAgent, removeComputerAgent, updateAgent, type ComputerDto } from '@/lib/api'
@@ -161,28 +161,35 @@ function ManagedComputer({
   const { orgPath } = useOrgs()
   const { getAgent, refresh } = useConsoleData()
   const { data: pool } = useComputerPool()
-  const [saving, setSaving] = useState<ManagedMode | null>(null)
+  const [picked, setPicked] = useState<ManagedMode | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const newest = useRef(0)
+  const saves = useRef(Promise.resolve())
   const mode: ManagedMode = getAgent(agentId)?.computerUse?.managed?.mode ?? 'off'
   const own = agentOwnComputers(computers, agentId)
   // Shown where the pool runs, or where an agent still carries a mode or a desktop from an earlier setup.
   if (!pool?.enabled && mode === 'off' && own.length === 0) return null
   const desktop = own.find((c) => c.allocation === 'per-agent')
   const sessions = own.filter((c) => c.allocation === 'ephemeral').length
-  const shown = saving ?? mode
+  const shown = picked ?? mode
 
-  const pick = async (next: ManagedMode) => {
-    if (saving || !canEdit || next === mode) return
-    setSaving(next)
+  const pick = (next: ManagedMode) => {
+    if (!canEdit || next === shown) return
+    const turn = ++newest.current
+    setPicked(next)
     setError(null)
-    try {
-      await updateAgent(agentId, { computerUse: next === 'off' ? null : { managed: { mode: next } } })
-      refresh()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setSaving(null)
-    }
+    // Saves run one at a time and a superseded one is skipped, so arrowing past a choice never drops the next press.
+    saves.current = saves.current.then(async () => {
+      if (turn !== newest.current) return
+      try {
+        await updateAgent(agentId, { computerUse: next === 'off' ? null : { managed: { mode: next } } })
+        refresh()
+      } catch (cause) {
+        if (turn === newest.current) setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        if (turn === newest.current) setPicked(null)
+      }
+    })
   }
 
   const options: ChoiceOption<ManagedMode>[] = [
@@ -204,21 +211,9 @@ function ManagedComputer({
         {t('description')}
       </p>
       {isMobile ? (
-        <ChoicePills
-          ariaLabel={t('title')}
-          value={shown}
-          onPick={(v) => void pick(v)}
-          options={options}
-          disabled={!canEdit || saving !== null}
-        />
+        <ChoicePills ariaLabel={t('title')} value={shown} onPick={pick} options={options} disabled={!canEdit} />
       ) : (
-        <ChoiceTiles
-          ariaLabel={t('title')}
-          value={shown}
-          onPick={(v) => void pick(v)}
-          options={options}
-          disabled={!canEdit || saving !== null}
-        />
+        <ChoiceTiles ariaLabel={t('title')} value={shown} onPick={pick} options={options} disabled={!canEdit} />
       )}
       {!pool?.enabled && (
         <p className="m-0 mt-3 flex items-start gap-[7px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">

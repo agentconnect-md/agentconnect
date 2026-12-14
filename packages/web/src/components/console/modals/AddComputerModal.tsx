@@ -145,7 +145,7 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
           className="overflow-hidden rounded-[9px] border border-(--gray-800) bg-(--gray-1000)"
         >
           <div className="flex items-stretch border-b border-(--gray-800)">
-            <TabList className="flex items-stretch" aria-label={t('title')}>
+            <TabList className="flex items-stretch" aria-label={t('installMethod')}>
               {KINDS.map((value) => (
                 <TabTrigger
                   value={value}

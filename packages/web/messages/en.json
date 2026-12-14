@@ -8335,6 +8335,7 @@
       "mintError": "Couldn't create the command: {message}",
       "saveError": "Couldn't save visibility: {message}",
       "shownOnce": "The command is shown only once",
+      "installMethod": "Install method",
       "cancel": "Cancel",
       "minting": "Creating the command…",
       "open": "Open computer",

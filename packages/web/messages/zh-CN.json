@@ -8335,6 +8335,7 @@
       "mintError": "无法生成命令：{message}",
       "saveError": "无法保存可见范围：{message}",
       "shownOnce": "该命令只显示一次",
+      "installMethod": "安装方式",
       "cancel": "取消",
       "minting": "正在生成命令…",
       "open": "打开电脑",

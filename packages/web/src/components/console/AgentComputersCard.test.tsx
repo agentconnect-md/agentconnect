@@ -129,6 +129,23 @@ describe('AgentComputersCard', () => {
     expect(mocks.refresh).toHaveBeenCalled()
   })
 
+  it('saves the last choice when it lands before an earlier save finishes', async () => {
+    mocks.pool = { enabled: true, available: true }
+    let finish!: () => void
+    mocks.updateAgent.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)))
+    const el = render()
+    const tile = (title: string) =>
+      [...el.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((t) => t.textContent?.includes(title))!
+    await act(async () => tile('New each session').click())
+    await act(async () => tile('Off').click())
+    await act(async () => tile('One for this agent').click())
+    expect(tile('One for this agent').getAttribute('aria-checked')).toBe('true')
+    expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
+    await act(async () => finish())
+    expect(mocks.updateAgent).toHaveBeenCalledTimes(2)
+    expect(mocks.updateAgent).toHaveBeenLastCalledWith('a1', { computerUse: { managed: { mode: 'per-agent' } } })
+  })
+
   it('shows a per-agent agent’s one computer, asleep, apart from the computers that grant it', () => {
     mocks.pool = { enabled: true, available: true }
     mocks.agent = { id: 'a1', computerUse: { enabled: true, computers: ['m1'], managed: { mode: 'per-agent' } } }
