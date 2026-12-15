@@ -426,11 +426,26 @@ describe('ArtifactView', () => {
         )
         await renderView('')
         expect(api.getArtifactFolder).toHaveBeenCalledWith(Q4)
+        // The folders above the artifact's own fold into one menu; the path comes before the title.
         expect(crumbs()).toEqual([
           ['Shared with me', '/acme/artifacts?place=shared'],
-          ['Reports', `/acme/artifacts?folder=${REPORTS}`],
           ['Q4', `/acme/artifacts?folder=${Q4}`]
         ])
+        const path = header().querySelector('[data-artifact-breadcrumbs]')!
+        expect(path.getAttribute('aria-label')).toBe('Folder path')
+        const title = header().querySelector('h1')!
+        expect(title.textContent).toBe('Release notes')
+        expect(title.getAttribute('title')).toBe('Release notes')
+        expect(path.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        const more = path.querySelector('[data-crumb-more]')!
+        expect(more.getAttribute('aria-label')).toBe('Show 1 more folder')
+        await act(async () => (more as HTMLElement).click())
+        expect(
+          [...document.body.querySelectorAll('[data-anchored-flyout] [role="menuitem"]')].map((el) => [
+            el.textContent,
+            el.getAttribute('href')
+          ])
+        ).toEqual([['Reports', `/acme/artifacts?folder=${REPORTS}`]])
       })
 
       it('keeps its own folder when the folder’s read fails', async () => {

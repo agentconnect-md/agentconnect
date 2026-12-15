@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { ComputerFormValue } from '@agentconnect.md/protocol/computer-form-fill'
 import type { FillCardAnswer, FillCardBody } from '@/lib/data'
-import { Icon } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 
 const INPUT = 'inp w-full min-w-0 bg-(--surface-app) disabled:cursor-default disabled:opacity-55 desktop:max-w-[360px]'
 const HINT = 'font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)'
@@ -154,9 +154,9 @@ export function FillCard({
             </span>
           ) : null}
           <div className="flex flex-wrap items-center gap-[8px] border-t border-(--border-subtle) pt-[11px]">
-            <button type="submit" className="dsbtn dsbtn-primary xs" disabled={!live || sending}>
+            <Button type="submit" variant="primary" size="xs" disabled={!live || sending}>
               {t('fill')}
-            </button>
+            </Button>
             <button
               type="button"
               className="chip rounded-sm disabled:cursor-default disabled:opacity-55"

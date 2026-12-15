@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import type { BotDto } from '@/lib/api'
 import { replaceDingTalkBotSecret } from './api'
 import type { WebBotSettingsFragments } from '../contract'
+import { Button } from '@/components/ui'
 
 // Which bot row has its secret form open; one per card.
 const SettingsContext = createContext<{ selected: string | null; select(id: string | null): void }>({
@@ -21,9 +22,9 @@ function RowActions({ bot, canWrite }: { bot: BotDto; canWrite: boolean }) {
   const t = useTranslations('Platforms.dingtalk.settings')
   const { select } = useContext(SettingsContext)
   return canWrite ? (
-    <button className="dsbtn sm dsbtn-secondary" onClick={() => select(bot.id)}>
+    <Button variant="secondary" size="sm" onClick={() => select(bot.id)}>
       {t('replace')}
-    </button>
+    </Button>
   ) : null
 }
 
@@ -70,12 +71,12 @@ function SecretForm({ bot }: { bot: BotDto }) {
         />
       </label>
       <div className="flex gap-2">
-        <button className="dsbtn sm dsbtn-primary" disabled={busy || !secret.trim()} type="submit">
+        <Button variant="primary" size="sm" disabled={busy || !secret.trim()} type="submit">
           {busy ? t('checking') : t('save')}
-        </button>
-        <button className="dsbtn sm dsbtn-secondary" type="button" onClick={() => select(null)} disabled={busy}>
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => select(null)} disabled={busy}>
           {t('close')}
-        </button>
+        </Button>
       </div>
       {message && (
         <p role="status" className="psub">

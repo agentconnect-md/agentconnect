@@ -16,6 +16,7 @@ import {
   artifactRowActions,
   artifactsPageQuery,
   clearedArtifactFilters,
+  collapseFolderPath,
   followNextPage,
   moderatedSharePath,
   moderationActions,
@@ -309,6 +310,13 @@ describe('folders', () => {
     expect(moveDestinations(folders, { kind: 'folder', id: 'moved', parentId: 'here' }).map((f) => f.id)).toEqual([
       'other'
     ])
+  })
+
+  it('folds every folder but the last of a path into one menu once there are two or more', () => {
+    expect(collapseFolderPath([])).toEqual({ hidden: [], shown: [] })
+    expect(collapseFolderPath(['a'])).toEqual({ hidden: [], shown: ['a'] })
+    expect(collapseFolderPath(['a', 'b'])).toEqual({ hidden: ['a'], shown: ['b'] })
+    expect(collapseFolderPath(['a', 'b', 'c', 'd'])).toEqual({ hidden: ['a', 'b', 'c'], shown: ['d'] })
   })
 
   it('reads why a move was refused, naming the missing end', () => {

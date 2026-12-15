@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only inside ModalProvider's tree (the client boundary).
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { ApiError } from '@/lib/api'
@@ -49,6 +49,7 @@ export const SLACK_TRANSPORT_LABEL: Record<WebWizardTransport, string> = {
  * which is exactly why those live on {@link WizardHost} and not in here.
  */
 export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHost }) {
+  const fid = useId()
   const t = useTranslations('Platforms.slack')
   const transportLabels: Record<WebWizardTransport, string> = {
     socket: t('transport.socket'),
@@ -579,12 +580,16 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                     <div className="min-w-0 flex-1">
                       {autoPhase === 'config' && (
                         <>
-                          <div className="mb-2 font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)">
+                          <div
+                            id={`${fid}-app-name-title`}
+                            className="mb-2 font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)"
+                          >
                             {t('method.nameAndCreate')}
                           </div>
                           <div className="flex items-center gap-2">
                             <div className="fld flex-1">
                               <input
+                                aria-labelledby={`${fid}-app-name-title`}
                                 className="inp mn"
                                 placeholder={
                                   manifestNames.name
@@ -654,12 +659,16 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                           2
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="mb-2 font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)">
+                          <div
+                            id={`${fid}-app-token-title`}
+                            className="mb-2 font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)"
+                          >
                             {t('appToken.title')}{' '}
                             <span className="font-normal text-(--text-tertiary)">{t('appToken.unavailable')}</span>
                           </div>
                           <div className="fld">
                             <input
+                              aria-labelledby={`${fid}-app-token-title`}
                               className={`inp mn ${showErrors && !appOk ? 'border-(--status-error)' : ''}`}
                               placeholder={t('appToken.placeholder')}
                               value={appToken}
@@ -781,11 +790,12 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                   </div>
                   <div className="grid grid-cols-1 gap-[10px] pl-[30px] min-[440px]:grid-cols-2">
                     <div className="fld">
-                      <span className="fldlbl">
+                      <label className="fldlbl" htmlFor={`${fid}-access-token`}>
                         {t('config.accessToken')}{' '}
                         <span className="font-normal text-(--text-tertiary)">{t('config.required')}</span>
-                      </span>
+                      </label>
                       <input
+                        id={`${fid}-access-token`}
                         className={`inp mn ${showErrors && !cfgAccess.trim() ? 'border-(--status-error)' : ''}`}
                         placeholder={t('config.accessPlaceholder')}
                         value={cfgAccess}
@@ -793,11 +803,12 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                       />
                     </div>
                     <div className="fld">
-                      <span className="fldlbl">
+                      <label className="fldlbl" htmlFor={`${fid}-refresh-token`}>
                         {t('config.refreshToken')}{' '}
                         <span className="font-normal text-(--text-tertiary)">{t('config.optional')}</span>
-                      </span>
+                      </label>
                       <input
+                        id={`${fid}-refresh-token`}
                         className="inp mn"
                         placeholder={t('config.refreshPlaceholder')}
                         value={cfgRefresh}
@@ -862,8 +873,11 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                       <SlackBotTokenField value={botToken} onChange={setBotToken} invalid={showErrors && !botOk} />
                       {transport === 'http' ? (
                         <div className="fld">
-                          <span className="fldlbl">{t('tokens.signingSecret')}</span>
+                          <label className="fldlbl" htmlFor={`${fid}-signing-secret`}>
+                            {t('tokens.signingSecret')}
+                          </label>
                           <input
+                            id={`${fid}-signing-secret`}
                             className={`inp mn ${showErrors && !signingOk ? 'border-(--status-error)' : ''}`}
                             placeholder={t('tokens.signingPlaceholder')}
                             value={signingSecret}
@@ -872,8 +886,11 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                         </div>
                       ) : (
                         <div className="fld">
-                          <span className="fldlbl">{t('tokens.appLevelToken')}</span>
+                          <label className="fldlbl" htmlFor={`${fid}-app-level-token`}>
+                            {t('tokens.appLevelToken')}
+                          </label>
                           <input
+                            id={`${fid}-app-level-token`}
                             className={`inp mn ${showErrors && !appOk ? 'border-(--status-error)' : ''}`}
                             placeholder={t('tokens.appPlaceholder')}
                             value={appToken}

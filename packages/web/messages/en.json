@@ -9190,7 +9190,6 @@
       "showResults": "Show artifacts",
       "columns": {
         "title": "Title",
-        "type": "Type",
         "agent": "Agent",
         "owner": "Owner",
         "updated": "Updated",
@@ -9296,6 +9295,8 @@
       "new": "New folder",
       "type": "Folder",
       "breadcrumbs": "Folder path",
+      "switchLocation": "Switch location",
+      "moreInPath": "{count, plural, one {Show # more folder} other {Show # more folders}}",
       "inFolder": "In {folder}",
       "moreFolders": "Show more folders",
       "openFailed": "This folder doesn’t exist, or you can’t open it.",

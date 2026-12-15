@@ -10,7 +10,7 @@
 // Lives OUTSIDE the (app) route group, so it renders bare — the console shell needs
 // an active org, which is exactly what the visitor does not have yet.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -24,6 +24,7 @@ import { ACCOUNT_PATH, cacheCreatedOrg, orgUrlPrefix } from '@/lib/org-context'
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 
 export default function OrgOnboarding() {
+  const fid = useId()
   const router = useRouter()
   const t = useTranslations('Onboarding.organization')
   const [ready, setReady] = useState(false)
@@ -148,12 +149,15 @@ export default function OrgOnboarding() {
               </p>
               <div className="mt-7 grid grid-cols-1 items-start gap-4 desktop:grid-cols-2">
                 <div className="fld">
-                  <span className="fldlbl">{t('slug')}</span>
+                  <label className="fldlbl" htmlFor={`${fid}-slug`}>
+                    {t('slug')}
+                  </label>
                   <div className={`inp justify-start gap-0 ${err ? 'border-(--status-error)' : ''}`}>
                     <span className="flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
                       {orgUrlPrefix()}
                     </span>
                     <input
+                      id={`${fid}-slug`}
                       autoFocus
                       className="mono min-w-0 flex-1 border-0 bg-transparent text-[12.5px] normal-nums outline-0 [font-family:inherit]"
                       value={slug}
@@ -169,9 +173,12 @@ export default function OrgOnboarding() {
                   </span>
                 </div>
                 <div className="fld">
-                  <span className="fldlbl">{t('displayName')}</span>
+                  <label className="fldlbl" htmlFor={`${fid}-display-name`}>
+                    {t('displayName')}
+                  </label>
                   <div className="inp">
                     <input
+                      id={`${fid}-display-name`}
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder={t('optional')}

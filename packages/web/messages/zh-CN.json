@@ -9190,7 +9190,6 @@
       "showResults": "查看工件",
       "columns": {
         "title": "标题",
-        "type": "类型",
         "agent": "Agent",
         "owner": "所有者",
         "updated": "更新时间",
@@ -9296,6 +9295,8 @@
       "new": "新建文件夹",
       "type": "文件夹",
       "breadcrumbs": "文件夹路径",
+      "switchLocation": "切换位置",
+      "moreInPath": "{count, plural, other {显示另外 # 个文件夹}}",
       "inFolder": "位于 {folder}",
       "moreFolders": "显示更多文件夹",
       "openFailed": "此文件夹不存在，或你无法打开它。",

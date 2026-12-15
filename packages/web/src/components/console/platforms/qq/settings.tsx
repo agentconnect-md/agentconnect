@@ -2,6 +2,7 @@ import { createContext, useContext, useRef, useState, type ReactNode } from 'rea
 import type { BotDto } from '@/lib/api'
 import { updateQQBotCredentials } from './api'
 import type { WebBotSettingsFragments } from '../contract'
+import { Button } from '@/components/ui'
 
 const SettingsContext = createContext<{ selected: string | null; select(id: string | null): void }>({
   selected: null,
@@ -15,9 +16,9 @@ function CardProvider({ children }: { children: ReactNode }) {
 function RowActions({ bot, canWrite }: { bot: BotDto; canWrite: boolean }) {
   const { select } = useContext(SettingsContext)
   return canWrite ? (
-    <button className="dsbtn sm dsbtn-secondary" onClick={() => select(bot.id)}>
+    <Button variant="secondary" size="sm" onClick={() => select(bot.id)}>
       Update secret
-    </button>
+    </Button>
   ) : null
 }
 function SecretForm({ bot }: { bot: BotDto }) {
@@ -63,12 +64,12 @@ function SecretForm({ bot }: { bot: BotDto }) {
         />
       </label>
       <div className="flex gap-2">
-        <button className="dsbtn sm dsbtn-primary" disabled={busy || !secret.trim()} type="submit">
+        <Button variant="primary" size="sm" disabled={busy || !secret.trim()} type="submit">
           {busy ? 'Checking…' : 'Save'}
-        </button>
-        <button className="dsbtn sm dsbtn-secondary" type="button" onClick={() => select(null)} disabled={busy}>
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => select(null)} disabled={busy}>
           Close
-        </button>
+        </Button>
       </div>
       {message && (
         <p role="status" className="psub">

@@ -2,7 +2,7 @@
 
 import { useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { Icon } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 import type { BotDto } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
 import type { WebBotSettingsFragments } from '../contract'
@@ -84,9 +84,9 @@ export function GoogleChatBotSettings({ bot, canWrite }: { bot: BotDto; canWrite
               disabled={busy}
             />
           </label>
-          <button className="dsbtn sm dsbtn-primary flex-none" disabled={busy || !keyOk} type="submit">
+          <Button variant="primary" size="sm" className="flex-none" disabled={busy || !keyOk} type="submit">
             {busy ? t('settings.checking') : t('settings.save')}
-          </button>
+          </Button>
         </form>
       )}
       {result && (

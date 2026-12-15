@@ -1,7 +1,7 @@
 'use client'
 
 // The Artifacts page (`/artifacts`, artifacts.md §6.3, §11.5, §15): My artifacts as a folder tree, Shared with me, Organization, and organization owners' public links.
-import { Fragment, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR, { useSWRConfig } from 'swr'
@@ -25,6 +25,7 @@ import {
   type MoveSubject
 } from '@/components/console/artifact/ArtifactFolderDialogs'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
+import { ArtifactPath, ArtifactPathCrumb } from '@/components/console/artifact/ArtifactPath'
 import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
 import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
 import {
@@ -43,8 +44,12 @@ import {
   listOrgArtifactShares
 } from '@/lib/api'
 import {
+  ARTIFACT_FOLDER_COLOR,
+  ARTIFACT_KIND_COLOR,
   ARTIFACT_KIND_ICON,
   ARTIFACTS_NOT_ENABLED,
+  artifactKindInk,
+  artifactKindTint,
   artifactPath,
   artifactsContentDomain,
   type ArtifactDto,
@@ -201,21 +206,59 @@ function usePlaceOptions(places: Places): { options: FilterOption[]; publicLinks
   return { options: ARTIFACT_PLACES.map(option), publicLinks: places.withPublic ? [option('public')] : [] }
 }
 
-/** A place's top-level breadcrumb, in place of a rail; Public links sits under a divider for organization owners. */
-function PlaceSelect({ places }: { places: Places }) {
+const CARET =
+  'flex h-[22px] w-5 flex-none cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent p-0 text-(--text-tertiary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
+const CARET_ON =
+  'flex h-[22px] w-5 flex-none cursor-pointer items-center justify-center rounded-xs border-0 bg-(--surface-hover) p-0 text-(--text-primary) transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
+const PLACE_LABEL =
+  '-ml-[6px] max-w-[180px] flex-none cursor-pointer truncate rounded-sm border-0 bg-transparent py-[2px] pr-[2px] pl-[6px] font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors hover:bg-(--surface-hover) focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
+
+/** The path's first crumb, in place of a rail: the place, then a caret opening the place menu; Public links sits under a divider for organization owners. */
+function PlaceSwitcher({ places, rootHref }: { places: Places; rootHref?: string }) {
   const t = useTranslations('Artifacts.manage')
+  const tf = useTranslations('Artifacts.folders')
   const { options, publicLinks } = usePlaceOptions(places)
+  const place = t(`places.${places.current}`)
+  const switchLabel = tf('switchLocation')
   return (
-    <FilterSelect
-      value={places.current}
-      onChange={(v) => places.onPlace(v as PlaceNav)}
-      options={options}
-      groups={publicLinks.length > 0 ? [{ label: '', options: publicLinks }] : undefined}
-      ariaLabel={t('place')}
-      testId="place"
-      searchable={false}
-      crumb
-    />
+    <>
+      {/* Inside a folder the place links to its top level; at the top level it opens the menu, and a phone's filter sheet switches it. */}
+      {rootHref ? (
+        <ArtifactPathCrumb link={{ id: 'root', label: place, href: rootHref }} fit="scroll" />
+      ) : (
+        <span aria-current="page" className="min-w-0 truncate font-semibold text-(--text-primary) desktop:hidden">
+          {place}
+        </span>
+      )}
+      <span className="hidden flex-none items-center desktop:flex">
+        <FilterSelect
+          value={places.current}
+          onChange={(v) => places.onPlace(v as PlaceNav)}
+          options={options}
+          groups={publicLinks.length > 0 ? [{ label: '', options: publicLinks }] : undefined}
+          ariaLabel={t('place')}
+          searchable={false}
+          trigger={(props, open) => (
+            <>
+              {rootHref ? null : (
+                <button {...props} aria-current="page" title={place} data-crumb="root" className={PLACE_LABEL}>
+                  {place}
+                </button>
+              )}
+              <button
+                {...props}
+                aria-label={switchLabel}
+                title={switchLabel}
+                data-filter="place"
+                className={open ? CARET_ON : CARET}
+              >
+                <Icon name="chevron-down" size={13} />
+              </button>
+            </>
+          )}
+        />
+      </span>
+    </>
   )
 }
 
@@ -286,7 +329,7 @@ type Dialog =
   | { kind: 'deleteModerated'; share: OrgArtifactShareDto }
   | null
 
-const GRID = 'grid-cols-[minmax(0,2.4fr)_.8fr_1.1fr_1.1fr_.9fr_.7fr_32px] gap-3'
+const GRID = 'grid-cols-[minmax(0,2.8fr)_1.1fr_1.1fr_.9fr_.7fr_32px] gap-3'
 
 function ArtifactList({
   places,
@@ -554,7 +597,6 @@ function ArtifactListBody({
           >
             <div className={`row h ${GRID} hidden desktop:grid`}>
               <span>{t('columns.title')}</span>
-              <span>{t('columns.type')}</span>
               <span>{t('columns.agent')}</span>
               <span>{t('columns.owner')}</span>
               <span>{t('columns.updated')}</span>
@@ -680,75 +722,68 @@ type OpenFolderCrumbs = {
   items: RowMenuItem[]
 }
 
-/** Above the list everywhere on the page: the breadcrumbs, the open folder's actions and New folder. */
+const FOLDER_NAME =
+  '-ml-1 flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent py-[2px] pr-[2px] pl-1 font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors hover:bg-(--surface-hover) focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
+const FOLDER_NAME_ON =
+  '-ml-1 flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-(--surface-hover) py-[2px] pr-[2px] pl-1 font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
+
+/** Above the list everywhere on the page: the folder path, whose open folder's name opens its actions, then New folder. */
 function LocationBar({ places, folder, action }: { places: Places; folder?: OpenFolderCrumbs; action?: ReactNode }) {
-  const t = useTranslations('Artifacts.manage')
-  const tf = useTranslations('Artifacts.folders')
-  const place = t(`places.${places.current}`)
   const open = folder?.open
   return (
     <div className="mb-3 flex min-h-[34px] min-w-0 items-center gap-2 max-desktop:mx-4" data-artifact-location-bar="">
-      {folder ? (
-        // A folder whose parent the person cannot see has no folder crumbs above it (§15).
-        <nav
-          aria-label={tf('breadcrumbs')}
-          data-artifact-breadcrumbs=""
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto font-sans text-[13px] leading-normal [scrollbar-width:none]"
-        >
-          <Link
-            href={folder.rootHref}
-            data-crumb="root"
-            className="flex-none text-(--text-secondary) no-underline hover:text-(--text-primary)"
-          >
-            {place}
-          </Link>
-          {open?.path.map((above) => (
-            <Fragment key={above.id}>
-              <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
-              <Link
-                href={folder.folderHref(above.id)}
-                data-crumb={above.id}
-                className="max-w-[160px] flex-none truncate text-(--text-secondary) no-underline hover:text-(--text-primary)"
-              >
-                {above.name}
-              </Link>
-            </Fragment>
-          ))}
-          {open ? (
-            <>
-              <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
-              <span
-                aria-current="page"
-                data-crumb="current"
-                className="min-w-0 truncate font-semibold text-(--text-primary)"
-              >
-                {open.name}
-              </span>
-            </>
-          ) : null}
-        </nav>
-      ) : (
-        // At a place's top level the place is the only crumb; on a phone the filter sheet switches it.
-        <nav
-          aria-label={tf('breadcrumbs')}
-          data-artifact-breadcrumbs=""
-          className="flex min-w-0 flex-1 items-center font-sans text-[13px] leading-normal"
-        >
-          <span className="hidden min-w-0 desktop:flex">
-            <PlaceSelect places={places} />
-          </span>
-          <span
-            aria-current="page"
-            data-crumb="current"
-            className="min-w-0 truncate font-semibold text-(--text-primary) desktop:hidden"
-          >
-            {place}
-          </span>
-        </nav>
-      )}
-      {open && folder && folder.items.length > 0 ? <ArtifactRowMenu title={open.name} items={folder.items} /> : null}
+      {/* A folder whose parent the person cannot see has no folder crumbs above it (§15). */}
+      <ArtifactPath
+        root={<PlaceSwitcher places={places} {...(folder ? { rootHref: folder.rootHref } : {})} />}
+        folders={
+          open && folder
+            ? open.path.map((above) => ({ id: above.id, label: above.name, href: folder.folderHref(above.id) }))
+            : []
+        }
+        current={open && folder ? <OpenFolderName name={open.name} items={folder.items} /> : undefined}
+        fit="scroll"
+        className="-ml-[6px] min-w-0 flex-1 overflow-x-auto pl-[6px] [scrollbar-width:none]"
+      />
       {action}
     </div>
+  )
+}
+
+/** The open folder, last on the path; its name opens the folder's actions when the person has any. */
+function OpenFolderName({ name, items }: { name: string; items: RowMenuItem[] }) {
+  if (items.length === 0)
+    return (
+      <span
+        aria-current="page"
+        title={name}
+        data-crumb="current"
+        className="min-w-0 truncate font-semibold text-(--text-primary)"
+      >
+        {name}
+      </span>
+    )
+  return (
+    <ArtifactRowMenu
+      title={name}
+      items={items}
+      triggerClassName="flex min-w-0"
+      trigger={(onClick, expanded) => (
+        <button
+          type="button"
+          aria-current="page"
+          aria-haspopup="menu"
+          aria-expanded={expanded}
+          title={name}
+          data-crumb="current"
+          data-folder-actions=""
+          onClick={onClick}
+          className={expanded ? FOLDER_NAME_ON : FOLDER_NAME}
+        >
+          <span className="min-w-0 truncate">{name}</span>
+          <Icon name="chevron-down" size={13} color="var(--text-tertiary)" className="flex-none" />
+        </button>
+      )}
+    />
   )
 }
 
@@ -802,9 +837,7 @@ function FolderRow({
         href={href}
         className="flex min-w-0 items-center gap-[10px] text-(--text-primary) no-underline max-desktop:flex-1"
       >
-        <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="folder" size={16} color="var(--text-tertiary)" />
-        </span>
+        <KindTile icon="folder" color={ARTIFACT_FOLDER_COLOR} label={tf('type')} />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-sans text-[13px] font-semibold leading-normal max-desktop:text-[14px]">
             {folder.name}
@@ -814,7 +847,6 @@ function FolderRow({
           </span>
         </span>
       </Link>
-      <TypeCell icon="folder" label={tf('type')} />
       <span className="hidden text-[12px] text-(--text-tertiary) desktop:block">—</span>
       <PersonCell person={folder.owner} name={ownerName(folder.owner, folder.viewerIsOwner)} />
       <span
@@ -831,12 +863,18 @@ function FolderRow({
   )
 }
 
-/** The Type column as the type filter shows a type: its icon, then its name. */
-function TypeCell({ icon, label }: { icon: string; label: string }) {
+/** A row's type: the kind's icon in its color on a tint of it. */
+function KindTile({ icon, color, label }: { icon: string; color: string; label: string }) {
   return (
-    <span className="hidden min-w-0 items-center gap-2 desktop:flex">
-      <Icon name={icon} size={15} color="var(--text-tertiary)" className="flex-none" />
-      <span className="truncate font-sans text-[12px] text-(--text-secondary)">{label}</span>
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      data-kind-tile=""
+      className="flex h-8 w-8 flex-none items-center justify-center rounded-[7px]"
+      style={{ background: artifactKindTint(color) }}
+    >
+      <Icon name={icon} size={16} color={artifactKindInk(color)} />
     </span>
   )
 }
@@ -929,6 +967,7 @@ function ArtifactRow({
   const when = new Date(row.updatedAt).toLocaleString()
   // Only a folder the viewer can see is named; one they cannot see is left out (§15).
   const folderName = !inFolderView && row.folder ? row.folder.name : null
+  const kind = rowKind(row.kind)
   return (
     <div
       data-artifact-row={row.id}
@@ -942,9 +981,7 @@ function ArtifactRow({
         href={href}
         className="flex min-w-0 items-center gap-[10px] text-(--text-primary) no-underline max-desktop:flex-1"
       >
-        <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name={ARTIFACT_KIND_ICON[rowKind(row.kind)]} size={16} color="var(--text-tertiary)" />
-        </span>
+        <KindTile icon={ARTIFACT_KIND_ICON[kind]} color={ARTIFACT_KIND_COLOR[kind]} label={t(`types.${kind}`)} />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-sans text-[13px] font-semibold leading-normal max-desktop:text-[14px]">
             {row.title}
@@ -965,7 +1002,7 @@ function ArtifactRow({
             </span>
           ) : null}
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
-            {[t(`types.${rowKind(row.kind)}`), producerName, updated(row.updatedAt)].join(' · ')}
+            {[t(`types.${kind}`), producerName, updated(row.updatedAt)].join(' · ')}
           </span>
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
             {[ownerName(row.owner, row.viewerIsOwner), formatFileSize(row.latest.totalBytes), files]
@@ -974,7 +1011,6 @@ function ArtifactRow({
           </span>
         </span>
       </Link>
-      <TypeCell icon={ARTIFACT_KIND_ICON[rowKind(row.kind)]} label={t(`types.${rowKind(row.kind)}`)} />
       <AgentCell agent={producer} name={row.latest.producedBy.name} className="hidden desktop:flex" />
       <PersonCell person={row.owner} name={ownerName(row.owner, row.viewerIsOwner)} />
       <span title={when} className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
@@ -1030,7 +1066,11 @@ function ArtifactFilters({
     agentOptions.push({ v: filters.agentId, label: filters.agentId.slice(0, 8), face: catFace('bot') })
   const typeOptions: FilterOption[] = [
     { v: 'all', label: t('allTypes'), face: catFace('shapes') },
-    ...ARTIFACT_KINDS.map((kind) => ({ v: kind, label: t(`types.${kind}`), face: catFace(ARTIFACT_KIND_ICON[kind]) }))
+    ...ARTIFACT_KINDS.map((kind) => ({
+      v: kind,
+      label: t(`types.${kind}`),
+      face: <Icon name={ARTIFACT_KIND_ICON[kind]} size={15} color={artifactKindInk(ARTIFACT_KIND_COLOR[kind])} />
+    }))
   ]
   const setAgent = (v: string) => onFilters({ ...filters, agentId: v === 'all' ? null : v })
   const setType = (v: string) => onFilters({ ...filters, type: v === 'all' ? null : (v as ArtifactKind) })

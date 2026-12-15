@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
 import { Spinner } from '@/components/marks'
-import { Icon } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { formatFileSize, MARKDOWN_FILE_RE } from '@/components/console/FileBrowser'
 import { resolveWorkspaceMarkdownLink } from '@/components/console/workspace-links'
@@ -788,31 +788,33 @@ export function SessionViewer({
         ) : null}
         {/* Stage file / Unstage file (§4). Withheld until the diff has answered with something to move: an action over a path with no changes in this scope would be a no-op dressed as a control. */}
         {onIndexChanged && movable ? (
-          <button
-            type="button"
+          <Button
             data-viewer-stage={mode === 'staged' ? 'unstage' : 'stage'}
-            className="dsbtn dsbtn-secondary xs flex-none disabled:pointer-events-none disabled:opacity-50"
+            variant="secondary"
+            size="xs"
+            className="flex-none disabled:pointer-events-none disabled:opacity-50"
             disabled={moving}
             title={mode === 'staged' ? t('unstageTitle') : t('stageTitle')}
             onClick={() => void moveIndex()}
           >
             {moving ? <Spinner size={12} /> : <Icon name={mode === 'staged' ? 'minus' : 'plus'} size={13} />}
             <span className="max-desktop:hidden">{mode === 'staged' ? t('unstageFile') : t('stageFile')}</span>
-          </button>
+          </Button>
         ) : null}
         {canDownload ? (
-          <button
-            type="button"
+          <Button
             data-viewer-download=""
-            className="dsbtn dsbtn-secondary xs flex-none disabled:pointer-events-none disabled:opacity-50"
+            variant="secondary"
+            size="xs"
+            className="flex-none disabled:pointer-events-none disabled:opacity-50"
             disabled={downloading}
             title={t('downloadTitle')}
-            aria-label={t('downloadTitle')}
+            ariaLabel={t('downloadTitle')}
             onClick={() => void saveFile()}
           >
             {downloading ? <Spinner size={12} /> : <Icon name="download" size={13} />}
             <span className="max-desktop:hidden">{t('download')}</span>
-          </button>
+          </Button>
         ) : null}
         {meta ? (
           <span className="mono flex-none text-[11px] font-normal text-(--text-tertiary) max-desktop:hidden">

@@ -103,6 +103,7 @@ export function Avatar({
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
 type ButtonSize = 'lg' | 'md' | 'sm' | 'xs'
+type DataAttributes = { [key: `data-${string}`]: string | undefined }
 
 export function Button({
   variant = 'primary',
@@ -113,11 +114,13 @@ export function Button({
   disabled = false,
   style,
   className,
+  title,
   ariaLabel,
   ariaPressed,
   ariaExpanded,
   ariaHasPopup,
-  ariaControls
+  ariaControls,
+  ...data
 }: {
   variant?: ButtonVariant
   size?: ButtonSize
@@ -127,15 +130,18 @@ export function Button({
   disabled?: boolean
   style?: CSSProperties
   className?: string
+  title?: string
   ariaLabel?: string
   ariaPressed?: boolean
   ariaExpanded?: boolean
   ariaHasPopup?: 'menu' | 'listbox' | 'tree' | 'grid' | 'dialog'
   ariaControls?: string
-}) {
+} & DataAttributes) {
   const sizeCls = size === 'lg' ? ' lg' : size === 'sm' ? ' sm' : size === 'xs' ? ' xs' : ''
   return (
     <button
+      {...data}
+      title={title}
       type={type}
       disabled={disabled}
       className={`dsbtn${sizeCls} dsbtn-${variant}${className ? ` ${className}` : ''}`}

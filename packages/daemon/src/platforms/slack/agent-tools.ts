@@ -178,29 +178,57 @@ const createArgs = z
 const viewArgs = z
   .object({
     channelId: text.optional(),
-    type: z.enum(['html', 'diff', 'pull_request', 'canvas']),
+    type: z.enum(['html', 'diff', 'pull_request', 'canvas', 'list']),
     viewKey: text.max(255).optional(),
     name: text.max(150).optional(),
     content: z.string().min(1).max(1000000).optional(),
     prUrl: z.url({ protocol: /^https$/ }).optional(),
     canvasId: text.optional(),
+    listId: text.optional(),
     baseBranch: text.max(255).optional(),
     headBranch: text.max(255).optional()
   })
   .strict()
   .superRefine((a, ctx) => {
-    const required = a.type === 'canvas' ? 'canvasId' : a.type === 'pull_request' ? 'prUrl' : 'content'
+    const required =
+      a.type === 'canvas' ? 'canvasId' : a.type === 'list' ? 'listId' : a.type === 'pull_request' ? 'prUrl' : 'content'
     if (!a[required]) ctx.addIssue({ code: 'custom', message: `${required} is required` })
     if ((a.type === 'html' || a.type === 'canvas') && !a.viewKey)
       ctx.addIssue({ code: 'custom', message: `${a.type} needs a stable viewKey` })
     if (a.content && Buffer.byteLength(a.content) > 1000000)
       ctx.addIssue({ code: 'custom', message: 'content exceeds 1000000 UTF-8 bytes' })
   })
-/** A Block Kit tab linking a PR, keyed by its URL and labelled with its number unless the agent names them. */
+/** Slack's suggested PR view key, `owner/repo#number`, for a GitHub PR; any other link keys on itself. */
+function pullRequestKey(url: string): string {
+  const pr = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(url)
+  return pr ? `${pr[1]}/${pr[2]}#${pr[3]}` : url.slice(0, 255)
+}
+/** Slack's native PR tab; a PR Slack cannot show natively (its host, or a workspace without PR tabs) gets a tab linking it. */
+function publishPullRequest(
+  conn: SlackConnection,
+  channel: string,
+  url: string,
+  viewKey = pullRequestKey(url),
+  name?: string
+): Promise<unknown> {
+  const view = conn.codeChannelApi('setView', {
+    channel_id: channel,
+    type: 'pull_request',
+    view_key: viewKey,
+    name,
+    pr_url: url
+  })
+  return view.catch(async (error: unknown) => {
+    if (!(error instanceof Error) || !/ failed: (invalid_view_type|unsupported_pr_host)$/.test(error.message))
+      throw error
+    return conn.codeChannelApi('setView', pullRequestTab(channel, url, viewKey, name))
+  })
+}
+/** A Block Kit tab linking a PR, labelled with its number unless the agent names it. */
 function pullRequestTab(
   channel: string,
   url: string,
-  viewKey?: string,
+  viewKey: string,
   name?: string
 ): AgentsConversationsSetViewArguments {
   const { host, pathname } = new URL(url)
@@ -208,7 +236,7 @@ function pullRequestTab(
   return {
     channel_id: channel,
     type: 'block_kit',
-    view_key: viewKey ?? url.slice(0, 255),
+    view_key: viewKey,
     name: name ?? (number ? `PR #${number}` : 'Pull request'),
     blocks: [
       {
@@ -226,7 +254,8 @@ function pullRequestTab(
 const manageArgs = z
   .object({
     channelId: text.optional(),
-    action: z.enum(['context', 'listViews', 'getCanvas', 'removeView', 'archive']),
+    action: z.enum(['context', 'prStatus', 'listViews', 'getCanvas', 'removeView', 'archive']),
+    prStatus: z.enum(['draft', 'open', 'blocked', 'merged', 'closed', 'none']).optional(),
     canvasId: text.optional(),
     includeResolved: z.boolean().optional(),
     items: z
@@ -279,6 +308,8 @@ const manageArgs = z
   .superRefine((a, ctx) => {
     if (a.action === 'context' && !a.items)
       ctx.addIssue({ code: 'custom', message: 'context needs items (an empty array clears informational items)' })
+    if (a.action === 'prStatus' && !a.prStatus)
+      ctx.addIssue({ code: 'custom', message: 'prStatus needs prStatus (none clears it)' })
     if (a.action === 'removeView' && !a.viewId) ctx.addIssue({ code: 'custom', message: 'removeView needs viewId' })
     if (a.action === 'getCanvas' && !a.canvasId) ctx.addIssue({ code: 'custom', message: 'getCanvas needs canvasId' })
   })
@@ -293,13 +324,13 @@ const codeTools: ToolDescriptor[] = [
   {
     name: 'setSlackCodeView',
     description:
-      'Publish a PR tab when a PR opens or a self-contained HTML preview when it helps review the result. The platform maintains the task diff when automatic updates are active; do not overwrite that Code view. Otherwise this tool can publish an authorized unified diff with diff --git headers and baseBranch/headBranch labels. channelId defaults to this conversation. HTML needs a stable viewKey. Content is limited to 1000000 UTF-8 bytes. No external HTML resources are enabled.',
+      'Publish a PR tab when a PR opens or a self-contained HTML preview when it helps review the result. The platform maintains the task diff when automatic updates are active; do not overwrite that Code view. Otherwise this tool can publish an authorized unified diff with diff --git headers and baseBranch/headBranch labels. type list attaches an existing Slack List by listId. channelId defaults to this conversation. HTML needs a stable viewKey. Content is limited to 1000000 UTF-8 bytes. No external HTML resources are enabled.',
     inputSchema: z.toJSONSchema(viewArgs) as ToolDescriptor['inputSchema']
   },
   {
     name: 'manageSlackCodeChannel',
     description:
-      'Keep a code channel oriented as you work: set its context bar when repository, branch, PR or test status becomes known, and update it as they change. context replaces informational items (max 3), preserving the platform-managed model/effort and context controls. Retain links still relevant. Use icon: branch for repositories; for PRs, set status from checks on the current head: failed if any failed, otherwise pending if any are unfinished, passed only when all checks pass. Omit status when unknown or no checks exist. Labels omit leading icons. Also list/remove view tabs or archive a completed task. channelId defaults to this conversation. Archive only when requested: post the wrap-up first and pass its ts as summaryMessageTs so Slack echoes it to the origin; an archived channel accepts no further posts, so end the turn without another reply there. Native Working, Stop and titles follow the normal turn lifecycle.',
+      'Keep a code channel oriented as you work: set its context bar when repository, branch, PR or test status becomes known, and update it as they change. context replaces informational items (max 3), preserving the platform-managed model/effort and context controls. Retain links still relevant. Use icon: branch for repositories; for PRs, set status from checks on the current head: failed if any failed, otherwise pending if any are unfinished, passed only when all checks pass. Omit status when unknown or no checks exist. Labels omit leading icons. Set the channel PR status (action prStatus) when you open a PR and whenever it changes: draft, open (ready for review), blocked (changes requested, failing checks or conflicts), merged or closed; with several PRs use the first of blocked, open, draft, merged, closed; none clears it. Also list/remove view tabs or archive a completed task. channelId defaults to this conversation. Archive only when requested: post the wrap-up first and pass its ts as summaryMessageTs so Slack echoes it to the origin; an archived channel accepts no further posts, so end the turn without another reply there. Native Working, Stop and titles follow the normal turn lifecycle.',
     inputSchema: z.toJSONSchema(manageArgs) as ToolDescriptor['inputSchema']
   }
 ]
@@ -423,31 +454,27 @@ async function execute(
     if (!info.code || !info.owners.includes(conn.botUserId))
       throw new Error('This bot does not own that Slack code channel')
     if ('type' in a) {
-      if (a.type === 'canvas')
-        await env.judgeWrite({
-          kind: 'document',
-          platform: ctx.platform,
-          integrationId: ctx.integrationId,
-          documentId: a.canvasId!
-        })
-      const view = conn.codeChannelApi('setView', {
+      if (a.type === 'pull_request') return publishPullRequest(conn, channel, a.prUrl!, a.viewKey, a.name)
+      const documentId = a.type === 'canvas' ? a.canvasId : a.type === 'list' ? a.listId : undefined
+      if (documentId)
+        await env.judgeWrite({ kind: 'document', platform: ctx.platform, integrationId: ctx.integrationId, documentId })
+      // An attached canvas or list grants the channel comment access, so the agent stays its only author.
+      return conn.codeChannelApi('setView', {
         channel_id: channel,
         type: a.type,
         view_key: a.viewKey,
         name: a.name,
         content: a.content,
-        pr_url: a.prUrl,
         ...(a.type === 'canvas' ? { canvas_id: a.canvasId, access_level: 'comment' as const } : {}),
-        base_branch: a.baseBranch,
-        head_branch: a.headBranch
-      })
-      if (a.type !== 'pull_request') return view
-      // Slack's public API documents no pull_request view, so a workspace that refuses one gets a tab linking the PR.
-      return view.catch(async (error: unknown) => {
-        if (!(error instanceof Error) || !/ failed: invalid_view_type$/.test(error.message)) throw error
-        return conn.codeChannelApi('setView', pullRequestTab(channel, a.prUrl!, a.viewKey, a.name))
+        ...(a.type === 'list' ? { list_id: a.listId, access_level: 'comment' as const } : {}),
+        ...(a.type === 'diff' ? { base_branch: a.baseBranch, head_branch: a.headBranch } : {})
       })
     }
+    if (a.action === 'prStatus')
+      return conn.codeChannelApi('setProperties', {
+        channel_id: channel,
+        code_channel: { pr_status: a.prStatus === 'none' ? '' : a.prStatus }
+      })
     if (a.action === 'getCanvas')
       return conn.codeChannelApi('getCanvas', {
         channel,

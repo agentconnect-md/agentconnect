@@ -641,6 +641,7 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
                 mobile name below keeps the whole card tap-through (no stopPropagation). */}
             {editing ? (
               <input
+                aria-label={t('rename')}
                 autoFocus
                 value={draft}
                 disabled={saving}

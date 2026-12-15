@@ -1318,7 +1318,10 @@ keeps its composer:
   the person owns its folder, or the artifact itself at the top level, else Shared with me,
   §11.5), then the folders down to its own as the folder's path gives them (§15), each linking
   to its list, then the title. A folder the person cannot view is not named, so an artifact in
-  one shows only its place.
+  one shows only its place. With two or more folders only the artifact's own stays a link; the
+  ones above it fold into one "…" menu, as on the Artifacts page (§11.5), so a deep folder cannot
+  crowd out the title. The path is set smaller than the title and gives way first when the bar
+  is narrow; the title truncates last (2026-12-14).
   Details holds the info line: first, Created in, a link to the session the artifact was created
   in while that session exists and the person can open it (`getArtifact`'s
   `originSessionVisible`); then who can open it, as on the info line, the update time, and the
@@ -1362,14 +1365,22 @@ keeps its composer:
   in can see, or the whole organization can see; D47). Organization owners also pick **Public
   links** there, the publicly shared links they moderate.
 - A place's top level and a folder share one location bar above the list (2026-12-09): the
-  breadcrumbs, then the open folder's menu and New folder at its end, with the agent and type
+  breadcrumbs, then New folder at its end, with the agent and type
   filters in the row below, so opening a folder only lengthens the breadcrumbs. At the top level
   the place is the only crumb and opens the place menu; in a folder it links back to the top
   level. On the phone the filter sheet picks the place.
-- Columns: title, type, producing agent, owner, last update, size. The type shows the type
-  filter's icon, the agent its mark as in the Sessions list, and each person their avatar as in
-  the Share dialog; an ownerless item names the organization, with its icon. There is no Shared
-  column (2026-12-09): who can open an item is the Share dialog's to show.
+- The location bar's path (2026-12-14): the place, with a caret that always opens the place menu,
+  then the open folder's ancestors, then the open folder. With two or more ancestors only the
+  parent stays a link and the rest fold into one "…" menu, so a deep folder keeps the bar on one
+  line. The open folder's name opens its actions menu, so the bar needs no separate "⋯" button.
+- Columns: title, producing agent, owner, last update, size. There is no Type column
+  (2026-12-14): the tile before the title shows the kind's icon in the kind's color on a tint of
+  it, folders in their own color, and the type filter uses the same colors, so the kind reads at
+  a glance and the title gets the width. On the dark theme the icon color is lightened, since
+  the darker kinds would not read on a dark tile. The agent shows its mark as in the Sessions list, and
+  each person their avatar as in the Share dialog; an ownerless item names the organization,
+  with its icon. There is no Shared column (2026-12-09): who can open an item is the Share
+  dialog's to show.
 - Filters: by agent and by type, each a searchable menu; they work inside a folder as well.
 - Row actions: open, Open session or Fork (§11.7), share, move, rename, delete, each for those
   allowed (§6.1). Since 2026-12-09 (D48) there is no Revisions item, since the viewer's revision
