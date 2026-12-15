@@ -1,7 +1,4 @@
-/**
- * A person's rename of a session (session-concept.md §1.2): who may rename it, that the
- * daemon's later reports never overwrite it, and that clearing it restores the automatic title.
- */
+// A person's rename of a session (session-concept.md §1.2): who may rename it, that daemon reports never overwrite it, that clearing restores the automatic title.
 import { describe, it, expect, afterEach } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../setup.db.js'
