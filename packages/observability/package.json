@@ -42,8 +42,8 @@
   },
   "devDependencies": {
     "@opentelemetry/sdk-trace": "^3.1.2",
-    "@types/node": "^26.6.11",
-    "fastify": "^5.12.8",
+    "@types/node": "^26.6.12",
+    "fastify": "^5.12.9",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   },
