@@ -2643,6 +2643,25 @@ export interface ExternalScopeRecord {
   revokedAt: Date | null
 }
 
+/** A name an organization owner set for a chat participant on one platform. */
+export interface PersonRemarkRecord {
+  personId: string
+  name: string
+}
+
+/** Remarks per (organization, platform, person id); one applies to every bot of that platform in the organization. */
+export interface PersonRemarkRepo {
+  /** The organization's remarks for one platform, by person id. */
+  listForPlatform(orgId: OrgId, platform: string): Promise<PersonRemarkRecord[]>
+  /** Save a remark; `full` when the platform already holds `max` remarks and this person has none. */
+  set(
+    input: { orgId: OrgId; platform: string; personId: string; name: string; updatedBy: string },
+    max: number
+  ): Promise<'saved' | 'full'>
+  /** Remove a remark; false when there was none. */
+  remove(orgId: OrgId, platform: string, personId: string): Promise<boolean>
+}
+
 export interface SessionExternalAccessPolicyRecord {
   orgId: OrgId
   provider: string

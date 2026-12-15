@@ -68,7 +68,11 @@ export class ConnectionPool<C extends PlatformConnection> {
     return this.identity(conn)
   }
 
+  /** Runs on every connection the pool takes in, whatever its platform: the seat for a core overlay such as person remarks. */
+  onAdd?: (conn: PlatformConnection) => void
+
   add(conn: C): void {
+    this.onAdd?.(conn)
     this.live.set(this.identity(conn), conn)
   }
 

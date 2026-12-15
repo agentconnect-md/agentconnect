@@ -35,7 +35,8 @@ import {
   type ChannelBlockedBotSenders,
   type ChatAuthority,
   type DecisionBundle,
-  type IntegrationSessionMode
+  type IntegrationSessionMode,
+  type PersonRemark
 } from '@agentconnect.md/protocol'
 import type { BindRuleConfig, Integration } from '../agents/agent-schema.js'
 import {
@@ -108,6 +109,8 @@ export interface IntegrationCore {
   decisions: DecisionBundle
   /** Who may take chat actions: the agent's editors where the organization syncs this platform's permissions; normalized to `participants`. */
   chatAuthority: ChatAuthority
+  /** The organization's remarks for this platform, one list for every bot of it; normalized to []. */
+  personRemarks: PersonRemark[]
 }
 
 /**
@@ -185,7 +188,8 @@ export function integrationCore(int: Integration): IntegrationCore {
     sessionModes: core?.sessionModes ?? [],
     externalChannels: core?.externalChannels ?? [],
     decisions: core?.decisions ?? EMPTY_DECISION_BUNDLE,
-    chatAuthority: core?.chatAuthority ?? 'participants'
+    chatAuthority: core?.chatAuthority ?? 'participants',
+    personRemarks: core?.personRemarks ?? []
   }
 }
 

@@ -66,7 +66,7 @@ import {
 import { PLACEMENT_ONLY, type PlacementResolver } from './placementResolver.js'
 import { withRestrictedMcpServers } from '../domain/daemon-features.js'
 import { convergeAgentRouting } from './agentRouting.js'
-import { cronToUpsert, integrationToSpec, httpIntegrationToSpec, type ChatAuthoritySource } from './placement.js'
+import { cronToUpsert, integrationToSpec, httpIntegrationToSpec, type SpecEnvelopeSource } from './placement.js'
 import {
   MCP_DEFS_ANY_PEER,
   mcpDefsForAgents,
@@ -122,8 +122,8 @@ export interface AgentMoveDeps {
   platforms: CpPlatformRegistry
   /** Owns AgentSpec assembly (secret loading + icon bases) for the activation definition. */
   specs: AgentSpecAssembler
-  /** Whether each integration's platform has session access sync on, for its chat authority. */
-  chatAuthority: ChatAuthoritySource
+  /** The organization × platform facts each spec's envelope carries: session access sync and the remarks. */
+  envelope: SpecEnvelopeSource
   crons: CronRepo
   /** Shared MCP and memory projectors for owned activation, duty/fetch, and reconnect. */
   mcp?: McpDefinitionDeps
@@ -999,22 +999,14 @@ export class AgentMoveService {
         const spec = isHttp
           ? await httpIntegrationToSpec(
               this.deps.platforms,
-              this.deps.chatAuthority,
+              this.deps.envelope,
               integration,
               bot,
               secret,
               channels,
               agent
             )
-          : await integrationToSpec(
-              this.deps.platforms,
-              this.deps.chatAuthority,
-              integration,
-              bot,
-              secret,
-              channels,
-              agent
-            )
+          : await integrationToSpec(this.deps.platforms, this.deps.envelope, integration, bot, secret, channels, agent)
         // A provider-held credential that is gone is the same blocker as a missing secret row: the
         // move bundle is atomic, so it must not carry an integration the target cannot serve.
         if (!spec) throw new AgentMoveConflict(`integration ${integration.id} has no credentials`)

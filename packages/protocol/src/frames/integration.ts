@@ -321,6 +321,23 @@ export function mergePlaceExternalReason(
 export const ChatAuthority = z.enum(['editors', 'participants'])
 export type ChatAuthority = z.infer<typeof ChatAuthority>
 
+/** The longest remark, in characters, after trimming. */
+export const PERSON_REMARK_NAME_MAX = 64
+/** The most remarks one organization keeps for one platform. */
+export const PERSON_REMARKS_MAX = 2000
+
+/** A remark's name: trimmed, one line, at most {@link PERSON_REMARK_NAME_MAX} characters. */
+export const PersonRemarkName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PERSON_REMARK_NAME_MAX)
+  .regex(/^[^\p{Cc}]*$/u, 'a remark is one line of text')
+
+/** A name an organization owner set for a chat participant, shown in place of the platform's name for them. */
+export const PersonRemark = z.object({ id: z.string().min(1).max(512), name: PersonRemarkName })
+export type PersonRemark = z.infer<typeof PersonRemark>
+
 // §6.3 core routing envelope: the platform-independent routing, gating, and ingress knobs core reads, never duplicated in `config`.
 export const IntegrationCoreEnvelope = z.object({
   mode: z.enum(['direct', 'shared']).default('direct'),
@@ -335,7 +352,9 @@ export const IntegrationCoreEnvelope = z.object({
   // Emitted unconditionally and stripped by readers that predate it; an empty bundle clears every binding.
   decisions: DecisionBundle.default(EMPTY_DECISION_BUNDLE),
   // Absent reads as 'participants': an older CP projects no sync, and an older daemon strips the field.
-  chatAuthority: ChatAuthority.optional()
+  chatAuthority: ChatAuthority.optional(),
+  // The organization's remarks for this integration's platform, every bot of it alike; absent reads as none.
+  personRemarks: z.array(PersonRemark).max(PERSON_REMARKS_MAX).optional()
 })
 export type IntegrationCoreEnvelope = z.infer<typeof IntegrationCoreEnvelope>
 

@@ -389,12 +389,40 @@ describe('integrationToSpec blockedBotSenders', () => {
   })
 })
 
+describe('integrationToSpec personRemarks', () => {
+  /** An organization with `remarks` for the platform asked about, and none for any other. */
+  const remarking = (platform: string, remarks: Array<{ personId: string; name: string }>) => ({
+    ...NO_SESSION_SYNC,
+    personRemark: {
+      listForPlatform: async (orgId: OrgId, asked: string) =>
+        orgId === INTEGRATION.orgId && asked === platform ? remarks : []
+    }
+  })
+
+  it('carries the organization’s remarks for the integration’s platform on both envelopes', async () => {
+    const source = remarking('slack', [{ personId: 'U1', name: 'Alex (finance)' }])
+    const spec = await integrationToSpec(PLATFORMS, source, INTEGRATION, bot(), SECRET)
+    expect(spec?.core.personRemarks).toEqual([{ id: 'U1', name: 'Alex (finance)' }])
+    const http = await httpIntegrationToSpec(PLATFORMS, source, INTEGRATION, bot({ transport: 'http' }), SECRET)
+    expect(http?.core.personRemarks).toEqual([{ id: 'U1', name: 'Alex (finance)' }])
+  })
+
+  it('leaves the field out when the platform has none', async () => {
+    const source = remarking('telegram', [{ personId: 'U1', name: 'Alex' }])
+    const spec = await integrationToSpec(PLATFORMS, source, INTEGRATION, bot(), SECRET)
+    expect(spec?.core).not.toHaveProperty('personRemarks')
+  })
+})
+
 describe('integrationToSpec chatAuthority', () => {
   /** An organization whose session access sync is on (in any of its states) for exactly `synced` platforms. */
   const policies = (synced: Record<string, 'enabling' | 'enabled' | 'degraded' | 'disabled'>) => ({
-    getExternalAccessPolicy: async (orgId: OrgId, provider: string) => {
-      const state = synced[provider]
-      return state ? { orgId, provider, state, currentRev: 1n, readFenceRev: null } : null
+    ...NO_SESSION_SYNC,
+    session: {
+      getExternalAccessPolicy: async (orgId: OrgId, provider: string) => {
+        const state = synced[provider]
+        return state ? { orgId, provider, state, currentRev: 1n, readFenceRev: null } : null
+      }
     }
   })
 

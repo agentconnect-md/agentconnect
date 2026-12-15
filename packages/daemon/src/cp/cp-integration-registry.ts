@@ -9,6 +9,7 @@ import type { DecisionBundle, IntegrationSessionMode, IntegrationSpec } from '@a
 import type { Integration } from '../agents/agent-schema.js'
 import { resolveDecisionBundle } from '../decisions/bundle.js'
 import { integrationConfig, integrationCore } from '../platforms/integration-config.js'
+import { changedRemarks } from '../platforms/person-remarks.js'
 
 export interface WriteIntegrationDeps {
   /** Warn sink for a spec that cannot be applied (unknown platform / bad payload). */
@@ -22,6 +23,8 @@ export interface WriteIntegrationDeps {
   ) => void
   /** Called before `onChange` on every applied spec, with the conversations it newly lists as external (assistant-mode.md §5.3). */
   onExternalChannels?: (integrationId: string, next: Integration, added: string[]) => void
+  /** Called on an applied spec that changes the remarks, with each changed person and the remark they had before. */
+  onPersonRemarks?: (integrationId: string, changed: ReadonlyMap<string, string | undefined>) => void
 }
 
 /**
@@ -116,6 +119,13 @@ export class CpIntegrationRegistry {
       ? integrationCore(next.integration).externalChannels.filter((channel) => !before.has(channel))
       : []
     this.deps.onExternalChannels?.(integrationId, next.integration, added)
+    // A first spec changes no stored name: nothing of this integration was named on this daemon before it.
+    if (!previous) return
+    const changed = changedRemarks(
+      integrationCore(previous.integration).personRemarks,
+      integrationCore(next.integration).personRemarks
+    )
+    if (changed.size > 0) this.deps.onPersonRemarks?.(integrationId, changed)
   }
 
   private decisionsChanged(integrationId: string, previous: Entry | undefined, next: Entry | undefined): void {

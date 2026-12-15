@@ -87,7 +87,7 @@ async function republish(deps: HttpDeps, req: FastifyRequest, orgId: OrgId, bot:
     const agent = await deps.repos.agent.get(orgId, integration.agentId)
     if (!agent) continue
     const channels = await deps.repos.integrationChannel.listForIntegration(integration.id)
-    const spec = await integrationToSpec(deps.platforms, deps.repos.session, integration, bot, secret, channels, agent)
+    const spec = await integrationToSpec(deps.platforms, deps.repos, integration, bot, secret, channels, agent)
     if (spec) {
       await deps.agentDelivery.integrationUpsert(agent, spec, () => {
         req.log.info('WeChat reconnect will be applied when the agent reconnects')

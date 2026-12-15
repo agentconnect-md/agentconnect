@@ -139,6 +139,7 @@ model Org {
   organizationSuggestions    OrganizationSuggestion[]
   externalScopes             ExternalScope[]
   sessionExternalAccess      SessionExternalAccessPolicy[]
+  personRemarks              PersonRemark[]
   environmentEntries         OrganizationEnvironmentEntry[]
   dutyGroups                 DutyGroup[]
   codeHostReviewLeases       CodeHostReviewLease[]
@@ -2122,6 +2123,22 @@ model SessionExternalAccessPolicy {
 
   @@id([orgId, provider])
   @@map("session_external_access_policy")
+}
+
+// A name an organization owner set for a chat participant, per platform and person id, shown in place of the platform's name.
+model PersonRemark {
+  orgId     String
+  platform  String
+  personId  String
+  name      String
+  updatedBy String?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@id([orgId, platform, personId])
+  @@map("person_remark")
 }
 
 // Durable ownership metadata for a browser webchat conversation. The message

@@ -79,7 +79,12 @@ import {
   type MattermostConnectionDeps
 } from './mattermost/connection.js'
 import type { MattermostActionCallbackConfig } from './mattermost/action-button.js'
-import type { ChatCardClick, InteractionActor, PlatformChannelRef } from './contract.js'
+import type {
+  ChatCardClick,
+  InteractionActor,
+  PlatformChannelRef,
+  PlatformConnection as ContractConnection
+} from './contract.js'
 import { weComDmChannel } from '@agentconnect.md/message'
 import { consolidateEmail, EmailConnection } from './email/connection.js'
 import type { EmailMembers } from './email/members.js'
@@ -90,6 +95,7 @@ import type { PlatformRelay } from './platform-relay.js'
 import { storeConversationMemory } from './conversation-memory.js'
 import type { ObservedChat } from './observed-channels.js'
 import { ConnectionPool, type ConnectionKey } from './registry.js'
+import { overlayPersonRemarks, remarkAmong } from './person-remarks.js'
 import { CredentialRevocationReporter } from './credential-revocation.js'
 
 /** Deadline on the detached Linear team-list refresh — long enough for a slow answer, short
@@ -302,7 +308,7 @@ export interface ConnectionReconcilerHost extends PlatformActionSink {
   integrationConfigById(integrationId: string): Integration | undefined
   integrationIdForTransportScope(agentId: string, platform: string, transportScope?: string | null): string | undefined
   connForIntegration(integrationId: string): PlatformConnection | undefined
-  emitSessionMetadataSnapshotsForDisplayName(id: string): Promise<void>
+  emitSessionMetadataSnapshotsForDisplayName(id: string, transportScope?: string): Promise<void>
   /** Test seam for injecting Mattermost WS/REST transports without network sockets. */
   mattermostTransport?():
     Partial<Pick<MattermostConnectionDeps, 'createSocket' | 'fetchImpl' | 'timing' | 'sendIntervalMs'>> | undefined
@@ -698,6 +704,40 @@ export class ConnectionReconciler {
       clock: () => host.clock(),
       log: () => host.log()
     })
+    for (const pool of this.pools()) pool.onAdd = (conn) => overlayPersonRemarks(conn, (c, id) => this.remarkOf(c, id))
+  }
+
+  /** The remark a connection's integrations carry for a person, read live so a new list applies at once. */
+  remarkOf(conn: ContractConnection, personId: string): string | undefined {
+    const integrations = this.host.srcIntegrationIds(conn).map((id) => this.host.integrationConfigById(id))
+    return remarkAmong(integrations, personId)
+  }
+
+  /** Re-name the people whose remark changed on an integration's bot: drop the stored names a removed remark wrote, then ask again. */
+  async refreshPersonNames(integrationId: string, changed: ReadonlyMap<string, string | undefined>): Promise<void> {
+    const resolver = this.host.channelNameResolver()
+    const conn = this.host.connForIntegration(integrationId)
+    if (!resolver || !conn || changed.size === 0) return
+    const scope = this.host.transportScopeOf?.(integrationId)
+    const store = this.host.store()
+    const rows = scope ? (await store.listSessions()).filter((row) => row.transportScope === scope) : []
+    const dropped: string[] = []
+    // A remark is kept only under a bot's scope; the one it wrote goes, so a person the platform cannot name falls back to their id.
+    const drop = async (id: string, name: string) => {
+      if (scope && (await store.deleteScopedDisplayName(scope, id, name))) dropped.push(id)
+    }
+    for (const [person, before] of changed) {
+      if (before) await drop(person, before)
+      resolver.forget(conn, person)
+      for (const row of rows) {
+        if (row.triggeredBy !== person) continue
+        if (before) await drop(row.channel, `@${before}`)
+        resolver.forget(conn, row.channel)
+        resolver.noteChannel(conn, row.channel, person)
+      }
+      resolver.notePerson(conn, person)
+    }
+    for (const id of dropped) await this.host.emitSessionMetadataSnapshotsForDisplayName(id, scope)
   }
 
   /** Re-send unacknowledged revocation reports; called on every CP (re)connect. */
@@ -710,7 +750,7 @@ export class ConnectionReconciler {
   }
 
   /** Every pool, for the whole-set pass at shutdown. */
-  private pools(): { all(): PlatformConnection[] }[] {
+  private pools(): { all(): PlatformConnection[]; onAdd?: (conn: ContractConnection) => void }[] {
     return [
       this.slackPool,
       this.slackSharedPool,

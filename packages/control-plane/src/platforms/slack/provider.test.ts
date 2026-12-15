@@ -736,6 +736,7 @@ async function liveAssignFrame(botRow: BotRecord, secret: BotSecretMaterial): Pr
     { integrationUpsert: async () => {} } as never,
     { upsert: async () => {}, get: async () => null, listForBot: async () => [] } as unknown as ThreadAffinityStore,
     { findThreadOwner: async () => null, getExternalAccessPolicy: async () => null } as unknown as SessionRepo,
+    { listForPlatform: async () => [] },
     { info() {}, warn() {}, debug() {} },
     PLATFORMS,
     // No duty ledger ⇒ the spec goes to the placement alone, as this fixture expects.

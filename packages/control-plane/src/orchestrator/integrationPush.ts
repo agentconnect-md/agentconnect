@@ -7,7 +7,8 @@ import type {
   IntegrationChannelRepo,
   IntegrationRecord,
   IntegrationRepo,
-  SessionRepo
+  SessionRepo,
+  PersonRemarkRepo
 } from '../persistence/ports.js'
 import { NoConnection } from './outbound.js'
 import type { AgentDelivery } from './agentDelivery.js'
@@ -23,6 +24,8 @@ export interface GatingPushDeps {
     integrationChannel: IntegrationChannelRepo
     /** Whether the organization syncs a platform's session access, for each spec's chat authority. */
     session: Pick<SessionRepo, 'getExternalAccessPolicy'>
+    /** The organization's remarks for each spec's platform. */
+    personRemark: Pick<PersonRemarkRepo, 'listForPlatform'>
   }
   agentDelivery: AgentDelivery
   httpBot: { syncBot(botId: string): Promise<void> }
@@ -117,7 +120,7 @@ async function convergeIntegration(
     // Every daemon serving the agent, not just its placement: a gating flip that
     // reaches only the placement leaves a holder admitting conversations the
     // agent's new visibility forbids.
-    const spec = await integrationToSpec(deps.platforms, deps.repos.session, i, bot, secret, channels, agent)
+    const spec = await integrationToSpec(deps.platforms, deps.repos, i, bot, secret, channels, agent)
     // No deliverable payload ⇒ nothing to converge; the reconcile roster prunes it, like a
     // missing secret. Pushing a config-less spec would only be refused and ignored by the daemon.
     if (!spec) return

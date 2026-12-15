@@ -1,6 +1,7 @@
 // A notes run's prompt (notes.md §4.2–§4.4): the daemon reads the conversation's new messages and hands them to the agent as quoted, untrusted data.
 import { randomBytes } from 'node:crypto'
 import type { PlatformChannelHistoryMessage } from '../platforms/contract.js'
+import { remarkOn } from '../platforms/person-remarks.js'
 import type { NotesConnection, NotesJob } from './watch.js'
 
 /** The most messages one run is given; older ones are dropped first. */
@@ -64,7 +65,7 @@ export async function notesMessages(
   const kept = [...raw].sort((a, b) => Number(a.ts) - Number(b.ts))
   const names = new Map<string, string | undefined>()
   for (const m of kept) {
-    if (names.has(m.sender) || m.senderName) continue
+    if (names.has(m.sender) || (m.senderName && !remarkOn(conn, m.sender))) continue
     names.set(
       m.sender,
       await conn.getUserProfile(m.sender).then(
@@ -74,7 +75,8 @@ export async function notesMessages(
     )
   }
   return kept.map((m): NotesMessage => {
-    const senderName = m.senderName ?? names.get(m.sender)
+    // A remark answers through the profile, so the profile's name wins over one the read carried.
+    const senderName = names.get(m.sender) ?? m.senderName
     return {
       at: Number(m.ts),
       sender: m.sender,

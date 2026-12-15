@@ -7,9 +7,12 @@ import { ApiError, type NotesSourcePageDto } from '@/lib/api'
 
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: { id: 'org-a' } }) }))
 const media = vi.hoisted(() => ({ fetch: vi.fn(), save: vi.fn() }))
+const remarks = vi.hoisted(() => ({ set: vi.fn(), remove: vi.fn() }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  fetchNotesSourceMedia: media.fetch
+  fetchNotesSourceMedia: media.fetch,
+  setPersonRemark: remarks.set,
+  deletePersonRemark: remarks.remove
 }))
 vi.mock('@/lib/shared-file', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/shared-file')>()),
@@ -22,6 +25,8 @@ let host: HTMLDivElement
 let root: Root
 
 const page: NotesSourcePageDto & { cursor: string } = {
+  platform: 'wecom',
+  canEditRemarks: false,
   cursor: '',
   nextCursor: 'older',
   gap: { from: '2026-12-03T11:00:00Z', to: '2026-12-03T11:30:00Z' },
@@ -151,9 +156,91 @@ describe('the source conversation (notes.md §7.3)', () => {
     expect(r.mutate).toHaveBeenCalled()
   })
 
+  describe('remarks (notes.md §7.4)', () => {
+    const remarked: NotesSourcePageDto & { cursor: string } = {
+      ...page,
+      canEditRemarks: true,
+      messages: page.messages.map((m) => (m.id === 'm2' ? { ...m, remark: 'Bob at the supplier' } : m))
+    }
+    const pencils = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-label="Rename"]')]
+    const pencilOf = (id: string) =>
+      host.querySelector<HTMLButtonElement>(`[data-notes-message="${id}"] button[aria-label="Rename"]`)
+    const type = async (text: string) => {
+      const input = host.querySelector('input')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+    }
+
+    it('shows a remark in place of the name, the platform’s name or whole id on hover, and the outside chip', async () => {
+      await render(read({ data: [remarked] }))
+      const bob = host.querySelector('[data-notes-message="m2"]')!
+      expect(bob.textContent).toContain('Bob at the supplier')
+      expect(bob.textContent).not.toContain('Outside contact · -bob')
+      expect(bob.querySelector('[title="user-bob"]')?.textContent).toBe('Bob at the supplier')
+      expect(bob.querySelector('.badge')?.textContent).toBe('Outside contact')
+    })
+
+    it('lets an owner edit a human sender’s remark in place and shows the saved one at once', async () => {
+      remarks.set.mockResolvedValue({ platform: 'wecom', personId: 'user-alice', name: 'Alice (design)' })
+      const r = read({ data: [remarked] })
+      await render(r)
+      // Every human sender has the editor; the bot has none.
+      expect(pencils()).toHaveLength(3)
+      expect(pencilOf('m3')).toBeNull()
+      await act(async () => pencilOf('m1')!.click())
+      expect(host.querySelector('input')?.value).toBe('示例成员')
+      expect(host.querySelector('input')?.maxLength).toBe(64)
+      await type('  Alice (design) ')
+      expect(remarks.set).toHaveBeenCalledWith('wecom', 'user-alice', 'Alice (design)', 'org-a')
+      const [update, opts] = vi.mocked(r.mutate).mock.calls.at(-1)! as unknown as [
+        (pages: (typeof remarked)[]) => (typeof remarked)[],
+        { revalidate: boolean }
+      ]
+      expect(opts).toEqual({ revalidate: false })
+      const next = update([remarked])[0]!.messages
+      expect(next.find((m) => m.id === 'm1')?.remark).toBe('Alice (design)')
+      expect(next.find((m) => m.id === 'm2')?.remark).toBe('Bob at the supplier')
+    })
+
+    it('clears a remark when the owner saves an empty name', async () => {
+      remarks.remove.mockResolvedValue(undefined)
+      const r = read({ data: [remarked] })
+      await render(r)
+      await act(async () => pencilOf('m2')!.click())
+      expect(host.querySelector('input')?.value).toBe('Bob at the supplier')
+      await type('')
+      expect(remarks.remove).toHaveBeenCalledWith('wecom', 'user-bob', 'org-a')
+      const [update] = vi.mocked(r.mutate).mock.calls.at(-1)! as unknown as [
+        (pages: (typeof remarked)[]) => (typeof remarked)[]
+      ]
+      expect(update([remarked])[0]!.messages.find((m) => m.id === 'm2')).not.toHaveProperty('remark')
+    })
+
+    it('keeps the input open with the refusal when the save is refused', async () => {
+      remarks.set.mockRejectedValue(new ApiError('forbidden', 403))
+      await render(read({ data: [remarked] }))
+      await act(async () => pencilOf('m1')!.click())
+      await type('Alice')
+      expect(host.querySelector('input')?.title).toBe('Only organization owners can set remarks.')
+    })
+
+    it('offers no editor to a viewer who is not an organization owner', async () => {
+      await render(read({ data: [{ ...remarked, canEditRemarks: false }] }))
+      expect(pencils()).toHaveLength(0)
+      expect(host.querySelector('[data-notes-message="m2"]')?.textContent).toContain('Bob at the supplier')
+    })
+  })
+
   describe('held media', () => {
     const withMedia: NotesSourcePageDto & { cursor: string } = {
       cursor: '',
+      platform: 'wecom',
+      canEditRemarks: false,
       messages: [
         {
           id: 'v1',

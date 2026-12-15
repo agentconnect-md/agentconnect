@@ -10,6 +10,7 @@ import {
   type NotesSourceMessagesReq
 } from '@agentconnect.md/protocol'
 import type { PlatformChannelHistoryMessage, PlatformConnection } from '../../platforms/contract.js'
+import { platformUserProfile } from '../../platforms/person-remarks.js'
 import type { ControlHandler } from './context.js'
 
 export interface NotesSourceControlDeps {
@@ -22,7 +23,7 @@ const isoOf = (ts: string) => (/^\d{1,16}$/.test(ts) ? new Date(Number(ts)).toIS
 
 const senderKindOf = (m: PlatformChannelHistoryMessage) => (m.isBot ? 'bot' : m.outside ? 'outside' : 'member')
 
-/** Each sender's display name, from the read or else the connection's profile; a failed lookup leaves the name out. */
+/** Each sender's name as the platform gives it, from the read or else the profile past any remark, which the Control Plane adds; a failed lookup leaves it out. */
 async function senderNames(
   conn: PlatformConnection,
   messages: readonly PlatformChannelHistoryMessage[]
@@ -30,7 +31,7 @@ async function senderNames(
   const names = new Map<string, string>()
   for (const m of messages) if (m.senderName) names.set(m.sender, m.senderName)
   const unnamed = [...new Set(messages.filter((m) => !m.isBot && !names.has(m.sender)).map((m) => m.sender))]
-  const profiles = await Promise.allSettled(unnamed.map((id) => conn.getUserProfile(id)))
+  const profiles = await Promise.allSettled(unnamed.map((id) => platformUserProfile(conn, id)))
   profiles.forEach((answer, i) => {
     const name = answer.status === 'fulfilled' ? answer.value.name : undefined
     if (name && name !== unnamed[i]) names.set(unnamed[i]!, name)

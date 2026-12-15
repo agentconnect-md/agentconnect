@@ -114,7 +114,7 @@ export async function installNewFeishuBot(
   ])
   const spec =
     secret && botRow
-      ? await integrationToSpec(deps.platforms, deps.repos.session, integration, botRow, secret, channels, agent)
+      ? await integrationToSpec(deps.platforms, deps.repos, integration, botRow, secret, channels, agent)
       : null
   if (spec) {
     await deps.agentDelivery.integrationUpsert(agent, spec, (err, target) => {

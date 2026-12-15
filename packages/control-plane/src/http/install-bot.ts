@@ -108,7 +108,7 @@ export async function installNewBot(
     deps.repos.integrationChannel.listForIntegration(id)
   ])
   const spec = secret
-    ? await integrationToSpec(deps.platforms, deps.repos.session, integration, bot, secret, channels, agent)
+    ? await integrationToSpec(deps.platforms, deps.repos, integration, bot, secret, channels, agent)
     : null
   // Withhold unavailable specs and let reconciliation carry or prune the row.
   if (spec) {

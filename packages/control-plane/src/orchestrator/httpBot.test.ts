@@ -412,6 +412,7 @@ describe('HttpBotOrchestrator — attributed route compilation (§10)', () => {
       control as never,
       threads,
       sessions as SessionRepo,
+      { listForPlatform: async () => [] },
       {
         info() {},
         warn(bindings: Record<string, unknown>, message: string) {
@@ -2733,6 +2734,7 @@ describe('HttpBotOrchestrator — a reported tenant key (google-chat-integration
     const warns: string[] = []
     const orch = new HttpBotOrchestrator(
       bots as never,
+      undefined as never,
       undefined as never,
       undefined as never,
       undefined as never,

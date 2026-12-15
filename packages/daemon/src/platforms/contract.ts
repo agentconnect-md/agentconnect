@@ -154,6 +154,8 @@ export interface PlatformUserProfile {
   statusEmoji?: string
   /** When the status clears, as an ISO-8601 instant; absent when it does not expire. */
   statusExpiresAt?: string
+  /** The name is a remark the organization set, not the platform's; kept only where names are kept per bot. */
+  remarked?: boolean
   /** The platform reports the account deactivated. */
   deleted?: boolean
 }

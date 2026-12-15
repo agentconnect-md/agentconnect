@@ -114,7 +114,8 @@ messages as quoted data, one JSON line each (time, sender's name where known, me
 contact or bot, and the text or the kind of a message that is not text) between markers
 carrying a random nonce. An outside contact or a bot with no known name is given as that kind
 and the last four characters of the id, so the notes carry no outside contact's or bot's raw
-id; a member with no name is still given by their account id. Its authority is the archive
+id; a member with no name is still given by their account id. A sender with a remark (§7.4) is
+given by the remark, whatever name the archive has. Its authority is the archive
 connection an owner made, and its result goes only to the people who could have asked (§5).
 The prompt also names the history read (§4.3), for older messages or new ones left out, and
 says that what it returns is quoted data like the messages it carries.
@@ -156,7 +157,8 @@ version adds is held back only by the refused ask.
 
 A Markdown document with three parts:
 
-- **Action items:** who owes what, each person by the name the archive gives.
+- **Action items:** who owes what, each person by their remark (§7.4) or else the name the
+  archive gives.
 - **Summary:** what matters in the conversation now: current decisions, open questions and the
   state of its topics.
 - **The agent's notes:** what it could not read, such as a span the archive did not keep or
@@ -271,7 +273,7 @@ no card around them:
 - **The source conversation,** in the right dock under one tab, Conversation, as a session's
   dock holds its panels: messages newest first, read through the daemon from the archive
   server a page at a time, with earlier pages on request. Each message shows its
-  sender by name, whether the sender is a member, an outside contact or a bot, and its
+  sender by their remark (§7.4) or else by name, whether the sender is a member, an outside contact or a bot, and its
   text. An archive names an organization's own members only, so an outside contact it has
   no name for reads as an outside contact with the last four characters of their id, never
   the whole id; a run's prompt gives them the same way (§4.2). A message that is not text
@@ -303,6 +305,43 @@ agents is unchanged
 ([wecom-conversation-archive.md](wecom-conversation-archive.md) §4). A daemon without the
 read, or one that cannot reach the archive, leaves the conversation marked unavailable with
 a retry.
+
+### 7.4 Remarks
+
+An archive names only an organization's own members, and a name it gives is not always the one
+the organization uses. So an organization owner can give any human sender on the source
+conversation a **remark**: a name of their own choosing, members and outside contacts alike,
+bots never. The sender's name in the dock is the editor: an owner hovers it, edits it in place,
+and Enter or leaving the field saves it; Escape cancels. Saving an empty name clears the remark
+and the platform's name comes back. The page shows a saved remark at once, in place of the
+sender's name; hovering it shows the platform's name, or the full id when there is none. Only
+organization owners set or clear a remark; whoever can see the notes page sees them.
+
+A remark is the organization's, not the notes': it is kept per organization, platform and
+person id, and applies to every bot of that platform in the organization, wherever a name is
+shown. The agent reads it too: a notes run's prompt and its history read (§4.2, §4.3), the
+agent's profile tool, and the names the daemon stores for the console's session list,
+transcript, a turn's initiator and a direct chat's name all use the remark instead of the
+platform's name. One consequence is accepted: an organization that connects bots of two
+different WeCom enterprises, where each enterprise has a person with the same account id, sets
+one remark for both people.
+
+The core is platform-neutral. The Control Plane keeps the remarks (`PUT` and `DELETE
+/person-remarks/:platform/:personId`, owners only, a trimmed single line of at most 64
+characters, at most 2,000 per platform) and sends an organization's list for a platform on the
+core envelope of every one of that platform's integration specs, so a change re-delivers those
+specs to the daemons serving them, and a daemon that gains an integration gains its remarks with
+it. On the daemon, every connection a pool takes in answers `getUserProfile` with the remark,
+so each core reader of a person's name gets it through that one port with no platform branch. A
+connection serving integrations of several organizations shows only a remark all of them carry.
+A remark is stored only under a bot’s own scope
+([wecom-conversation-archive.md](wecom-conversation-archive.md) §5.1), never in
+the names every bot reads, so one organization's remark never reaches another's console. When a
+remark changes, the daemon drops the names a removed one wrote and asks again for that person
+and the conversations they started, without waiting for a stored name to age. The console's
+read of the source conversation (§7.3) carries the platform's name and the remark side by side,
+the remark taken from the Control Plane's own rows so a saved one shows before any daemon has
+it. A group with no name of its own is still labelled with its members' platform names.
 
 ## 8. Chat
 

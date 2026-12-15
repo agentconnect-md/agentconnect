@@ -349,6 +349,13 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
       where: { id: daemonId },
       data: { capabilities: { ...DEFAULT_DAEMON_CAPABILITIES, features } }
     })
+    // The bot whose archive the notes read, seeded once per test; its platform keys the senders' remarks.
+    const botId = randomUUID()
+    await prisma.bot.create({ data: { id: botId, orgId: DEFAULT_ORG_ID, platform: 'wecom', name: 'example-bot' } })
+    await prisma.integration.createMany({
+      data: [{ id: INTEGRATION, orgId: DEFAULT_ORG_ID, agentId, botId, platform: 'wecom', name: 'example-bot' }],
+      skipDuplicates: true
+    })
     const notes = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc() })
     const ordinary = await publish(h, agent, sessionId)
     return { h, daemonId, notes, ordinary }
@@ -375,7 +382,7 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
       url: url(notes.artifactId, '?limit=20&cursor=c-1&conversationId=chat-other')
     })
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual(PAGE)
+    expect(res.json()).toEqual({ ...PAGE, platform: 'wecom', canEditRemarks: true })
     expect(spy.calls).toEqual([
       {
         daemonId,
@@ -392,6 +399,24 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
     expect(tooMany.statusCode).toBe(400)
   })
 
+  it('names a human sender by the organization’s remark for the bot’s platform and keeps the platform’s name beside it', async () => {
+    const { h, notes } = await seedNotes()
+    const remark = (platform: string, personId: string, name: string) =>
+      prisma.personRemark.create({ data: { orgId: DEFAULT_ORG_ID, platform, personId, name } })
+    await remark('wecom', 'user-alice', 'Alice (design)')
+    await remark('wecom', 'contact-bob', 'Bob at the supplier')
+    await remark('slack', 'user-alice', 'another platform’s remark')
+    const res = await appWith(DEFAULT_OWNER_ID, new SpyControl(), h.service).inject({
+      method: 'GET',
+      url: url(notes.artifactId)
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().messages).toEqual([
+      { ...PAGE.messages[0], remark: 'Alice (design)' },
+      { ...PAGE.messages[1], remark: 'Bob at the supplier' }
+    ])
+  })
+
   it('gives a member the notes are shared with the conversation, and only once they are', async () => {
     const { h, notes } = await seedNotes()
     const spy = new SpyControl()
@@ -406,7 +431,7 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
     expect(shared.statusCode, shared.body).toBe(200)
     const res = await read()
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual(PAGE)
+    expect(res.json()).toEqual({ ...PAGE, platform: 'wecom', canEditRemarks: false })
     expect(spy.calls.map((c) => c.req.conversationId)).toEqual(['chat-example-group'])
   })
 

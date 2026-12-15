@@ -36,10 +36,11 @@ import type {
   IntegrationBindRule,
   IntegrationCoreEnvelope,
   ChatAuthority,
+  PersonRemark,
   McpServerSpec,
   MemoryConnectionSpec
 } from '@agentconnect.md/protocol'
-import { SessionRetentionSetting, manifestFor } from '@agentconnect.md/protocol'
+import { PERSON_REMARKS_MAX, SessionRetentionSetting, manifestFor } from '@agentconnect.md/protocol'
 import type {
   AgentRepo,
   AgentRecord,
@@ -58,7 +59,8 @@ import type {
   BotRepo,
   IntegrationChannelRepo,
   IntegrationChannelRecord,
-  SessionRepo
+  SessionRepo,
+  PersonRemarkRepo
 } from '../persistence/ports.js'
 import type { CpPlatformRegistry } from '../platforms/provider.js'
 import {
@@ -327,8 +329,33 @@ function externalChannelIds(channels: IntegrationChannelRecord[]): string[] {
   return channels.filter((c) => c.externalReason).map((c) => c.channelId)
 }
 
-/** Where the projection reads whether the organization syncs a platform's session access; every projection takes one. */
+/** Where the projection reads whether the organization syncs a platform's session access. */
 export type ChatAuthoritySource = Pick<SessionRepo, 'getExternalAccessPolicy'>
+
+/** The organization × platform facts every projected envelope carries: session access sync and the remarks; every projection takes one. */
+export interface SpecEnvelopeSource {
+  session: ChatAuthoritySource
+  personRemark: Pick<PersonRemarkRepo, 'listForPlatform'>
+}
+
+/** The organization's remarks for an integration's platform, as the envelope carries them; one list for every bot of that platform. */
+export async function personRemarksOf(
+  source: SpecEnvelopeSource,
+  i: Pick<IntegrationRecord, 'orgId' | 'platform'>
+): Promise<PersonRemark[]> {
+  const rows = await source.personRemark.listForPlatform(i.orgId, i.platform)
+  // The store admits no more than the envelope carries; the cut only keeps a spec valid should that ever slip.
+  return rows.slice(0, PERSON_REMARKS_MAX).map((row) => ({ id: row.personId, name: row.name }))
+}
+
+/** The envelope's remarks field, left out when there are none, which reads the same. */
+async function remarksField(
+  source: SpecEnvelopeSource,
+  i: Pick<IntegrationRecord, 'orgId' | 'platform'>
+): Promise<{ personRemarks?: PersonRemark[] }> {
+  const personRemarks = await personRemarksOf(source, i)
+  return personRemarks.length ? { personRemarks } : {}
+}
 
 /** Who may take chat actions on an integration: its agent's editors while the organization syncs that platform's session access and its provider can match chat members. */
 export async function chatAuthorityOf(
@@ -353,7 +380,7 @@ export function blockedBotSenderEntries(channels: IntegrationChannelRecord[]): C
 /** The direct-mode {@link IntegrationSpec} (gating and session modes read off `owner`); `null` ⇒ nothing deliverable. Token-bearing: NEVER log. */
 export async function integrationToSpec(
   platforms: CpPlatformRegistry,
-  chatAuthority: ChatAuthoritySource,
+  envelope: SpecEnvelopeSource,
   i: IntegrationRecord,
   bot: BotRecord,
   secret: BotSecretMaterial,
@@ -390,7 +417,8 @@ export async function integrationToSpec(
     blockedBotSenders: blockedBotSenderEntries(channels),
     externalChannels: externalChannelIds(channels),
     decisions: decisionBundleOf(channels),
-    chatAuthority: await chatAuthorityOf(platforms, chatAuthority, i)
+    chatAuthority: await chatAuthorityOf(platforms, envelope.session, i),
+    ...(await remarksField(envelope, i))
   }
   return projectSpec(platforms, i, bot, core, secret)
 }
@@ -398,7 +426,7 @@ export async function integrationToSpec(
 /** A shared bot member's send-only {@link IntegrationSpec}: a gated one's scoped rules and every one's Off channels back the relay at the daemon's last hop (§14.3). Token-bearing: NEVER log. */
 export async function httpIntegrationToSpec(
   platforms: CpPlatformRegistry,
-  chatAuthority: ChatAuthoritySource,
+  envelope: SpecEnvelopeSource,
   i: IntegrationRecord,
   bot: BotRecord,
   secret: BotSecretMaterial,
@@ -423,7 +451,8 @@ export async function httpIntegrationToSpec(
     blockedBotSenders: blockedBotSenderEntries(channels),
     externalChannels: externalChannelIds(channels),
     decisions: decisionBundleOf(channels),
-    chatAuthority: await chatAuthorityOf(platforms, chatAuthority, i)
+    chatAuthority: await chatAuthorityOf(platforms, envelope.session, i),
+    ...(await remarksField(envelope, i))
   }
   return projectSpec(platforms, i, bot, httpCore, secret)
 }
@@ -516,8 +545,8 @@ export class Placement implements ReconcileService {
      *  with the route-dep bundle, which does not exist yet when Placement is
      *  constructed); every read happens at reconcile time. */
     private readonly platforms: CpPlatformRegistry,
-    /** Whether each integration's platform has session access sync on, for its chat authority. */
-    private readonly chatAuthority: ChatAuthoritySource,
+    /** The organization × platform facts each projected envelope carries: session access sync and the remarks. */
+    private readonly envelope: SpecEnvelopeSource,
     orch?: PlacementOrchDeps
   ) {
     this.orch = orch
@@ -648,8 +677,8 @@ export class Placement implements ReconcileService {
           // Both arms await the SAME provider projector; only the envelope differs.
           const owner = ownerById.get(i.agentId)
           return bot.transport === 'http'
-            ? await httpIntegrationToSpec(this.platforms, this.chatAuthority, i, bot, secret, channels, owner)
-            : await integrationToSpec(this.platforms, this.chatAuthority, i, bot, secret, channels, owner)
+            ? await httpIntegrationToSpec(this.platforms, this.envelope, i, bot, secret, channels, owner)
+            : await integrationToSpec(this.platforms, this.envelope, i, bot, secret, channels, owner)
         })
       )
     ])

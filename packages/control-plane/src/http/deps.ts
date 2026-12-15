@@ -259,6 +259,8 @@ export interface HttpDeps {
     /** Relay liveness reads — gates hook creation on "the pool exists" (409). */
     relay: RelayRepo
     session: SessionRepo
+    /** Names organization owners set for chat participants, per platform. */
+    personRemark: import('../persistence/ports.js').PersonRemarkRepo
     /** Agent-published artifacts and their revisions (artifacts.md §4). */
     artifact: import('../persistence/ports.js').ArtifactRepo
     /** Folders of artifacts and the tree's closure (artifacts.md §15). */

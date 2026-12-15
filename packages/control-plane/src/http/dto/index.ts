@@ -94,7 +94,8 @@ import {
   NotesSourceMessage,
   NotesSourceMessagesReq,
   NOTES_SOURCE_PAGE_DEFAULT,
-  NOTES_SOURCE_PAGE_MAX
+  NOTES_SOURCE_PAGE_MAX,
+  PersonRemarkName
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
@@ -5823,14 +5824,29 @@ export const NotesSourceQuery = z.object({
   limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
   cursor: NotesSourceMessagesReq.shape.cursor
 })
+export const NotesSourceMessageDto = NotesSourceMessage.extend({
+  /** The organization's remark for a human sender, shown in place of `senderName`, which stays the platform's. */
+  remark: z.string().optional()
+})
 export const NotesSourcePageDto = z.object({
   /** Newest first; `text` only on a text message. */
-  messages: z.array(NotesSourceMessage),
+  messages: z.array(NotesSourceMessageDto),
+  /** The platform of the notes' bot, which keys its senders' remarks. */
+  platform: z.string(),
+  /** Whether the caller may set or clear a sender's remark: organization owners only. */
+  canEditRemarks: z.boolean(),
   /** Pass back as `cursor` for older messages; absent on the last page. */
   nextCursor: z.string().optional(),
   /** A span the archive reports it did not keep, as ISO times. */
   gap: z.object({ from: z.string(), to: z.string() }).optional()
 })
+// ── Person remarks: names organization owners set for chat participants, per platform ──
+export const PersonRemarkParams = z.object({
+  platform: z.string().min(1).max(64),
+  personId: z.string().min(1).max(512)
+})
+export const SetPersonRemarkBody = z.object({ name: PersonRemarkName }).strict()
+export const PersonRemarkDto = z.object({ platform: z.string(), personId: z.string(), name: z.string() })
 export const UpdateArtifactBody = z
   .object({ title: ArtifactTitle.optional(), audience: z.enum(['private', 'org']).optional() })
   .strict()
