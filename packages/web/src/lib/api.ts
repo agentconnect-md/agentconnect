@@ -5984,6 +5984,8 @@ export interface HookDto {
   reportingMode: HookReportingMode
   gateMode: HookGateMode
   lastFiredAt: string | null
+  pausedReason?: string | null // set while paused after its runs kept failing for this cause
+  pausedAt?: string | null
   createdBy: string | null
   createdAt: string
 }
@@ -6299,6 +6301,10 @@ export async function updateAzureDevOpsHook(
 export async function deleteHook(id: string): Promise<void> {
   await apiDelete<void>(`${orgBase()}/hooks/${encodeURIComponent(id)}`)
   track('hook_deleted', { org_id: apiOrgId, hook_id: id })
+}
+
+export async function resumeHook(id: string): Promise<HookDto> {
+  return apiPost<HookDto>(`${orgBase()}/hooks/${encodeURIComponent(id)}/resume`, {})
 }
 
 export async function fetchHookRuns(id: string, orgId?: string): Promise<HookRunDto[]> {

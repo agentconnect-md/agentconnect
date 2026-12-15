@@ -3892,6 +3892,9 @@ export const HookDto = z.object({
   targetChannel: z.string().nullable(),
   targetIntegrationId: z.string().nullable(),
   lastFiredAt: z.string().nullable(),
+  // Set while the Control Plane holds the hook paused after its runs kept failing for this cause; `POST /hooks/{id}/resume` clears it.
+  pausedReason: z.string().nullable(),
+  pausedAt: z.string().nullable(),
   createdBy: z.string().nullable(), // creator's userId (web resolves to a name / "You")
   createdAt: z.string(),
   lastModifiedBy: z.string().nullable(),

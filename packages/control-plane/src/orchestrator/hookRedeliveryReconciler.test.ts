@@ -149,6 +149,12 @@ describe('HookRedeliveryReconciler', () => {
     expect(h.redelivered).toEqual(['1234567890123456789']) // 19-digit id survives verbatim
   })
 
+  it('does not redeliver what a paused hook skipped', async () => {
+    const h = make({ hooks: [ghHook({ pausedReason: 'session_start_failed', pausedAt: new Date(NOW - 60_000) })] })
+    await h.reconciler.tick()
+    expect(h.redelivered).toEqual([])
+  })
+
   it('leaves landed GUIDs alone', async () => {
     const h = make({ landed: ['guid-1'] })
     await h.reconciler.tick()

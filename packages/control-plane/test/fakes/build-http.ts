@@ -152,6 +152,7 @@ import { RelayRegistry } from '../../src/ws/relay-registry.js'
 import { InMemorySessionEventSink } from '../../src/events/sink.js'
 import { SessionUsageWriter } from '../../src/usage/writer.js'
 import { HookService } from '../../src/hooks/hook.service.js'
+import { HookPauseService } from '../../src/hooks/hook-pause.js'
 import { HookRoutingService } from '../../src/hooks/hook-routing.service.js'
 import { PgCodeHostDecisionRoutingRepo } from '../../src/persistence/repositories/code-host-decision-routing.repo.js'
 import { buildHttpServer } from '../../src/http/server.js'
@@ -797,6 +798,13 @@ export function buildHttpApp(
     // The installations repo feeds the github-kind compile — same graph as prod.
     // gitlab-kind compile sources appear exactly when the test wires a gitlab seam.
     hooks: hookService,
+    hookPause: new HookPauseService({
+      hooks: hookRepo,
+      agents: agentRepo,
+      memberSets,
+      converge: (hook) => hookService.broadcast(hook),
+      clock
+    }),
     hookRouting,
     auth: new DaemonAuthService(
       codec,

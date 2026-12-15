@@ -55,6 +55,7 @@ import {
   fetchGitlabConnections,
   fetchHookRuns,
   fetchSessionDetail,
+  resumeHook,
   sessionFromDetailDto,
   updateAzureDevOpsHook,
   updateGithubHook,
@@ -469,6 +470,8 @@ function AgentDetail() {
   })
   const agentHooks = agentHooksData ?? []
   const hooksLoadError = agentHooksData === undefined && hooksError
+  const onHookResumed = (updated: HookDto) =>
+    void mutateHooks((rows) => rows?.map((r) => (r.id === updated.id ? updated : r)), { revalidate: false })
   const { data: apiEntriesData, mutate: mutateApiEntries } = useSWR(
     consoleKeys.agentApi(activeOrg?.id, id),
     ([, orgId, , agentId]) => fetchAgentApiEntries(agentId, orgId)
@@ -2201,6 +2204,12 @@ function AgentDetail() {
                         <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
                           {h.lastFiredAt ? `fired ${fmtHookAgo(h.lastFiredAt)}` : 'never fired'}
                         </span>
+                        <HookPausedNotice
+                          hook={h}
+                          canEdit={da.canEdit === true}
+                          onResumed={onHookResumed}
+                          className="mt-1"
+                        />
                       </span>
                       <span className="inline-flex flex-none items-center gap-[5px] rounded-full bg-(--surface-active) px-[10px] py-[3px] font-sans text-[12px] font-semibold leading-normal text-(--text-tertiary)">
                         {t('integrations.webhook')}
@@ -2264,6 +2273,12 @@ function AgentDetail() {
                           </span>
                         )}
                         <LabelFilterLine labels={h.labelFilter} />
+                        <HookPausedNotice
+                          hook={h}
+                          canEdit={da.canEdit === true}
+                          onResumed={onHookResumed}
+                          className="mt-1"
+                        />
                         {addFamilyError?.key === repoKey && addFamilies.length > 0 && (
                           <span className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--status-error)">
                             {addFamilyError.message}
@@ -2336,6 +2351,12 @@ function AgentDetail() {
                           </span>
                         )}
                         <LabelFilterLine labels={h.labelFilter} />
+                        <HookPausedNotice
+                          hook={h}
+                          canEdit={da.canEdit === true}
+                          onResumed={onHookResumed}
+                          className="mt-1"
+                        />
                         {addFamilyError?.key === repoKey && addFamilies.length > 0 && (
                           <span className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--status-error)">
                             {addFamilyError.message}
@@ -2410,6 +2431,12 @@ function AgentDetail() {
                           </span>
                         )}
                         <LabelFilterLine labels={h.labelFilter} />
+                        <HookPausedNotice
+                          hook={h}
+                          canEdit={da.canEdit === true}
+                          onResumed={onHookResumed}
+                          className="mt-1"
+                        />
                         {addFamilyError?.key === repoKey && addFamilies.length > 0 && (
                           <span className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--status-error)">
                             {addFamilyError.message}
@@ -2491,6 +2518,12 @@ function AgentDetail() {
                             {h.reportingMode === 'status' ? ` · ${t('integrations.pullRequestStatus')}` : ''}
                           </span>
                         )}
+                        <HookPausedNotice
+                          hook={h}
+                          canEdit={da.canEdit === true}
+                          onResumed={onHookResumed}
+                          className="mt-1"
+                        />
                         {addFamilyError?.key === repoKey && addFamilies.length > 0 && (
                           <span className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--status-error)">
                             {addFamilyError.message}
@@ -2651,6 +2684,7 @@ function AgentDetail() {
                           }}
                         />
                       )}
+                      <HookPausedNotice hook={h} canEdit={da.canEdit === true} onResumed={onHookResumed} />
                       {hookRunsFor === h.id && (
                         <HookRunsPanel hookId={h.id} sessionHref={(sid) => orgPath(`/sessions/${sid}`)} />
                       )}
@@ -2814,6 +2848,7 @@ function AgentDetail() {
                                   {addFamilyError.message}
                                 </div>
                               )}
+                              <HookPausedNotice hook={h} canEdit={da.canEdit === true} onResumed={onHookResumed} />
                               {hookRunsFor === h.id && (
                                 <HookRunsPanel hookId={h.id} sessionHref={(sid) => orgPath(`/sessions/${sid}`)} />
                               )}
@@ -2964,6 +2999,7 @@ function AgentDetail() {
                                   {addFamilyError.message}
                                 </div>
                               )}
+                              <HookPausedNotice hook={h} canEdit={da.canEdit === true} onResumed={onHookResumed} />
                               {hookRunsFor === h.id && (
                                 <HookRunsPanel hookId={h.id} sessionHref={(sid) => orgPath(`/sessions/${sid}`)} />
                               )}
@@ -3113,6 +3149,7 @@ function AgentDetail() {
                                   {addFamilyError.message}
                                 </div>
                               )}
+                              <HookPausedNotice hook={h} canEdit={da.canEdit === true} onResumed={onHookResumed} />
                               {hookRunsFor === h.id && (
                                 <HookRunsPanel hookId={h.id} sessionHref={(sid) => orgPath(`/sessions/${sid}`)} />
                               )}
@@ -3259,6 +3296,7 @@ function AgentDetail() {
                                   {addFamilyError.message}
                                 </div>
                               )}
+                              <HookPausedNotice hook={h} canEdit={da.canEdit === true} onResumed={onHookResumed} />
                               {hookRunsFor === h.id && (
                                 <HookRunsPanel hookId={h.id} sessionHref={(sid) => orgPath(`/sessions/${sid}`)} />
                               )}
@@ -3677,6 +3715,72 @@ function AgentDetail() {
     </div>
   )
 }
+
+// A hook the Control Plane paused after its runs kept failing: the cause, and Resume for someone who may edit it.
+function HookPausedNotice({
+  hook,
+  canEdit,
+  onResumed,
+  className = 'mx-[14px] mb-[9px]'
+}: {
+  hook: HookDto
+  canEdit: boolean
+  onResumed: (hook: HookDto) => void
+  className?: string
+}) {
+  const t = useTranslations('Agents.detail')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!hook.pausedReason) return null
+  const reasonKey: HookPauseReasonKey | undefined = (HOOK_PAUSE_REASON_KEYS as Record<string, HookPauseReasonKey>)[
+    hook.pausedReason
+  ]
+  const reason = reasonKey ? t(`integrations.hookPauseReasons.${reasonKey}`) : hook.pausedReason
+  const resume = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      onResumed(await resumeHook(hook.id))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <span
+      className={`${className} flex items-center gap-2 rounded-md bg-(--status-paused-soft) px-[10px] py-[6px]`}
+      title={hook.pausedAt ? t('integrations.hookPausedSince', { ago: fmtHookAgo(hook.pausedAt) }) : undefined}
+    >
+      <Icon name="pause" size={13} color="var(--amber-500)" className="flex-none" />
+      <span className="min-w-0 flex-1 font-sans text-[12px] font-normal leading-[1.5] text-(--text-primary)">
+        {t('integrations.hookPaused', { reason })}
+      </span>
+      {error && (
+        <span className="min-w-0 truncate font-sans text-[11.5px] font-normal leading-normal text-(--status-error)">
+          {error}
+        </span>
+      )}
+      {canEdit && (
+        <Button variant="secondary" size="xs" disabled={busy} onClick={() => void resume()}>
+          <Icon name="play" size={12} />
+          {busy ? t('integrations.resumingHook') : t('integrations.resumeHook')}
+        </Button>
+      )}
+    </span>
+  )
+}
+
+// The pause reasons the console names; any other code is shown as sent.
+const HOOK_PAUSE_REASON_KEYS = {
+  session_start_failed: 'sessionStartFailed',
+  sandbox_mount_unavailable: 'sandboxMountUnavailable',
+  session_limit_reached: 'sessionLimitReached',
+  provider_auth_required: 'providerAuthRequired',
+  provider_quota_exhausted: 'providerQuotaExhausted',
+  out_of_credits: 'outOfCredits'
+} as const
+type HookPauseReasonKey = (typeof HOOK_PAUSE_REASON_KEYS)[keyof typeof HOOK_PAUSE_REASON_KEYS]
 
 // Amber marker for a grandfathered github hook whose watch repo fell outside
 // the agent's authorized set (workspace ∪ authorized-repo grants). Events still

@@ -4359,11 +4359,21 @@ export interface HookRecord {
   targetChannel: string | null
   targetIntegrationId: IntegrationId | null
   lastFiredAt: Date | null // advisory; bumped on rc/run-report
+  /** Why the Control Plane paused this hook after its runs kept failing; set, the rule stays out of the relay pool. */
+  pausedReason?: string | null
+  pausedAt?: Date | null
   createdBy: { userId: string; displayName: string | null; email: string } | null
   createdByUserId: string | null
   createdAt: Date
   lastModifiedAt: Date
   lastModifiedBy: { userId: string; displayName: string | null; email: string } | null
+}
+
+/** The run streak that pauses a hook: `threshold` failures in a row with one reason, the first started by `startedBy`. */
+export interface HookPauseStreak {
+  reason: string
+  threshold: number
+  startedBy: Date
 }
 
 /** One delivery's run row (console run history; metadata only, never payloads). */
@@ -4700,6 +4710,19 @@ export interface HookRepo {
   /** Every enabled hook, all orgs — the relay-register full-replay source.
    *  System-tier: the relay pool is deployment-level infrastructure. */
   listEnabled(): Promise<HookRecord[]>
+  /** Pause an enabled, unpaused hook when its closed runs since the last other outcome are `streak`; the paused record, else null. */
+  pauseOnFailureStreak(hookId: HookId, streak: HookPauseStreak, at: Date): Promise<HookRecord | null>
+  /** Replace a paused hook's reason while it is still `from`, for a cause learned after the pause; the record, else null. */
+  repausedAs(hookId: HookId, from: string, to: string): Promise<HookRecord | null>
+  /** Org-fenced: clear a hook's pause (only one for `reason`, when given); the record if it was paused, else null. */
+  resume(
+    orgId: OrgId,
+    hookId: HookId,
+    at: Date,
+    opts?: { userId?: string; reason?: string }
+  ): Promise<HookRecord | null>
+  /** Every hook paused for one of `reasons`, all orgs — the auto-resume sweep's source. */
+  listPaused(reasons: readonly string[]): Promise<HookRecord[]>
   /** A hook is subordinate to one agent and is only ever listed under it (the
    *  console detail page); access is gated by the AGENT's visibility, so no
    *  viewer-filter here. Also the re-compile source on a placement change.

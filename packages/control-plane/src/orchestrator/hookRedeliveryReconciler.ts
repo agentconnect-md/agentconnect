@@ -179,11 +179,11 @@ export class HookRedeliveryReconciler {
     // No listed attempt older than the look-back can be a candidate again, so its count is no longer needed.
     await this.hooks.pruneMissingDeliveryRedeliveries(new Date(now - 2 * MAX_LOOKBACK_MS))
 
-    // The compile sieve: enabled github hooks that could actually fire.
+    // The compile sieve: enabled github hooks that could actually fire; a paused hook's skipped deliveries are not lost.
     const byRepo = new Map<string, HookRecord[]>()
     const byInstallation = new Map<string, HookRecord[]>()
     for (const hook of await this.hooks.listEnabled()) {
-      if (hook.kind !== 'github' || !hook.agentId) continue
+      if (hook.kind !== 'github' || !hook.agentId || hook.pausedAt) continue
       const [index, key] =
         hook.installationId != null
           ? [byInstallation, hook.installationId.toString()]

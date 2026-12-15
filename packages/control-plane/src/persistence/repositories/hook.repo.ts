@@ -38,6 +38,7 @@ import type {
   HookRunRecord,
   HookDeliveryInput,
   HookDeliveryRecordResult,
+  HookPauseStreak,
   GithubRepoFullNameRefreshResult,
   GithubCommentFamily,
   HookReportInput,
@@ -122,6 +123,8 @@ function toRecord(h: HookWithUsers): HookRecord {
     targetChannel: h.targetChannel,
     targetIntegrationId: h.targetIntegrationId ? IntegrationId(h.targetIntegrationId) : null,
     lastFiredAt: h.lastFiredAt,
+    pausedReason: h.pausedReason,
+    pausedAt: h.pausedAt,
     createdBy: h.createdBy
       ? { userId: h.createdBy.id, displayName: h.createdBy.displayName, email: h.createdBy.email }
       : null,
@@ -793,6 +796,71 @@ export class PgHookRepo implements HookRepo {
       where: { enabled: true },
       include: withUsers,
       orderBy: { createdAt: 'asc' }
+    })
+    return rows.map(toRecord)
+  }
+
+  async pauseOnFailureStreak(hookId: HookId, streak: HookPauseStreak, at: Date): Promise<HookRecord | null> {
+    // The streak is the failed runs with this reason started after the latest closed run with any other outcome.
+    const paused = await this.db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      UPDATE "hook_def" h
+      SET "pausedReason" = ${streak.reason}, "pausedAt" = ${at}, "lastModifiedAt" = ${at}
+      WHERE h."id" = ${hookId}::uuid
+        AND h."enabled" = true
+        AND h."pausedAt" IS NULL
+        AND (
+          SELECT COUNT(*) >= ${streak.threshold} AND MIN(f."startedAt") <= ${streak.startedBy}
+          FROM "hook_run" f
+          WHERE f."hookId" = h."id"
+            AND f."status" = 'failed'::"CronRunStatus"
+            AND f."reason" = ${streak.reason}
+            AND f."startedAt" > COALESCE(
+              (SELECT b."startedAt" FROM "hook_run" b
+                WHERE b."hookId" = h."id"
+                  AND b."status" IN ('success'::"CronRunStatus", 'failed'::"CronRunStatus")
+                  AND (b."status" = 'success'::"CronRunStatus" OR b."reason" IS DISTINCT FROM ${streak.reason})
+                ORDER BY b."startedAt" DESC
+                LIMIT 1),
+              '-infinity'::timestamptz
+            )
+        )
+      RETURNING h."id"
+    `)
+    return paused.length === 1 ? this.getUnscoped(hookId) : null
+  }
+
+  async repausedAs(hookId: HookId, from: string, to: string): Promise<HookRecord | null> {
+    const changed = await this.db.hookDef.updateMany({
+      where: { id: hookId, pausedReason: from },
+      data: { pausedReason: to }
+    })
+    return changed.count === 1 ? this.getUnscoped(hookId) : null
+  }
+
+  async resume(
+    orgId: OrgId,
+    hookId: HookId,
+    at: Date,
+    opts: { userId?: string; reason?: string } = {}
+  ): Promise<HookRecord | null> {
+    const changed = await this.db.hookDef.updateMany({
+      where: { id: hookId, orgId, pausedAt: { not: null }, ...(opts.reason ? { pausedReason: opts.reason } : {}) },
+      data: {
+        pausedReason: null,
+        pausedAt: null,
+        lastModifiedAt: at,
+        ...(opts.userId ? { lastModifiedByUserId: opts.userId } : {})
+      }
+    })
+    return changed.count === 1 ? this.get(orgId, hookId) : null
+  }
+
+  async listPaused(reasons: readonly string[]): Promise<HookRecord[]> {
+    if (reasons.length === 0) return []
+    const rows = await this.db.hookDef.findMany({
+      where: { pausedReason: { in: [...reasons] } },
+      include: withUsers,
+      orderBy: { pausedAt: 'asc' }
     })
     return rows.map(toRecord)
   }
