@@ -130,7 +130,8 @@ joinMeeting
 
 The display name defaults to the agent's name and can be changed in settings. On joining, the
 agent posts one line in the meeting chat: "I'm X's notetaker agent, transcribing this meeting".
-On failure the conversation is told the reason and the next step (ask the host to admit it, or
+The reply to the requester's conversation says that organization owners and attending members
+can read the notes. On failure the conversation is told the reason and the next step (ask the host to admit it, or
 to allow guests). Only a Google Meet link is accepted; the browser never opens the URL as given.
 
 ## 4. One join module, two places to run it
@@ -218,7 +219,10 @@ retention; audio is never written to disk.
 or fence ends its meetings: the browser children exit, a Computer leaves when the grant lapses,
 and on startup the daemon marks any record still `joining`, `waiting` or `in_call` as failed
 (`daemon_stopped`) and runs its notes over the transcript so far. A meeting never moves with
-the agent to another daemon.
+the agent to another daemon. In a pool the record names its holding member, and a member
+settles only its own records or those of a member whose duties it takes over
+([k8s-daemon-pool.md](k8s-daemon-pool.md) §5). In a self-hosted group without a shared store,
+deduplication and `getMeeting` are per member, not per agent.
 
 ## 6. Notes: a new source
 
@@ -286,9 +290,10 @@ calendar is read. The address accepts authenticated mail from members by default
 ([email-integration.md](email-integration.md) §4); an outside host's invite needs the address
 set to Anyone (§4.1 there).
 
-**Optional:** the agent reads a user's calendar daily and creates a `followUp` for each event
-with a Meet link. It relies on the model to judge which meetings to attend, so it is less
-reliable.
+**Later, not phase 1:** the agent reads a user's calendar daily and creates a `followUp` for
+each event with a Meet link. It relies on the model to judge which meetings to attend, so it is
+less reliable, and it needs a scheduled run to take a follow-up, which today only a turn a
+person started can ([assistant-mode.md](assistant-mode.md) §5.12).
 
 ## 8. Setup and availability
 
@@ -317,6 +322,16 @@ screening, from the deployment's own addresses in Cloud, needs counsel before re
   profile; its threat-model entry comes with M2.
 - **Transcripts read by attendees.** The source panel proxies a daemon-held transcript to
   members the Control Plane admits (§6); the read checks the notes' audience on every page.
+
+**Open before building:**
+
+- **M2:** a separate Xvfb for the meeting browser on a Linux Computer, as the daemon path
+  starts, so the viewer and `computer_*` tools do not reach it and D9 holds there too.
+- **M2:** `computer-channel/grant` and its token name a session today; a grant that names a
+  meeting changes that frame, and [computer-use.md](computer-use.md) records it with the
+  `agentMode` a join needs.
+- **M4:** [decisions.md](decisions.md) gains D3's case: a managed daemon whose gateway serves
+  OpenAI but not transcription reads the organization key for transcription.
 
 ## 10. Milestones
 
