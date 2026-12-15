@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emailHeaderValues, evaluateEmailAuthentication, normalizeEmailMessage } from '@agentconnect.md/message'
+import { EMAIL_CALENDAR_TEXT_MAX } from '@agentconnect.md/protocol'
 import { emailHtmlToText, readEmailMime } from './mime.js'
 import { AGENT_ADDRESS, AUTHSERV_ID, MEMBER, rawMail } from '../../../test/fixtures/email-messages.js'
 
@@ -131,6 +132,103 @@ describe('email MIME reader', () => {
     expect(mail.text?.trim()).toBe('Café numbers')
     expect(mail.attachments).toEqual([{ name: 'report.pdf', type: 'application/pdf', size: 300 }])
     expect(JSON.stringify(mail)).not.toContain(Buffer.alloc(300, 1).toString('base64').slice(0, 40))
+  })
+
+  describe('a calendar part', () => {
+    const ICS = [
+      'BEGIN:VCALENDAR',
+      'METHOD:REQUEST',
+      'BEGIN:VEVENT',
+      'UID:event-1@calendar.example.test',
+      'SUMMARY:Weekly sync',
+      'LOCATION:https://meet.google.com/abc-defg-hij',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n')
+    const LF_ICS = ICS.replace(/\r\n/g, '\n')
+
+    it('keeps an inline alternative’s text and method, and the body stays the text part', async () => {
+      const mail = await readEmailMime(
+        rawMail({
+          contentType: 'multipart/alternative; boundary="alt"',
+          body: [
+            '--alt',
+            'Content-Type: text/plain; charset=utf-8',
+            '',
+            'You are invited.',
+            '--alt',
+            'Content-Type: text/calendar; charset=utf-8; method=request',
+            'Content-Transfer-Encoding: quoted-printable',
+            '',
+            ICS,
+            '--alt--',
+            ''
+          ].join('\r\n')
+        })
+      )
+      expect(mail.text?.trim()).toBe('You are invited.')
+      expect(mail.calendar?.method).toBe('REQUEST')
+      expect(mail.calendar?.text?.replace(/\r\n/g, '\n').trim()).toBe(LF_ICS)
+      const normalized = normalizeEmailMessage(mail, { agentAddress: AGENT_ADDRESS, traceId: 't' })
+      expect(normalized.kind === 'message' && normalized.message.adapterExt?.email).toMatchObject({
+        calendar: { method: 'REQUEST', text: mail.calendar!.text }
+      })
+    })
+
+    it('keeps the first of several, from an attached .ics as well', async () => {
+      const mail = await readEmailMime(
+        rawMail({
+          contentType: 'multipart/mixed; boundary="outer"',
+          body: [
+            '--outer',
+            'Content-Type: text/plain; charset=utf-8',
+            '',
+            'Invite attached.',
+            '--outer',
+            'Content-Type: application/ics; name="invite.ics"',
+            'Content-Disposition: attachment; filename="invite.ics"',
+            'Content-Transfer-Encoding: base64',
+            '',
+            Buffer.from(ICS).toString('base64'),
+            '--outer',
+            'Content-Type: text/calendar; method=CANCEL',
+            '',
+            'BEGIN:VCALENDAR',
+            'END:VCALENDAR',
+            '--outer--',
+            ''
+          ].join('\r\n')
+        })
+      )
+      expect(mail.calendar?.method).toBeUndefined()
+      expect(mail.calendar?.text?.replace(/\r\n/g, '\n').trim()).toBe(LF_ICS)
+      expect(mail.attachments?.map(({ type }) => type)).toEqual(['application/ics', 'text/calendar'])
+    })
+
+    it('drops one over the limit whole, and is absent from a mail without one', async () => {
+      const big = `${ICS}\r\nX-FILLER:${'x'.repeat(EMAIL_CALENDAR_TEXT_MAX)}`
+      const mail = await readEmailMime(
+        rawMail({
+          contentType: 'multipart/mixed; boundary="outer"',
+          body: [
+            '--outer',
+            'Content-Type: text/plain; charset=utf-8',
+            '',
+            'Big invite.',
+            '--outer',
+            'Content-Type: text/calendar; method=REQUEST',
+            'Content-Transfer-Encoding: base64',
+            '',
+            Buffer.from(big).toString('base64'),
+            '--outer--',
+            ''
+          ].join('\r\n')
+        })
+      )
+      expect(mail.calendar).toBeUndefined()
+      expect(mail.attachments).toHaveLength(1)
+      expect((await readEmailMime(rawMail({}))).calendar).toBeUndefined()
+    })
   })
 
   it('turns an HTML-only body into text', async () => {

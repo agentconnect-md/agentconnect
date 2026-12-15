@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   EMAIL_INBOUND_PATH,
   EMAIL_INGRESS_WINDOW_MS,
+  RD_EMAIL_CALENDAR_V1,
   WireEmailAdapterExt,
   type RcDeploymentConfig,
   type WireNormalizedMessage
@@ -12,7 +13,7 @@ import { EMAIL_REJECT_REASONS } from './http-ingress.js'
 import { EMAIL_ASSIGNMENT_SETTLE_MS, createEmailIngressPlugin, type EmailIngest } from './ingress-plugin.js'
 import { openEmailTicket } from './ticket.js'
 import type { BotAssignment } from '../../bot-arbitration.js'
-import type { RelayAdmission, RelayInboundSeam, RelayIngressHost } from '../contract.js'
+import type { RelayAdmission, RelayInboundSeam, RelayIngressHost, RelayIngressSidecar } from '../contract.js'
 import {
   AGENT_ADDRESS,
   COLLEAGUE,
@@ -39,6 +40,7 @@ const ASSIGNMENT: BotAssignment = {
 interface Harness {
   app: FastifyInstance
   forwarded: WireNormalizedMessage[]
+  sidecars: (RelayIngressSidecar | undefined)[]
   /** The verdict each forward gets; a test reassigns it. */
   verdict: () => Promise<RelayAdmission>
   clock: { at: number }
@@ -54,11 +56,19 @@ async function harness(
     ...(options.deadlineMs !== undefined ? { deadlineMs: options.deadlineMs } : {})
   })
   const forwarded: WireNormalizedMessage[] = []
+  const sidecars: (RelayIngressSidecar | undefined)[] = []
   const seen = new Set<string>()
-  const h: Harness = { app: Fastify(), forwarded, verdict: async () => ({ disposition: 'admitted' }), clock }
+  const h: Harness = {
+    app: Fastify(),
+    forwarded,
+    sidecars,
+    verdict: async () => ({ disposition: 'admitted' }),
+    clock
+  }
   const host = {
-    forwardStrict: async (_botId: string, message: WireNormalizedMessage) => {
+    forwardStrict: async (_botId: string, message: WireNormalizedMessage, sidecar?: RelayIngressSidecar) => {
       forwarded.push(message)
+      sidecars.push(sidecar)
       return await h.verdict()
     },
     dedupPeek: (id: string | undefined) => id !== undefined && seen.has(id),
@@ -117,6 +127,36 @@ describe('email inbound route and relay plugin', () => {
     })
     expect(openEmailTicket(key, BOT, ext.ticket!, [MEMBER])).toBeUndefined()
     expect(ext.tag).toBeUndefined()
+    // Nothing to withhold from an older daemon.
+    expect(h.sidecars).toEqual([undefined])
+  })
+
+  it('forwards an invite with its calendar part, and the same mail without it for a daemon that predates the part', async () => {
+    h = await harness()
+    const ics = 'BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR'
+    const raw = rawMail({
+      contentType: 'multipart/alternative; boundary="alt"',
+      body: [
+        '--alt',
+        'Content-Type: text/plain',
+        '',
+        'Invite',
+        '--alt',
+        'Content-Type: text/calendar; method=REQUEST',
+        '',
+        ics,
+        '--alt--',
+        ''
+      ].join('\r\n')
+    })
+    expect((await post(h, raw)).json()).toEqual({ result: 'accepted' })
+    const message = h.forwarded[0]!
+    const { calendar, ...plain } = WireEmailAdapterExt.parse(message.adapterExt?.email)
+    expect(calendar).toMatchObject({ method: 'REQUEST' })
+    expect(calendar?.text).toContain('METHOD:REQUEST')
+    const fallback = h.sidecars[0]?.fallback
+    expect(fallback?.feature).toBe(RD_EMAIL_CALENDAR_V1)
+    expect(fallback?.payload).toEqual({ ...message, adapterExt: { ...message.adapterExt, email: plain } })
   })
 
   it('passes the envelope recipient’s tag to the daemon only in a started thread’s shape (§5.1)', async () => {

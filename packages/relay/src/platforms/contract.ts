@@ -122,16 +122,12 @@ export interface RelayBotIngress {
  * PRE-ADDRESSED (the plugin resolved its bot; arbitration resolves the agent),
  * and every report rides core's pending queues + fencing.
  */
-/**
- * Per-message values a plugin forwards BESIDE the normalized payload, never inside it.
- *
- * The one member today is Slack's ephemeral search credential. It travels outside `payload`
- * for the reason §8.2 keeps the relay's `trusted*` assertions outside it, plus a stronger
- * one: the owning daemon persists the payload to its durable inbox and replays it after a
- * restart, and a credential must not be written there.
- */
+/** Per-message values a plugin forwards BESIDE the normalized payload, never inside it: the daemon persists `payload` to its durable inbox. */
 export interface RelayIngressSidecar {
+  /** Slack's ephemeral search credential, kept out of that inbox like the relay's `trusted*` assertions (§8.2). */
   searchActionToken?: string
+  /** The payload sent instead to a target daemon that does not list `feature`: the message without the member it would not read. */
+  fallback?: { feature: string; payload: WireNormalizedMessage }
 }
 
 /** Core's verdict on one forwarded message: `accepted` (a daemon took it, or a deliberate gate consumed it), `retry` (no daemon took it and a resend can still land), or the terminal §6.2 `refused` (linear-integration.md: the session's grant was withdrawn). */

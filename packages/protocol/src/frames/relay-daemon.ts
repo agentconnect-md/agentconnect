@@ -155,6 +155,9 @@ export const RD_PLATFORM_REQUEST_V1 = 'platform-request-v1'
 /** `email-attachments-v1`: this relay signs `send-ticket` and takes a started mail with `attachments` at `EMAIL_SEND_PATH`; an older one would drop them and send the mail bare. */
 export const RD_EMAIL_ATTACHMENTS_V1 = 'email-attachments-v1'
 
+/** `email-calendar-v1`: this daemon reads `adapterExt.email.calendar`; the relay sends the member to no other daemon. */
+export const RD_EMAIL_CALENDAR_V1 = 'email-calendar-v1'
+
 /** The fixed-text posts a relay can ask for; each is a daemon-authored constant, never wire text. */
 export const RdHookNotice = z.enum(['actor_not_trusted'])
 export type RdHookNotice = z.infer<typeof RdHookNotice>
@@ -1113,6 +1116,11 @@ export const EMAIL_REFERENCES_MAX = 50
 export const EMAIL_RECIPIENTS_MAX = 50
 /** The most attachments of one mail the wire names; none is delivered (§5.4). */
 export const EMAIL_ATTACHMENTS_MAX = 50
+/** The most characters of a mail's calendar part the wire carries; the relay drops a part over this many UTF-8 bytes, never cuts it. */
+export const EMAIL_CALENDAR_TEXT_MAX = 65_536
+/** The longest calendar `METHOD` the wire carries, upper-cased (`REQUEST`, `CANCEL`). */
+export const EMAIL_CALENDAR_METHOD_MAX = 32
+export const EMAIL_CALENDAR_METHOD_PATTERN = /^[A-Z0-9-]+$/
 /** The most characters of a reply's plain text and of its HTML; the frame limit still bounds the whole request. */
 export const EMAIL_SEND_TEXT_MAX = 40_000
 export const EMAIL_SEND_HTML_MAX = 120_000
@@ -1164,6 +1172,13 @@ export type WireEmailStartedTag = z.infer<typeof WireEmailStartedTag>
 export const WireEmailMailbox = z.object({ address: EmailAddress, name: emailHeaderText(256).optional() })
 export type WireEmailMailbox = z.infer<typeof WireEmailMailbox>
 
+/** The first `text/calendar` or `application/ics` part of a mail, inline or attached, as text with its `method` parameter (meeting-notetaker.md §7). */
+export const WireEmailCalendar = z.object({
+  method: z.string().min(1).max(EMAIL_CALENDAR_METHOD_MAX).regex(EMAIL_CALENDAR_METHOD_PATTERN).optional(),
+  text: z.string().min(1).max(EMAIL_CALENDAR_TEXT_MAX)
+})
+export type WireEmailCalendar = z.infer<typeof WireEmailCalendar>
+
 /** A mail's header fields as the relay parsed them, carried as `adapterExt.email` (§5.1, §5.2, §5.4); the daemon resolves the thread and the conversation from these. */
 export const WireEmailAdapterExt = z.object({
   from: WireEmailMailbox,
@@ -1183,6 +1198,8 @@ export const WireEmailAdapterExt = z.object({
   attachments: z
     .array(z.object({ name: emailHeaderText(256), type: emailHeaderText(128), size: z.number().int().nonnegative() }))
     .max(EMAIL_ATTACHMENTS_MAX),
+  /** The mail's calendar part; sent only to a daemon listing `email-calendar-v1`. */
+  calendar: WireEmailCalendar.optional(),
   /** The relay's ticket for the thread, which a reply is sent with; never set by the normalizer. */
   ticket: WireEmailTicket.optional(),
   /** The envelope recipient's subaddress tag, when it has the shape of one a daemon mints for a started mail (§5.1); set by the relay. */

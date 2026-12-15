@@ -167,8 +167,8 @@ export interface DaemonWsDeps {
   webchatRemoteMcp?: Pick<WebchatRemoteMcpService, 'issue' | 'accept' | 'renew' | 'revoke'>
   /** Resolves Web API launch provenance for the same classification (§4.4). */
   launch?: LaunchRepo
-  /** Tells a service-account owner apart for the same classification; absent ⇒ every owner reads as a person. */
-  user?: Pick<UserRepo, 'isServiceAccount'>
+  /** Tells a service-account owner apart for the same classification, and resolves a meeting invite's addresses; absent ⇒ every owner reads as a person and no address names anyone. */
+  user?: Pick<UserRepo, 'isServiceAccount' | 'verifiedEmailHolders'>
   /** Tells whether a DM's platform can name its people (§4.2); absent ⇒ every DM stays private to its sender. */
   platforms?: CpPlatformRegistry
   /** Pushes the CP-confirmed capture gate to the owning daemon (§5.1); absent ⇒

@@ -6,6 +6,7 @@ import { prisma } from '../setup.db.js'
 import { buildWsHarness, type WsHarness } from '../fakes/build-ws.js'
 import { InMemoryDaemonStub } from '../fakes/daemon-stub.js'
 import { DEF_ORG, seedAgent, seedDaemon } from '../fixtures/seed.js'
+import { PgUserRepo } from '../../src/persistence/index.js'
 
 const DAEMON = 'dddddddd-dddd-4ddd-8ddd-dddddddddd11'
 const AGENT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11'
@@ -95,23 +96,29 @@ describe('a meeting’s notes run over the daemon WS edge (meeting-notetaker.md 
       : { asker: 'unlinked', visibleSessionIds: [] }
   }
 
-  async function reportMeetings(enabled: boolean, requesters: Record<string, object | undefined>) {
+  /** Report each run in order, settled one by one; a source is a requester, or `{ requester?, attendees }`. */
+  async function reportMeetings(
+    enabled: boolean,
+    requesters: Record<string, object | undefined> | Array<[string, object | undefined]>
+  ) {
     await seedDaemon(prisma, DAEMON)
     await seedAgent(prisma, AGENT, { daemonId: DAEMON })
     const h = buildWsHarness(prisma)
     h.deps.meetingsEnabled = enabled
     h.deps.readAccess = readAccess
+    h.deps.user = new PgUserRepo(prisma)
     const stub = await ready(h)
-    for (const [sessionId, requester] of Object.entries(requesters)) {
+    for (const [sessionId, source] of Array.isArray(requesters) ? requesters : Object.entries(requesters)) {
+      const fields = source && 'attendees' in source ? source : source ? { requester: source } : {}
       stub.inject('event/session-sync', {
         sessionId,
         agentId: AGENT,
         phase: 'start',
-        notesSource: { kind: 'meeting', meetingId: MEETING, ...(requester ? { requester } : {}) },
+        notesSource: { kind: 'meeting', meetingId: MEETING, ...fields },
         ts: new Date().toISOString()
       })
+      await stub.settled()
     }
-    await stub.settled()
     return (id: string) => prisma.sessionMeta.findUniqueOrThrow({ where: { id } })
   }
 
@@ -134,6 +141,73 @@ describe('a meeting’s notes run over the daemon WS edge (meeting-notetaker.md 
     expect((await row('s-linked')).notesSource).toEqual(meeting(['user-linked']))
     expect((await row('s-unlinked')).notesSource).toEqual(meeting([]))
     expect((await row('s-nobody')).notesSource).toEqual(meeting([]))
+  })
+
+  describe('an invite’s attendees', () => {
+    const AT = new Date('2026-12-01T00:00:00.000Z')
+
+    /** A human member of `orgId` whose sign-in stands behind `email` when `verified`, or who merely linked `linked`. */
+    async function person(orgId: string, data: { email?: string; verified?: boolean; linked?: string[] }) {
+      const user = await prisma.user.create({
+        data: {
+          email: data.email ?? `login-${randomUUID()}@example.test`,
+          ...(data.verified ? { emailVerifiedAt: AT } : {}),
+          ...(data.linked ? { linkedEmails: data.linked } : {})
+        }
+      })
+      await prisma.membership.create({ data: { orgId, userId: user.id, role: 'collaborator' } })
+      return user.id
+    }
+
+    it('adds each address one member of the organization holds, beside the requester, and nobody else', async () => {
+      const other = await prisma.org.create({ data: { name: 'Other', slug: 'other-org' } })
+      const alice = await person(DEF_ORG, { email: 'alice@corp.example.test', verified: true })
+      const bob = await person(DEF_ORG, { linked: ['bob@corp.example.test'] })
+      await person(DEF_ORG, { linked: ['shared@corp.example.test'] })
+      await person(DEF_ORG, { linked: ['shared@corp.example.test'] })
+      await person(DEF_ORG, { email: 'pending@corp.example.test' })
+      await person(other.id, { email: 'outside@other.example.test', verified: true })
+      const attendees = [
+        'alice@corp.example.test',
+        'bob@corp.example.test',
+        'shared@corp.example.test',
+        'pending@corp.example.test',
+        'outside@other.example.test',
+        'stranger@other.example.test'
+      ]
+      const row = await reportMeetings(true, {
+        's-invite': { requester: { kind: 'console', userId: 'user-alice' }, attendees },
+        's-requester-attends': {
+          requester: { kind: 'console', userId: alice },
+          attendees: ['alice@corp.example.test']
+        },
+        's-off-list': { attendees: ['stranger@other.example.test'] }
+      })
+      const meeting = (memberUserIds: string[]) => ({ kind: 'meeting', meetingId: MEETING, memberUserIds })
+      expect(await row('s-invite')).toMatchObject({
+        visibility: 'schedule',
+        ownerIdentity: null,
+        notesSource: meeting(['user-alice', alice, bob])
+      })
+      expect((await row('s-requester-attends')).notesSource).toEqual(meeting([alice]))
+      expect((await row('s-off-list')).notesSource).toEqual(meeting([]))
+    })
+
+    it('reads them on the run’s first report only', async () => {
+      const alice = await person(DEF_ORG, { email: 'alice@corp.example.test', verified: true })
+      await person(DEF_ORG, { email: 'bob@corp.example.test', verified: true })
+      const row = await reportMeetings(true, [
+        ['s-once', { attendees: ['alice@corp.example.test'] }],
+        ['s-once', { attendees: ['bob@corp.example.test'] }]
+      ])
+      expect((await row('s-once')).notesSource).toEqual({ kind: 'meeting', meetingId: MEETING, memberUserIds: [alice] })
+    })
+
+    it('files nothing with the switch off', async () => {
+      await person(DEF_ORG, { email: 'alice@corp.example.test', verified: true })
+      const row = await reportMeetings(false, { 's-invite-off': { attendees: ['alice@corp.example.test'] } })
+      expect(await row('s-invite-off')).toMatchObject({ visibility: 'schedule', notesSource: null })
+    })
   })
 
   it('files no meeting source with the switch off, and still keeps the run with organization owners', async () => {

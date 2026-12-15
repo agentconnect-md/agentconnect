@@ -551,7 +551,10 @@ step.
 
 Attachments are not delivered in the first step. Each one is named in the
 prompt with its type and size and the words "not delivered", so the agent can
-say what it could not read.
+say what it could not read. The one part whose content travels is a mail's
+first calendar part, as text up to 64 KiB and only to a daemon that reads it,
+for scheduling a meeting join ([meeting-notetaker.md](meeting-notetaker.md)
+§7); the agent's prompt does not include it.
 
 Everything in a message is the sender's content: the member's own words carry
 the authority a chat message from them would, and text they forwarded is data

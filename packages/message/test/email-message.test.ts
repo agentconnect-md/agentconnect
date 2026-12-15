@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  EMAIL_CALENDAR_TEXT_MAX,
   NormalizedPlatformMessageSchema,
   WireEmailAdapterExt,
   manifestFor,
@@ -565,6 +566,22 @@ describe('email normalization', () => {
         '[Attachment not delivered: attachment-2 (application/octet-stream, 0 bytes)]'
       ].join('\n')
     )
+  })
+
+  it('carries the calendar part beside the text, never into it, and drops one it cannot carry whole', () => {
+    const text = 'BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n'
+    const invite = { ...mail({ text: 'Join us.' }), calendar: { method: ' request ', text } }
+    const message = messageOf(invite)
+    expect(extOf(message).calendar).toEqual({ method: 'REQUEST', text })
+    expect(message.text).toBe('Join us.')
+    // An unreadable method is left out, the part kept.
+    expect(extOf(messageOf({ ...invite, calendar: { method: 'RE QUEST', text } })).calendar).toEqual({ text })
+    const dropped = [
+      { ...invite, calendar: { text: '' } },
+      { ...invite, calendar: { text: 'x'.repeat(EMAIL_CALENDAR_TEXT_MAX + 1) } },
+      { ...invite, truncated: true }
+    ]
+    for (const mailed of dropped) expect(extOf(messageOf(mailed)).calendar).toBeUndefined()
   })
 
   it('marks a cut message in the text and the extension', () => {

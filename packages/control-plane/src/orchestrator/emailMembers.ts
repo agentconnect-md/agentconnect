@@ -1,5 +1,10 @@
 // Which addresses may write to an agent by mail (email-integration.md §4 step 3, §4.1): its members, and under Anyone the senders no member holds.
-import { EMAIL_PLATFORM, type AgentEmailMembers, type AgentEmailMembersOk } from '@agentconnect.md/protocol'
+import {
+  EMAIL_ADDRESS_PATTERN,
+  EMAIL_PLATFORM,
+  type AgentEmailMembers,
+  type AgentEmailMembersOk
+} from '@agentconnect.md/protocol'
 import type { AgentRepo, BotRepo, IntegrationRepo, UserRepo } from '../persistence/ports.js'
 import { AgentId, BotId } from '../domain/ids.js'
 import { canView } from '../authorization/policy.js'
@@ -44,4 +49,19 @@ export async function resolveEmailMembers(
   // A departed member's choice never becomes the organization's: with nowhere to go, outsiders are refused (§4.1).
   const owner = anyone ? await emailOutsideSessionOwner(agent.orgId, settings, deps.users) : null
   return { members, outsiders, outsideSenders: owner ? 'admitted' : 'refused' }
+}
+
+/** The members a meeting invite's addresses name, by step 3's address rule alone: an address one member holds names that member, any other names nobody (meeting-notetaker.md §6). */
+export async function resolveEmailAttendees(
+  orgId: string,
+  addresses: readonly string[],
+  users: Pick<UserRepo, 'verifiedEmailHolders'>
+): Promise<string[]> {
+  const members = new Set<string>()
+  for (const written of new Set(addresses.map((address) => address.trim().toLowerCase()))) {
+    if (!EMAIL_ADDRESS_PATTERN.test(written)) continue
+    const holders = await users.verifiedEmailHolders(orgId, written)
+    if (holders.length === 1) members.add(holders[0]!.userId)
+  }
+  return [...members]
 }

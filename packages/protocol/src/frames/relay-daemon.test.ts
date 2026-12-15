@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   ELICIT_FORM_WIRE_FIELD_CAP,
+  EMAIL_CALENDAR_TEXT_MAX,
   EMAIL_REFERENCES_MAX,
+  RD_EMAIL_CALENDAR_V1,
   EMAIL_TICKET_MAX,
   WireEmailAdapterExt,
   WireEmailCall,
@@ -1388,5 +1390,26 @@ describe('email wire shapes (email-integration.md §6.2)', () => {
     // The envelope recipient's tag rides only in the shape a daemon mints for a started mail.
     expect(WireEmailAdapterExt.parse({ ...ext, tag: 'abcdefghijklmnopqrst' }).tag).toBe('abcdefghijklmnopqrst')
     expect(WireEmailAdapterExt.safeParse({ ...ext, tag: 'newsletter' }).success).toBe(false)
+  })
+
+  it('carries a calendar part whole, up to its limit, with an upper-case method', () => {
+    expect(RD_EMAIL_CALENDAR_V1).toBe('email-calendar-v1')
+    const text = 'BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n'
+    expect(WireEmailAdapterExt.parse({ ...ext, calendar: { method: 'REQUEST', text } }).calendar).toEqual({
+      method: 'REQUEST',
+      text
+    })
+    expect(WireEmailAdapterExt.parse({ ...ext, calendar: { text } }).calendar).toEqual({ text })
+    const largest = 'x'.repeat(EMAIL_CALENDAR_TEXT_MAX)
+    expect(WireEmailAdapterExt.safeParse({ ...ext, calendar: { text: largest } }).success).toBe(true)
+    const refused = [
+      { text: `${largest}x` },
+      { text: '' },
+      { method: 'request', text },
+      { method: 'X'.repeat(33), text },
+      { method: 'REQUEST\r\nX', text }
+    ]
+    for (const calendar of refused)
+      expect(WireEmailAdapterExt.safeParse({ ...ext, calendar }).success, JSON.stringify(calendar)).toBe(false)
   })
 })

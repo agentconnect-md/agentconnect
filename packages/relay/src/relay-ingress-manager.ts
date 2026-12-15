@@ -544,7 +544,7 @@ export class RelayIngressManager {
       }
     }
     try {
-      const ack = await this.sendWithRendezvous(host, rd, botId, `relay-ingress(${botId}) routed`)
+      const ack = await this.sendWithRendezvous(host, rd, botId, `relay-ingress(${botId}) routed`, sidecar)
       if (!ack.accepted) this.deps.log.warn(`relay-ingress(${botId}): host refused routed ${msg.msgId} (${ack.reason})`)
       return (strict ? strictAdmissionFrom : bestEffortAdmissionFrom)(ack)
     } catch (err) {
@@ -1063,40 +1063,25 @@ export class RelayIngressManager {
    * "Nothing to stop, only to drop" stopped being core's business here: it is
    * `RelayBotIngress.stop()`'s, and a pure decoder implements it as a no-op.
    */
-  /**
-   * Send one pre-addressed item, honouring the activation rendezvous: a daemon
-   * that does not hold the target agent's duty answers `not_holder` naming the
-   * member that does, and the trigger is re-sent there ONCE (design §4.4). The
-   * msgId is reused verbatim so the true holder's own dedup still protects
-   * against a double delivery, and a second refusal terminates rather than
-   * chasing a stale ledger.
-   *
-   * Messages AND platform interactions ride it: both are addressed from the same
-   * routing projection, so a button click goes stale exactly the way an
-   * un-mentioned follow-up does.
-   *
-   * A refusal this cannot resolve — no holder named, the holder not connected
-   * to THIS relay, or the redirect target refusing in turn — is a genuinely
-   * dropped trigger, counted like any other drop. There is deliberately no
-   * claim of a retry behind it: HTTP ingress has already acknowledged and
-   * deduplicated the provider callback by this point, so nothing upstream will
-   * present the message again. Bounding that window is the CP's job (the
-   * ledger's vacancy sweep), not the router's.
-   */
+  /** Send one pre-addressed message or interaction, re-sent once to the duty holder a `not_holder` names (§4.4), each daemon getting the sidecar's fallback when it lacks its feature; an unresolved refusal is a counted drop, never a retry. */
   private async sendWithRendezvous(
     daemon: RelayDaemonConnection,
     rd: RdMsg,
     botId: string,
-    context: string
+    context: string,
+    sidecar?: RelayIngressSidecar
   ): Promise<RdAck> {
-    const ack = await daemon.sendMsg(rd)
+    const fallback = sidecar?.fallback
+    const fitted = (to: RelayDaemonConnection): RdMsg =>
+      fallback && rd.source === 'im' && !to.supports(fallback.feature) ? { ...rd, payload: fallback.payload } : rd
+    const ack = await daemon.sendMsg(fitted(daemon))
     if (ack.accepted || ack.reason !== RD_ACK_NOT_HOLDER) return ack
     const holderId = ack.holderDaemonId
     if (!holderId) return this.dropUnrouted(botId, `${context}: not_holder named no duty holder`, ack)
     const holder = this.deps.getDaemon(holderId)
     if (!holder) return this.dropUnrouted(botId, `${context}: duty holder ${holderId} is not on this relay`, ack)
     this.deps.log.info(`${context}: re-routing to duty holder ${holderId}`)
-    const second = await holder.sendMsg(rd)
+    const second = await holder.sendMsg(fitted(holder))
     if (!second.accepted && second.reason === RD_ACK_NOT_HOLDER) {
       return this.dropUnrouted(botId, `${context}: duty holder ${holderId} refused in turn`, second)
     }
@@ -1284,7 +1269,7 @@ export class RelayIngressManager {
         trustedRouteVia: routeVia
       }
       try {
-        await this.sendWithRendezvous(daemon, rd, botId, `relay-ingress(${botId})`)
+        await this.sendWithRendezvous(daemon, rd, botId, `relay-ingress(${botId})`, sidecar)
         this.deps.log.info(
           `relay-ingress(${botId}): agent-authored mention ${claim.authorAgentId} -> ${route.agentId} (hop ${trustedDeliveryHopCount})`
         )
@@ -1513,7 +1498,7 @@ export class RelayIngressManager {
         trustedRouteVia: via
       }
       try {
-        verdicts.push(verdictOf(await this.sendWithRendezvous(daemon, rd, botId, `relay-ingress(${botId})`)))
+        verdicts.push(verdictOf(await this.sendWithRendezvous(daemon, rd, botId, `relay-ingress(${botId})`, sidecar)))
       } catch (err) {
         const n = (this.dropped.get(botId) ?? 0) + 1
         this.dropped.set(botId, n)
@@ -1568,7 +1553,7 @@ export class RelayIngressManager {
         trustedRouteVia: namesThisBot ? 'mention' : 'implicit'
       }
       try {
-        verdicts.push(verdictOf(await this.sendWithRendezvous(daemon, rd, botId, `relay-ingress(${botId})`)))
+        verdicts.push(verdictOf(await this.sendWithRendezvous(daemon, rd, botId, `relay-ingress(${botId})`, sidecar)))
       } catch (err) {
         this.deps.log.warn(`relay-ingress(${botId}): command forward failed: ${(err as Error).message}`)
         verdicts.push(retry('offline'))

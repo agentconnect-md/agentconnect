@@ -10,6 +10,7 @@ import {
 } from '@agentconnect.md/message'
 import {
   EMAIL_PLATFORM,
+  RD_EMAIL_CALENDAR_V1,
   WireEmailCall,
   WireEmailSendTicketCall,
   type RcDeploymentConfig,
@@ -209,7 +210,15 @@ export function createEmailIngressPlugin(deps: EmailIngressPluginDeps = {}): Ema
           [EMAIL_PLATFORM]: { ...ext, ...(ticket ? { ticket } : {}), ...(post.agentTag ? { tag: post.agentTag } : {}) }
         }
       }
-      const admission = await host.forwardStrict(botId, message)
+      // A daemon that predates the calendar part gets the mail without it.
+      const { calendar, ...plain } = message.adapterExt![EMAIL_PLATFORM] as WireEmailAdapterExt
+      const fallback = calendar
+        ? {
+            feature: RD_EMAIL_CALENDAR_V1,
+            payload: { ...message, adapterExt: { ...message.adapterExt, [EMAIL_PLATFORM]: plain } }
+          }
+        : undefined
+      const admission = await host.forwardStrict(botId, message, fallback ? { fallback } : undefined)
       // A retry is neither marked nor counted: the same message comes again, and must be forwarded again.
       if (admission.disposition === 'retry') return { admission }
       rate.record(botId, ext.from.address, receivedAtMs)

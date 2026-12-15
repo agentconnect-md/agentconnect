@@ -40,6 +40,7 @@ import {
   type SessionClassificationInput
 } from '../../domain/session-visibility.js'
 import type { MilestoneAdmissionRefusal } from '../../persistence/ports.js'
+import { resolveEmailAttendees } from '../../orchestrator/emailMembers.js'
 import type { DaemonWsDeps } from '../deps.js'
 import { frameOrgId } from './frame-org.js'
 import type { Handler } from './index.js'
@@ -117,7 +118,9 @@ async function notesSourceOf(
     // The daemon holds the meeting, so the run's agent is the reporting one; with the switch off nothing is filed (§8.1).
     if (deps.meetingsEnabled !== true) return undefined
     const member = source.requester ? await requesterMember(source.requester, orgId, agentId, deps, p.sessionId) : null
-    return { kind: 'meeting', meetingId: source.meetingId, memberUserIds: member ? [member] : [] }
+    const attendees = source.attendees?.length ? await attendeeMembers(source.attendees, orgId, deps, p.sessionId) : []
+    const memberUserIds = [...new Set([...(member ? [member] : []), ...attendees])]
+    return { kind: 'meeting', meetingId: source.meetingId, memberUserIds }
   }
   try {
     const integration = await deps.integration.get(orgId, IntegrationId(source.integrationId))
@@ -150,6 +153,23 @@ async function requesterMember(
   } catch (err) {
     deps.log.warn?.({ err, orgId, sessionId }, 'event/session: resolving a meeting requester failed')
     return null
+  }
+}
+
+/** The members an invite's addresses name, resolved only for a run not yet recorded, since only its first report files the source (meeting-notetaker.md §6). */
+async function attendeeMembers(
+  addresses: readonly string[],
+  orgId: OrgId,
+  deps: DaemonWsDeps,
+  sessionId: string
+): Promise<string[]> {
+  if (!deps.user) return []
+  try {
+    if (await deps.session.get(orgId, SessionId(sessionId))) return []
+    return await resolveEmailAttendees(orgId, addresses, deps.user)
+  } catch (err) {
+    deps.log.warn?.({ err, orgId, sessionId }, 'event/session: resolving a meeting’s attendees failed')
+    return []
   }
 }
 
