@@ -2,6 +2,7 @@
 
 // The artifact and notes pages' main column, laid out like a session (artifacts.md §11.3, notes.md §7.3): one header bar, then the body edge to edge.
 import type { ReactNode } from 'react'
+import { EditableTitle, type TitleRename } from '@/components/console/EditableTitle'
 import { HeaderPeople } from '@/components/console/HeaderPeople'
 import { AgentIconView } from '@/components/marks'
 import { agentLabel } from '@/lib/data'
@@ -33,7 +34,8 @@ export function ArtifactPageColumn({
   chip,
   agentId,
   parts,
-  docked
+  docked,
+  rename
 }: {
   title: string
   /** The place, then the folders down to the artifact's own (artifacts.md §11.3). */
@@ -45,6 +47,8 @@ export function ArtifactPageColumn({
   parts: ArtifactViewerParts
   /** Whether the page draws the dock beside the column. */
   docked: boolean
+  /** The viewer's in-place rename, when they may rename it. */
+  rename?: TitleRename | undefined
 }) {
   const { agents } = useConsoleData()
   const { orgPath } = useOrgs()
@@ -63,24 +67,12 @@ export function ArtifactPageColumn({
               <ArtifactPath
                 root={<ArtifactPathCrumb link={crumbs[0]!} fit="shrink" />}
                 folders={crumbs.slice(1)}
-                current={
-                  <h1
-                    title={title}
-                    className="m-0 min-w-12 flex-[0_1_auto] truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
-                  >
-                    {title}
-                  </h1>
-                }
+                current={<EditableTitle value={title} rename={rename} className="min-w-12 flex-[0_1_auto]" />}
                 fit="shrink"
                 className="min-w-0"
               />
             ) : (
-              <h1
-                title={title}
-                className="m-0 min-w-0 truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
-              >
-                {title}
-              </h1>
+              <EditableTitle value={title} rename={rename} />
             )}
           </div>
           {chip}

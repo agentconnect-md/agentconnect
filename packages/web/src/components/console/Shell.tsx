@@ -40,6 +40,7 @@ import { DecisionsPrototypeProvider } from '@/lib/decisions/provider'
 import ConnectAiModal from './ConnectAiModal'
 import GettingStarted, { openGettingStarted } from './GettingStarted'
 import { GlobalSearch } from './GlobalSearch'
+import { EditableTitle } from './EditableTitle'
 import { TooltipLayer } from './Tooltip'
 import { SearchOpenContext } from './search-open'
 import { LoadingState, LogoMark, OrgIconView } from '@/components/marks'
@@ -76,6 +77,11 @@ import { useNavHolds } from './useNavHolds'
 import { HELP_LINK_DEFAULTS, helpDocsBase, helpSupportUrl } from '@/lib/help-links'
 import { DaemonApprovalCount } from './DaemonApproval'
 import { useMenuKeys } from '@/lib/menu-keys'
+
+// The push bar's title, as `.mtop-title` draws it, for a title its viewer may rename in place.
+const MOBILE_TITLE = 'min-w-0 truncate font-sans text-[17px] font-semibold leading-normal text-(--text-primary)'
+const MOBILE_TITLE_INPUT =
+  'w-full min-w-0 rounded-[6px] border-[1.5px] bg-(--surface-card) px-[6px] py-[3px] font-sans text-[17px] font-semibold leading-normal text-(--text-primary) shadow-(--focus-shadow) outline-none'
 
 // A section's own page owns the list app bar (menu button, no back) on mobile; anything
 // nested under it is a "push" screen (back-button app bar). `/conversations/:key` is the
@@ -734,10 +740,8 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
     if (section === 'crons') return crons.find((c) => c.id === id)?.name
     return undefined
   })()
-  // The slot beats the list lookup, but only on the route it describes — see lib/crumb.ts.
-  // Only the title is consumed now: the desktop crumb (which also carried the status
-  // badge) is gone, and the mobile app bar shows the title alone.
-  const { title: pushTitle } = detailCrumb(crumb, seg[1], listTitle ?? undefined, crumbSlot)
+  // The slot beats the list lookup, but only on the route it describes (lib/crumb.ts); the app bar shows its title and rename.
+  const { title: pushTitle, badge: pushSlot } = detailCrumb(crumb, seg[1], listTitle ?? undefined, crumbSlot)
 
   // Back from a push screen: pop in-app history when there is any, else (deep-link /
   // hard refresh — no history) route to the section's list so "back" never leaves the app.
@@ -1061,7 +1065,18 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                     <button className="mappbtn" aria-label={t('actions.back')} onClick={goBack}>
                       <Icon name="arrow-left" size={20} />
                     </button>
-                    <span className="mtop-title">{pushTitle}</span>
+                    {pushSlot?.rename ? (
+                      <EditableTitle
+                        value={pushTitle}
+                        rename={pushSlot.rename}
+                        as="span"
+                        className="min-w-0 flex-1"
+                        titleClassName={MOBILE_TITLE}
+                        inputClassName={MOBILE_TITLE_INPUT}
+                      />
+                    ) : (
+                      <span className="mtop-title">{pushTitle}</span>
+                    )}
                     {mobileAction && (
                       <button
                         className={`mappbtn${mobileAction.active ? ' text-(--brand)' : ''}`}
