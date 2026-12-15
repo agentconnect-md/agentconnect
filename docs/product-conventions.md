@@ -2023,9 +2023,11 @@ patrol running at the upgrade finishes as that follow-up's check.
 
 Every task input handed over by a coordinator requests a reply, including the first input and
 later messages to an existing task. Each result returns to the coordinator session and message
-that requested it, even when other tasks or messages are outstanding. The coordinator shows the
-result in the requesting conversation; if it leaves the report undecided, the task's result
-is shown when that coordinator turn ends. An explicit ignore is a completed decision and
+that requested it, even when other tasks or messages are outstanding, unless the task answered
+in the very platform thread the request was asked in: its own reply there is the result, and it is
+not shown a second time. Otherwise the coordinator shows the result in the requesting
+conversation; if it leaves the report undecided, the task's result is shown when that
+coordinator turn ends. An explicit ignore is a completed decision and
 does not publish that report. Automatic completion selects the runtime's final answer,
 leaving progress in the task transcript. The visible answer carries structured task provenance
 in live delivery and saved history. Replayed inputs and results are not shown twice.

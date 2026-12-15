@@ -49,6 +49,7 @@ import { sessionChannelOf, sessionThreadOf, wakeThreadFields, type NormalizedMes
 import type { AssistantSubsession } from '../store/assistant-subsessions.js'
 import { newSessionMessageId, type ReceivedSessionMessage, type SessionMessageKind } from '../store/session-messages.js'
 import {
+  answersWhereAsked,
   renderedSessionMessageInput,
   renderSessionMessage,
   sessionMessageInput,
@@ -2292,7 +2293,10 @@ export class CollabCoordinator {
     const sessionId = await store.ensureOutwardSessionId(end.key, end.agentId, this.host.clock().now())
     const output = this.takeFinalOutput(end.key)
     const explicit = await store.sessionMessages.explicitTaskReply(input.messageId)
-    if (end.outcome === 'completed' && explicit !== undefined && (!output || output.trim() === explicit.trim())) {
+    // A completed turn that answered in the thread the input was asked in already showed its result there.
+    const answered =
+      answersWhereAsked(end.msg, sent) || (explicit !== undefined && (!output || output.trim() === explicit.trim()))
+    if (end.outcome === 'completed' && answered) {
       await store.sessionMessages.settle(input.messageId, 'replied', this.host.clock().now())
       await store.sessionMessages.removeTaskReply(input.messageId)
       return true

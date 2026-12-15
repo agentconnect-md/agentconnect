@@ -596,14 +596,14 @@ thread participation record of [channel-session-mode.md](channel-session-mode.md
 
 The rules follow from whether a thread is attached; there is no separate switch.
 
-| Aspect           | Threaded task                                                                                  | Background task                                |
-| ---------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| Coordinate       | Platform threads, one or more, or a room of its own (§6.8)                                     | `subsession:<id>`, never posts to the platform |
-| Who talks to it  | Anyone in its threads; the parent through `messageTask`                                        | The parent only                                |
-| Where results go | Into its threads and, for every coordinator input, back to its originating coordinator request | Reported to the parent each round (today)      |
-| Permission cards | In its own thread                                                                              | As today                                       |
-| Concurrency cap  | Not counted in `maxConcurrentSubsessions`                                                      | Counted                                        |
-| Owner            | The sender of the message it opened for; later messages keep it                                | The parent's owner                             |
+| Aspect           | Threaded task                                                                             | Background task                                |
+| ---------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Coordinate       | Platform threads, one or more, or a room of its own (§6.8)                                | `subsession:<id>`, never posts to the platform |
+| Who talks to it  | Anyone in its threads; the parent through `messageTask`                                   | The parent only                                |
+| Where results go | Into its threads; a coordinator input it answers elsewhere returns to the request (below) | Reported to the parent each round (today)      |
+| Permission cards | In its own thread                                                                         | As today                                       |
+| Concurrency cap  | Not counted in `maxConcurrentSubsessions`                                                 | Counted                                        |
+| Owner            | The sender of the message it opened for; later messages keep it                           | The parent's owner                             |
 
 Both kinds inherit the parent's visibility and refuse changes to it. A background task follows
 its parent both ways: tightening the parent tightens it, and widening widens it
@@ -621,13 +621,21 @@ Explicit progress leaves the input open. Completion suppresses an identical answ
 delivered explicitly, or an empty final response after an explicit answer.
 Results do not themselves request replies and cannot be delegated as new tasks.
 
+A completed input that the task answered in the platform thread it was asked in returns nothing:
+the task's own reply there is the result, and a second copy from the coordinator would post the
+same answer twice in one thread. Its instructions say that its final response is posted in that
+thread for everyone there, not returned to the coordinator. A failed or interrupted input still
+returns its notice, and so does an input answered elsewhere: in a room of its own (§6.8), on a
+console page, or in webchat, whose task results are listed among the conversation's roots apart
+from the thread the task works in (§10).
+
 Each handoff frames the receiver as the task already selected by the coordinator. The original
 message remains intact, but instructions addressed to the coordinator about creating a task,
 routing a follow-up, or not echoing a result are routing context, not work for the task to repeat.
-Threaded, threadless and console-page task instructions all explain that coordinator inputs
-return their actual results, explicitly by message ID or through the automatic final-response
-path. A completion or forwarding status does not replace the result; a task using runtime
-helpers must collect their results before reporting completion. This guidance is stored with
+Threaded, threadless and console-page task instructions all ask for the actual result: in the
+thread the input was asked in, as the task's own reply, else returned explicitly by message ID or
+through the automatic final-response path. A completion or forwarding status does not replace
+the result; a task using runtime helpers must collect their results before reporting completion. This guidance is stored with
 the model prompt and folded notes, so resume and history reads keep the same role boundary.
 
 The coordinator may answer a task result with `replyToMessage`; a report left undecided takes
@@ -790,9 +798,9 @@ place; a channel is a workspace the task earns.
   The coordinator may relay it with `replyToMessage` in the thread that requested the channel,
   recorded when the channel was attached, or leave it. A task opened in thread A that makes its
   channel for work requested in thread B therefore reports to B. Older attachments without that
-  record retain the task's recorded report thread. A coordinator handoff also returns its result
-  when the task answers in the asker's own thread (§6.2). A task running in the channel may also tell its origin thread itself with
-  `postMessage`, since its turn's own reply goes to the channel: `sendMessage` refuses only the thread
+  record retain the task's recorded report thread. A task answering in the asker's own thread
+  returns nothing: its reply there is the result (§6.2). A task running in the channel may also
+  tell its origin thread itself with `postMessage`, since its turn's own reply goes to the channel: `sendMessage` refuses only the thread
   the turn is delivering to as the conversation it already answers, not the thread the session is
   keyed on. Such a post seeds no session, the task's own being that thread's.
 - **Closing.** Archiving the channel, by a person or by the agent, closes the task: its threads go, its

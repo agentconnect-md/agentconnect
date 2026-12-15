@@ -273,4 +273,65 @@ describe('coordinator task results', () => {
       await store.close()
     }
   })
+
+  it('returns nothing for a completed input a task answered in the platform thread it was asked in', async () => {
+    const store = await openTestStore()
+    const agentId = 'agent-a'
+    const key = sessionKey('slack', 'C1', '1.1', agentId)
+    const msg = { platform: 'slack', channel: 'C1', thread: '1.1' } as NormalizedMessage
+    const collab = new CollabCoordinator({
+      store: () => store,
+      clock: () => ({ now: () => 10 }),
+      draining: () => false,
+      servesAgent: () => true
+    } as unknown as CollabHost)
+    const deliver = vi.spyOn(collab, 'deliverDaemonReport').mockResolvedValue({ admitted: true })
+    const input = async (id: string): Promise<CallMeta> => {
+      await store.sessionMessages.recordSent({
+        messageId: id,
+        senderAgentId: agentId,
+        senderKey: 'coordinator',
+        senderSessionId: 'coordinator',
+        recipientAgentId: agentId,
+        kind: 'taskInput',
+        replyChannel: 'C1',
+        replyThread: '1.1',
+        now: 1
+      })
+      await store.sessionMessages.recordReceived({
+        messageId: id,
+        recipientKey: key,
+        recipientAgentId: agentId,
+        sourceAgentId: agentId,
+        sourceSessionId: 'coordinator',
+        kind: 'taskInput',
+        replyState: 'open',
+        hopCount: 0,
+        now: 1
+      })
+      return {
+        coordinatorTaskInput: true,
+        needsReply: true,
+        messageKind: 'taskInput',
+        messageId: id,
+        deliveryId: id,
+        callFrom: agentId,
+        hopCount: 0
+      }
+    }
+    try {
+      const answered = await input('msg-answered')
+      await collab.maybeInferParentReply(key, agentId, msg, answered, { reply: { text: 'Answered in the thread' } })
+      await collab.completeCoordinatorTaskInput({ agentId, key, msg, outcome: 'completed', replayed: false }, answered)
+      // The thread already shows the answer, so the coordinator gets nothing to post there again.
+      expect(deliver).not.toHaveBeenCalled()
+      expect(await store.sessionMessages.pendingTaskReplies(agentId)).toEqual([])
+      expect((await store.sessionMessages.received('msg-answered'))?.replyState).toBe('replied')
+      const failed = await input('msg-failed')
+      await collab.completeCoordinatorTaskInput({ agentId, key, msg, outcome: 'failed', replayed: false }, failed)
+      expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ text: 'The task failed.' }))
+    } finally {
+      await store.close()
+    }
+  })
 })

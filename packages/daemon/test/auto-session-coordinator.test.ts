@@ -875,8 +875,10 @@ describe('the coordinator’s outcomes', () => {
       expect(msg.turnBody?.prompt).toContain('routing context, not work to repeat')
       expect(msg.turnBody?.prompt).toContain(text)
       expect(msg.turnBody?.prompt).toContain('Return the actual requested result')
-      expect(msg.turnBody?.prompt).toContain('collect their results before reporting completion')
-      expect(msg.turnBody?.prompt).toContain(`"messageId":"${callMeta!.messageId}"`)
+      // Each answers in its message's own thread, which everyone there reads, so nothing returns to the coordinator.
+      expect(msg.turnBody?.prompt).toContain('Your final response is posted in this thread')
+      expect(msg.turnBody?.prompt).not.toContain('returned to the coordinator for this message')
+      expect(msg.turnBody?.prompt).toContain(`[Message ${callMeta!.messageId}]`)
       expect(callMeta).toMatchObject({ needsReply: true, coordinatorTaskInput: true })
     }
     expect(tasks[0]).not.toBe(tasks[1])
@@ -1776,7 +1778,7 @@ describe('auto conversations route to the coordinator', () => {
     void d.dispatch('bot-a', at(slack('2.1', { text: 'lunch?' })), 'int-bot-a')
     await vi.waitFor(() => expect(d.serialQueue.size).toBe(1), WAIT)
     release()
-    await vi.waitFor(() => expect(prompts.some((text) => text.includes('<report id='))).toBe(true), WAIT)
+    await vi.waitFor(() => expect(prompts).toHaveLength(3), WAIT)
     const taskKey = sessionKey('slack', 'C1', '1.1', 'bot-a', scope)
     expect(
       await d.store.assistantSubsessions.taskOfThread('bot-a', {
@@ -1786,12 +1788,16 @@ describe('auto conversations route to the coordinator', () => {
         thread: '1.1'
       })
     ).toBe(taskKey)
-    // The task receives a reply obligation; its result returns beside the coordinator's queued message.
+    // The task answers in the message's own thread, so its reply there is the result and nothing returns to the coordinator.
     expect(
-      prompts.some((text) => text.includes('fix the build') && text.includes('a reply does not end your work'))
+      prompts.some(
+        (text) => text.includes('fix the build') && text.includes('Your final response is posted in this thread')
+      )
     ).toBe(true)
     expect(prompts.some((text) => text.includes('<message id="msg-2.1"'))).toBe(true)
-    expect(host.prompt.mock.calls.length).toBeGreaterThanOrEqual(3)
+    await vi.waitFor(() => expect(d.pending.size + d.inflight.size).toBe(0), WAIT)
+    expect(prompts.some((text) => text.includes('<report id='))).toBe(false)
+    expect(host.prompt).toHaveBeenCalledTimes(3)
     await daemon.stop()
   })
 
@@ -1912,7 +1918,7 @@ describe('a coordinator driven through every outcome (auto-session-mode.md §4.2
     await send('5.1', { ...mention, text: '<@U_FAKE_BOT> thoughts?' })
     await vi.waitFor(() => expect(taskPosts).toHaveLength(3), WAIT)
     await send('6.1', { text: 'thanks, that helped' })
-    await vi.waitFor(() => expect(coordinatorPosts).toHaveLength(5), WAIT)
+    await vi.waitFor(() => expect(coordinatorPosts).toHaveLength(2), WAIT)
     await idle()
 
     const firstTask = sessionKey('slack', 'C1', '1.1', 'bot-a', scope)
@@ -1923,11 +1929,9 @@ describe('a coordinator driven through every outcome (auto-session-mode.md §4.2
     expect(tasks[1]).toContain('is the flaky test fixed yet?')
     expect(tasks[2]).toContain('thoughts?')
     // The final text of 3.1 is its reply; what was written after 3.2's ignoreMessage and 4.1's sentinel was posted nowhere.
+    // Each task's answer is its own post in its thread, so the coordinator posts it nowhere again.
     expect(coordinatorPosts).toEqual([
-      { thread: '1.1', text: 'task answer 1' },
-      { thread: '2.1', text: 'task answer 2' },
       { thread: '3.1', text: 'Good morning!' },
-      { thread: '5.1', text: 'task answer 3' },
       { thread: '6.1', text: 'Glad it helped.' }
     ])
     const index = d.store.assistantSubsessions

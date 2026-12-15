@@ -18,6 +18,18 @@ export interface SessionMessageView {
   startsTask?: boolean
   /** This input was already routed by the coordinator; its original text may still address that coordinator. */
   coordinatorTaskInput?: boolean
+  /** The task's own reply lands in the thread the input was asked in, so that reply is the result (auto-session-mode.md §6.2). */
+  answersWhereAsked?: boolean
+}
+
+/** Whether a task's turn posts in the very platform thread its coordinator input was asked in; its reply there is then the result. */
+export function answersWhereAsked(
+  turn: { platform: string; channel: string; thread?: string },
+  asked: { replyChannel?: string; replyThread?: string | null } | undefined
+): boolean {
+  // Webchat lists a task's result among the conversation's roots, apart from the thread the task works in (§10).
+  if (turn.platform === 'webchat') return false
+  return turn.thread !== undefined && turn.channel === asked?.replyChannel && turn.thread === asked.replyThread
 }
 
 /** The exact call that answers a message. */
@@ -47,6 +59,12 @@ function headline(view: SessionMessageView): string {
 
 function trailer(view: SessionMessageView): string {
   if (!view.replyRequested) return ''
+  if (view.kind === 'taskInput' && view.coordinatorTaskInput && view.answersWhereAsked)
+    return (
+      `\n\n[Return the actual requested result, not just a status saying the task completed or a message was forwarded. ` +
+      `Your final response is posted in this thread, where everyone in the conversation can read it; it is not ` +
+      `returned to the coordinator. If you use helpers, collect their results before you finish.]`
+    )
   if (view.kind === 'taskInput' && view.coordinatorTaskInput)
     return (
       `\n\n[Return the actual requested result, not just a status saying the task completed or a message was forwarded. ` +

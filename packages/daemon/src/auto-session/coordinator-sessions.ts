@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import type { TaskLinkFacts } from '@agentconnect.md/protocol'
 import type { CallMeta } from '../daemon/turn-types.js'
-import { renderedSessionMessageInput, submissionMessageId } from '../collab/session-message.js'
+import { answersWhereAsked, renderedSessionMessageInput, submissionMessageId } from '../collab/session-message.js'
 import { isCoordinatorCoordinate } from '../session/append-coordinate.js'
 import type { NormalizedMessage } from '../messages/normalized.js'
 import type { SessionContext } from '../mcp/ops/context.js'
@@ -257,6 +257,13 @@ export class CoordinatorSessions {
     }
     const sourceSessionId = await store.ensureOutwardSessionId(parent.key, agentId, this.host.now())
     const messageId = submissionMessageId(agentId, parent.key, `${taskKey}:${original.id}`)
+    const asked = {
+      replyChannel: original.msg.channel,
+      replyThread:
+        msg.platform === 'webchat' && msg.channel === original.msg.channel && msg.thread
+          ? msg.thread
+          : (answerThreadOf(original.msg) ?? null)
+    }
     await store.sessionMessages.recordSent({
       messageId,
       senderKey: parent.key,
@@ -264,11 +271,7 @@ export class CoordinatorSessions {
       senderSessionId: sourceSessionId,
       recipientAgentId: agentId,
       kind: 'taskInput',
-      replyChannel: original.msg.channel,
-      replyThread:
-        msg.platform === 'webchat' && msg.channel === original.msg.channel && msg.thread
-          ? msg.thread
-          : (answerThreadOf(original.msg) ?? null),
+      ...asked,
       now: this.host.now()
     })
     const input = renderedSessionMessageInput(
@@ -278,7 +281,8 @@ export class CoordinatorSessions {
         sourceAgentId: agentId,
         sourceSessionId,
         replyRequested: true,
-        coordinatorTaskInput: true
+        coordinatorTaskInput: true,
+        ...(answersWhereAsked(msg, asked) ? { answersWhereAsked: true } : {})
       },
       msg.turnBody?.prompt ?? msg.text,
       { text: msg.text }
