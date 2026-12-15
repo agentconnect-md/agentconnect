@@ -8,7 +8,7 @@ import { NOTES_QUIET_MINUTES } from '@/lib/notes'
 import { MOCK_MODE } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { Toggle } from '@/components/ui'
+import { Button, Toggle } from '@/components/ui'
 import {
   clearWeComApp,
   clearWeComArchive,
@@ -42,9 +42,9 @@ function RowActions({ bot, canWrite }: { bot: BotDto; canWrite: boolean }) {
   const t = useTranslations('Platforms.wecom.settings')
   const { select } = useContext(SettingsContext)
   return canWrite ? (
-    <button className="dsbtn sm dsbtn-secondary" onClick={() => select(bot.id)}>
+    <Button variant="secondary" size="sm" onClick={() => select(bot.id)}>
       {t('replace')}
-    </button>
+    </Button>
   ) : null
 }
 
@@ -92,12 +92,12 @@ function SecretForm({ bot }: { bot: BotDto }) {
         />
       </label>
       <div className="flex gap-2">
-        <button className="dsbtn sm dsbtn-primary" disabled={busy || !secret.trim()} type="submit">
+        <Button variant="primary" size="sm" disabled={busy || !secret.trim()} type="submit">
           {busy ? t('saving') : t('save')}
-        </button>
-        <button className="dsbtn sm dsbtn-secondary" type="button" onClick={() => select(null)} disabled={busy}>
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => select(null)} disabled={busy}>
           {t('close')}
-        </button>
+        </Button>
       </div>
       {message && (
         <p role="status" className="psub">
@@ -336,18 +336,13 @@ function ArchiveForm({
           </div>
         )}
         <div className="flex flex-wrap gap-2">
-          <button className="dsbtn sm dsbtn-primary" disabled={!canSave} type="submit">
+          <Button variant="primary" size="sm" disabled={!canSave} type="submit">
             {busy ? common('saving') : common('save')}
-          </button>
+          </Button>
           {saved.tokenSet && (
-            <button
-              className="dsbtn sm dsbtn-secondary"
-              type="button"
-              disabled={busy}
-              onClick={() => setRemoving(true)}
-            >
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => setRemoving(true)}>
               {t('remove')}
-            </button>
+            </Button>
           )}
         </div>
       </form>
@@ -577,18 +572,13 @@ function AppForm({
           </Field>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button className="dsbtn sm dsbtn-primary" disabled={!canSave} type="submit">
+          <Button variant="primary" size="sm" disabled={!canSave} type="submit">
             {busy ? common('saving') : common('save')}
-          </button>
+          </Button>
           {saved.secretSet && (
-            <button
-              className="dsbtn sm dsbtn-secondary"
-              type="button"
-              disabled={busy}
-              onClick={() => setRemoving(true)}
-            >
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => setRemoving(true)}>
               {t('remove')}
-            </button>
+            </Button>
           )}
         </div>
       </form>

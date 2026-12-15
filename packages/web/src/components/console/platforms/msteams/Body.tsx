@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { Icon } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 import type { IntegrationDto, MsTeamsAgentBotRequestDto } from '@/lib/api'
 import type { Agent } from '@/lib/data'
 import type { WizardHost } from '../contract'
@@ -224,23 +224,23 @@ export function MsTeamsWizardBody({ agent, host }: { agent: Agent; host: WizardH
             </div>
             <div className="mt-[10px] flex flex-wrap items-center gap-2">
               {request.status === 'pending' && (
-                <button
-                  type="button"
+                <Button
                   disabled={requestBusy}
                   onClick={() => void onRequest('check')}
-                  className="dsbtn dsbtn-secondary h-[32px]"
+                  variant="secondary"
+                  className="h-[32px]"
                 >
                   {t('deployment.requestCheck')}
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
+              <Button
                 disabled={requestBusy}
                 onClick={() => void onRequest('cancel')}
-                className="dsbtn dsbtn-secondary h-[32px]"
+                variant="secondary"
+                className="h-[32px]"
               >
                 {t('deployment.requestCancel')}
-              </button>
+              </Button>
               <a
                 href={request.adminCenterUrl}
                 target="_blank"
@@ -295,9 +295,9 @@ export function MsTeamsWizardBody({ agent, host }: { agent: Agent; host: WizardH
             items={[t('install.upload'), t('install.addToTeam'), t('install.personal'), t('install.selfUpload')]}
           />
         </Step>
-        <button type="button" onClick={host.close} className="dsbtn dsbtn-secondary mt-[14px] h-[38px] w-full">
+        <Button onClick={host.close} variant="secondary" className="mt-[14px] h-[38px] w-full">
           {t('install.done')}
-        </button>
+        </Button>
       </Frame>
     )
   }

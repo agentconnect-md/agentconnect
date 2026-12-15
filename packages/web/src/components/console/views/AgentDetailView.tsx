@@ -3609,17 +3609,14 @@ function AgentDetail() {
             <Button variant="ghost" onClick={closeReviewSettings}>
               {t('reviewDialog.cancel')}
             </Button>
-            <button
-              type="button"
+            <Button
               disabled={reviewSettingsSaving || reviewSettingsBlocked}
               onClick={() => void saveReviewSettings()}
-              className={`dsbtn dsbtn-primary ${
-                reviewSettingsSaving || reviewSettingsBlocked ? 'cursor-default opacity-50' : ''
-              }`}
+              className={reviewSettingsSaving || reviewSettingsBlocked ? 'cursor-default opacity-50' : undefined}
             >
               <Icon name="check" size={15} />
               {reviewSettingsSaving ? t('reviewDialog.saving') : t('reviewDialog.save')}
-            </button>
+            </Button>
           </div>
         </Dialog>
       )}

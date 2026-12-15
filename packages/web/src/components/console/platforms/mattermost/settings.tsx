@@ -6,6 +6,7 @@ import { ApiError, type BotDto } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
 import type { WebBotSettingsFragments } from '../contract'
 import { replaceMattermostBotToken } from './api'
+import { Button } from '@/components/ui'
 
 // Which bot row has its token form open; one per card.
 const SettingsContext = createContext<{ selected: string | null; select(id: string | null): void }>({
@@ -23,12 +24,14 @@ function RowActions({ bot, canWrite }: { bot: BotDto; canWrite: boolean }) {
   const { select } = useContext(SettingsContext)
   const attention = !!(bot.revokedAt || bot.credentialRejectedAt)
   return canWrite ? (
-    <button
-      className={`dsbtn sm ${attention ? 'border-(--amber-500) bg-(--status-paused-soft) text-(--amber-500)' : 'dsbtn-secondary'}`}
+    <Button
+      variant="secondary"
+      size="sm"
+      className={attention ? 'border-(--amber-500) bg-(--status-paused-soft) text-(--amber-500)' : undefined}
       onClick={() => select(bot.id)}
     >
       {t('replace')}
-    </button>
+    </Button>
   ) : null
 }
 
@@ -93,12 +96,12 @@ function TokenForm({ bot }: { bot: BotDto }) {
         />
       </label>
       <div className="flex gap-2">
-        <button className="dsbtn sm dsbtn-primary" disabled={busy || !botToken.trim()} type="submit">
+        <Button variant="primary" size="sm" disabled={busy || !botToken.trim()} type="submit">
           {busy ? t('checking') : t('save')}
-        </button>
-        <button className="dsbtn sm dsbtn-secondary" type="button" onClick={() => select(null)} disabled={busy}>
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => select(null)} disabled={busy}>
           {t('close')}
-        </button>
+        </Button>
       </div>
       {feedback && (
         <p

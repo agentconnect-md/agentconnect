@@ -10,6 +10,7 @@ import { msTeamsApi } from './api'
 import { AppPackageActions } from './app-package'
 import { CopyField } from './fields'
 import { msTeamsErrorMessage, msTeamsMessagesUrl } from './setup'
+import { Button } from '@/components/ui'
 
 /** A Teams bot's expanded row: its two IDs, the endpoint its registration must name, secret rotation, and the app package of its integration. */
 export function MsTeamsBotSettings({ bot, canWrite }: { bot: BotDto; canWrite: boolean }) {
@@ -78,9 +79,9 @@ export function MsTeamsBotSettings({ bot, canWrite }: { bot: BotDto; canWrite: b
               disabled={busy}
             />
           </label>
-          <button className="dsbtn sm dsbtn-primary flex-none" disabled={busy || !secretTrim} type="submit">
+          <Button variant="primary" size="sm" className="flex-none" disabled={busy || !secretTrim} type="submit">
             {busy ? t('settings.checking') : t('settings.save')}
-          </button>
+          </Button>
         </form>
       )}
       {result && (

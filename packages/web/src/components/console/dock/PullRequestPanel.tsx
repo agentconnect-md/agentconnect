@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Spinner } from '@/components/marks'
-import { Icon } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import {
   ApiError,
@@ -860,10 +860,11 @@ export function PullRequestPanel({
       {!view.degraded && view.state === 'open' && view.canMerge !== false ? (
         <div data-pr-merge="" className="flex flex-none flex-col gap-[6px] border-t border-(--border-subtle) px-3 py-2">
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Button
               data-pr-merge-arm=""
-              className="dsbtn dsbtn-primary sm flex-none disabled:pointer-events-none disabled:opacity-50"
+              variant="primary"
+              size="sm"
+              className="flex-none disabled:pointer-events-none disabled:opacity-50"
               disabled={!view.canArmAutoMerge || view.isDraft === true}
               title={
                 !view.canArmAutoMerge
@@ -880,7 +881,7 @@ export function PullRequestPanel({
             >
               <Icon name="git-merge" size={13} />
               {t('merge')}
-            </button>
+            </Button>
             {mergeNow.err && !mergeArmed ? (
               <span
                 data-pr-merge-now-error=""

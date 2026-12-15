@@ -552,14 +552,15 @@ export function FileBrowserPreviewSummary({
 export function FileBrowserHistoryButton({ active, onClick }: { active: boolean; onClick: () => void }) {
   const t = useTranslations('Sessions.fileBrowser')
   return (
-    <button
-      type="button"
-      className={active ? 'dsbtn xs dsbtn-secondary bg-(--surface-active)' : 'dsbtn xs dsbtn-secondary'}
-      aria-pressed={active}
+    <Button
+      variant="secondary"
+      size="xs"
+      className={active ? 'bg-(--surface-active)' : undefined}
+      ariaPressed={active}
       onClick={onClick}
     >
       <Icon name="rotate-ccw-clock" size={14} />
       {t('history')}
-    </button>
+    </Button>
   )
 }
