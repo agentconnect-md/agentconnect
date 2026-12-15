@@ -36,54 +36,88 @@ export class McpToolCatalogService {
 
   /** Fetch now and return the stored row; a failure keeps the previous tools and records its code. */
   refresh(orgId: OrgId, providerId: string): Promise<McpToolCatalogRecord | null> {
-    return this.serialize(providerId, async () => {
-      await this.fetchOnce(orgId, providerId)
-      return this.deps.catalogs.get(orgId, providerId)
+    const fetched = this.serialize(providerId, async () => {
+      const icons = await this.fetchOnce(orgId, providerId)
+      return { row: await this.deps.catalogs.get(orgId, providerId), icons }
     })
-  }
-
-  /** Refresh without blocking the caller, after a provider's binding changed. */
-  schedule(orgId: OrgId, providerId: string): void {
-    const run = this.refresh(orgId, providerId).then(
-      () => undefined,
-      (err: unknown) => this.deps.log?.warn({ err, providerId }, 'mcp tool catalog: scheduled refresh failed')
+    // The icon syncs after the caller is answered, so a slow icon host never holds the tool list (§4.1).
+    this.syncIcon(
+      orgId,
+      providerId,
+      fetched.then(
+        (r) => r.icons,
+        () => undefined
+      )
     )
-    this.scheduled.add(run)
-    void run.finally(() => this.scheduled.delete(run))
+    return fetched.then((r) => r.row)
   }
 
-  /** Resolve once every scheduled refresh has finished (tests, shutdown). */
+  /** Refresh without blocking the caller, after a provider's binding changed; a new address drops the old icon first. */
+  schedule(orgId: OrgId, providerId: string, opts: { newAddress?: boolean } = {}): void {
+    if (opts.newAddress) this.syncIcon(orgId, providerId, Promise.resolve([]))
+    this.track(
+      this.refresh(orgId, providerId).then(
+        () => undefined,
+        (err: unknown) => this.deps.log?.warn({ err, providerId }, 'mcp tool catalog: scheduled refresh failed')
+      )
+    )
+  }
+
+  /** Resolve once every scheduled refresh and icon sync has finished (tests, shutdown). */
   async settle(): Promise<void> {
     while (this.scheduled.size > 0) await Promise.allSettled([...this.scheduled])
   }
 
-  private async fetchOnce(orgId: OrgId, providerId: string): Promise<void> {
+  // Resolves to the server's icons on success: undefined after a failure or from a relay that predates icons.
+  private async fetchOnce(orgId: OrgId, providerId: string): Promise<readonly McpServerIcon[] | undefined> {
     const relay = this.deps.relays
       .all()
       .find((ch) => ch.request && advertises(ch.features, [MCP_TOOL_POLICY_V1_FEATURE]))
-    if (!relay?.request) return this.fail(orgId, providerId, 'relay_unavailable')
+    if (!relay?.request) {
+      await this.fail(orgId, providerId, 'relay_unavailable')
+      return undefined
+    }
     let reply: RcMcpCatalogOk
     try {
       reply = await relay.request('rc/mcp-catalog', { providerId })
     } catch (err) {
       // The relay's error text is never logged or stored: only the closed code leaves this function.
-      return this.fail(
+      await this.fail(
         orgId,
         providerId,
         err instanceof RequestTimeout ? 'relay_timeout' : 'relay_unavailable',
         relay.relayId
       )
+      return undefined
     }
-    if (!reply.tools) return this.fail(orgId, providerId, reply.failure ?? 'invalid_response', relay.relayId)
+    if (!reply.tools) {
+      await this.fail(orgId, providerId, reply.failure ?? 'invalid_response', relay.relayId)
+      return undefined
+    }
     await this.deps.catalogs.put(orgId, providerId, {
       tools: reply.tools,
       fetchedAt: new Date(this.deps.clock.now()),
       failure: null
     })
-    // The icon never fails the catalog: the tools are already stored, and a tile without an icon keeps its plug.
-    await this.deps.serverIcon?.(orgId, providerId, reply.icons ?? []).catch((err: unknown) => {
-      this.deps.log?.warn({ err, providerId }, 'mcp server icon: sync failed')
-    })
+    return reply.icons
+  }
+
+  // Queued behind the fetch it follows and ahead of any later one; a failure never fails the catalog.
+  private syncIcon(orgId: OrgId, providerId: string, icons: Promise<readonly McpServerIcon[] | undefined>): void {
+    const sync = this.deps.serverIcon
+    if (!sync) return
+    this.track(
+      this.serialize(providerId, async () => {
+        const list = await icons
+        // No list means the relay could not read the server's icons, so the stored one is kept, not removed.
+        if (list) await sync(orgId, providerId, list)
+      }).catch((err: unknown) => this.deps.log?.warn({ err, providerId }, 'mcp server icon: sync failed'))
+    )
+  }
+
+  private track(run: Promise<void>): void {
+    this.scheduled.add(run)
+    void run.finally(() => this.scheduled.delete(run))
   }
 
   private async fail(orgId: OrgId, providerId: string, failure: McpCatalogFailureCode, relayId?: string) {

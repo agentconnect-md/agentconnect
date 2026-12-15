@@ -174,8 +174,12 @@ upstream secrets used only by relays.
   the relay is reachable here too.
 - For a `custom` provider the relay acts as a minimal Streamable HTTP MCP client.
   - It sends `initialize` at protocol `2025-11-25`, `notifications/initialized`, then
-    `tools/list` following `nextCursor`, and ends the session with `DELETE`.
-  - It returns the `https:` entries of the server's `serverInfo.icons` as `icons` (§4.1).
+    `tools/list` following `nextCursor`, and ends the session with `DELETE`. A server that
+    supports only an older version answers with it, and later requests carry that version.
+    A server that rejects `2025-11-25` instead fails the fetch: there is no retry at an
+    older version.
+  - It returns the `https:` entries of the server's `serverInfo.icons` as `icons`, an empty
+    list when there are none (§4.1).
   - It accepts `application/json` and `text/event-stream` responses.
   - Limits: 10 pages, 1,000 tools, 1 MiB in total, and a 10-second budget.
 - For an `open_connector` provider it lists the service's actions as its adapter already
@@ -203,11 +207,20 @@ has an icon store (`icon-uploads.md`), the CP:
 4. Validates it as an icon upload is validated (magic bytes, at most 512 × 512) and stores
    it under `icon/mcp-providers/<providerId>`, recording `iconSrc` and `iconUpdatedAt`.
 
+The sync runs after the refresh has answered, ordered with the provider's other refreshes,
+so a slow or unreachable icon host never delays the tool list. A failed icon fetch records
+nothing, and the next refresh tries the same source again.
+
 The provider DTO carries `iconUrl`, the store's public URL versioned by `iconUpdatedAt`, so
 the console never loads a third-party URL. An icon may come from any HTTPS origin: the
 spec's same-origin advice limits third-party tracking, and here only the CP fetches it,
-once and without credentials. A server that stops advertising an icon has it removed; a
-failed fetch keeps the previous one; deleting the provider deletes the object.
+once and without credentials.
+
+- A server that stops advertising an icon (an empty `icons` list) has it removed.
+- A reply without `icons`, from a relay that predates them, keeps the stored icon.
+- A failed fetch keeps the previous icon.
+- Changing the provider's URL removes the icon before the new server's catalog is fetched.
+- Deleting the provider deletes the object.
 
 **Without a catalog.** When no snapshot exists yet, the console accepts tool names typed by
 hand as overrides, and the decision table consists of those overrides alone.

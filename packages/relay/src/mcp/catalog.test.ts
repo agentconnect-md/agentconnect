@@ -135,9 +135,9 @@ describe('fetchMcpCatalog', () => {
     expect(server.seen[1]?.headers['mcp-protocol-version']).toBe('2025-06-18')
   })
 
-  it('leaves icons out when the server advertises none', async () => {
+  it('sends an empty icon list when the server advertises none', async () => {
     const result = await fetchMcpCatalog({ upstreamUrl: `${server.url}/json`, headers: [] }, { allowlist })
-    expect(result).not.toHaveProperty('icons')
+    expect(result.icons).toEqual([])
   })
 
   it('reads replies streamed as SSE', async () => {

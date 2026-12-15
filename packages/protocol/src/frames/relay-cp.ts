@@ -1577,7 +1577,7 @@ export const RcMcpCatalogOk = z
   .object({
     tools: z.array(McpCatalogTool).max(MCP_TOOL_LIST_MAX).optional(),
     failure: McpCatalogFailure.optional(),
-    /** The server's own icons from `initialize`; absent when it advertises none or the relay predates them. */
+    /** The server's own icons from `initialize`, empty when it advertises none; absent when the relay did not read them. */
     icons: z.array(McpServerIcon).max(MCP_SERVER_ICON_MAX).optional()
   })
   .refine((ok) => (ok.tools === undefined) !== (ok.failure === undefined), {
