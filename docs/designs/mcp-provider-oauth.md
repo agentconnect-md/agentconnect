@@ -51,8 +51,8 @@ console “Connect”
   └─ POST /api/v1/orgs/:orgId/mcp-providers/:id/oauth/start      (authenticated, canEdit)
        ├─ probe the upstream → WWW-Authenticate / .well-known protected-resource metadata
        ├─ protected-resource metadata → authorization-server metadata (validated issuer)
-       ├─ client identity: operator-supplied, else the client metadata document url,
-       │  else RFC 7591 dynamic registration
+       ├─ client identity: operator-supplied, else the client metadata document url
+       │  (if fetchable from outside), else RFC 7591 dynamic registration
        └─ record it + a one-shot state row (sealed PKCE verifier, recorded issuer)
           → returns <PUBLIC_CP_URL>/v1/mcp-providers/oauth/begin?state=…   (popup)
   └─ GET /v1/mcp-providers/oauth/client-metadata.json   (unauthenticated; fetched by the AS)
@@ -127,14 +127,33 @@ registered an app means it, and pre-registration is the only mechanism every aut
 server supports.
 
 Next, a Client ID Metadata Document, when the authorization server advertises
-`client_id_metadata_document_supported` and `PUBLIC_CP_URL` is https. The client_id is
-`<PUBLIC_CP_URL>/v1/mcp-providers/oauth/client-metadata.json`, which the CP serves itself:
-`client_name`, `client_uri` (the same origin), the one callback in `redirect_uris`, and the
-same grant types and `token_endpoint_auth_method: "none"` a registration would send.
-Nothing is registered or stored but the URL. The authorization server learns the client's
-name from the domain that serves it, so consent screens can show the client as identified
-rather than self-reported. A stored anonymous registration moves to the document at the
-next connect; an operator's pre-registration is kept.
+`client_id_metadata_document_supported` and the document is fetchable from outside. The
+client_id is `<PUBLIC_CP_URL>/v1/mcp-providers/oauth/client-metadata.json`, which the CP
+serves itself: `client_name`, `client_uri` (the same origin), the one callback in
+`redirect_uris`, and the same grant types and `token_endpoint_auth_method: "none"` a
+registration would send. Nothing is registered or stored but the URL. The authorization
+server learns the client's name from the domain that serves it, so consent screens can show
+the client as identified rather than self-reported.
+
+Unlike the browser hops, the document adds a reader that is neither the CP nor the user's
+browser: the authorization server fetches it from the internet. An https `PUBLIC_CP_URL` is
+the spec's requirement on the URL, not evidence of that — a LAN origin under an internal CA,
+or one behind an access gateway, is https and unreachable — and the failure would show only
+on the server's own page, with no callback to observe. So at each connect the CP fetches its
+own document the way an outside server would, with no outbound allowlist, and uses it only
+when the answer is a 200 naming that URL. A private address, a gateway's sign-in redirect,
+or a TLS or connection failure keeps the deployment on DCR, together with any client it
+already holds. The check is best-effort: it runs from the CP, so split DNS, or a gateway
+that trusts the CP's own source address, can still show the server a different answer.
+A deployment behind an access gateway gets the document by letting this one
+path through unauthenticated.
+
+A document identity is re-derived at every connect and never reused: a stored anonymous
+registration moves to it once the check passes, and a provider holding it registers
+dynamically once the server stops advertising support or the document stops being
+fetchable. An operator's pre-registration is kept. Every org on a deployment shares the one
+document client_id at a given authorization server, where DCR gave each provider its own,
+so a block or rate limit the server applies to that client reaches all of them.
 
 Otherwise RFC 7591 dynamic registration, with `application_type: "web"` stated explicitly
 and `refresh_token` in `grant_types`.

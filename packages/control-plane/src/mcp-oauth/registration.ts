@@ -33,7 +33,7 @@ export interface RegistrationRequest {
   preregistered?: { clientId: string; clientSecret?: string }
   /** Shown on the authorization server's consent screen. */
   clientName?: string
-  /** This deployment's {@link clientMetadataDocumentUrl}; absent when it cannot host one. */
+  /** This deployment's {@link clientMetadataDocumentUrl}, only once {@link documentFetchable} passed. */
   metadataDocumentUrl?: string
 }
 
@@ -71,6 +71,14 @@ export function clientMetadataDocument(clientId: string, redirectUri: string): C
     application_type: 'web',
     token_endpoint_auth_method: 'none'
   }
+}
+
+/** Whether `url` serves a document naming itself to `publicDial`, which dials as an outside authorization server would. */
+export async function documentFetchable(publicDial: Dial, url: string): Promise<boolean> {
+  const res = await publicDial(url, { headers: { accept: 'application/json' } })
+  if (!res.ok || res.response.status !== 200) return false
+  const doc = res.response.json
+  return typeof doc === 'object' && doc !== null && (doc as { client_id?: unknown }).client_id === url
 }
 
 /**

@@ -44,6 +44,7 @@ import {
   clientBindingStale,
   clientMetadataDocument,
   clientMetadataDocumentUrl,
+  documentFetchable,
   obtainClient,
   type ClientMetadataDocument,
   type RegistrationFailure
@@ -110,6 +111,8 @@ export interface McpProviderOauthServiceDeps {
   states: McpProviderOauthStateStore
   cipher: SecretCipher
   dial: Dial
+  /** Dials with no outbound allowlist, as an outside authorization server would; absent ⇒ no metadata document. */
+  publicDial?: Dial
   clock?: Clock
   /** Public CP origin — the begin/callback URLs derive from it. Absent ⇒ the funnel refuses. */
   publicCpUrl?: string
@@ -148,6 +151,13 @@ export class McpProviderOauthService {
     return clientId === undefined ? undefined : clientMetadataDocument(clientId, this.callbackUrl)
   }
 
+  /** The document's url, only when an outside authorization server could fetch it from the public origin. */
+  private async fetchableDocumentUrl(): Promise<string | undefined> {
+    const url = clientMetadataDocumentUrl(this.deps.publicCpUrl)
+    if (url === undefined || this.deps.publicDial === undefined) return undefined
+    return (await documentFetchable(this.deps.publicDial, url)) ? url : undefined
+  }
+
   /** Where the browser lands when the funnel finishes, carrying its outcome. */
   redirectTarget(returnPath: string, result: McpOauthResultCode): string {
     const base = (this.deps.webAppUrl ?? this.deps.publicCpUrl ?? '').replace(/\/+$/, '')
@@ -168,18 +178,19 @@ export class McpProviderOauthService {
     const { metadata, resource, scopes, promptConsent } = discovered.value
 
     const existing = await this.deps.oauth.get(input.orgId, input.providerId)
-    const metadataDocumentUrl = clientMetadataDocumentUrl(this.deps.publicCpUrl)
-    // The metadata document outranks any stored client except an operator's pre-registration.
-    const useDocument =
-      metadata.clientIdMetadataDocumentSupported &&
-      metadataDocumentUrl !== undefined &&
-      existing?.clientSource !== 'preregistered'
     // A client identity belongs to the authorization server that issued it, so a changed issuer re-registers.
+    const stale = existing !== null && clientBindingStale(existing.issuer, metadata.issuer)
+    // An operator's pre-registration for this issuer, new or stored, outranks the metadata document.
+    const keepPreregistered = input.clientId !== undefined || (existing?.clientSource === 'preregistered' && !stale)
+    const metadataDocumentUrl =
+      !keepPreregistered && metadata.clientIdMetadataDocumentSupported ? await this.fetchableDocumentUrl() : undefined
+    // A document is re-derived at every connect and never reused, so one that stops applying falls back to DCR.
     const reusable =
       existing !== null &&
       input.clientId === undefined &&
-      !clientBindingStale(existing.issuer, metadata.issuer) &&
-      !useDocument
+      !stale &&
+      metadataDocumentUrl === undefined &&
+      existing.clientSource !== 'metadata_document'
     const stored = reusable ? await this.deps.secrets.get(input.orgId, input.providerId) : null
     const scope = orgScope(input.orgId)
     const preregistered =
@@ -200,8 +211,7 @@ export class McpProviderOauthService {
       ...(preregistered ? { preregistered } : {})
     })
     if (!client.ok) throw new McpOauthDenied(client.failure)
-    // A reused identity keeps the source it was obtained under; only a fresh operator entry
-    // or a fresh registration re-labels it.
+    // A reused identity keeps the source it was obtained under; a fresh entry or registration re-labels it.
     const clientSource =
       reusable && input.clientId === undefined && existing ? existing.clientSource : client.value.source
 

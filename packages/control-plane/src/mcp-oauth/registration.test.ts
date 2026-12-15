@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import type { GuardedResult } from '../net/guarded-fetch.js'
 import type { AuthServerMetadata, Dial } from './discovery.js'
-import { clientBindingStale, clientMetadataDocument, clientMetadataDocumentUrl, obtainClient } from './registration.js'
+import {
+  clientBindingStale,
+  clientMetadataDocument,
+  clientMetadataDocumentUrl,
+  documentFetchable,
+  obtainClient
+} from './registration.js'
 
 const ISSUER = 'https://auth.example.test'
 const REDIRECT_URI = 'https://console.example.test/v1/mcp-providers/oauth/callback'
@@ -142,6 +148,19 @@ describe('client metadata documents', () => {
     expect(clientMetadataDocumentUrl('https://console.example.test/')).toBe(DOCUMENT_URL)
     expect(clientMetadataDocumentUrl('http://localhost:3000')).toBeUndefined()
     expect(clientMetadataDocumentUrl(undefined)).toBeUndefined()
+  })
+
+  it('counts a document as fetchable only when it answers 200 naming its own url', async () => {
+    expect(await documentFetchable(fakeDial(created({ client_id: DOCUMENT_URL }, 200)), DOCUMENT_URL)).toBe(true)
+  })
+
+  it.each([
+    ['a blocked address', { ok: false, failure: 'address_blocked' } as GuardedResult],
+    ['a sign-in redirect', created(undefined, 302)],
+    ['a document naming another url', created({ client_id: 'https://elsewhere.example.test/doc.json' }, 200)],
+    ['a body that is not a document', created('<html>', 200)]
+  ])('does not count %s as fetchable', async (_label, result) => {
+    expect(await documentFetchable(fakeDial(result), DOCUMENT_URL)).toBe(false)
   })
 
   it('serves a document whose client_id is its own url and whose client_uri shares its origin', () => {
