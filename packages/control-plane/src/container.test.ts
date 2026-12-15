@@ -38,4 +38,9 @@ describe('httpServerConfigFrom', () => {
     expect(projected.OPENAPI_PATH_PREFIX).toBe('/v1')
     expect(projected.OIDC_ISSUER).toBe('https://auth.example.test')
   })
+
+  it('carries the meetings switch, which the agent routes read to show and accept the setting', () => {
+    expect(httpServerConfigFrom(appConfig({ MEETINGS_ENABLED: true }), EXTRAS).MEETINGS_ENABLED).toBe(true)
+    expect(httpServerConfigFrom(appConfig({ MEETINGS_ENABLED: false }), EXTRAS)).not.toHaveProperty('MEETINGS_ENABLED')
+  })
 })
