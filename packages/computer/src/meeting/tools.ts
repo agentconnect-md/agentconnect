@@ -19,9 +19,10 @@ const reply = (status: MeetingStatus) => ({
   structuredContent: status
 })
 
+// A MeetingFailureReason the agent's daemon reads as such; `denied` would mean the host denied entry.
 const refused = (message: string) => ({
   isError: true,
-  content: [{ type: 'text' as const, text: JSON.stringify({ error: 'denied', message }) }]
+  content: [{ type: 'text' as const, text: JSON.stringify({ error: 'computer_unavailable', message }) }]
 })
 
 /** The MCP server of a meeting token: the three meeting tools and nothing else. */

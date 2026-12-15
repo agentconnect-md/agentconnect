@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { signComputerChannelToken, type ComputerChannelTokenClaims } from '@agentconnect.md/protocol/computer'
-import { COMPUTER_MEETING_TOOLS } from '@agentconnect.md/protocol/meetings'
+import { COMPUTER_MEETING_TOOLS, MeetingStatus } from '@agentconnect.md/protocol/meetings'
 import { Computer } from '../computer.js'
 import { ChannelAuthority } from '../cp/authority.js'
 import { channelPrincipal, createRelayedMcpHandler } from '../mcp-access.js'
@@ -107,12 +107,21 @@ describe('computer-meeting-v1 tools (meeting-notetaker.md §4.1)', () => {
   it('starts, reads and leaves the meeting the token names, as its agent session', async () => {
     const { connect, joins, records } = desktop()
     const client = await connect({ mtg: MEETING })
-    const args = { meetingId: MEETING, code: 'abc-defg-hij', displayName: 'Notetaker' }
+    const chatLine = "I'm Ada's notetaker agent, transcribing this meeting"
+    const args = { meetingId: MEETING, code: 'abc-defg-hij', displayName: 'Notetaker', chatLine }
     const started = await client.callTool({ name: 'meeting_start', arguments: args })
-    expect(started.structuredContent).toEqual({ meetingId: MEETING, state: 'joining', attempts: 1 })
+    // The agent's daemon reads the status from structuredContent, or from the first text block.
+    expect(MeetingStatus.parse(started.structuredContent)).toEqual({
+      meetingId: MEETING,
+      state: 'joining',
+      attempts: 1
+    })
+    expect(MeetingStatus.parse(text(started))).toEqual(started.structuredContent)
     expect(text(await client.callTool({ name: 'meeting_start', arguments: args }))).toMatchObject({ state: 'joining' })
     expect(joins).toHaveLength(1)
     joins[0]!.emit({ state: 'in_call' })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(joins[0]!.chats).toEqual([chatLine])
     expect(text(await client.callTool({ name: 'meeting_state', arguments: { meetingId: MEETING } }))).toMatchObject({
       state: 'in_call'
     })
@@ -131,7 +140,7 @@ describe('computer-meeting-v1 tools (meeting-notetaker.md §4.1)', () => {
       arguments: { meetingId: OTHER_MEETING, code: 'abc-defg-hij', displayName: 'Notetaker' }
     })
     expect(refused.isError).toBe(true)
-    expect(text(refused)).toMatchObject({ error: 'denied' })
+    expect(text(refused)).toMatchObject({ error: 'computer_unavailable' })
     expect(joins).toHaveLength(0)
     const read = await client.callTool({ name: 'meeting_state', arguments: { meetingId: OTHER_MEETING } })
     expect(read.isError).toBe(true)
