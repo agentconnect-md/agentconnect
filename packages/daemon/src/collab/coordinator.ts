@@ -2293,9 +2293,10 @@ export class CollabCoordinator {
     const sessionId = await store.ensureOutwardSessionId(end.key, end.agentId, this.host.clock().now())
     const output = this.takeFinalOutput(end.key)
     const explicit = await store.sessionMessages.explicitTaskReply(input.messageId)
-    // A completed turn that answered in the thread the input was asked in already showed its result there.
+    // A final answer posted in the thread the input was asked in is its result; progress alone still owes the no-result notice.
     const answered =
-      answersWhereAsked(end.msg, sent) || (explicit !== undefined && (!output || output.trim() === explicit.trim()))
+      (!!output && answersWhereAsked(end.msg, sent)) ||
+      (explicit !== undefined && (!output || output.trim() === explicit.trim()))
     if (end.outcome === 'completed' && answered) {
       await store.sessionMessages.settle(input.messageId, 'replied', this.host.clock().now())
       await store.sessionMessages.removeTaskReply(input.messageId)

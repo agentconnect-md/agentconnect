@@ -1760,12 +1760,15 @@ describe('auto conversations route to the coordinator', () => {
     let release!: () => void
     const held = new Promise<void>((resolve) => (release = resolve))
     const prompts: string[] = []
-    const { daemon, d, host } = await boot(async (_id, blocks) => {
-      prompts.push(blocks.map((block) => block.text ?? '').join('\n'))
+    const { daemon, d, host } = await boot(async (_id, blocks, say) => {
+      const prompt = blocks.map((block) => block.text ?? '').join('\n')
+      prompts.push(prompt)
       if (prompts.length === 1) {
         await held
         throw new Error('runtime exploded')
       }
+      // The task answers; the coordinator's turn for the queued message stays silent.
+      if (!prompt.includes('<message id=')) say('The build is fixed.')
       return 'end_turn'
     })
     const scope = d.transportScopeForIntegrationIds(['int-bot-a'])

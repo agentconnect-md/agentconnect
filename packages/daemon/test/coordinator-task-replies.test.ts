@@ -327,9 +327,25 @@ describe('coordinator task results', () => {
       expect(deliver).not.toHaveBeenCalled()
       expect(await store.sessionMessages.pendingTaskReplies(agentId)).toEqual([])
       expect((await store.sessionMessages.received('msg-answered'))?.replyState).toBe('replied')
+      // A turn that posted only progress gave no answer there, so the coordinator still learns it ended without one.
+      const progressOnly = await input('msg-progress-only')
+      const commentary = new FinalReplyCollector()
+      commentary.onUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        _meta: { codex: { phase: 'commentary' } },
+        content: { type: 'text', text: 'Checking.' }
+      })
+      await collab.maybeInferParentReply(key, agentId, msg, progressOnly, {
+        reply: { text: 'Checking.', taskResult: commentary }
+      })
+      await collab.completeCoordinatorTaskInput(
+        { agentId, key, msg, outcome: 'completed', replayed: false },
+        progressOnly
+      )
+      expect(deliver).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'The task finished without a result.' }))
       const failed = await input('msg-failed')
       await collab.completeCoordinatorTaskInput({ agentId, key, msg, outcome: 'failed', replayed: false }, failed)
-      expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ text: 'The task failed.' }))
+      expect(deliver).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'The task failed.' }))
     } finally {
       await store.close()
     }

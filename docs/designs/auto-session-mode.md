@@ -624,10 +624,11 @@ Results do not themselves request replies and cannot be delegated as new tasks.
 A completed input that the task answered in the platform thread it was asked in returns nothing:
 the task's own reply there is the result, and a second copy from the coordinator would post the
 same answer twice in one thread. Its instructions say that its final response is posted in that
-thread for everyone there, not returned to the coordinator. A failed or interrupted input still
-returns its notice, and so does an input answered elsewhere: in a room of its own (§6.8), on a
-console page, or in webchat, whose task results are listed among the conversation's roots apart
-from the thread the task works in (§10).
+thread for everyone there, not returned to the coordinator. Still returned: the no-result notice
+of a turn that posted only progress, with no final answer; a failed or interrupted input's notice;
+and an input answered elsewhere: in a room of its own (§6.8), on a console page, or in webchat,
+whose task results are listed among the conversation's roots apart from the thread the task works
+in (§10).
 
 Each handoff frames the receiver as the task already selected by the coordinator. The original
 message remains intact, but instructions addressed to the coordinator about creating a task,
