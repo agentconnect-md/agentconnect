@@ -178,24 +178,18 @@ export function codexPermissionProfileConfig(
     agentFilesystemEntries.length > 0
       ? [`permissions.${PROFILE_IDS.agent}.filesystem=${tomlInlineTable(agentFilesystemEntries)}`]
       : []
-  // A writable `:root` beside a deny takes Codex's restricted Linux sandbox, whose root rebind remounts `/dev` nodev (openai/codex#16451), so with a deny full access keeps the workspace profile's writes.
-  const fullAccessFilesystem =
-    protectedRoots.length > 0 || readOnlyRoots.length > 0
-      ? [
-          `permissions.${PROFILE_IDS['agent-full-access']}.extends=":workspace"`,
-          ...(agentFilesystemEntries.length > 0
-            ? [`permissions.${PROFILE_IDS['agent-full-access']}.filesystem=${tomlInlineTable(agentFilesystemEntries)}`]
-            : [])
-        ]
-      : [
-          `permissions.${PROFILE_IDS['agent-full-access']}.filesystem=${tomlInlineTable([
-            [':root', 'write'],
-            ['/.git', 'write'],
-            ['/.agents', 'write'],
-            ['/.codex', 'write'],
-            ...sharedWriteRoots.map((root): [string, string] => [root, 'write'])
-          ])}`
-        ]
+  // Codex's restricted Linux sandbox recreates `/dev` after binding a writable `/` (openai/codex#48155); each metadata name it protects is opened at `/`, where it cannot create a mount point.
+  const fullAccessFilesystem = tomlInlineTable([
+    [':root', 'write'],
+    ['/.git', 'write'],
+    ['/.agents', 'write'],
+    ['/.codex', 'write'],
+    ['/.aws', 'write'],
+    ...sharedWriteRoots.map((root): [string, string] => [root, 'write']),
+    ...readOnlyRoots.map((root): [string, string] => [root, 'read']),
+    ...protectedRoots.map((root): [string, string] => [root, 'deny']),
+    ...helperCarveOut
+  ])
   // On Linux Codex's restricted network seccomp permits AF_UNIX socket()
   // creation but rejects connect(). Enable the inner network layer only when
   // the daemon deliberately provides the agent-scoped GitHub credential
@@ -219,7 +213,7 @@ export function codexPermissionProfileConfig(
       // Temporary until the bundled Codex includes the openai/codex#34115 fix:
       // Guardian approval can otherwise hide the canonical unified-exec process.
       ...(opts.disableUnifiedExec ? ['features.unified_exec=false'] : []),
-      ...fullAccessFilesystem,
+      `permissions.${PROFILE_IDS['agent-full-access']}.filesystem=${fullAccessFilesystem}`,
       `permissions.${PROFILE_IDS['agent-full-access']}.network.enabled=true`,
       `permissions.${PROFILE_IDS['agent-full-access']}.network.allow_local_binding=true`,
       `permissions.${PROFILE_IDS['agent-full-access']}.network.dangerously_allow_all_unix_sockets=true`
