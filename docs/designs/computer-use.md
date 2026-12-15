@@ -494,10 +494,12 @@ desktop daemon ◀────────────────────�
   `computer_*` tools on it are `packages/daemon/src/computer/tools.ts` (§5).
 - **A grant for a meeting.** A meeting join ([meeting-notetaker.md](meeting-notetaker.md) §4.1) asks with the same
   frame and an optional `meetingId`. The CP answers it only where the deployment has meetings on, for the Computer the
-  agent's Meetings setting picks and under the policy's `control` mode: a join drives its own browser, so a `view`
-  Computer refuses it. The token then also names the meeting, and it reaches that meeting's `computer-meeting-v1`
-  tools and nothing else; a token that names no meeting never reaches them. The `sessionId` is the session that
-  started the join.
+  agent's Meetings setting picks, while that Computer's heartbeat reports `computer-meeting-v1`, and under the policy's
+  `control` mode: a join drives its own browser, so a `view` Computer refuses it. The token then also names the
+  meeting and carries no `sh`, `fs` or `br` claim, so a desktop that predates the meeting claim reads it as a token
+  with none of them; a current desktop lets it reach that meeting's `computer-meeting-v1` tools and nothing else, and a
+  token that names no meeting never reaches them. The `sessionId` is the session that started the join. The
+  meeting's display is not a desktop, but it runs as the Computer's own user, so the shell tier (§5.7) reaches it.
 
 ### 3.8 Container form (Docker) [implemented]
 
