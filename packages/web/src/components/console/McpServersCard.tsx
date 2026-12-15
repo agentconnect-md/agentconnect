@@ -493,6 +493,7 @@ export function CreateMcpProviderModal({
   const { me } = useProfile()
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
+  const [transport, setTransport] = useState<'http' | 'sse'>('http')
   const [headers, setHeaders] = useState<HeaderRow[]>([{ name: '', value: '' }])
   const [auth, setAuth] = useState<'headers' | 'oauth2'>('headers')
   const [clientId, setClientId] = useState('')
@@ -509,9 +510,10 @@ export function CreateMcpProviderModal({
     setBusy(true)
     setErr(null)
     try {
-      const created = await createMcpProvider({
+      const input = {
         name: name.trim(),
         url: url.trim(),
+        transport,
         auth,
         // An oauth2 provider has no credential to store: the funnel supplies it.
         headers: auth === 'oauth2' ? [] : cleanHeaders(headers),
@@ -520,7 +522,8 @@ export function CreateMcpProviderModal({
         ...(sharing.visibility === 'restricted'
           ? { visibility: 'restricted' as const, sharedWith: sharing.sharedWith }
           : {})
-      })
+      }
+      const created = await createMcpProvider(input)
       // An oauth2 provider is not usable until it is connected, so go straight there
       // rather than leaving the operator on a tile that silently does nothing.
       if (auth === 'oauth2') {
@@ -575,6 +578,30 @@ export function CreateMcpProviderModal({
             <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
               {t('urlHint')}
             </span>
+          </div>
+          <div className="fld">
+            <span className="fldlbl">{t('transport')}</span>
+            <div className="flex gap-2">
+              {(
+                [
+                  ['http', t('transportHttp')],
+                  ['sse', t('transportSse')]
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  className={
+                    transport === value
+                      ? 'chip border-(--border-strong) bg-(--surface-hover) text-(--text-primary)'
+                      : 'chip'
+                  }
+                  onClick={() => setTransport(value)}
+                  type="button"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="fld">
             <span className="fldlbl">{t('authentication')}</span>

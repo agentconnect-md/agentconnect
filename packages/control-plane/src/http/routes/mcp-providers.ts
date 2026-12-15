@@ -10,7 +10,7 @@
  * minted grant key EXACTLY ONCE (like a personal API key). The `url` passes a static
  * SSRF gate here (the relay does the authoritative DNS-time guard on every call).
  *
- * v1 policy: `transport:'http'` only, `visibility:'org'` only, exactly one active
+ * Policy: `transport:'http'|'sse'`, `visibility:'org'` only, exactly one active
  * grant per provider. The daemon/relay push (double-push of proxy def + rc/mcp-assign)
  * is wired in a later step; this file is the persistence + REST edge.
  */
@@ -252,7 +252,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           tags: [Tag.Mcp],
           summary: 'Register an MCP provider',
           description:
-            'Register an org-level upstream MCP server (http transport, org visibility) and mint its bearer grant key. The grant key is returned exactly once and is never retrievable afterward; upstream header values go in and never come back. Rejected with 409 while any agent already enables an MCP server under the requested name — agents bind by name, so a new provider must not silently capture existing selections.',
+            'Register an org-level upstream MCP server (Streamable HTTP or legacy SSE transport, org visibility) and mint its bearer grant key. The grant key is returned exactly once and is never retrievable afterward; upstream header values go in and never come back. Rejected with 409 while any agent already enables an MCP server under the requested name — agents bind by name, so a new provider must not silently capture existing selections.',
           operationId: 'createMcpProvider',
           body: CreateMcpProviderBody,
           response: { 201: McpProviderCreatedDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
@@ -260,12 +260,6 @@ export function mcpProviderRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyViewerWrite(req, reply)) return
-        // v1 policy: http transport only (P3 lifts this, §6).
-        if (req.body.transport !== undefined && req.body.transport !== 'http') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'only the http transport is supported' })
-        }
         const blocked = blockedUpstreamUrl(req.body.url, deps.mcpOutboundAllowlist)
         if (blocked) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: blocked })
@@ -297,6 +291,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
             orgId: orgOf(req),
             name: req.body.name,
             url: req.body.url,
+            ...(req.body.transport ? { transport: req.body.transport } : {}),
             ...(req.body.ui !== undefined ? { ui: req.body.ui } : {}),
             ...(req.body.auth ? { auth: req.body.auth } : {}),
             ...(req.body.visibility ? { visibility: req.body.visibility } : {}),
