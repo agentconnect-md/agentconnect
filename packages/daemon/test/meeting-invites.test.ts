@@ -301,6 +301,23 @@ describe('the invite sweep', () => {
     await expect.poll(() => h.timers.length).toBe(0)
   })
 
+  it('leaves a replacement written while a join runs for its own time', async () => {
+    let release: ((result: MeetingJoinResult) => void) | undefined
+    const h = await harness({
+      now: START - 30_000,
+      join: () => new Promise<MeetingJoinResult>((resolve) => (release = resolve))
+    })
+    await h.scheduler.receive(mail(ics()))
+    const sweep = h.scheduler.sweep()
+    await expect.poll(() => release).toBeDefined()
+    const later = START + 2 * 60 * 60_000
+    await h.scheduler.receive(mail(ics({ sequence: 1, start: later, end: later + 3_600_000 })))
+    release!({ state: 'failed', reason: 'unsupported', message: 'cannot join' })
+    await sweep
+    expect(await h.row()).toMatchObject({ state: 'scheduled', startAt: later, sequence: 1 })
+    expect(h.notices).toEqual([])
+  })
+
   it('survives a restart: a new scheduler over the same store joins what was scheduled', async () => {
     const first = await harness()
     await first.scheduler.receive(mail(ics()))

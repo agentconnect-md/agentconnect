@@ -148,18 +148,17 @@ export class MeetingInvites {
     )
   }
 
-  /** Move a row on from `scheduled`; false when it was no longer scheduled. */
+  /** Move a row on from `scheduled` while it still names the event that was read; false once it moved on or was replaced. */
   async settle(
-    agentId: string,
-    uid: string,
+    invite: Pick<MeetingInviteRow, 'agentId' | 'uid' | 'code' | 'startAt' | 'endAt'>,
     state: Exclude<MeetingInviteState, 'scheduled'>,
     meetingId: string | null,
     now: number
   ): Promise<boolean> {
     const { changes } = await this.db.query(
       `UPDATE meeting_invite SET state = ?, meetingId = COALESCE(?, meetingId), updatedAt = ?
-        WHERE agentId = ? AND uid = ? AND state = 'scheduled'`,
-      [state, meetingId, now, agentId, uid]
+        WHERE agentId = ? AND uid = ? AND state = 'scheduled' AND code = ? AND startAt = ? AND endAt = ?`,
+      [state, meetingId, now, invite.agentId, invite.uid, invite.code, invite.startAt, invite.endAt]
     )
     return changes > 0
   }

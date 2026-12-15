@@ -183,11 +183,11 @@ export class MeetingInviteScheduler {
     const now = this.deps.now()
     const { agentId, uid } = invite
     if (invite.endAt <= now) {
-      await invites.settle(agentId, uid, 'skipped', null, now)
+      await invites.settle(invite, 'skipped', null, now)
       return
     }
     if (!this.deps.spec(agentId)) {
-      await invites.settle(agentId, uid, 'skipped', null, now)
+      await invites.settle(invite, 'skipped', null, now)
       this.deps.log.info(`meetings: invite ${uid} of ${agentId} skipped: Meetings are off for the agent`)
       return
     }
@@ -204,10 +204,10 @@ export class MeetingInviteScheduler {
       attendees: invite.attendees
     })
     if ('meetingId' in result) {
-      await invites.settle(agentId, uid, 'joined', result.meetingId, this.deps.now())
+      await invites.settle(invite, 'joined', result.meetingId, this.deps.now())
       return
     }
-    if (!(await invites.settle(agentId, uid, 'failed', null, this.deps.now()))) return
+    if (!(await invites.settle(invite, 'failed', null, this.deps.now()))) return
     await this.deps
       .notify(invite, inviteRefusalNotice(invite, result.message))
       .catch((error: unknown) => this.deps.log.warn(`meetings: invite ${uid} notice failed: ${messageOf(error)}`))
