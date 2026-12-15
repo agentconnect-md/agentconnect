@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { MEETINGS_FEATURE, type AgentMeetingsSpec } from '@agentconnect.md/protocol'
+import { MEETINGS_FEATURE, MEETING_TRANSCRIPT_READS_FEATURE, type AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { notesCoordinate } from '../src/notes/coordinate.js'
@@ -155,7 +155,7 @@ describe('a failed meeting tells its conversation', () => {
 
   it('as a durable system turn of the starting session that speaks for the requester', async () => {
     const inner = harness({ accepted: true })
-    await expect(inner.dispatchMeetingNotice(record, 'the notice')).resolves.toBe(true)
+    await expect(inner.dispatchMeetingNotice(record, 'the notice', 'admit_timeout')).resolves.toBe(true)
     const [agentId, message, integrationId, , callMeta, options] = inner.dispatch.mock.calls[0] as [
       string,
       NormalizedMessage,
@@ -178,9 +178,71 @@ describe('a failed meeting tells its conversation', () => {
   })
 
   it('answers false while the session cannot take it, and true once its session is gone', async () => {
-    await expect(harness({ accepted: false, reason: 'busy' }).dispatchMeetingNotice(record, 'n')).resolves.toBe(false)
+    await expect(
+      harness({ accepted: false, reason: 'busy' }).dispatchMeetingNotice(record, 'n', 'failed')
+    ).resolves.toBe(false)
     const gone = harness({ accepted: true })
-    await expect(gone.dispatchMeetingNotice({ ...record, sessionKey: 'another-key' }, 'n')).resolves.toBe(true)
+    await expect(gone.dispatchMeetingNotice({ ...record, sessionKey: 'another-key' }, 'n', 'failed')).resolves.toBe(
+      true
+    )
     expect(gone.dispatch).not.toHaveBeenCalled()
+  })
+})
+
+describe("a meeting's transcript and notes in a running daemon", () => {
+  it('advertises the transcript read and serves only the meetings it holds', async () => {
+    const { daemon, d } = await boot({ features: [MEETINGS_FEATURE], credential: true, spec: SPEC })
+    try {
+      expect(d.registrationFeatures()).toContain(MEETING_TRANSCRIPT_READS_FEATURE)
+      const record = {
+        meetingId: '55555555-5555-4555-8555-555555555555',
+        agentId: 'bot-a',
+        orgId: null,
+        code: 'abc-defg-hij',
+        requester: { kind: 'console', userId: 'user-1' },
+        requesterName: null,
+        sessionKey: 'webchat:c1:append:1:bot-a',
+        sessionId: 'session-1',
+        location: SPEC.location,
+        displayName: 'Notetaker',
+        instructions: null,
+        state: 'ended',
+        reason: null,
+        detail: null,
+        attempts: 1,
+        knockedAt: null,
+        joinedAt: Date.parse('2026-12-15T10:00:00.000Z'),
+        endedAt: Date.parse('2026-12-15T11:00:00.000Z'),
+        notifiedAt: null,
+        ownerId: null,
+        createdAt: Date.parse('2026-12-15T09:59:00.000Z'),
+        updatedAt: Date.parse('2026-12-15T11:00:00.000Z')
+      } satisfies MeetingRecord
+      await d.store.meetings.insert(record)
+      await d.store.meetings.appendTranscript({
+        meetingId: record.meetingId,
+        seq: 1,
+        startedAt: record.joinedAt,
+        endedAt: record.joinedAt + 10_000,
+        speaker: 'Alice',
+        text: 'hello'
+      })
+      const source = await d.meetingTranscriptSource('bot-a', record.meetingId)
+      expect(source).toMatchObject({ state: 'ended', title: 'Meeting abc-defg-hij · 2026-12-15' })
+      expect((await source.read(undefined, 10)).map((r: { text: string }) => r.text)).toEqual(['hello'])
+      expect(await d.meetingTranscriptSource('bot-b', record.meetingId)).toBeUndefined()
+      expect(await d.meetingTranscriptSource('bot-a', '66666666-6666-4666-8666-666666666666')).toBeUndefined()
+      // A console-started meeting has no chat platform of its own.
+      expect(await d.meetingNotesPlatform(record)).toBe('slack')
+      expect(
+        await d.meetingNotesPlatform({
+          ...record,
+          requester: { kind: 'member', platform: 'discord', integrationId: 'int-1', userId: 'U1' }
+        })
+      ).toBe('discord')
+      expect(d.notesLink('art-1')).toMatch(/\/notes\/art-1$/)
+    } finally {
+      await daemon.stop()
+    }
   })
 })

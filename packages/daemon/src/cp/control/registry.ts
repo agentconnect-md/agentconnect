@@ -85,7 +85,12 @@ import {
 } from './session.js'
 import { runtimeCommands, skillsLocal, type SkillsControlDeps } from './skills.js'
 import { taskList, type TaskControlDeps } from './task.js'
-import { notesSourceMedia, notesSourceMessages, type NotesSourceControlDeps } from './notes-source.js'
+import {
+  notesSourceMedia,
+  notesSourceMeeting,
+  notesSourceMessages,
+  type NotesSourceControlDeps
+} from './notes-source.js'
 import {
   assistantActivityRead,
   assistantActivityWrite,
@@ -212,6 +217,7 @@ export const CONTROL_HANDLERS: Map<string, ControlHandler<ControlDeps>> = new Ma
   ['session/tool-body', sessionToolBody],
   ['notes/source/messages', notesSourceMessages],
   ['notes/source/media', notesSourceMedia],
+  ['notes/source/meeting', notesSourceMeeting],
   ['workspace/list', workspaceList],
   ['workspace/read', workspaceRead],
   ['workspace/write', workspaceWrite],

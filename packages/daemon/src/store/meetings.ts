@@ -30,6 +30,26 @@ export const MEETING_SCHEMA = `
       );
       CREATE INDEX IF NOT EXISTS meeting_agent_code ON meeting (agentId, code);
       CREATE INDEX IF NOT EXISTS meeting_session ON meeting (sessionKey);
+      CREATE TABLE IF NOT EXISTS meeting_transcript (
+        meetingId TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        startedAt INTEGER NOT NULL,
+        endedAt INTEGER NOT NULL,
+        speaker TEXT,
+        text TEXT,
+        PRIMARY KEY (meetingId, seq)
+      );
+      CREATE TABLE IF NOT EXISTS meeting_notes (
+        meetingId TEXT PRIMARY KEY,
+        agentId TEXT NOT NULL,
+        artifactId TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        coveredAt INTEGER,
+        notifiedAt INTEGER,
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS meeting_notes_agent ON meeting_notes (agentId);
 `
 
 /** The states a meeting can still leave; the others are final. */
@@ -78,6 +98,35 @@ export interface MeetingProgress {
   endedAt?: number | null
 }
 
+/** One stretch of a meeting's transcript: a transcribed chunk, or a gap (null text) where audio was lost or not transcribed. */
+export interface MeetingTranscriptRow {
+  meetingId: string
+  seq: number
+  startedAt: number
+  endedAt: number
+  speaker: string | null
+  text: string | null
+}
+
+/** A meeting's notes: owed once its transcript is complete, covered once a run ends, and whether its conversation was given the link. */
+export interface MeetingNotesRow {
+  meetingId: string
+  agentId: string
+  artifactId: string | null
+  attempts: number
+  coveredAt: number | null
+  notifiedAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+/** How a meeting's notes run ended, as the record keeps it. */
+export type MeetingNotesOutcome =
+  { kind: 'covered'; artifactId: string | null } | { kind: 'failed'; final?: boolean } | { kind: 'gone' }
+
+/** Runs for one meeting's notes before they are given up. */
+export const MEETING_NOTES_MAX_ATTEMPTS = 3
+
 export interface MeetingDatabase {
   query(sql: string, params: unknown[]): Promise<StoreQueryResult>
 }
@@ -88,6 +137,36 @@ const COLUMNS =
 
 const optNum = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value))
 const optStr = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+
+function transcriptRowOf(raw: unknown): MeetingTranscriptRow {
+  const row = raw as Record<string, unknown>
+  return {
+    meetingId: String(row.meetingId),
+    seq: Number(row.seq),
+    startedAt: Number(row.startedAt),
+    endedAt: Number(row.endedAt),
+    speaker: optStr(row.speaker),
+    text: optStr(row.text)
+  }
+}
+
+const NOTES_COLUMNS = 'meetingId, agentId, artifactId, attempts, coveredAt, notifiedAt, createdAt, updatedAt'
+
+function notesRowOf(raw: unknown): MeetingNotesRow {
+  const row = raw as Record<string, unknown>
+  return {
+    meetingId: String(row.meetingId),
+    agentId: String(row.agentId),
+    artifactId: optStr(row.artifactId),
+    attempts: Number(row.attempts ?? 0),
+    coveredAt: optNum(row.coveredAt),
+    notifiedAt: optNum(row.notifiedAt),
+    createdAt: Number(row.createdAt),
+    updatedAt: Number(row.updatedAt)
+  }
+}
+
+const inList = (values: readonly string[]) => values.map(() => '?').join(', ')
 
 function rowOf(raw: unknown): MeetingRecord {
   const row = raw as Record<string, unknown>
@@ -220,7 +299,126 @@ export class MeetingRecords {
     await this.db.query('UPDATE meeting SET notifiedAt = ? WHERE meetingId = ?', [at, meetingId])
   }
 
+  /** Append one stretch of the transcript; a seq already written is kept. */
+  async appendTranscript(row: MeetingTranscriptRow): Promise<void> {
+    await this.db.query(
+      `INSERT INTO meeting_transcript (meetingId, seq, startedAt, endedAt, speaker, text) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (meetingId, seq) DO NOTHING`,
+      [row.meetingId, row.seq, row.startedAt, row.endedAt, row.speaker, row.text]
+    )
+  }
+
+  /** Transcript rows, gaps included, newest first, before `beforeSeq` when given. */
+  async transcript(meetingId: string, beforeSeq: number | undefined, limit: number): Promise<MeetingTranscriptRow[]> {
+    const { rows } = await this.db.query(
+      `SELECT meetingId, seq, startedAt, endedAt, speaker, text FROM meeting_transcript
+        WHERE meetingId = ?${beforeSeq === undefined ? '' : ' AND seq < ?'} ORDER BY seq DESC LIMIT ?`,
+      beforeSeq === undefined ? [meetingId, limit] : [meetingId, beforeSeq, limit]
+    )
+    return rows.map(transcriptRowOf)
+  }
+
+  /** The transcript is complete, so the meeting's notes are owed; a second call changes nothing. */
+  async transcriptComplete(meeting: Pick<MeetingRecord, 'meetingId' | 'agentId'>, now: number): Promise<void> {
+    await this.db.query(
+      `INSERT INTO meeting_notes (${NOTES_COLUMNS}) VALUES (?, ?, NULL, 0, NULL, NULL, ?, ?)
+       ON CONFLICT (meetingId) DO NOTHING`,
+      [meeting.meetingId, meeting.agentId, now, now]
+    )
+  }
+
+  async notes(meetingId: string): Promise<MeetingNotesRow | undefined> {
+    const { rows } = await this.db.query(`SELECT ${NOTES_COLUMNS} FROM meeting_notes WHERE meetingId = ?`, [meetingId])
+    return rows[0] ? notesRowOf(rows[0]) : undefined
+  }
+
+  /** Notes of these agents still to run: not covered, attempts left, and a failed one only after `retryBefore`. */
+  async notesOwed(filter: { agentIds: readonly string[]; since: number; retryBefore: number }) {
+    if (filter.agentIds.length === 0) return []
+    const { rows } = await this.db.query(
+      `SELECT ${NOTES_COLUMNS} FROM meeting_notes
+        WHERE agentId IN (${inList(filter.agentIds)}) AND coveredAt IS NULL AND attempts < ? AND createdAt >= ?
+          AND (attempts = 0 OR updatedAt <= ?)
+        ORDER BY createdAt`,
+      [...filter.agentIds, MEETING_NOTES_MAX_ATTEMPTS, filter.since, filter.retryBefore]
+    )
+    return rows.map(notesRowOf)
+  }
+
+  /** Written notes whose conversation has not yet been given the link. */
+  async linksOwed(filter: { agentIds: readonly string[]; since: number }): Promise<MeetingNotesRow[]> {
+    if (filter.agentIds.length === 0) return []
+    const { rows } = await this.db.query(
+      `SELECT ${NOTES_COLUMNS} FROM meeting_notes
+        WHERE agentId IN (${inList(filter.agentIds)}) AND artifactId IS NOT NULL AND coveredAt >= ? AND notifiedAt IS NULL
+        ORDER BY coveredAt`,
+      [...filter.agentIds, filter.since]
+    )
+    return rows.map(notesRowOf)
+  }
+
+  /** Record how a notes run ended. */
+  async notesRan(meetingId: string, outcome: MeetingNotesOutcome, now: number): Promise<void> {
+    if (outcome.kind === 'covered') {
+      await this.db.query(
+        'UPDATE meeting_notes SET coveredAt = ?, artifactId = COALESCE(?, artifactId), updatedAt = ? WHERE meetingId = ?',
+        [now, outcome.artifactId, now, meetingId]
+      )
+      return
+    }
+    const attempts = outcome.kind === 'failed' && outcome.final ? String(MEETING_NOTES_MAX_ATTEMPTS) : 'attempts + 1'
+    const forget = outcome.kind === 'gone' ? ', artifactId = NULL' : ''
+    await this.db.query(`UPDATE meeting_notes SET attempts = ${attempts}${forget}, updatedAt = ? WHERE meetingId = ?`, [
+      now,
+      meetingId
+    ])
+  }
+
+  async notesNotified(meetingId: string, at: number): Promise<void> {
+    await this.db.query('UPDATE meeting_notes SET notifiedAt = ? WHERE meetingId = ?', [at, meetingId])
+  }
+
+  /** Final meetings that reached the call, whose notes were never made owed: a stop or a lapsed member cut their transcript short. */
+  async uncompleted(filter: {
+    ownerId?: string
+    notOwnerId?: string
+    agentIds?: readonly string[]
+    since: number
+  }): Promise<MeetingRecord[]> {
+    const where = [
+      `state IN ('ended', 'failed')`,
+      'joinedAt IS NOT NULL',
+      'updatedAt >= ?',
+      'NOT EXISTS (SELECT 1 FROM meeting_notes n WHERE n.meetingId = meeting.meetingId)'
+    ]
+    const params: unknown[] = [filter.since]
+    if (filter.ownerId !== undefined) {
+      where.push('ownerId = ?')
+      params.push(filter.ownerId)
+    }
+    if (filter.notOwnerId !== undefined) {
+      where.push('(ownerId IS NULL OR ownerId <> ?)')
+      params.push(filter.notOwnerId)
+    }
+    if (filter.agentIds) {
+      if (filter.agentIds.length === 0) return []
+      where.push(`agentId IN (${inList(filter.agentIds)})`)
+      params.push(...filter.agentIds)
+    }
+    const { rows } = await this.db.query(
+      `SELECT ${COLUMNS} FROM meeting WHERE ${where.join(' AND ')} ORDER BY createdAt`,
+      params
+    )
+    return rows.map(rowOf)
+  }
+
+  /** The agent's meetings go, with their transcripts and notes records. */
   async deleteForAgent(agentId: string): Promise<number> {
+    await this.db.query(
+      'DELETE FROM meeting_transcript WHERE meetingId IN (SELECT meetingId FROM meeting WHERE agentId = ?)',
+      [agentId]
+    )
+    await this.db.query('DELETE FROM meeting_notes WHERE agentId = ?', [agentId])
     return (await this.db.query('DELETE FROM meeting WHERE agentId = ?', [agentId])).changes
   }
 }

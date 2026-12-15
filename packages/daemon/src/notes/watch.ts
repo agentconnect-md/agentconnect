@@ -130,6 +130,13 @@ export class NotesWatch {
     }
   }
 
+  /** Run other notes work of the agent, such as a meeting's, unless one of its runs is under way; undefined when one is. */
+  exclusive<T>(agentId: string, work: () => Promise<T>): Promise<T> | undefined {
+    if (this.running.has(agentId)) return undefined
+    this.running.add(agentId)
+    return work().finally(() => this.running.delete(agentId))
+  }
+
   /** Start the agent's longest-quiet due conversation unless one of its runs is under way; the next follows a success, a retry waits for a later look. */
   private next(agentId: string): void {
     if (this.running.has(agentId)) return

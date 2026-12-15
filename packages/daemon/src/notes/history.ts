@@ -7,6 +7,15 @@ import type { SessionContext, ToolHandler } from '../mcp/ops/context.js'
 import { isNotesCoordinate } from './coordinate.js'
 import { archiveGapWithin, notesMessages, quotedMessages } from './prompt.js'
 import type { NotesConnection, NotesJob } from './watch.js'
+import type { MeetingTranscriptRow } from '../store/meetings.js'
+import {
+  MAX_LISTED_GAPS,
+  MEETING_READ_PAGE,
+  isoTime,
+  quotedTranscript,
+  type MeetingNotesJob,
+  type MeetingTranscriptReader
+} from './meeting.js'
 
 /** Messages one call returns when it names no limit, and the most it may name. */
 export const NOTES_HISTORY_DEFAULT_LIMIT = 50
@@ -38,7 +47,7 @@ export const NOTES_HISTORY_ARGS = z.object({
 export const NOTES_HISTORY_TOOL: ToolDescriptor = {
   name: 'readConversationHistory',
   description:
-    'Read earlier messages of the conversation these notes are for, newest first in pages, as quoted data. ' +
+    'Read earlier messages of the conversation or meeting these notes are for, newest first in pages, as quoted data. ' +
     'Pass the `cursor` a call returns to read further back.',
   inputSchema: obj({
     before: { type: 'string', description: 'An ISO time to start before; omit for the newest.' },
@@ -52,9 +61,14 @@ export const NOTES_HISTORY_TOOL: ToolDescriptor = {
   })
 }
 
-/** The live notes run a session belongs to: the job it was started for and the connection it reads through. */
+/** A live notes run: an archived conversation read through its bot's connection, or a meeting read from the store. */
+export type NotesLiveRun =
+  | { kind: 'archive'; job: NotesJob; conn: NotesConnection }
+  | { kind: 'meeting'; job: MeetingNotesJob; read: MeetingTranscriptReader }
+
+/** The live notes run a session belongs to: the job it was started for and what it reads through. */
 export interface NotesHistoryDeps {
-  notesRun?(ctx: SessionContext): Promise<{ job: NotesJob; conn: NotesConnection } | undefined>
+  notesRun?(ctx: SessionContext): Promise<NotesLiveRun | undefined>
 }
 
 /** One page of the run's own conversation from `cursor` or `before`, never past the activity the run is for, as quoted data. */
@@ -124,5 +138,58 @@ export const readConversationHistory: ToolHandler<NotesHistoryDeps> = async (ctx
   const run = isNotesCoordinate(ctx.thread) ? await deps.notesRun?.(ctx) : undefined
   if (!run)
     throw new Error('readConversationHistory: this session is not a live notes run, so it has no conversation to read.')
+  if (run.kind === 'meeting') return await readMeetingHistory(run.read, run.job, a)
   return await readNotesHistory(run.conn, run.job, a)
+}
+
+/** One page of the run's own meeting, newest first from `cursor` or `before`, as quoted data. */
+export async function readMeetingHistory(
+  read: MeetingTranscriptReader,
+  job: MeetingNotesJob,
+  args: z.output<typeof NOTES_HISTORY_ARGS>,
+  nonce?: string
+): Promise<string> {
+  const limit = args.limit ?? NOTES_HISTORY_DEFAULT_LIMIT
+  // A cursor `<seq>.0` reads the segments before that seq.
+  let before = args.cursor ? Number(args.cursor.split('.')[0]) : undefined
+  const until = args.cursor === undefined && args.before !== undefined ? Date.parse(args.before) : undefined
+  const kept: MeetingTranscriptRow[] = []
+  const gaps: MeetingTranscriptRow[] = []
+  let budget = NOTES_HISTORY_MAX_TEXT_CHARS
+  let more = false
+  let next: number | undefined
+  scan: for (;;) {
+    const rows = await read.transcript(job.meeting.meetingId, before, MEETING_READ_PAGE)
+    for (const row of rows) {
+      if (until !== undefined && row.startedAt >= until) continue
+      if (kept.length >= limit || (row.text !== null && row.text.length > budget)) {
+        more = true
+        break scan
+      }
+      if (row.text === null) gaps.push(row)
+      else {
+        budget -= row.text.length
+        kept.push(row)
+      }
+      next = row.seq
+    }
+    if (rows.length < MEETING_READ_PAGE) break
+    before = rows[rows.length - 1]!.seq
+  }
+  const segments = kept.reverse()
+  const listed = gaps.reverse().slice(0, MAX_LISTED_GAPS)
+  const header = [
+    segments.length
+      ? `Segments: ${segments.length}, from ${isoTime(segments[0]!.startedAt)} to ${isoTime(segments[segments.length - 1]!.endedAt)}, oldest first.`
+      : 'Segments: none.',
+    more && next !== undefined
+      ? `There are earlier segments: pass cursor ${JSON.stringify(`${next}.0`)} to read them.`
+      : 'The transcript holds no earlier segments.',
+    ...(listed.length
+      ? [
+          `Audio was lost or not transcribed from ${listed.map((g) => `${isoTime(g.startedAt)} to ${isoTime(g.endedAt)}`).join(', ')}.`
+        ]
+      : [])
+  ]
+  return [...header, ...quotedTranscript(segments, nonce)].join('\n')
 }

@@ -3,7 +3,7 @@ import { NOBODY, type ReadAsker, type TurnAskers } from '../assistant/place-acce
 import type { SessionContext } from '../mcp/ops/context.js'
 import { meetingCoordinateAllowed, type MeetingToolDeps } from '../mcp/ops/meetings.js'
 import type { MeetingRecord } from '../store/meetings.js'
-import { meetingView, type Meetings } from './service.js'
+import { meetingView, type Meetings, type MeetingView } from './service.js'
 
 export interface MeetingSessionDeps {
   meetings: Meetings
@@ -30,6 +30,14 @@ const STATE_HINTS: Record<MeetingRecord['state'], string> = {
   in_call: 'The notetaker is in the call, transcribing.',
   ended: 'The notetaker has left the meeting.',
   failed: 'The notetaker could not stay in the meeting; tell the people here the reason and what to do next.'
+}
+
+// What the notes of a meeting that ended say to the model.
+function notesHint(notes: MeetingView['notes']): string[] {
+  if (!notes) return []
+  if (notes.state === 'written') return [`Its notes are in Notes: ${notes.link}`]
+  if (notes.state === 'writing') return ['Its notes are being written; getMeeting returns their link once they are.']
+  return ['No notes were written for it.']
 }
 
 /** The `meetings` port the bridge tools call, over the daemon's meetings. */
@@ -62,7 +70,8 @@ export class MeetingSessionTools implements NonNullable<MeetingToolDeps['meeting
 
   async get(ctx: SessionContext, meetingId: string): Promise<unknown> {
     const record = await this.record(ctx, meetingId)
-    return { ...meetingView(record), message: STATE_HINTS[record.state] }
+    const notes = await this.deps.meetings.notesOf(record).catch(() => undefined)
+    return { ...meetingView(record, notes), message: [STATE_HINTS[record.state], ...notesHint(notes)].join(' ') }
   }
 
   async leave(ctx: SessionContext, meetingId: string): Promise<unknown> {

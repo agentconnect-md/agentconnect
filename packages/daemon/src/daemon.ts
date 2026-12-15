@@ -190,6 +190,8 @@ import {
   type AgentCronResult,
   CAPABILITY_REQUESTS_FEATURE,
   MEETINGS_FEATURE,
+  MEETING_TRANSCRIPT_READS_FEATURE,
+  NOTES_MEETING_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
   CAPABILITY_REQUESTS_V3_FEATURE,
   CAPABILITY_REQUESTS_V4_FEATURE,
@@ -1497,6 +1499,9 @@ import type { CapabilityCardRow } from './store/capability-cards.js'
 import { capabilityRequestToolsFor } from './mcp/ops/capability-requests.js'
 import { meetingToolsFor } from './mcp/ops/meetings.js'
 import { Meetings } from './meetings/service.js'
+import { MeetingNotes } from './meetings/notes.js'
+import { meetingNotesTitle } from './notes/meeting.js'
+import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcription.js'
 import { MeetingSessionTools } from './meetings/tools.js'
 import { connectComputerMcp } from './computer/data-plane.js'
 import type { MeetingRecord } from './store/meetings.js'
@@ -2859,10 +2864,45 @@ export class Daemon {
         }
       }
     },
-    notify: (record, text) => this.dispatchMeetingNotice(record, text),
+    notify: (record, text) => this.dispatchMeetingNotice(record, text, record.reason ?? 'failed'),
+    // §4.3: the agent's daemon transcribes with the organization's `openai` connection; the key never goes to the Computer.
+    transcription: {
+      credentials: async (agentId) => {
+        if (!this.cpClient) throw new Error('control plane unavailable')
+        return (await this.cpClient.requestProviderCredentials({ agentId, provider: 'openai' })).credentials
+      },
+      transcribe: (credentials, audio, prompt, signal) =>
+        transcribeChunk({ credentials, model: this.meetingTranscriptionModel, audio, prompt, signal })
+    },
+    transcriptDone: () =>
+      void this.meetingNotes.sweep().catch((err) => this.log.warn(`meeting notes: ${formatErr(err)}`)),
+    notesLink: (_agentId, artifactId) => this.notesLink(artifactId),
     now: () => this.clock.now(),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
   })
+  private readonly meetingTranscriptionModel = meetingTranscriptionModel()
+  /** A meeting's notes (meeting-notetaker.md §6): one run once its transcript is complete, and the link to its conversation. */
+  private meetingNotesService?: MeetingNotes
+  private get meetingNotes(): MeetingNotes {
+    this.meetingNotesService ??= new MeetingNotes({
+      records: () => this.store.meetings,
+      agents: () => this.agents.values(),
+      mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
+      available: () =>
+        !this.draining &&
+        notesServed(this.cpClient) &&
+        this.cpClient?.supportsServerFeature?.(NOTES_MEETING_FEATURE) === true,
+      spec: (agentId) => this.agents.get(agentId)?.meetings,
+      exclusive: (agentId, work) => this.notesWatch.exclusive(agentId, work),
+      run: (job) => this.notesRuns.runMeeting(job),
+      zoneOf: (meeting) => this.personTimeZone(meeting.agentId, meeting.requester),
+      notify: (meeting, text) => this.dispatchMeetingNotice(meeting, text, 'notes'),
+      notesLink: (_agentId, artifactId) => this.notesLink(artifactId),
+      now: () => this.clock.now(),
+      log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
+    })
+    return this.meetingNotesService
+  }
   private readonly meetingTools = new MeetingSessionTools({
     meetings: this.meetings,
     askers: (ctx) => this.readAskersFor(ctx),
@@ -11091,6 +11131,8 @@ export class Daemon {
       NOTES_SOURCE_READS_FEATURE,
       // Lists a source message's held media and serves its bytes in slices (notes.md §7.3); static.
       NOTES_SOURCE_MEDIA_FEATURE,
+      // Reads a meeting's stored transcript for its notes page (meeting-notetaker.md §6); static.
+      MEETING_TRANSCRIPT_READS_FEATURE,
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
       FOLLOW_UP_TASKS_V1_FEATURE,
       // Ends a follow-up by its id before its first check, and reads one task by its session; static.
@@ -13669,6 +13711,8 @@ export class Daemon {
       await this.reminders.sweep().catch((err) => this.log.warn(`reminder sweep failed: ${formatErr(err)}`))
       await this.sweepComeBacks().catch((err) => this.log.warn(`follow-up come-back sweep failed: ${formatErr(err)}`))
       void this.notesWatch.sweep().catch((err) => this.log.warn(`notes sweep failed: ${formatErr(err)}`))
+      // A meeting's notes and their link, retried here (meeting-notetaker.md §6).
+      void this.meetingNotes.sweep().catch((err) => this.log.warn(`meeting notes sweep failed: ${formatErr(err)}`))
       await this.sweepWorkCanvases().catch((err) => this.log.warn(`work canvas sweep failed: ${formatErr(err)}`))
       // A sub-session failure report whose admission was refused is retried here (assistant-mode.md §5.7).
       await this.collab
@@ -13692,11 +13736,36 @@ export class Daemon {
   private get notesRuns(): NotesRuns {
     this.notesRunsService ??= new NotesRuns({
       platformOf: (integrationId) => this.integrationConfigById(integrationId)?.platform,
+      meetingPlatform: (job) => this.meetingNotesPlatform(job.meeting),
+      meetingTranscript: {
+        transcript: (meetingId, before, limit) => this.store.meetings.transcript(meetingId, before, limit)
+      },
       dispatch: (agentId, msg, onSessionReady) =>
         this.dispatch(agentId, msg, undefined, undefined, undefined, { onSessionReady }),
       newId: () => randomUUID()
     })
     return this.notesRunsService
+  }
+
+  /** The platform a meeting's notes run is reported on: the starting conversation's chat platform, the requester's, else the legacy headless default. */
+  private async meetingNotesPlatform(meeting: MeetingRecord): Promise<string> {
+    const session = await this.store.getSession(meeting.sessionKey).catch(() => undefined)
+    if (session?.platform && originKindOf(session.platform) === 'chat') return session.platform
+    // A console-started meeting has no chat platform; headless runs without one report as `slack`, as a target-less schedule does.
+    return meeting.requester.kind === 'member' ? meeting.requester.platform : 'slack'
+  }
+
+  /** A meeting this daemon holds, for the console's transcript read (meeting-notetaker.md §6); undefined for any other. */
+  private async meetingTranscriptSource(agentId: string, meetingId: string) {
+    if (!this.agents.has(agentId)) return undefined
+    const meeting = await this.store.meetings.get(agentId, meetingId)
+    if (!meeting) return undefined
+    const zone = await this.personTimeZone(agentId, meeting.requester).catch(() => undefined)
+    return {
+      state: meeting.state,
+      title: meetingNotesTitle(meeting, zone),
+      read: (before: number | undefined, limit: number) => this.store.meetings.transcript(meetingId, before, limit)
+    }
   }
 
   /** The Notes watch (notes.md §4.1), built on first use over the live store; it looks on the check sweep, every five minutes per bot. */
@@ -14778,8 +14847,8 @@ export class Daemon {
     })
   }
 
-  /** A failed meeting's notice (meeting-notetaker.md §3) as a durable system turn of the session that started it; false when it cannot take it now. */
-  private async dispatchMeetingNotice(record: MeetingRecord, text: string): Promise<boolean> {
+  /** A meeting's notice, its failure (§3) or its notes' link (§6), as a durable system turn of the session that started it; false when it cannot take it now. */
+  private async dispatchMeetingNotice(record: MeetingRecord, text: string, kind: string): Promise<boolean> {
     if (this.draining) return false
     const session = await this.store.getSession(record.sessionKey)
     // The session went with retention: there is nothing left to tell.
@@ -14790,7 +14859,7 @@ export class Daemon {
         ? this.integrationIdForSessionTransport(record.agentId, session.platform, session.transportScope)
         : undefined
     if (originKind === 'chat' && (!integrationId || !this.connForIntegration(integrationId))) return false
-    const deliveryId = `meeting:${record.meetingId}:${record.reason ?? 'failed'}`
+    const deliveryId = `meeting:${record.meetingId}:${kind}`
     const msg: NormalizedMessage = {
       msgId: deliveryId,
       traceId: deliveryId,
@@ -29268,6 +29337,12 @@ export class Daemon {
     })
   }
 
+  /** The console page of a notes artifact: `<base>/<orgSlug>/notes/<artifactId>`. */
+  private notesLink(artifactId: string): string {
+    const orgSeg = this.cpOrgSlug ? `/${encodeURIComponent(this.cpOrgSlug)}` : ''
+    return `${this.webAppBase()}${orgSeg}/notes/${encodeURIComponent(artifactId)}`
+  }
+
   /** The console deep link to an agent: `<base>/<orgSlug>/agents/<agentId>`. Same
    *  org-segment rule as {@link sessionLink}. */
   private agentLink(agentId: string): string {
@@ -35623,6 +35698,7 @@ export class Daemon {
       childSessionStatusProbe: (probe) => this.collab.childSessionStatusProbe(probe),
       resolveSharedImage: (req) => this.resolveSharedImage(req),
       connectionForIntegration: (integrationId) => this.anyConnForIntegration(integrationId),
+      meetingTranscriptSource: (agentId, meetingId) => this.meetingTranscriptSource(agentId, meetingId),
       dispatchPullRequestFeedback: (req) => this.dispatchPullRequestFeedback(req),
       listBackgroundTasks: (req) => this.listBackgroundTasks(req),
       decideAssistantDraft: (input) => this.drafts.decideFromConsole(input),

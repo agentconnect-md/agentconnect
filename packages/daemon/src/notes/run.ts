@@ -4,10 +4,22 @@ import type { NormalizedMessage } from '../messages/normalized.js'
 import { notesCoordinate } from './scope.js'
 import { notesPrompt, readForNotes } from './prompt.js'
 import type { NotesConnection, NotesJob, NotesRunResult } from './watch.js'
+import type { NotesLiveRun } from './history.js'
+import {
+  meetingNotesPrompt,
+  meetingNotesRunMessage,
+  readMeetingForNotes,
+  type MeetingNotesJob,
+  type MeetingTranscriptReader
+} from './meeting.js'
 
 export interface NotesRunDeps {
   /** The platform of the bot the conversation was archived for. */
   platformOf(integrationId: string): string | undefined
+  /** The platform a meeting's run is reported on. */
+  meetingPlatform?(job: MeetingNotesJob): Promise<string>
+  /** Where a meeting's transcript is read from. */
+  meetingTranscript?: MeetingTranscriptReader
   /** Start the turn and await its end; the session's outward id arrives once it exists, null means no turn ran to its end. */
   dispatch(agentId: string, msg: NormalizedMessage, onSessionReady: (sessionId: string) => void): Promise<string | null>
   newId(): string
@@ -49,8 +61,8 @@ export class NotesRuns {
   private readonly gone = new Set<string>()
   // The notes each live run was told to fetch, by its session's outward id.
   private readonly given = new Map<string, string>()
-  // The job and connection each live run reads its own conversation through, by its session's outward id.
-  private readonly live = new Map<string, { job: NotesJob; conn: NotesConnection }>()
+  // What each live run reads its own conversation or meeting through, by its session's outward id.
+  private readonly live = new Map<string, NotesLiveRun>()
 
   constructor(private readonly deps: NotesRunDeps) {}
 
@@ -60,18 +72,39 @@ export class NotesRuns {
     const reading = await readForNotes(conn, job)
     const runId = this.deps.newId()
     const msg = notesRunMessage(job, platform, runId, notesPrompt(job, reading), `Notes: ${reading.name}`)
+    return await this.dispatched(job.agentId, msg, job.artifactId, { kind: 'archive', job, conn })
+  }
+
+  /** A meeting's run over its stored transcript; a meeting nothing was transcribed of covers nothing and starts no run. */
+  async runMeeting(job: MeetingNotesJob): Promise<NotesRunResult> {
+    const read = this.deps.meetingTranscript
+    if (!read || !this.deps.meetingPlatform) return false
+    const reading = await readMeetingForNotes(read, job.meeting.meetingId)
+    if (reading.segments.length === 0) return {}
+    const runId = this.deps.newId()
+    const platform = await this.deps.meetingPlatform(job)
+    const msg = meetingNotesRunMessage(job, platform, runId, meetingNotesPrompt(job, reading))
+    return await this.dispatched(job.agentId, msg, job.artifactId, { kind: 'meeting', job, read })
+  }
+
+  private async dispatched(
+    agentId: string,
+    msg: NormalizedMessage,
+    artifactId: string | undefined,
+    live: NotesLiveRun
+  ): Promise<NotesRunResult> {
     let sessionId: string | undefined
     try {
-      const done = await this.deps.dispatch(job.agentId, msg, (id) => {
+      const done = await this.deps.dispatch(agentId, msg, (id) => {
         sessionId = id
         this.published.set(id, undefined)
-        this.live.set(id, { job, conn })
-        if (job.artifactId) this.given.set(id, job.artifactId)
+        this.live.set(id, live)
+        if (artifactId) this.given.set(id, artifactId)
       })
       if (sessionId && this.refused.has(sessionId)) return 'refused'
-      const artifactId = sessionId ? this.published.get(sessionId) : undefined
+      const published = sessionId ? this.published.get(sessionId) : undefined
       if (done === null) return false
-      return artifactId ? { artifactId } : sessionId && this.gone.has(sessionId) ? 'gone' : {}
+      return published ? { artifactId: published } : sessionId && this.gone.has(sessionId) ? 'gone' : {}
     } finally {
       if (sessionId) this.published.delete(sessionId)
       if (sessionId) this.refused.delete(sessionId)
@@ -81,8 +114,8 @@ export class NotesRuns {
     }
   }
 
-  /** The job and connection of the live run a session is, else undefined: what its history read may reach. */
-  runOf(sessionId: string): { job: NotesJob; conn: NotesConnection } | undefined {
+  /** What the live run a session is reads through, else undefined: what its history read may reach. */
+  runOf(sessionId: string): NotesLiveRun | undefined {
     return this.live.get(sessionId)
   }
 

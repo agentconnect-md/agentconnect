@@ -116,6 +116,116 @@ describe('meeting records', () => {
     expect(await store.meetings.get('agent-c', started.meetingId)).toBeUndefined()
   })
 
+  it('keeps a transcript with its gaps, newest first, and deletes it with the agent or the session', async () => {
+    store = await openTestStore()
+    const record = meeting({ sessionKey: 'webchat:conv-9:conv-9:agent-a' })
+    await store.meetings.insert(record)
+    const row = (n: number, text: string | null) => ({
+      meetingId: record.meetingId,
+      seq: n,
+      startedAt: n * 10_000,
+      endedAt: n * 10_000 + 10_000,
+      speaker: text ? 'Alice' : null,
+      text
+    })
+    for (const r of [row(1, 'one'), row(2, null), row(3, 'three')]) await store.meetings.appendTranscript(r)
+    await store.meetings.appendTranscript({ ...row(3, 'again') })
+    expect(await store.meetings.transcript(record.meetingId, undefined, 10)).toEqual([
+      row(3, 'three'),
+      row(2, null),
+      row(1, 'one')
+    ])
+    expect((await store.meetings.transcript(record.meetingId, 3, 1)).map((r) => r.seq)).toEqual([2])
+    await store.meetings.transcriptComplete(record, 5_000)
+    expect(await store.meetings.deleteForAgent('agent-a')).toBe(1)
+    expect(await store.meetings.transcript(record.meetingId, undefined, 10)).toEqual([])
+    expect(await store.meetings.notes(record.meetingId)).toBeUndefined()
+
+    const key = 'webchat:conv-4:conv-4:agent-c'
+    await store.upsertSession({
+      key,
+      agentId: 'agent-c',
+      platform: 'webchat',
+      channel: 'conv-4',
+      thread: 'conv-4',
+      acpSessionId: null,
+      state: 'idle',
+      lastDeliveredTs: null,
+      updatedAt: 1
+    })
+    const started = meeting({ agentId: 'agent-c', sessionKey: key })
+    await store.meetings.insert(started)
+    await store.meetings.appendTranscript({ ...row(1, 'one'), meetingId: started.meetingId })
+    await store.meetings.transcriptComplete(started, 5_000)
+    expect(await store.deleteSession(key)).toBe(true)
+    expect(await store.meetings.transcript(started.meetingId, undefined, 10)).toEqual([])
+    expect(await store.meetings.notes(started.meetingId)).toBeUndefined()
+  })
+
+  it('owes notes once the transcript is complete, retries a failed run, and owes the link once written', async () => {
+    store = await openTestStore()
+    const record = meeting({ state: 'ended', joinedAt: 2_000, endedAt: 9_000 })
+    await store.meetings.insert(record)
+    const owed = (now: number) =>
+      store!.meetings.notesOwed({ agentIds: ['agent-a'], since: 0, retryBefore: now - 300_000 })
+    expect(await owed(10_000)).toEqual([])
+    await store.meetings.transcriptComplete(record, 10_000)
+    await store.meetings.transcriptComplete(record, 11_000)
+    expect((await owed(10_000)).map((r) => [r.meetingId, r.attempts, r.createdAt])).toEqual([
+      [record.meetingId, 0, 10_000]
+    ])
+    expect(await store.meetings.notesOwed({ agentIds: ['agent-b'], since: 0, retryBefore: 0 })).toEqual([])
+    await store.meetings.notesRan(record.meetingId, { kind: 'failed' }, 20_000)
+    expect(await owed(20_000)).toEqual([])
+    expect((await owed(320_000)).map((r) => r.attempts)).toEqual([1])
+    await store.meetings.notesRan(record.meetingId, { kind: 'covered', artifactId: 'art-1' }, 330_000)
+    expect(await owed(900_000)).toEqual([])
+    expect(await store.meetings.notes(record.meetingId)).toMatchObject({ artifactId: 'art-1', coveredAt: 330_000 })
+    expect((await store.meetings.linksOwed({ agentIds: ['agent-a'], since: 0 })).map((r) => r.meetingId)).toEqual([
+      record.meetingId
+    ])
+    await store.meetings.notesNotified(record.meetingId, 340_000)
+    expect(await store.meetings.linksOwed({ agentIds: ['agent-a'], since: 0 })).toEqual([])
+
+    const refused = meeting({ state: 'failed', joinedAt: 2_000 })
+    await store.meetings.insert(refused)
+    await store.meetings.transcriptComplete(refused, 10_000)
+    await store.meetings.notesRan(refused.meetingId, { kind: 'failed', final: true }, 10_001)
+    expect(await owed(10_000_000)).toEqual([])
+    const gone = meeting({ state: 'ended', joinedAt: 2_000 })
+    await store.meetings.insert(gone)
+    await store.meetings.transcriptComplete(gone, 10_000)
+    await store.meetings.notesRan(gone.meetingId, { kind: 'covered', artifactId: 'art-2' }, 10_001)
+    await store.meetings.notesRan(gone.meetingId, { kind: 'gone' }, 10_002)
+    expect(await store.meetings.notes(gone.meetingId)).toMatchObject({ artifactId: null, attempts: 1 })
+  })
+
+  it('lists final meetings that reached the call but whose notes were never made owed', async () => {
+    store = await openTestStore()
+    const cut = meeting({
+      state: 'failed',
+      reason: 'daemon_stopped',
+      joinedAt: 2_000,
+      ownerId: 'member-1',
+      updatedAt: 50_000
+    })
+    const never = meeting({ state: 'failed', reason: 'denied', ownerId: 'member-1', updatedAt: 50_000 })
+    const live = meeting({ state: 'in_call', joinedAt: 2_000, ownerId: 'member-1', updatedAt: 50_000 })
+    const done = meeting({ state: 'ended', joinedAt: 2_000, ownerId: 'member-1', updatedAt: 50_000 })
+    const theirs = meeting({ state: 'ended', joinedAt: 2_000, ownerId: 'member-0', updatedAt: 50_000 })
+    for (const r of [cut, never, live, done, theirs]) await store.meetings.insert(r)
+    await store.meetings.transcriptComplete(done, 60_000)
+    expect((await store.meetings.uncompleted({ ownerId: 'member-1', since: 0 })).map((m) => m.meetingId)).toEqual([
+      cut.meetingId
+    ])
+    expect(
+      (await store.meetings.uncompleted({ notOwnerId: 'member-1', agentIds: ['agent-a'], since: 0 })).map(
+        (m) => m.meetingId
+      )
+    ).toEqual([theirs.meetingId])
+    expect(await store.meetings.uncompleted({ since: 60_000 })).toEqual([])
+  })
+
   it('lists every camelCase column in canonicalColumns', () => {
     const names = new Set([...MEETING_SCHEMA.matchAll(/\b[a-z]+[A-Z][A-Za-z]*\b/g)].map((m) => m[0]))
     const canonical = new Set<string>(canonicalColumns)
