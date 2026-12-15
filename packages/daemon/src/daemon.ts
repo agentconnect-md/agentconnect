@@ -190,6 +190,7 @@ import {
   type AgentCronResult,
   CAPABILITY_REQUESTS_FEATURE,
   MEETINGS_FEATURE,
+  MEETING_JOIN_FEATURE,
   MEETING_TRANSCRIPT_READS_FEATURE,
   NOTES_MEETING_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
@@ -1498,6 +1499,7 @@ import {
 import type { CapabilityCardRow } from './store/capability-cards.js'
 import { capabilityRequestToolsFor } from './mcp/ops/capability-requests.js'
 import { meetingToolsFor } from './mcp/ops/meetings.js'
+import { LocalMeetings } from './meetings/local.js'
 import { Meetings } from './meetings/service.js'
 import { MeetingNotes } from './meetings/notes.js'
 import { meetingNotesTitle } from './notes/meeting.js'
@@ -2834,7 +2836,13 @@ export class Daemon {
     },
     log: { debug: (message) => this.log.debug(message), warn: (message) => this.log.warn(message) }
   })
-  /** Meetings (meeting-notetaker.md §5): the record, the Computer join each one runs, and their lifetime. */
+  /** Meetings joined from this daemon itself (meeting-notetaker.md §4.2): Chrome, Xvfb and audio as children that end with it. */
+  private readonly localMeetings = new LocalMeetings({
+    dataDir: () => this.root,
+    pool: () => this.k8s,
+    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
+  })
+  /** Meetings (meeting-notetaker.md §5): the record, the join each one runs on a Computer or here, and their lifetime. */
   private readonly meetings = new Meetings({
     records: () => this.store.meetings,
     ownerId: () => (this.store.isShared ? this.cfg.daemonId : undefined),
@@ -2864,6 +2872,7 @@ export class Daemon {
         }
       }
     },
+    local: this.localMeetings,
     notify: (record, text) => this.dispatchMeetingNotice(record, text, record.reason ?? 'failed'),
     // §4.3: the agent's daemon transcribes with the organization's `openai` connection; the key never goes to the Computer.
     transcription: {
@@ -7283,7 +7292,8 @@ export class Daemon {
   /** Phase 30 — durable inbox replay, the startup retention pass and dream crash recovery. */
   private async replayDurableWork(): Promise<void> {
     await this.replayInbox()
-    // Meetings this daemon held when it stopped ended with it (meeting-notetaker.md §5).
+    // Meetings this daemon held when it stopped ended with it (meeting-notetaker.md §5), browsers it started included.
+    if (!this.k8s) this.localMeetings.sweep()
     await this.meetings
       .recover()
       .catch((err) => this.log.warn(`meetings: startup settlement failed: ${formatErr(err)}`))
@@ -11133,6 +11143,8 @@ export class Daemon {
       NOTES_SOURCE_MEDIA_FEATURE,
       // Reads a meeting's stored transcript for its notes page (meeting-notetaker.md §6); static.
       MEETING_TRANSCRIPT_READS_FEATURE,
+      // Joins a meeting itself (§4.2); probed only once the CP serves meetings (§8.1), which register/ok's recheck picks up.
+      ...(this.meetingJoinCapable() ? [MEETING_JOIN_FEATURE] : []),
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
       FOLLOW_UP_TASKS_V1_FEATURE,
       // Ends a follow-up by its id before its first check, and reads one task by its session; static.
@@ -11238,6 +11250,14 @@ export class Daemon {
       // What each platform module declares for itself (§7.4).
       ...this.platformModules.registrationFeatures()
     ]
+  }
+
+  private meetingJoinCapable(): boolean {
+    return (
+      !this.k8s &&
+      this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true &&
+      this.localMeetings.unavailable() === undefined
+    )
   }
 
   private bootstrapUpgradeCapable(): boolean {
@@ -37198,6 +37218,9 @@ export class Daemon {
     this.webchatTransport.dispose()
     // Leave live meetings while the CP and relays are still reachable (meeting-notetaker.md §5).
     await this.meetings.stop().catch((err) => this.log.warn(`meetings: stop failed: ${formatErr(err)}`))
+    await this.localMeetings
+      .close()
+      .catch((err) => this.log.warn(`meetings: closing local joins failed: ${formatErr(err)}`))
     // Revoke live remote MCP grants while the CP transport is still up — after
     // cpClient.stop() the revoke frames have no transport. A failure here is
     // already queued durably in the grant ledger (and any rows this pass could

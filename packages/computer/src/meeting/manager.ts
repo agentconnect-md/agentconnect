@@ -1,5 +1,12 @@
 // The Computer's meetings (meeting-notetaker.md §4.1): each runs the join module on a browser and display of its own.
-import { joinMeeting, type JoinMeetingOptions, type JoinStatus, type MeetingJoin } from '@agentconnect.md/meeting'
+import {
+  joinMeeting,
+  meetingAudioReply,
+  type JoinMeetingOptions,
+  type JoinStatus,
+  type MeetingAudioSession,
+  type MeetingJoin
+} from '@agentconnect.md/meeting'
 import {
   MEETING_DETAIL_MAX,
   type MeetingAudio,
@@ -9,7 +16,6 @@ import {
   type MeetingStatus
 } from '@agentconnect.md/protocol/meetings'
 import type { AuditSink, CallContext } from '../audit.js'
-import type { MeetingAudioSession } from './audio.js'
 
 /** No authenticated call for a meeting this long ends it: the 120 s channel token plus slack (§9.1). */
 export const MEETING_GRANT_LAPSE_MS = 150_000
@@ -168,20 +174,7 @@ export class MeetingManager {
     const entry = this.entries.get(args.meetingId)
     if (!entry) return { meetingId: args.meetingId, chunks: [], captions: [], final: true }
     this.touch(args.meetingId)
-    const read = entry.audio?.read(args.after)
-    return {
-      meetingId: args.meetingId,
-      chunks: (read?.chunks ?? []).map((chunk) => ({
-        seq: chunk.seq,
-        startedAt: new Date(chunk.startedAt).toISOString(),
-        durationMs: chunk.durationMs,
-        mime: 'audio/ogg' as const,
-        data: chunk.data.toString('base64')
-      })),
-      captions: read?.captions ?? [],
-      ...(read?.captionsAfter ? { captionsAfter: read.captionsAfter } : {}),
-      final: !!entry.final && !read?.more
-    }
+    return meetingAudioReply(args.meetingId, entry.audio?.read(args.after), !!entry.final)
   }
 
   /** An authenticated call for this meeting arrived: its grant is still renewed, so the lapse starts over. */

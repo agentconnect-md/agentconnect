@@ -1,24 +1,17 @@
-// The agent daemon's meetings (meeting-notetaker.md §3, §5): the record, deduplication, the Computer join it drives, and its lifetime.
+// The agent daemon's meetings (meeting-notetaker.md §3, §5): the record, deduplication, the join it drives where it runs, and its lifetime.
 import { randomUUID } from 'node:crypto'
-import { ProtocolErrorCode } from '@modelcontextprotocol/client'
 import {
-  COMPUTER_MEETING_AUDIO_TOOL,
-  COMPUTER_MEETING_LEAVE_TOOL,
-  COMPUTER_MEETING_START_TOOL,
-  COMPUTER_MEETING_STATE_TOOL,
   MEETING_AUDIO_CHUNKS_MAX,
   MEETING_CHAT_LINE_MAX,
   MEETING_DETAIL_MAX,
-  MeetingAudio,
-  MeetingFailureReason,
-  MeetingStatus,
   meetUrl,
   type AgentMeetingsSpec,
+  type MeetingFailureReason,
   type MeetingState,
+  type MeetingStatus,
   type ProviderCredential
 } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../assistant/place-access.js'
-import { ComputerChannelError, type ComputerTarget } from '../computer/data-plane.js'
 import {
   MEETING_NOTES_MAX_ATTEMPTS,
   isLiveMeetingState,
@@ -27,7 +20,11 @@ import {
   type MeetingRecord,
   type MeetingRecords
 } from '../store/meetings.js'
+import { ComputerMeetingSource, type MeetingComputerPort } from './computer-source.js'
+import type { MeetingSource, SourceReply } from './source.js'
 import { MeetingTranscriber } from './transcript.js'
+
+export type { MeetingComputerPort, MeetingConnection } from './computer-source.js'
 
 /** How often a live meeting's status is read; each read also renews the meeting's grant before it lapses (§4.1). */
 export const MEETING_POLL_MS = 5_000
@@ -43,8 +40,6 @@ const NOTICE_MAX_AGE_MS = 24 * 60 * 60_000
 /** How long a leave waits for the poll it interrupts, and how long shutdown waits for every leave. */
 const LEAVE_WAIT_MS = 15_000
 const STOP_WAIT_MS = 10_000
-/** The longest one call to the desktop may take. */
-const CALL_TIMEOUT_MS = 60_000
 /** How often audio is pulled while in the call (§4.1). */
 export const MEETING_AUDIO_MS = 10_000
 /** How long the audio left after a meeting ends is read for, and how often while the desktop still encodes it. */
@@ -59,12 +54,6 @@ const GLOSSARY_MAX = 500
 /** A meeting that ended longer ago than this no longer gets notes. */
 export const MEETING_NOTES_MAX_AGE_MS = 24 * 60 * 60_000
 
-/** One open MCP connection to a Computer for one meeting. */
-export interface MeetingConnection {
-  call(name: string, args: Record<string, unknown>, timeoutMs: number): Promise<unknown>
-  close(): Promise<void>
-}
-
 /** Transcription (§4.3): the organization's `openai` connection, and one chunk's request. */
 export interface MeetingTranscriptionPort {
   /** The connection, or null when no key is configured; rejects when that cannot be answered. */
@@ -77,10 +66,11 @@ export interface MeetingTranscriptionPort {
   ): Promise<string>
 }
 
-/** The Computer side: wake a pool Computer, then open the meeting's channel to it. */
-export interface MeetingComputerPort {
-  wake(target: { agentId: string; sessionId: string; orgId: string | undefined }, computerId: string): Promise<void>
-  connect(target: ComputerTarget): Promise<MeetingConnection>
+/** This daemon's own joins (§4.2): why it cannot join, and the source of one meeting it runs. */
+export interface MeetingLocalPort {
+  /** Why this daemon cannot join meetings itself, or undefined when it can. */
+  unavailable(): string | undefined
+  source(record: MeetingRecord): MeetingSource
 }
 
 export interface MeetingsDeps {
@@ -94,6 +84,8 @@ export interface MeetingsDeps {
   /** Whether a transcription credential resolves for the agent (D3); rejects when that cannot be answered. */
   hasCredential(agentId: string): Promise<boolean>
   computer: MeetingComputerPort
+  /** This daemon's own joins; absent, an agent set to join from its daemon is refused. */
+  local?: MeetingLocalPort
   /** Tell the session that started a meeting that it failed, as a system turn; false when it cannot take it now. */
   notify(record: MeetingRecord, text: string): Promise<boolean>
   /** Transcribes a meeting's audio; absent, meetings join without pulling audio. */
@@ -146,7 +138,7 @@ type Final = { state: 'ended'; detail?: string } | { state: 'failed'; reason: Me
 interface Run {
   record: MeetingRecord
   abort: AbortController
-  conn?: MeetingConnection | undefined
+  source: MeetingSource
   // Set once a leave or settlement owns the ending, so the poll loop neither closes the connection nor records a state.
   ending?: Promise<void>
   done: Promise<void>
@@ -156,29 +148,11 @@ interface Run {
   completing?: Promise<void>
 }
 
-type CallOutcome =
-  | { ok: true; status: MeetingStatus }
-  | { ok: false; definite: boolean; reason: MeetingFailureReason; detail: string; channel?: boolean }
-
 const iso = (ms: number | null): string | undefined => (ms === null ? undefined : new Date(ms).toISOString())
 const msOf = (value: string | undefined): number | undefined => (value === undefined ? undefined : Date.parse(value))
 const clip = (text: string): string =>
   text.length > MEETING_DETAIL_MAX ? `${text.slice(0, MEETING_DETAIL_MAX - 1)}…` : text
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
-function channelError(error: unknown): ComputerChannelError | undefined {
-  for (let cur: unknown = error, depth = 0; cur && depth < 4; cur = (cur as { cause?: unknown }).cause, depth++) {
-    if (cur instanceof ComputerChannelError) return cur
-  }
-  return undefined
-}
-
-function toolMissing(error: unknown, name: string): boolean {
-  const { code, message } = error as { code?: unknown; message?: unknown }
-  return (
-    code === ProtocolErrorCode.InvalidParams && typeof message === 'string' && message.includes(`${name} not found`)
-  )
-}
 
 /** What the tools say of a meeting's notes: none before it ends or when it never reached the call. */
 export function meetingNotesView(
@@ -230,7 +204,7 @@ const NEXT_STEP: Record<MeetingFailureReason, string> = {
   no_guests:
     "The meeting does not let guests ask to join. Ask the host to allow guests in the meeting's host controls, then join again.",
   invalid_meeting: 'The meeting code is not valid, or the meeting has ended. Check the link.',
-  browser_lost: "The meeting's browser on the Computer stopped. Suggest joining again.",
+  browser_lost: "The meeting's browser stopped. Suggest joining again.",
   unsupported: 'Joining is not possible from where the agent is set to join.',
   computer_unavailable:
     'The Computer the agent joins from could not be reached or refused the meeting. Check that it is online and that this agent may use it, then join again.',
@@ -320,12 +294,17 @@ export class Meetings {
   async join(req: MeetingJoinRequest): Promise<MeetingJoinResult> {
     const spec = this.deps.served() ? this.deps.spec(req.agentId) : undefined
     if (!spec) throw new Error('Meetings are not available to this agent')
-    if (spec.location.kind !== 'computer')
+    const cannot =
+      spec.location.kind === 'daemon'
+        ? this.deps.local
+          ? this.deps.local.unavailable()
+          : 'this daemon does not join meetings itself'
+        : undefined
+    if (cannot !== undefined)
       return {
         state: 'failed',
         reason: 'unsupported',
-        message:
-          "This agent is set to join meetings from its own daemon, which is not available yet. An owner can pick a Computer in the agent's Meetings settings."
+        message: `This agent is set to join meetings from its own daemon, which cannot join: ${cannot}. An owner can install what is missing or pick a Computer in the agent's Meetings settings.`
       }
     if (!(await this.credential(req.agentId)))
       return {
@@ -376,7 +355,7 @@ export class Meetings {
         ...meetingView(record),
         existing: false,
         message:
-          `The notetaker is joining as "${spec.displayName}" from the agent's Computer. It asks to join as a guest, so the host must admit it from the waiting room. ` +
+          `The notetaker is joining as "${spec.displayName}" from the agent's ${location.kind === 'daemon' ? 'own daemon' : 'Computer'}. It asks to join as a guest, so the host must admit it from the waiting room. ` +
           'Tell the person it is on its way and that organization owners and the members who attended can read its notes; then poll getMeeting with this meetingId every minute or so until it reads in_call, ended or failed.'
       }
     })
@@ -496,7 +475,14 @@ export class Meetings {
   }
 
   private start(record: MeetingRecord): void {
-    const run: Run = { record, abort: new AbortController(), done: Promise.resolve(), audioAt: 0, audioFinal: false }
+    const run: Run = {
+      record,
+      abort: new AbortController(),
+      source: this.sourceFor(record),
+      done: Promise.resolve(),
+      audioAt: 0,
+      audioFinal: false
+    }
     run.transcript = this.transcriberFor(run)
     this.runs.set(record.meetingId, run)
     run.done = this.drive(run)
@@ -507,26 +493,27 @@ export class Meetings {
       })
       .then(() => undefined)
       .finally(async () => {
-        if (!run.ending) await run.conn?.close().catch(() => undefined)
+        if (!run.ending) await run.source.close().catch(() => undefined)
         if (!run.ending) await this.completeTranscript(run, { discard: false })
         if (this.runs.get(record.meetingId) === run) this.runs.delete(record.meetingId)
       })
   }
 
-  // The Computer location (§4.1): wake it, open the meeting's channel, start the join and read its state until it is final.
+  // Where the meeting runs: a Computer (§4.1) or this daemon's own browser (§4.2).
+  private sourceFor(record: MeetingRecord): MeetingSource {
+    const { location } = record
+    if (location.kind === 'computer') return new ComputerMeetingSource(record, location.computerId, this.deps.computer)
+    if (!this.deps.local) throw new Error('this daemon does not join meetings itself')
+    return this.deps.local.source(record)
+  }
+
+  // Ready the place, start the join and read its state until it is final.
   private async drive(run: Run): Promise<void> {
-    const { record } = run
-    if (record.location.kind !== 'computer') return
-    const computerId = record.location.computerId
-    const who = { agentId: record.agentId, sessionId: record.sessionId, orgId: record.orgId ?? undefined }
-    try {
-      await this.deps.computer.wake(who, computerId)
-    } catch (error) {
-      if (run.ending) return
-      const detail = `The Computer could not be woken: ${messageOf(error)}`
-      return await this.settle(record, { state: 'failed', reason: 'computer_unavailable', detail }, true)
-    }
+    const { record, source } = run
+    const prepared = await source.prepare()
     if (run.ending) return
+    if (!prepared.ok)
+      return await this.settle(record, { state: 'failed', reason: prepared.reason, detail: prepared.detail }, true)
     const sleep = this.deps.sleep ?? abortableSleep
     const lostAfter = this.deps.lostAfterMs ?? MEETING_LOST_AFTER_MS
     const startArgs = {
@@ -536,12 +523,12 @@ export class Meetings {
       chatLine: meetingChatLine(record.requesterName, this.deps.agentName(record.agentId))
     }
     let answeredAt = this.deps.now()
-    // A start is idempotent per meeting, so one that may not have arrived is sent again until the Computer answers.
+    // A start is idempotent per meeting, so one that may not have arrived is sent again until the place answers.
     for (;;) {
-      const started = await this.call(run, COMPUTER_MEETING_START_TOOL, startArgs)
+      const started = await source.start(startArgs)
       if (run.ending) return
       if (started.ok) {
-        if ((await this.apply(run, started.status)) !== 'live') return
+        if ((await this.apply(run, started.value)) !== 'live') return
         break
       }
       if (started.definite || this.deps.now() - answeredAt > lostAfter) {
@@ -555,13 +542,13 @@ export class Meetings {
     while (!run.ending) {
       await sleep(this.deps.pollMs ?? MEETING_POLL_MS, run.abort.signal)
       if (run.ending) return
-      const polled = await this.call(run, COMPUTER_MEETING_STATE_TOOL, { meetingId: record.meetingId })
+      const polled = await source.state()
       if (run.ending) return
       if (polled.ok) {
         answeredAt = this.deps.now()
-        const live = await this.apply(run, polled.status)
+        const live = await this.apply(run, polled.value)
         if (live === 'gone') return
-        // Audio is read while in the call, and once it ends the rest of it, until the desktop says there is no more.
+        // Audio is read while in the call, and once it ends the rest of it, until the place says there is no more.
         if (record.joinedAt !== null) await this.pullAudio(run, live === 'final' ? 'tail' : 'live', () => !!run.ending)
         if (live === 'final') return
         continue
@@ -578,61 +565,7 @@ export class Meetings {
     }
   }
 
-  // One status call to the desktop's meeting tools.
-  private async call(run: Run, name: string, args: Record<string, unknown>): Promise<CallOutcome> {
-    const outcome = await this.invoke(run, name, args)
-    return outcome.ok ? outcomeOf(outcome.raw, run.record.meetingId) : outcome
-  }
-
-  // One call to the desktop's meeting tools; the connection is opened on first use and dropped after a failed call.
-  private async invoke(
-    run: Run,
-    name: string,
-    args: Record<string, unknown>
-  ): Promise<{ ok: true; raw: unknown } | Extract<CallOutcome, { ok: false }>> {
-    const { record } = run
-    let conn = run.conn
-    try {
-      if (!conn) {
-        const { location } = record
-        if (location.kind !== 'computer') throw new Error('not a Computer meeting')
-        conn = await this.deps.computer.connect({
-          computerId: location.computerId,
-          agentId: record.agentId,
-          sessionId: record.sessionId,
-          meetingId: record.meetingId,
-          ...(record.orgId ? { orgId: record.orgId } : {})
-        })
-        run.conn = conn
-      }
-      return { ok: true, raw: await conn.call(name, args, CALL_TIMEOUT_MS) }
-    } catch (error) {
-      if (conn && run.conn === conn) {
-        run.conn = undefined
-        void conn.close().catch(() => undefined)
-      }
-      // No relay holding the desktop is transient; a refused grant is definite.
-      const channel = channelError(error)
-      if (channel)
-        return {
-          ok: false,
-          definite: channel.code !== 'not_attached',
-          channel: true,
-          reason: 'computer_unavailable',
-          detail: clip(channel.message)
-        }
-      if (toolMissing(error, name))
-        return {
-          ok: false,
-          definite: true,
-          reason: 'unsupported',
-          detail: 'This Computer cannot join meetings; its desktop app may need an update, or pick another Computer.'
-        }
-      return { ok: false, definite: false, reason: 'computer_unavailable', detail: clip(messageOf(error)) }
-    }
-  }
-
-  // Record a status from the desktop: `final` once it ended, `gone` when the store no longer holds it live.
+  // Record a status from where it runs: `final` once it ended, `gone` when the store no longer holds it live.
   private async apply(run: Run, status: MeetingStatus): Promise<'live' | 'final' | 'gone'> {
     const { record } = run
     const progress = progressOf(status)
@@ -640,7 +573,7 @@ export class Meetings {
     if (!updated) {
       // Settled elsewhere (a pool takeover) or deleted with its session or agent: nothing follows it, so it is left.
       run.transcript?.abandon()
-      await this.leaveDesktop(run, false)
+      await this.leavePlace(run, false)
       return 'gone'
     }
     Object.assign(record, progress)
@@ -699,11 +632,8 @@ export class Meetings {
     for (let reads = 1; ; reads++) {
       // The poll loop's reads stop once a leave takes over; the leave reads the tail itself.
       if (interrupted()) return
-      const read = await this.invoke(run, COMPUTER_MEETING_AUDIO_TOOL, {
-        meetingId: run.record.meetingId,
-        after: transcript.lastSeq
-      })
-      const audio = read.ok ? audioOf(read.raw, run.record.meetingId) : undefined
+      const read = await run.source.audio(transcript.lastSeq)
+      const audio = read.ok ? read.value : undefined
       if (audio) {
         transcript.receive(audio)
         if (audio.final) {
@@ -758,23 +688,22 @@ export class Meetings {
       const tail = !this.stopped && !(final.state === 'failed' && final.reason === 'transcription_failed')
       if (!tail) run.transcript?.stop()
       await within(run.done, LEAVE_WAIT_MS)
-      const left = await this.leaveDesktop(run, tail)
+      const left = await this.leavePlace(run, tail)
       const ended: Final =
-        final.state === 'ended' && left && !left.ok
+        final.state === 'ended' && !left.ok
           ? { state: 'ended', detail: `The Computer did not confirm leaving: ${left.detail}` }
           : final
-      await this.settle(record, ended, notify, left?.ok ? left.status : undefined)
+      await this.settle(record, ended, notify, left.ok ? left.value : undefined)
       await this.completeTranscript(run, { discard: !tail })
     })()
     await run.ending
   }
 
-  // Ask the desktop to leave, then with `tail` read the audio it still holds.
-  private async leaveDesktop(run: Run, tail: boolean): Promise<CallOutcome | undefined> {
-    const outcome = await this.call(run, COMPUTER_MEETING_LEAVE_TOOL, { meetingId: run.record.meetingId })
+  // Ask where it runs to leave, then with `tail` read the audio it still holds.
+  private async leavePlace(run: Run, tail: boolean): Promise<SourceReply<MeetingStatus>> {
+    const outcome = await run.source.leave()
     if (tail && run.record.joinedAt !== null) await this.pullAudio(run, 'tail')
-    await run.conn?.close().catch(() => undefined)
-    run.conn = undefined
+    await run.source.close().catch(() => undefined)
     return outcome
   }
 
@@ -837,58 +766,6 @@ function progressOf(status: MeetingStatus): MeetingProgress {
     ...(status.joinedAt ? { joinedAt: Date.parse(status.joinedAt) } : {}),
     ...(status.endedAt ? { endedAt: Date.parse(status.endedAt) } : {})
   }
-}
-
-// A tool result: its structured content, else its first text block, read as a status or as the desktop's refusal.
-function outcomeOf(raw: unknown, meetingId: string): CallOutcome {
-  const result = (raw ?? {}) as { isError?: unknown; structuredContent?: unknown; content?: unknown }
-  const first = Array.isArray(result.content) ? (result.content[0] as { type?: unknown; text?: unknown }) : undefined
-  const text = first?.type === 'text' && typeof first.text === 'string' ? first.text : undefined
-  let body: unknown = result.structuredContent
-  if (body === undefined && text !== undefined) {
-    try {
-      body = JSON.parse(text)
-    } catch {
-      body = undefined
-    }
-  }
-  if (result.isError === true) {
-    const refusal = (body ?? {}) as { error?: unknown; reason?: unknown; message?: unknown }
-    const named = [refusal.reason, refusal.error].map((v) => MeetingFailureReason.safeParse(v)).find((p) => p.success)
-    const reason: MeetingFailureReason = named?.success
-      ? named.data
-      : refusal.error === 'denied' || refusal.error === 'unavailable'
-        ? 'computer_unavailable'
-        : 'internal'
-    const detail = typeof refusal.message === 'string' ? refusal.message : (text ?? 'The Computer refused the meeting.')
-    return { ok: false, definite: true, reason, detail: clip(detail) }
-  }
-  const parsed = MeetingStatus.safeParse(body)
-  if (!parsed.success || parsed.data.meetingId !== meetingId)
-    return {
-      ok: false,
-      definite: true,
-      reason: 'internal',
-      detail: 'The Computer answered with a status this daemon cannot read.'
-    }
-  return { ok: true, status: parsed.data }
-}
-
-// A `meeting_audio` reply for this meeting, else undefined.
-function audioOf(raw: unknown, meetingId: string): MeetingAudio | undefined {
-  const result = (raw ?? {}) as { isError?: unknown; structuredContent?: unknown; content?: unknown }
-  if (result.isError === true) return undefined
-  let body: unknown = result.structuredContent
-  const first = Array.isArray(result.content) ? (result.content[0] as { type?: unknown; text?: unknown }) : undefined
-  if (body === undefined && first?.type === 'text' && typeof first.text === 'string') {
-    try {
-      body = JSON.parse(first.text)
-    } catch {
-      return undefined
-    }
-  }
-  const parsed = MeetingAudio.safeParse(body)
-  return parsed.success && parsed.data.meetingId === meetingId ? parsed.data : undefined
 }
 
 // Wait for the work, or no longer than `ms`.

@@ -69,6 +69,8 @@ export interface JoinMeetingOptions {
   onCaptions?: (batch: CaptionBatch) => void
   // Awaited before the first browser starts, e.g. while the caller creates the sink of `env`; a rejection fails the join.
   beforeLaunch?: () => Promise<void>
+  // Told the process group of each display and browser started, so a caller can stop them if it dies before they do.
+  onChild?: (child: { kind: 'display' | 'browser'; pid: number }) => void
   log?: (event: string, fields?: Record<string, unknown>) => void
   // Test seams.
   launcher?: BrowserLauncher
@@ -124,8 +126,16 @@ export function joinMeeting(options: JoinMeetingOptions): MeetingJoin {
 
 /** The browser launcher of a real join: Chrome on a fresh profile, on a private Xvfb on Linux unless a display is given. */
 export function chromeLauncher(
-  options: Pick<JoinMeetingOptions, 'chrome' | 'display' | 'env' | 'chromeArgs'>
+  options: Pick<JoinMeetingOptions, 'chrome' | 'display' | 'env' | 'chromeArgs' | 'onChild'>
 ): BrowserLauncher {
+  const told = (kind: 'display' | 'browser', pid: number | undefined): void => {
+    if (pid === undefined) return
+    try {
+      options.onChild?.({ kind, pid })
+    } catch {
+      // A listener's failure is its own.
+    }
+  }
   let xvfb: XvfbHandle | undefined
   return {
     async open() {
@@ -136,6 +146,7 @@ export function chromeLauncher(
         if (!xvfb || xvfb.exited) {
           try {
             xvfb = await startXvfb()
+            told('display', xvfb.pid)
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new UnsupportedError('Xvfb is not installed')
             throw error
@@ -148,6 +159,7 @@ export function chromeLauncher(
           throw error.code === 'ENOENT' || error.code === 'EACCES' ? new UnsupportedError(`cannot run ${path}`) : error
         }
       )
+      told('browser', chrome.pid)
       try {
         const connection = await CdpConnection.connect(chrome.devtoolsUrl)
         chrome.onExit(() => connection.close())

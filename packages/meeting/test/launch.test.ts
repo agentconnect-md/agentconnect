@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { callerArgs, chromeArgs, chromeCandidates, findChrome, launchChrome, readDevtoolsUrl } from '../src/chrome.js'
+import { chromeLauncher } from '../src/join.js'
 import { findXvfb, startXvfb, xvfbArgs } from '../src/xvfb.js'
 
 const posix = process.platform !== 'win32'
@@ -146,6 +147,22 @@ setInterval(() => {}, 1000)
     }
     expect(existsSync(profile(one))).toBe(false)
     if (process.platform === 'linux') expect(existsSync(one.home)).toBe(false)
+  })
+
+  it('tells the caller each display and browser it starts', async () => {
+    const children: { kind: string; pid: number }[] = []
+    const display = process.platform === 'linux' && !!findXvfb()
+    const launcher = chromeLauncher({
+      chrome: fake,
+      ...(display ? {} : { display: ':77' }),
+      env: { FAKE_CHROME_LOG: join(scratch, 'child.json') },
+      onChild: (child) => children.push(child)
+    })
+    // The stand-in speaks no DevTools, so the attempt fails after both started.
+    await expect(launcher.open(1)).rejects.toThrow()
+    await launcher.dispose()
+    expect(children.map((child) => child.kind)).toEqual(display ? ['display', 'browser'] : ['browser'])
+    for (const child of children) expect(alive(child.pid)).toBe(false)
   })
 
   it('reports a browser that exits at start', async () => {

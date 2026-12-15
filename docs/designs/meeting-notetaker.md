@@ -200,7 +200,10 @@ when all three hold:
 Pool daemons do not report it in phase 1; Cloud joins from a Computer. To join, the daemon runs
 the module itself and starts the browser (and Xvfb when needed) as child processes that end
 with the meeting. That browser runs outside the agent's sandbox, with its own profile and no
-access to the workspace.
+access to the workspace. Audio is captured as on a Computer (§4.3): a PulseAudio server of the
+daemon's own in its data dir, a null sink per meeting. A daemon runs at most four meetings at
+once, as a Computer does, and records the process groups of the browsers and displays it starts,
+so a start after a crash stops any it left behind.
 
 ### 4.3 Audio and transcription
 

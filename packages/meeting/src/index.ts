@@ -48,3 +48,23 @@ export {
   type CaptionBatch
 } from './captions.js'
 export { CdpMeetPage, type Control, type ControlHit, type MeetPage, type PageSnapshot } from './page.js'
+export {
+  AUDIO_COMMANDS,
+  CHUNK_MS,
+  ChunkStore,
+  MAX_HELD_CHUNKS,
+  MeetingAudioCapture,
+  PulseServer,
+  Recorder,
+  SAMPLE_RATE,
+  meetingAudioReply,
+  missingAudioCommands,
+  opusenc,
+  pulseDir,
+  systemTools,
+  type AudioChunk,
+  type AudioRead,
+  type AudioTools,
+  type MeetingAudioSession,
+  type RunningProcess
+} from './audio.js'

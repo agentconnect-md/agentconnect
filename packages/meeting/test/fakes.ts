@@ -1,4 +1,6 @@
-// A virtual clock, a seeded RNG and a fake Meet page that replays scripted DOM scenes.
+// A virtual clock, a seeded RNG, a fake Meet page that replays scripted DOM scenes, and a fake child process.
+import { PassThrough } from 'node:stream'
+import type { RunningProcess } from '../src/audio.js'
 import type { BrowserLauncher, BrowserSession } from '../src/join.js'
 import type { Clock, InputSink, KeyInput, MouseInput, Rect } from '../src/input.js'
 import type { Control, ControlHit, MeetPage, PageSnapshot } from '../src/page.js'
@@ -231,5 +233,31 @@ export class FakeLauncher implements BrowserLauncher {
 
   async dispose(): Promise<void> {
     this.disposed++
+  }
+}
+
+/** A child process the test feeds and ends. */
+export class FakeProcess implements RunningProcess {
+  readonly stdout = new PassThrough()
+  readonly exited: Promise<number | null>
+  killed = 0
+  private resolve!: (code: number | null) => void
+
+  constructor(readonly args: string[] = []) {
+    this.exited = new Promise((resolve) => (this.resolve = resolve))
+  }
+
+  write(data: Buffer): void {
+    this.stdout.emit('data', data)
+  }
+
+  exit(code: number | null): void {
+    this.stdout.end()
+    this.resolve(code)
+  }
+
+  kill(): void {
+    this.killed++
+    this.exit(null)
   }
 }

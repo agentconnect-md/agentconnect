@@ -5,6 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
+import { MeetingAudioCapture, opusenc, PulseServer, pulseDir, systemTools } from '@agentconnect.md/meeting'
 import {
   COMPUTER_DESKTOPS_MAX,
   type ComputerAdminPromptMode,
@@ -22,7 +23,6 @@ import { DevtoolsEndpoints, type DevtoolsEndpoint } from './browser/devtools-end
 import { isGoogleChrome } from './browser/devtools-launch.js'
 import { DevtoolsTier, tierGrant, type TierGrant } from './browser/devtools-tier.js'
 import { chosenBrowser, onImage } from './browser/launcher.js'
-import { MeetingAudio, opusenc, PulseServer, pulseDir, systemTools } from './meeting/audio.js'
 import { MeetingManager } from './meeting/manager.js'
 import { meetingLaunch } from './meeting/support.js'
 import { meetingAware } from './meeting/tools.js'
@@ -1203,7 +1203,7 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
     audit: auditSinks(fileAuditSink(join(dir, 'audit.log')), ...(auditReport ? [auditReport.sink] : [])),
     log,
     audio: (meetingId) =>
-      new MeetingAudio(meetingId, { server: pulse, encode, log: (line) => log(`meeting ${meetingId}: ${line}`) })
+      new MeetingAudioCapture(meetingId, { server: pulse, encode, log: (line) => log(`meeting ${meetingId}: ${line}`) })
   })
   const meetingSupport = launchMeeting()
   log(`meetings: ${meetingSupport.unsupported ?? 'this Computer can join'}`)

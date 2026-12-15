@@ -3,7 +3,12 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { MEETINGS_FEATURE, MEETING_TRANSCRIPT_READS_FEATURE, type AgentMeetingsSpec } from '@agentconnect.md/protocol'
+import {
+  MEETINGS_FEATURE,
+  MEETING_JOIN_FEATURE,
+  MEETING_TRANSCRIPT_READS_FEATURE,
+  type AgentMeetingsSpec
+} from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { notesCoordinate } from '../src/notes/coordinate.js'
@@ -241,6 +246,33 @@ describe("a meeting's transcript and notes in a running daemon", () => {
         })
       ).toBe('discord')
       expect(d.notesLink('art-1')).toMatch(/\/notes\/art-1$/)
+    } finally {
+      await daemon.stop()
+    }
+  })
+})
+
+describe('joining from the daemon itself', () => {
+  it('reports meeting-join-v1 only toward a CP that serves meetings, and probes only then', async () => {
+    const off = await boot({ features: [], credential: true })
+    try {
+      const probe = vi.spyOn(off.d.localMeetings, 'unavailable')
+      expect(off.d.registrationFeatures()).not.toContain(MEETING_JOIN_FEATURE)
+      expect(probe).not.toHaveBeenCalled()
+    } finally {
+      await off.daemon.stop()
+    }
+    const { daemon, d } = await boot({ features: [MEETINGS_FEATURE], credential: true })
+    try {
+      const support = vi.spyOn(d.localMeetings, 'unavailable')
+      support.mockReturnValue('Xvfb is not installed')
+      expect(d.registrationFeatures()).not.toContain(MEETING_JOIN_FEATURE)
+      support.mockReturnValue(undefined)
+      expect(d.registrationFeatures()).toContain(MEETING_JOIN_FEATURE)
+      // A pool member never does (§4.2).
+      d.k8s = true
+      expect(d.registrationFeatures()).not.toContain(MEETING_JOIN_FEATURE)
+      d.k8s = false
     } finally {
       await daemon.stop()
     }
