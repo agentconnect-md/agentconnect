@@ -9,6 +9,7 @@ import { useState, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import {
+  ApiError,
   fmtDate,
   getOrganizationRecord,
   listOrganizationKnowledge,
@@ -40,14 +41,19 @@ const GRID = 'grid-cols-1 desktop:grid-cols-[2.2fr_1.1fr_1.3fr_0.6fr_0.9fr] gap-
 const HANDBOOK_GRID = 'grid-cols-[auto_minmax(0,1fr)] desktop:grid-cols-[auto_minmax(0,1fr)_1.3fr_0.9fr] gap-3'
 const REJECT_ALL_CONCURRENCY = 4
 
-/** Rejects each suggestion through the row's own route, a few at a time; answers how many were not rejected. */
-async function rejectEach(ids: string[]): Promise<number> {
-  let failed = 0
+/** Rejects each suggestion through the row's own route, a few at a time; answers the ids still waiting for a decision. */
+async function rejectEach(ids: string[]): Promise<string[]> {
+  const failed: string[] = []
   for (let i = 0; i < ids.length; i += REJECT_ALL_CONCURRENCY) {
-    const results = await Promise.allSettled(
-      ids.slice(i, i + REJECT_ALL_CONCURRENCY).map((id) => reviewOrganizationSuggestion(id, 'reject'))
+    const batch = ids.slice(i, i + REJECT_ALL_CONCURRENCY)
+    const results = await Promise.allSettled(batch.map((id) => reviewOrganizationSuggestion(id, 'reject')))
+    // A 409 means it was reviewed meanwhile: it is no longer pending, so it is not retried.
+    failed.push(
+      ...batch.filter((_, j) => {
+        const result = results[j]
+        return result?.status === 'rejected' && !(result.reason instanceof ApiError && result.reason.status === 409)
+      })
     )
-    failed += results.filter((result) => result.status === 'rejected').length
   }
   return failed
 }
@@ -234,7 +240,8 @@ export default function KnowledgeView() {
   const [suggestionState, setSuggestionState] = useState<SuggestionState>('pending')
   const [openSuggestionId, setOpenSuggestionId] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
-  const [confirmRejectAll, setConfirmRejectAll] = useState(false)
+  // The suggestions listed when Reject all opened: a retry never reaches one listed after it.
+  const [rejectAllScope, setRejectAllScope] = useState<{ ids: string[]; unreachable: number } | null>(null)
   const [rejectingAll, setRejectingAll] = useState(false)
   const [rejectAllError, setRejectAllError] = useState<string | null>(null)
 
@@ -264,14 +271,16 @@ export default function KnowledgeView() {
   const listedPending = suggestionState === 'pending' ? (suggestions.data ?? []) : []
   const rejectable = listedPending.filter((suggestion) => suggestion.contentAvailable)
   const unreachable = listedPending.length - rejectable.length
-  const rejectAll = async () => {
+  const rejectAll = async (scope: { ids: string[]; unreachable: number }) => {
     setRejectingAll(true)
     setRejectAllError(null)
-    const failed = await rejectEach(rejectable.map((suggestion) => suggestion.id))
+    const failed = await rejectEach(scope.ids)
     await reviewed()
     setRejectingAll(false)
-    if (failed) setRejectAllError(t('rejectAll.failed', { count: failed }))
-    else setConfirmRejectAll(false)
+    if (failed.length) {
+      setRejectAllScope({ ...scope, ids: failed })
+      setRejectAllError(t('rejectAll.failed', { count: failed.length }))
+    } else setRejectAllScope(null)
   }
   const knowledgeError = knowledge.error instanceof Error ? knowledge.error.message : null
   const suggestionsError = suggestions.error instanceof Error ? suggestions.error.message : null
@@ -379,7 +388,7 @@ export default function KnowledgeView() {
                     size="xs"
                     onClick={() => {
                       setRejectAllError(null)
-                      setConfirmRejectAll(true)
+                      setRejectAllScope({ ids: rejectable.map((suggestion) => suggestion.id), unreachable })
                     }}
                   >
                     <Icon name="x" size={13} />
@@ -415,7 +424,7 @@ export default function KnowledgeView() {
         )}
       </section>
 
-      {confirmRejectAll && (
+      {rejectAllScope && (
         <ConfirmationDialog
           title={t('rejectAll.title')}
           confirmLabel={t('rejectAll.action')}
@@ -423,11 +432,13 @@ export default function KnowledgeView() {
           busyLabel={t('rejecting')}
           error={rejectAllError}
           destructive
-          onClose={() => setConfirmRejectAll(false)}
-          onConfirm={() => void rejectAll()}
+          onClose={() => setRejectAllScope(null)}
+          onConfirm={() => void rejectAll(rejectAllScope)}
         >
-          <p className="m-0">{t('rejectAll.body', { count: rejectable.length })}</p>
-          {unreachable > 0 && <p className="mt-2 mb-0">{t('rejectAll.unreachable', { count: unreachable })}</p>}
+          <p className="m-0">{t('rejectAll.body', { count: rejectAllScope.ids.length })}</p>
+          {rejectAllScope.unreachable > 0 && (
+            <p className="mt-2 mb-0">{t('rejectAll.unreachable', { count: rejectAllScope.unreachable })}</p>
+          )}
         </ConfirmationDialog>
       )}
 

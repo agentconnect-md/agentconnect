@@ -584,6 +584,53 @@ describe('organization knowledge surface', () => {
     expect(hasButton('Reject all')).toBe(false)
   })
 
+  it('retries only what failed, never a suggestion listed after Reject all opened', async () => {
+    mocks.tab = 'tab=suggestions'
+    const row = (id: string, title: string) => ({ ...BASE, id, title })
+    let pendingRows = [row('first', 'First draft'), row('second', 'Second draft'), row('third', 'Third draft')]
+    let secondFails = true
+    const fetchMock = withRecord((url) => {
+      if (url.endsWith('/review')) {
+        if (url.includes('/second/') && secondFails) {
+          // The refresh after this failure lists a suggestion the owner never saw.
+          secondFails = false
+          pendingRows = [...pendingRows, row('late', 'Late draft')]
+          return json({ message: 'source daemon unavailable' }, 503)
+        }
+        pendingRows = pendingRows.filter((candidate) => !url.includes(`/${candidate.id}/`))
+        // Reviewed meanwhile: no longer pending, so not one to retry.
+        if (url.includes('/third/')) return json({ message: 'suggestion is already reviewed' }, 409)
+        return json({ ...BASE, state: 'rejected' })
+      }
+      if (url.includes('/knowledge-suggestions')) return json(pendingRows)
+      if (url.includes('/knowledge?')) return json([KNOWLEDGE])
+      return json([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await renderView()
+    await settleUntil(() => host.textContent?.includes('Third draft') === true)
+
+    const dialog = () => document.body.querySelector('[role="dialog"]')
+    const confirm = () => [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Reject all')
+    await act(async () => button('Reject all').click())
+    await settleUntil(() => dialog() !== null)
+    expect(dialog()?.textContent).toContain('All 3 pending suggestions move to Rejected.')
+
+    await act(async () => confirm()?.click())
+    await settleUntil(() => dialog()?.textContent?.includes('1 suggestion wasn’t rejected. Try again.') === true)
+    await settleUntil(() => host.textContent?.includes('Late draft') === true)
+    expect(dialog()?.textContent).toContain('The pending suggestion moves to Rejected.')
+
+    await act(async () => confirm()?.click())
+    await settleUntil(() => dialog() === null)
+    const reviewed = fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.endsWith('/review'))
+      .map((url) => url.split('/').at(-2))
+    expect(reviewed.sort()).toEqual(['first', 'second', 'second', 'third'])
+    expect(host.textContent).toContain('Late draft')
+  })
+
   it('hides the review tab and the publish action from members who cannot manage knowledge', async () => {
     mocks.role = 'collaborator'
     const fetchMock = withRecord((url) => json(url.includes('/knowledge?') ? [{ ...KNOWLEDGE, canManage: false }] : []))
