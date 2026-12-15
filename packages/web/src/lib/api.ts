@@ -7491,8 +7491,7 @@ export interface McpProviderDto {
   /** Open-connector service slug (e.g. "stripe") for kind='open_connector' — used to
    *  resolve the provider's catalog icon. Absent for custom providers. */
   service?: string
-  /** The server's own icon from `serverInfo.icons`, served from the icon store. Absent until a
-   *  catalog fetch stored one, or when the deployment has no icon store. */
+  /** The server's own `serverInfo.icons` icon from the icon store; absent until one is stored. */
   iconUrl?: string
   /** Credential state reported by the connector, independently of the proxy's header authentication. */
   connectorStatus?: 'connected' | 'reauth_required' | 'pending' | 'unknown'

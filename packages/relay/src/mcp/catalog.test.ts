@@ -123,7 +123,7 @@ describe('fetchMcpCatalog', () => {
     expect(server.seen.slice(1).every((s) => s.headers['mcp-session-id'] === 'session-1')).toBe(true)
   })
 
-  it('asks for the protocol version that carries icons and returns the server https icons', async () => {
+  it("asks for the protocol version that carries icons and returns the server's https icons", async () => {
     server.seen.length = 0
     const result = await fetchMcpCatalog({ upstreamUrl: `${server.url}/icons`, headers: [] }, { allowlist })
     expect(result.tools).toHaveLength(3)

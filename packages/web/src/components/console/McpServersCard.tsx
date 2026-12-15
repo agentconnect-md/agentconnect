@@ -209,10 +209,7 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
   )
 }
 
-// One provider tile — the shared ToolTile (see ToolTile.tsx), with edit/delete as its
-// action. The upstream url, transport, and header names are intentionally not surfaced
-// here — they live in the edit dialog. A custom server shows its own `serverInfo` icon and
-// open_connector tiles the provider's catalog icon (both fall back to the generic plug glyph).
+// One provider tile with edit/delete; the upstream url, transport and header names live in the edit dialog.
 function ProviderTile({
   p,
   iconUrl,

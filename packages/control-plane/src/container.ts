@@ -2976,8 +2976,7 @@ export function buildContainer(
     catalogs: repos.mcpToolCatalog,
     clock,
     log: { warn: (o, m) => http.log.warn(o, m) },
-    // A server's own icon is copied into the icon store, so it needs one (mcp-tool-permissions.md §4.1).
-    // No outbound allowlist: an icon is public, never on the deployment's own network.
+    // Server icons are copied into the icon store, dialed with no outbound allowlist (mcp-tool-permissions.md §4.1).
     ...(iconStore
       ? {
           serverIcon: (orgId: OrgId, providerId: string, icons: readonly McpServerIcon[]) =>

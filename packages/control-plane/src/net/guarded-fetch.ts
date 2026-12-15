@@ -120,8 +120,7 @@ export interface GuardedResponse {
   headers: Record<string, string | string[] | undefined>
   /** Raw body text, truncated at `maxBytes`. `json()` is the usual way in. */
   text: string
-  /** The same body as bytes, for a binary response such as an image. Always set by
-   *  {@link guardedRequest}; optional only so JSON-only test doubles can leave it out. */
+  /** The body as bytes, for a binary response; always set here, optional only for JSON test doubles. */
   bytes?: Buffer
   /** Parsed body, or undefined when it is not a JSON object/array. */
   json: unknown

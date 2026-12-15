@@ -91,11 +91,7 @@ export function catalogTool(tool: unknown): McpCatalogTool | undefined {
   }
 }
 
-/**
- * The icons a server advertises for itself in `serverInfo.icons` (MCP 2025-11-25). Only `https:`
- * sources are kept: the spec rejects every other scheme, and `data:` URIs would crowd the frame.
- * The control plane picks one, applies the same-origin rule and validates the bytes it fetches.
- */
+/** The `https:` entries of `serverInfo.icons`; other schemes are unsafe and `data:` URIs would crowd the frame. */
 export function serverIcons(serverInfo: unknown): McpServerIcon[] {
   if (!isMessage(serverInfo) || !Array.isArray(serverInfo.icons)) return []
   const icons: McpServerIcon[] = []
@@ -157,7 +153,7 @@ interface Exchange {
   text: string
 }
 
-/** A minimal Streamable HTTP client session: initialize (keeping the server's icons), page through tools/list, end the session. */
+/** A minimal Streamable HTTP client session: initialize, page through tools/list, end the session. */
 async function upstreamTools(up: McpUpstream, deps: CatalogDeps): Promise<UpstreamCatalog> {
   let target: URL
   try {
