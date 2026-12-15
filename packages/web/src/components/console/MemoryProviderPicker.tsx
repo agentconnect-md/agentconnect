@@ -1,5 +1,6 @@
 'use client'
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useTranslations } from 'next-intl'
 import { MEMORY_PROVIDER_OPTIONS, type MemoryProviderChoice } from '@/components/console/memory-settings'
 
@@ -20,22 +21,22 @@ export function MemoryProviderPicker({
   const offOption = MEMORY_PROVIDER_OPTIONS.find((option) => option.separated)!
 
   const button = (option: (typeof MEMORY_PROVIDER_OPTIONS)[number]) => (
-    <button
+    <RadioItem
+      value={option.value}
       key={option.value}
-      type="button"
       disabled={disabled || (allowed !== undefined && !allowed.includes(option.value))}
       data-memory-provider={option.value}
       className={value === option.value ? 'pill on px-2 py-1 text-[12px]' : 'pill px-2 py-1 text-[12px]'}
       onClick={() => onChange(option.value)}
     >
       {t(option.value)}
-    </button>
+    </RadioItem>
   )
 
   return (
-    <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('ariaLabel')}>
+    <RadioGroup value={value} className="flex flex-wrap items-center gap-1" aria-label={t('ariaLabel')}>
       <div className="pillbar">{storageOptions.map(button)}</div>
       <div className="pillbar">{button(offOption)}</div>
-    </div>
+    </RadioGroup>
   )
 }

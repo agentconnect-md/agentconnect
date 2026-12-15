@@ -4,7 +4,10 @@ import { describe, it, expect } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
-import { PgOrganizationKnowledgeRepo } from '../../src/persistence/repositories/organization-knowledge.repo.js'
+import {
+  PgOrganizationKnowledgeRepo,
+  RECORD_TARGET_REFUSAL
+} from '../../src/persistence/repositories/organization-knowledge.repo.js'
 import { OrgId } from '../../src/domain/ids.js'
 
 const DEF_ORG = OrgId(DEFAULT_ORG_ID)
@@ -63,5 +66,60 @@ describe('PgOrganizationKnowledgeRepo.syncSuggestions across organizations', () 
 
     expect((await repo.listSuggestions(DEF_ORG)).map((row) => row.title)).toEqual(['From org A'])
     expect((await repo.listSuggestions(otherOrg)).map((row) => row.title)).toEqual(['From org B'])
+  })
+})
+
+describe('PgOrganizationKnowledgeRepo.syncSuggestions with a record entry as target', () => {
+  it('rejects an update of About, Channels or People as it arrives and keeps an ordinary entry pending', async () => {
+    const repo = new PgOrganizationKnowledgeRepo(prisma)
+    await seedDaemon(prisma, DAEMON)
+    const agent = await seedAgent(prisma, randomUUID(), { daemonId: DAEMON })
+    const people = await prisma.organizationKnowledge.create({
+      data: { orgId: DEFAULT_ORG_ID, title: 'People', kind: 'people' }
+    })
+    const faq = await prisma.organizationKnowledge.create({ data: { orgId: DEFAULT_ORG_ID, title: 'FAQ' } })
+    const update = (targetId: string, title: string) => ({
+      ...suggestion(agent, title),
+      source: 'agent' as const,
+      operation: 'update' as const,
+      targetId,
+      targetRevision: 1
+    })
+
+    const rows = await repo.syncSuggestions(DEF_ORG, DAEMON, [update(people.id, 'People'), update(faq.id, 'FAQ')])
+
+    const byTitle = new Map(rows.map((row) => [row.title, row]))
+    expect(byTitle.get('People')).toMatchObject({
+      state: 'rejected',
+      reviewReason: RECORD_TARGET_REFUSAL,
+      autoPublish: false
+    })
+    expect(byTitle.get('FAQ')).toMatchObject({ state: 'pending', reviewReason: null })
+  })
+
+  it('rejects such a suggestion already pending when its daemon syncs it again', async () => {
+    const repo = new PgOrganizationKnowledgeRepo(prisma)
+    await seedDaemon(prisma, DAEMON)
+    const agent = await seedAgent(prisma, randomUUID(), { daemonId: DAEMON })
+    const people = await prisma.organizationKnowledge.create({
+      data: { orgId: DEFAULT_ORG_ID, title: 'People', kind: 'people' }
+    })
+    const stuck = {
+      ...suggestion(agent, 'People'),
+      source: 'agent' as const,
+      operation: 'update' as const,
+      targetId: people.id,
+      targetRevision: 1
+    }
+    const [row] = await repo.syncSuggestions(DEF_ORG, DAEMON, [stuck])
+    // A row indexed before this check existed.
+    await prisma.organizationSuggestion.update({
+      where: { id: row!.id },
+      data: { state: 'pending', reviewedAt: null, reviewReason: null }
+    })
+
+    const [again] = await repo.syncSuggestions(DEF_ORG, DAEMON, [stuck])
+
+    expect(again).toMatchObject({ id: row!.id, state: 'rejected', reviewReason: RECORD_TARGET_REFUSAL })
   })
 })

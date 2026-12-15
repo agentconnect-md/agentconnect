@@ -43,9 +43,10 @@ export const consoleKeys = {
   /** A folder's public address, live or off (§15). */
   artifactFolderShares: (orgId: string | null | undefined, id: string) =>
     consoleKey(orgId, 'artifact-folder-shares', id),
-  /** One page of the Artifacts page's list under `filters` (`artifactFilterKey`); an empty cursor is the first page. */
-  orgArtifacts: (orgId: string | null | undefined, filters: string, cursor: string) =>
-    consoleKey(orgId, 'org-artifacts', filters, cursor),
+  orgArtifactListVersion: (orgId: string | null | undefined) => consoleKey(orgId, 'org-artifact-list-version'),
+  /** One page of the Artifacts list under `filters` and the current version; an empty cursor is the first page. */
+  orgArtifacts: (orgId: string | null | undefined, filters: string, version: number, cursor: string) =>
+    consoleKey(orgId, 'org-artifacts', filters, String(version), cursor),
   /** One page of the Artifacts page's folders: `parent` is a folder id, `root`, or empty, and `place` a place or empty. */
   artifactFolders: (orgId: string | null | undefined, parent: string, place: string, cursor: string) =>
     consoleKey(orgId, 'artifact-folders', parent, place, cursor),

@@ -13,13 +13,14 @@
 // The search is proxied by the CP (skills.sh sends no CORS headers) and never
 // persists anything — the create at the end is the only write.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import { useProfile } from '@/lib/profile'
 import { searchSkillRegistry, type SkillRegistryHitDto, type SkillSourceDto } from '@/lib/api'
 import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
 import { Button, Icon } from '@/components/ui'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 const DEBOUNCE_MS = 300
 const MIN_QUERY = 2
@@ -69,6 +70,7 @@ export function InstallRegistrySkillModal({
   /** Why a submitted install did not land — a native card reports a refusal as well as a save. */
   onFailed?: (message: string) => void
 }) {
+  const fid = useId()
   const t = useTranslations('Tools.skills.registry')
   const { createSkillSource } = useConsoleData()
   const { me } = useProfile()
@@ -157,20 +159,9 @@ export function InstallRegistrySkillModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="search" size={16} color="var(--brand)" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="font-sans text-[16px] font-semibold leading-normal">{t('title')}</div>
-          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-            {t('subtitle')}
-          </div>
-        </div>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="search" tone="brand" subtitle={t('subtitle')} onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
 
       <div className="modalbody">
         {picked ? (
@@ -198,8 +189,16 @@ export function InstallRegistrySkillModal({
               </button>
             </div>
             <div className="fld">
-              <span className="fldlbl">{t('nameInLibrary')}</span>
-              <input className="inp mn" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
+              <label className="fldlbl" htmlFor={`${fid}-name-in-library`}>
+                {t('nameInLibrary')}
+              </label>
+              <input
+                id={`${fid}-name-in-library`}
+                className="inp mn"
+                value={name}
+                maxLength={64}
+                onChange={(e) => setName(e.target.value)}
+              />
               <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
                 {t.rich('installHint', {
                   command: () => (
@@ -213,8 +212,11 @@ export function InstallRegistrySkillModal({
         ) : (
           <>
             <div className="fld">
-              <span className="fldlbl">{t('searchLabel')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-search-label`}>
+                {t('searchLabel')}
+              </label>
               <input
+                id={`${fid}-search-label`}
                 className="inp"
                 placeholder={t('searchPlaceholder')}
                 value={q}

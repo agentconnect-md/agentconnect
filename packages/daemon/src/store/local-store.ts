@@ -224,9 +224,13 @@ const DREAM_UPDATE_SET = `status = @status, triggerKind = @triggerKind, sessionI
   skills = @skills, organizationSuggestions = @organizationSuggestions, usage = @usage, error = @error,
   createdAt = @createdAt, endedAt = @endedAt, ownerId = @ownerId`
 
-/** The `roots` view's narrowing of a session page (webchat-threads.md §6.1): a coordinator's posts in threads stay in their threads. */
+// Published Web task results belong only to the coordinator that posted them; ordinary thread posts keep their scope.
 function rootsViewSql(view: 'roots' | undefined): string {
-  return view === 'roots' ? `\n               AND NOT ${THREAD_POST_SQL}` : ''
+  return `
+               AND (NOT ${WEB_TASK_RESULT_SQL} OR EXISTS (
+                 SELECT 1 FROM transcript_recipient tr_p WHERE tr_p.seq = transcript.seq AND tr_p.sessionKey = ?))${
+                   view === 'roots' ? ` AND (NOT ${THREAD_POST_SQL} OR ${WEB_TASK_RESULT_SQL})` : ''
+                 }`
 }
 
 /** {@link THREAD_RECORD_SQL}'s binds for one session reading one thread. */
@@ -380,6 +384,8 @@ export interface SessionRecord {
   retentionRecheckAt?: number | null
   // When retention reclaimed its workspace and sandbox while keeping the row; written by `markSessionWorkspaceReclaimed`.
   workspaceReclaimedAt?: number | null
+  // When its own agent last posted a text row in it, in epoch microseconds; 0 for never, null until first read (mobile-push.md §2.3).
+  lastReplyUs?: number | null
 }
 
 /** A session's birth verdict (session-executors.md §5, §7): where it executes or why it stayed home, and the strategy it was born with. */
@@ -731,6 +737,13 @@ export function transcriptChannelKey(channel: string, transportScope?: string | 
 /** The U+001F that {@link transcriptChannelKey} joins a channel to its physical-bot scope with. */
 export const TRANSCRIPT_SCOPE_SEPARATOR = '\u001f'
 
+/** A stored row's time in epoch microseconds, from its event time or else its millisecond `ts`. */
+function storedRowTimeUs(row: { eventTimeUs: number | string | null; ts: string | null }): number | undefined {
+  if (row.eventTimeUs != null) return Number(row.eventTimeUs)
+  const ms = Number(row.ts)
+  return Number.isFinite(ms) && ms > 0 ? ms * 1000 : undefined
+}
+
 /** Display names for ids of several bots, each read with its own bot's transport scope; the result gives one bot's names. */
 export async function displayNamesPerScope(
   store: Pick<LocalStore, 'getDisplayNames'>,
@@ -784,8 +797,17 @@ const THREADS_AGENTS_TOOK_PART_IN_SQL = `SELECT t.thread FROM transcript t
 // A coordinator's own post in a thread (`UserTurnBody.threadPost`): a message of the thread, not output of its turn (webchat-threads.md §6).
 const THREAD_POST_SQL = `(transcript.kind = 'text' AND COALESCE(transcript.body, '') LIKE '%"threadPost":true%')`
 
-// A look-back item (`SessionMessageTurnFacts.lookBack`, assistant-mode.md §5.20): coordinator input only, never a row of a conversation view.
-const LOOK_BACK_ROW_SQL = `(transcript.kind = 'text' AND COALESCE(transcript.body, '') LIKE '%"lookBack":true%')`
+// Attribution alone is insufficient: the recorded author must have published in a Web coordinator session.
+const WEB_TASK_RESULT_SQL = `(transcript.kind = 'text'
+  AND COALESCE(transcript.body, '') LIKE '%"taskReply":{%'
+  AND COALESCE(transcript.body, '') NOT LIKE '%"sessionMessage":{%'
+  AND EXISTS (SELECT 1 FROM transcript_recipient tr_p JOIN sessions s_p ON s_p.key = tr_p.sessionKey
+    WHERE tr_p.seq = transcript.seq AND tr_p.agentId = transcript.sender AND s_p.agentId = transcript.sender
+      AND s_p.platform = 'webchat' AND s_p.thread LIKE '${COORDINATOR_COORDINATE_PREFIX}%'))`
+
+// Internal coordinator inputs stay available to its model; conversation views show the published task reply instead.
+const COORDINATOR_INPUT_ROW_SQL = `(transcript.kind = 'text' AND (COALESCE(transcript.body, '') LIKE '%"lookBack":true%'
+  OR (COALESCE(transcript.body, '') LIKE '%"taskReply":{%' AND COALESCE(transcript.body, '') LIKE '%"sessionMessage":{%')))`
 
 // A row of the reading session's own turns in a thread other than its coordinate, which its page shows instead (§6.1). Binds (coordinate, agentId, sessionKey).
 const OWN_TURN_IN_THREAD_SQL = `(transcript.thread <> ? AND transcript.sender = ?
@@ -1457,7 +1479,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 93
+export const SCHEMA_VERSION = 94
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2313,6 +2335,12 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     }
     const columns = (await db.query('PRAGMA table_info(notes_conversation)', [])).rows as { name: string }[]
     if (columns.some((c) => c.name === 'week')) await db.exec('ALTER TABLE notes_conversation DROP COLUMN week')
+  },
+  // v94 keeps when a session's agent last posted on its row, stamped by each text append (mobile-push.md §2.3).
+  async (db, store) => {
+    await addColumn(db, store.postgres, 'sessions', 'lastReplyUs', 'INTEGER')
+    if (await tableExists(db, store.postgres, 'sessions'))
+      await db.exec('CREATE INDEX IF NOT EXISTS sessions_agent_thread ON sessions (agentId, thread)')
   }
 ]
 
@@ -3306,11 +3334,12 @@ export class LocalStore {
         executorDaemonId TEXT, stayedHomeReason TEXT,
         onDemandClones INTEGER, birthStrategy TEXT, selectedRepos TEXT, replyChannel TEXT, replyThread TEXT,
         standingDigest TEXT, toolDigests TEXT, retentionKeptAt INTEGER, retentionRecheckAt INTEGER,
-        workspaceReclaimedAt INTEGER
+        workspaceReclaimedAt INTEGER, lastReplyUs INTEGER
       );
       -- A session is looked up by its agent and one of its ids; without these each lookup reads the whole table.
       CREATE INDEX IF NOT EXISTS sessions_agent_session ON sessions (agentId, sessionId);
       CREATE INDEX IF NOT EXISTS sessions_agent_acp_session ON sessions (agentId, acpSessionId);
+      CREATE INDEX IF NOT EXISTS sessions_agent_thread ON sessions (agentId, thread);
       -- A !stop can arrive while a cold session is still materializing, before the
       -- sessions row exists. Keep the mute independently keyed so that stop survives a
       -- daemon restart and is applied when the session row is eventually created.
@@ -4660,16 +4689,25 @@ export class LocalStore {
             `SELECT * FROM transcript WHERE orgId = ? AND channel = ? AND seq < ?
                AND ${SESSION_ROW_SCOPE_SQL}
                AND ${AGENT_DELIVERY_SCOPE_SQL}
-               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${roots}
+               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY seq DESC LIMIT ?`
           )
-          .all(partition, scope.transcriptChannel, beforeSeq, ...session, ...agent, ...hiddenToolTitles, limit + 1)
+          .all(
+            partition,
+            scope.transcriptChannel,
+            beforeSeq,
+            ...session,
+            ...agent,
+            ...hiddenToolTitles,
+            scope.sessionKey,
+            limit + 1
+          )
       : await this.db
           .prepare(
             `SELECT * FROM transcript WHERE orgId = ? AND channel = ?
                AND ${SESSION_ROW_SCOPE_SQL}
                AND ${AGENT_DELIVERY_SCOPE_SQL}
-               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${roots}
+               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY seq DESC LIMIT ?`
           )
           .all(
@@ -4678,6 +4716,7 @@ export class LocalStore {
             ...session,
             ...agent,
             ...hiddenToolTitles,
+            scope.sessionKey,
             limit + 1
           )) as unknown as TranscriptRow[]
     const hasMore = rows.length > limit
@@ -4712,7 +4751,7 @@ export class LocalStore {
                AND (eventTimeUs < ? OR (eventTimeUs = ? AND seq < ?))
                AND ${SESSION_ROW_SCOPE_SQL}
                AND ${AGENT_DELIVERY_SCOPE_SQL}
-               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${roots}
+               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY eventTimeUs DESC, seq DESC LIMIT ?`
           )
           .all(
@@ -4724,6 +4763,7 @@ export class LocalStore {
             ...session,
             ...agent,
             ...hiddenToolTitles,
+            scope.sessionKey,
             limit + 1
           )
       : await this.db
@@ -4731,7 +4771,7 @@ export class LocalStore {
             `SELECT * FROM transcript WHERE orgId = ? AND channel = ?
                AND ${SESSION_ROW_SCOPE_SQL}
                AND ${AGENT_DELIVERY_SCOPE_SQL}
-               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${roots}
+               AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${roots}
              ORDER BY eventTimeUs DESC, seq DESC LIMIT ?`
           )
           .all(
@@ -4740,6 +4780,7 @@ export class LocalStore {
             ...session,
             ...agent,
             ...hiddenToolTitles,
+            scope.sessionKey,
             limit + 1
           )) as unknown as TranscriptRow[]
     const hasMore = rows.length > limit
@@ -4763,7 +4804,7 @@ export class LocalStore {
          WHERE orgId = ? AND channel = ? AND revision > ?
            AND ${SESSION_ROW_SCOPE_SQL}
            AND ${AGENT_DELIVERY_SCOPE_SQL}
-           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}${rootsViewSql(view)}
+           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}${rootsViewSql(view)}
          ORDER BY revision ASC LIMIT ?`
       )
       .all(
@@ -4775,6 +4816,7 @@ export class LocalStore {
         scope.agentId,
         scope.agentId,
         ...SESSION_TITLE_TOOL_TITLES,
+        scope.sessionKey,
         limit + 1
       )) as unknown as TranscriptRow[]
     const hasMore = rows.length > limit
@@ -4842,7 +4884,7 @@ export class LocalStore {
     const partition = this.orgForRead(scope.agentId, scope.orgId)
     const replies = `orgId = ? AND channel = ? AND kind = 'text'
             AND (handedTo IS NOT NULL OR NOT (COALESCE(ts, '') = transcript.thread OR COALESCE(postId, '') = transcript.thread))
-            AND NOT ${OWN_TURN_IN_THREAD_SQL} AND NOT ${LOOK_BACK_ROW_SQL}`
+            AND NOT ${OWN_TURN_IN_THREAD_SQL} AND NOT ${COORDINATOR_INPUT_ROW_SQL} AND NOT ${WEB_TASK_RESULT_SQL}`
     const own = [scope.coordinate, scope.agentId, scope.sessionKey]
     const marks = rootIds.map(() => '?').join(', ')
     const counts = (await this.db
@@ -4926,8 +4968,8 @@ export class LocalStore {
     const rows = (await this.db
       .prepare(
         `SELECT * FROM transcript WHERE orgId = ? AND channel = ?${beforeSeq !== null ? ' AND seq < ?' : ''}
-           AND ${THREAD_RECORD_SQL}
-           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}
+           AND ${THREAD_RECORD_SQL} AND NOT ${WEB_TASK_RESULT_SQL}
+           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY seq DESC LIMIT ?`
       )
       .all(
@@ -4954,8 +4996,8 @@ export class LocalStore {
         `SELECT * FROM transcript WHERE orgId = ? AND channel = ?${
           before !== null ? ' AND (eventTimeUs < ? OR (eventTimeUs = ? AND seq < ?))' : ''
         }
-           AND ${THREAD_RECORD_SQL}
-           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}
+           AND ${THREAD_RECORD_SQL} AND NOT ${WEB_TASK_RESULT_SQL}
+           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY eventTimeUs DESC, seq DESC LIMIT ?`
       )
       .all(
@@ -4980,8 +5022,8 @@ export class LocalStore {
     const rows = (await this.db
       .prepare(
         `SELECT * FROM transcript WHERE orgId = ? AND channel = ? AND revision > ?
-           AND ${THREAD_RECORD_SQL}
-           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${LOOK_BACK_ROW_SQL}
+           AND ${THREAD_RECORD_SQL} AND NOT ${WEB_TASK_RESULT_SQL}
+           AND NOT (kind = 'tool' AND text IN (?, ?)) AND NOT ${COORDINATOR_INPUT_ROW_SQL}
          ORDER BY revision ASC LIMIT ?`
       )
       .all(
@@ -6248,6 +6290,11 @@ export class LocalStore {
         .prepare('DELETE FROM assistant_subsession_thread WHERE agentId = ? AND childSessionKey = ?')
         .run(rec.agentId, key)
       // A purged session neither answers nor is answered: its messages go with it (send-message-guide.md §9.3).
+      await tx
+        .prepare(
+          'DELETE FROM task_reply_outbox WHERE messageId IN (SELECT messageId FROM session_message WHERE recipientKey = ? OR sourceSessionId = ?)'
+        )
+        .run(key, outward ?? null)
       await tx.prepare('DELETE FROM session_message WHERE recipientKey = ?').run(key)
       await tx.prepare('DELETE FROM session_message_sent WHERE senderKey = ?').run(key)
       if (outward) await tx.prepare('DELETE FROM session_message WHERE sourceSessionId = ?').run(outward)
@@ -7167,6 +7214,15 @@ export class LocalStore {
       .get(orgId, channel, ts)) as { sender: string; text: string; postId: string | null } | undefined
   }
 
+  // Find an already published task result by its stable post identity before replaying its output.
+  async transcriptPostStamp(channel: string, postId: string, sender: string): Promise<string | undefined> {
+    const orgId = await this.transcriptOrg(channel, undefined, undefined, sender)
+    const row = (await this.db
+      .prepare("SELECT ts FROM transcript WHERE orgId = ? AND channel = ? AND postId = ? AND kind = 'text' LIMIT 1")
+      .get(orgId, channel, postId)) as { ts: string } | undefined
+    return row?.ts
+  }
+
   async appendTranscript(e: TranscriptEntry): Promise<void> {
     const {
       attachments,
@@ -7290,7 +7346,8 @@ export class LocalStore {
       },
       // Written beside the row so it survives that dedup: the same message admitted by a second
       // agent leaves this daemon one row and two admissions (message-intake.md §4.2).
-      ...(admission ? [this.admissionStatement(e, orgId, admission)] : [])
+      ...(admission ? [this.admissionStatement(e, orgId, admission)] : []),
+      ...this.sessionReplyStatements(e, orgId)
     ])
     const inserted = changes[0] ?? 0
     const delivered = admission ? (changes[1] ?? 0) : 0
@@ -7453,6 +7510,38 @@ export class LocalStore {
         admitted.map((r) => r.sessionKey)
       )
     }
+    // A re-timed row moves the reply time its own batch stamped.
+    if (Number(eventTimeUpgraded?.changes ?? 0) === 1) await this.lockedDb.batch(this.sessionReplyStatements(e, orgId))
+  }
+
+  /** Move the reply time of every session a text row belongs to (its sender's at the row's coordinates, or the one admitting it) to the stored row's time when later (mobile-push.md §2.3). */
+  private sessionReplyStatements(
+    e: Pick<TranscriptEntry, 'channel' | 'thread' | 'ts' | 'kind' | 'sender' | 'admission'>,
+    orgId: string
+  ): StoreBatchStatement[] {
+    if (e.kind !== 'text') return []
+    // The stored row's time, so a duplicate append stamps what the row says; a null time leaves the row unstamped for its first read.
+    const stored = `(SELECT t.eventTimeUs FROM transcript t WHERE t.orgId = ? AND t.channel = ? AND t.ts = ? AND t.kind = 'text')`
+    const later = `lastReplyUs = CASE WHEN lastReplyUs IS NULL OR lastReplyUs < ${stored} THEN ${stored} ELSE lastReplyUs END`
+    const row = [orgId, e.channel, e.ts]
+    const separator = e.channel.indexOf(TRANSCRIPT_SCOPE_SEPARATOR)
+    const channel = separator < 0 ? e.channel : e.channel.slice(0, separator)
+    const scope = separator < 0 ? '' : e.channel.slice(separator + 1)
+    const statements: StoreBatchStatement[] = []
+    if (e.thread)
+      statements.push({
+        kind: 'run',
+        sql: `UPDATE sessions SET ${later}
+               WHERE agentId = ? AND thread = ? AND channel = ? AND COALESCE(transportScope, '') = ?`,
+        params: [...row, ...row, e.sender, e.thread, channel, scope]
+      })
+    if (e.admission)
+      statements.push({
+        kind: 'run',
+        sql: `UPDATE sessions SET ${later} WHERE key = ? AND agentId = ?`,
+        params: [...row, ...row, e.admission.sessionKey, e.sender]
+      })
+    return statements
   }
 
   /** Write one elicitation card's row (the question in `text`, the serialized `ElicitBody` in
@@ -9148,6 +9237,36 @@ export class LocalStore {
   }
 
   /** When the session's own agent last posted a text row in it, in epoch microseconds; undefined for never (mobile-push.md §2.3). */
+  async sessionLastReplyUs(
+    session: Pick<SessionRecord, 'key' | 'agentId' | 'channel' | 'thread' | 'transportScope' | 'lastReplyUs'>
+  ): Promise<number | undefined> {
+    let us = session.lastReplyUs == null ? undefined : Number(session.lastReplyUs)
+    if (us === undefined) {
+      // A row the appends have not stamped yet reads its conversation once; a stamp landing meanwhile wins the CAS.
+      const walked =
+        (await this.lastReplyEventTimeUs({
+          transcriptChannel: transcriptChannelKey(session.channel, session.transportScope),
+          coordinate: session.thread,
+          sessionKey: session.key,
+          agentId: session.agentId
+        })) ?? 0
+      const set = await this.db
+        .prepare('UPDATE sessions SET lastReplyUs = ? WHERE key = ? AND lastReplyUs IS NULL')
+        .run(walked, session.key)
+      us =
+        Number(set.changes) === 1
+          ? walked
+          : Number(
+              (
+                (await this.db.prepare('SELECT lastReplyUs FROM sessions WHERE key = ?').get(session.key)) as
+                  { lastReplyUs: number | string | null } | undefined
+              )?.lastReplyUs ?? walked
+            )
+    }
+    return us > 0 ? us : undefined
+  }
+
+  /** The walk {@link sessionLastReplyUs} reads once per session row: its agent's newest text row in it. */
   async lastReplyEventTimeUs(scope: TranscriptSessionScope): Promise<number | undefined> {
     const row = (await this.db
       .prepare(
@@ -9161,10 +9280,7 @@ export class LocalStore {
         scope.coordinate,
         scope.sessionKey
       )) as { ts: string | null; eventTimeUs: number | string | null } | undefined
-    if (!row) return undefined
-    if (row.eventTimeUs != null) return Number(row.eventTimeUs)
-    const ms = Number(row.ts)
-    return Number.isFinite(ms) && ms > 0 ? ms * 1000 : undefined
+    return row ? storedRowTimeUs(row) : undefined
   }
 
   /** The earliest inbound (non-agent) `text` message in a thread — the triggering user

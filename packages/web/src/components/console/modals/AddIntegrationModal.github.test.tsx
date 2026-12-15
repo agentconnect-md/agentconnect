@@ -282,7 +282,7 @@ describe('AddIntegrationModal, GitHub review format', () => {
 
     expect(document.body.textContent).toContain('Review format')
     expect(format('brief')).not.toBeNull()
-    expect(format('details')?.getAttribute('aria-pressed')).toBe('true')
+    expect(format('details')?.getAttribute('aria-checked')).toBe('true')
     expect(format('custom')).not.toBeNull()
     expect(format('none')).toBeNull()
     // Details is the whole set, so the manual checkboxes stay hidden.
@@ -329,5 +329,22 @@ describe('AddIntegrationModal, GitHub review format', () => {
     expect(mocks.createGithubHook).toHaveBeenCalledWith(
       expect.objectContaining({ reviewPolicy: 'off', reportingMode: 'off' })
     )
+  })
+
+  it('opens the repository list from the keyboard and closes it alone on Escape', async () => {
+    await renderAgent({ id: 'agent-keys' })
+    const press = async (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => void document.activeElement!.dispatchEvent(event))
+      return event
+    }
+    const trigger = document.querySelector<HTMLDivElement>('.inp[role="button"]')!
+    trigger.focus()
+    await press('Enter')
+    expect(document.activeElement).toBe(document.querySelector('.fmenu input'))
+    // Claimed, so the dialog does not close and lose the form with it.
+    expect((await press('Escape')).defaultPrevented).toBe(true)
+    expect(document.querySelector('.fmenu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
   })
 })

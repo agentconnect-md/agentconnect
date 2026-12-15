@@ -13,6 +13,7 @@ import {
 } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
+import { useCoordinatorTaskCalls } from '@/components/console/use-coordinator-task-calls'
 import { PendingActionsBanner } from '@/components/console/PendingActions'
 import {
   pickConversationRepresentative,
@@ -203,7 +204,8 @@ import { useMarkSessionsRead } from '@/lib/use-mark-sessions-read'
 import { moveComposerDraft } from '@/lib/composer-draft'
 import { usePersistedDraft } from '@/lib/use-persisted-draft'
 import { takeUnsentComposerTurns } from '@/lib/unsent-queued-turns'
-import { RootThreadFooter, TaskThreadFooter } from '@/components/console/ThreadFooter'
+import { coordinatorTaskLiveSteps, coordinatorTaskResults } from '@/components/console/coordinator-task-results'
+import { RootThreadFooter, TaskThreadFooter, ThreadFooter } from '@/components/console/ThreadFooter'
 import {
   firstWords,
   liveReplyThreads,
@@ -227,10 +229,9 @@ import { SessionViewer, viewerModeFromParam, type ViewerMode } from '@/component
 import {
   ArtifactOpenerProvider,
   ArtifactPlacementProvider,
-  type ArtifactOpener,
-  type ArtifactOpenOptions
+  type ArtifactOpener
 } from '@/components/console/artifact/artifact-opener'
-import { ArtifactArrivals, useArtifactAutoOpen } from '@/components/console/artifact/artifact-auto-open'
+import { ArtifactArrivals, useArtifactFollow } from '@/components/console/artifact/artifact-arrivals'
 import { SessionArtifactViewer } from '@/components/console/artifact/SessionArtifactViewer'
 import { ArtifactsPanel, artifactsTabStatus } from '@/components/console/dock/ArtifactsPanel'
 import { ArtifactsList } from '@/components/console/dock/ArtifactsList'
@@ -277,6 +278,8 @@ import {
 import type { FmtStep } from '@/components/console/transcript-steps'
 import { buildTurns, turnTimeMs, type SessionParticipant, type Turn } from '@/components/console/session-turns'
 import { BotTurnView, UserTurnView, lastSpokenSentence } from '@/components/console/TurnViews'
+import { isImeKey } from '@/lib/ime'
+import { useMenuKeys } from '@/lib/menu-keys'
 type ComposerMenuKey = 'permission' | 'model' | 'effort' | 'addAgent'
 
 // Session composer chips (mirrors HomeView); effort and approval live in the model picker.
@@ -495,7 +498,7 @@ function ComposerTextarea({
             if (command.handleKeyDown(e)) return
             if (mention.handleKeyDown(e)) return
             // Enter sends, except mid-IME composition, during a mention join, or with Shift (a newline).
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !mention.joining) {
+            if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e) && !mention.joining) {
               e.preventDefault()
               onSend()
             }
@@ -555,7 +558,6 @@ function ComposerSendButton({
   return (
     <SendButton
       stop={stop}
-      className={`h-[30px] w-[30px] [&>span]:size-[30px] enabled:hover:[&>span]:bg-(--brand-hover) ${stop ? 'rounded-full' : 'rounded-sm disabled:[&>span]:bg-(--surface-active) disabled:[&>span]:text-(--text-tertiary) [&>span]:rounded-sm [&_svg]:size-[14px]'}`}
       label={stop ? t('stopResponse') : t('sendMessage')}
       onClick={() => (stop ? onStop() : onSend())}
       disabled={!stop && (imagePreparing || mentionJoining || (!hasText && !hasImage))}
@@ -888,6 +890,7 @@ export default function SessionDetailView() {
   const tState = useTranslations('Common.stateIcon')
   const tShare = useTranslations('Sessions.share')
   const tt = useTranslations('Common.taskThread')
+  const taskListT = useTranslations('Common.taskList')
   const runtimeModelT = useTranslations('Agents.dialog.runtimeModel')
   const commandMenuT = useTranslations('Common.commandMenu')
   const artifactListT = useTranslations('Artifacts.list')
@@ -1180,6 +1183,7 @@ export default function SessionDetailView() {
   const [imageError, setImageError] = useState<string | null>(null)
   const [fillOpenError, setFillOpenError] = useState<string | null>(null)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
+  const attachMenuRef = useMenuKeys(() => setAttachMenuOpen(false))
   const [composerMenuOpen, setComposerMenuOpen] = useState<ComposerMenuKey | null>(null)
   // Mirrors ComposerTextarea's mention.joining (isolated from this component
   // to keep typing cheap) — true while a picked @mention's mid-conversation
@@ -1393,21 +1397,26 @@ export default function SessionDetailView() {
     !session && !localSession && !sessionsLoading && !sessionDetailLoading ? playgroundAgentId(id) : undefined
   const reopenAgent = reopenAgentId ? agents.find((a) => a.id === reopenAgentId) : undefined
   const reopenedFrom = useRef<string | null>(null)
+  const [reopenFailed, setReopenFailed] = useState(false)
+  const [reopenAttempt, setReopenAttempt] = useState(0)
   useEffect(() => {
     if (!reopenAgent || reopenedFrom.current === id) return
     reopenedFrom.current = id
+    setReopenFailed(false)
     void openAgentPlayground({
       agent: reopenAgent,
       orgId: MOCK_MODE ? undefined : activeOrg?.id,
       coordinator: opensCoordinator(reopenAgent, daemons, memberSets),
       prewarm: prewarmsOnOpen(reopenAgent, orgSetIds),
       openPlayground
-    }).then((next) => {
-      // The draft and a hosted page's return parameters (`?cardSetup=`) follow the page to the session it reopened as.
-      moveComposerDraft(id, next)
-      router.replace(`${orgPath(`/sessions/${next}`)}${window.location.search}`)
     })
-  }, [id, reopenAgent, activeOrg?.id, daemons, memberSets, orgSetIds, openPlayground, router, orgPath])
+      .then((next) => {
+        // The draft and a hosted page's return parameters (`?cardSetup=`) follow the page to the session it reopened as.
+        moveComposerDraft(id, next)
+        router.replace(`${orgPath(`/sessions/${next}`)}${window.location.search}`)
+      })
+      .catch(() => setReopenFailed(true))
+  }, [id, reopenAgent, activeOrg?.id, daemons, memberSets, orgSetIds, openPlayground, router, orgPath, reopenAttempt])
   const decisionCatalog = useOptionalDecisionsPrototype()
   const agentRuntime = runtimeSelections[session?.id ?? '']?.runtime || session?.runtime || owner?.runtime || ''
   // Hoisted above this component's loading / not-found returns: a deep link renders it
@@ -1857,7 +1866,7 @@ export default function SessionDetailView() {
   }, [setThreadParam])
   // Opens the artifact viewer opposite the card (artifacts.md §11.2), bringing the dock on screen as a task's thread does.
   const openArtifact = useCallback(
-    (target: ArtifactViewerTarget, placement: ArtifactPlacement, options?: ArtifactOpenOptions) => {
+    (target: ArtifactViewerTarget, placement: ArtifactPlacement) => {
       setArtifactViewer({
         artifactId: target.artifactId,
         ...(target.revision !== undefined ? { revision: target.revision } : {}),
@@ -1866,26 +1875,16 @@ export default function SessionDetailView() {
       })
       if (placement !== 'dock') return
       setDockTab('artifacts')
-      if (options?.reveal !== false) setDockReveal((n) => n + 1)
+      setDockReveal((n) => n + 1)
     },
     [setArtifactViewer]
   )
-  // An agent's publication opens the viewer by itself on a desktop (artifacts.md §11.2, D23).
-  const artifactAutoOpen = useArtifactAutoOpen({
-    scope: id,
-    orgId: activeOrg?.id,
-    viewer: artifactViewer,
-    fileOpen: viewerPath !== null,
-    open: openArtifact
-  })
-  const closeArtifact = (shown: ArtifactViewerState) => {
-    artifactAutoOpen.closed(shown)
-    setArtifactViewer(null)
-  }
+  // A new revision of the artifact on screen moves the viewer to it (artifacts.md §11.4); nothing opens by itself.
+  const followArtifact = useArtifactFollow({ orgId: activeOrg?.id, viewer: artifactViewer })
   // A phone has no dock: no opener, so its cards link out, and a link naming a viewer opens the standalone page.
   const artifactOpener = useMemo<ArtifactOpener | null>(
-    () => (artifactsEnabled && !isMobile ? { open: openArtifact, arrived: artifactAutoOpen.arrived } : null),
-    [artifactsEnabled, isMobile, openArtifact, artifactAutoOpen.arrived]
+    () => (artifactsEnabled && !isMobile ? { open: openArtifact, arrived: followArtifact } : null),
+    [artifactsEnabled, isMobile, openArtifact, followArtifact]
   )
   const artifactStandaloneHref = artifactViewer ? orgPath(artifactStandalonePath(artifactViewer)) : null
   useEffect(() => {
@@ -2244,6 +2243,16 @@ export default function SessionDetailView() {
   // for one frame under session B's header before the loading effect clears it.
   const transcriptMatchesSession = !wantTranscript || transcriptSessionId === transcriptSid
   const visibleMsgs = transcriptMatchesSession ? msgs : null
+  const taskCalls = useCoordinatorTaskCalls(
+    coordinatorPage && (session?.platform === 'webchat' || pgOnRows),
+    toolSid ?? '',
+    session?.agentId,
+    visibleMsgs?.filter((row) => {
+      const source = conversationSourceSessionByMessageRef.current.get(row)
+      return !source || source === toolSid
+    }) ?? null,
+    coordinatorLive
+  )
   // The viewer downloads the file it shows, in the focused session's root; a share's digest pins only its chip.
   // The session whose files directory the Files tab's section and a `?root=` viewer read: shared sessions have one too, so no isolation gate.
   const sessionFilesId =
@@ -2558,6 +2567,22 @@ export default function SessionDetailView() {
   }
 
   if (!session) {
+    if (reopenFailed)
+      return (
+        <SessionDetailFrame withDock={false}>
+          <div role="alert" className="card p-6">
+            <p>{t('coordinatorUnavailable')}</p>
+            <Button
+              onClick={() => {
+                reopenedFrom.current = null
+                setReopenAttempt((n) => n + 1)
+              }}
+            >
+              {t('tryAgain')}
+            </Button>
+          </div>
+        </SessionDetailFrame>
+      )
     // Shell owns detail navigation at both breakpoints; this branch only renders the
     // loading or not-found body.
     // Still pulling the sessions list — it's not "not found" until that settles.
@@ -3172,10 +3197,11 @@ export default function SessionDetailView() {
     return { id, name: crons.find((c) => c.id === id)?.name ?? null }
   }
 
+  const webTaskCards = coordinatorPage && (session.platform === 'webchat' || pgOnRows)
   const { turns: builtTurns, speakers } = buildTurns({
     session,
     rows: wantTranscript ? (visibleMsgs ?? []) : undefined,
-    liveSteps: overlaySteps,
+    liveSteps: webTaskCards ? coordinatorTaskLiveSteps(overlaySteps, threadSummaries, tasksByMessage) : overlaySteps,
     source: {
       session: conversationSourceSessionByMessageRef.current,
       turn: conversationSourceTurnByMessageRef.current,
@@ -3196,9 +3222,12 @@ export default function SessionDetailView() {
     unnamedLabel
   })
   // In the roots view the coordinator's work in a thread is drawn in that thread's panel, not on the main timeline.
+  const taskResults = webTaskCards
+    ? coordinatorTaskResults(builtTurns, session.agentId ?? '', threadsView ? threadSummaries : new Map())
+    : { turns: builtTurns, forwarded: new Map<string, string>() }
   const { main: turns, byThread: threadWork } = threadsView
-    ? splitThreadWork(builtTurns, session.agentId)
-    : { main: builtTurns, byThread: EMPTY_THREAD_WORK }
+    ? splitThreadWork(taskResults.turns, session.agentId)
+    : { main: taskResults.turns, byThread: EMPTY_THREAD_WORK }
 
   // A coordinator's task cards, under the first turn of the coordinator after the message each task was opened for.
   const openedTaskCards = new Map<string, TaskLink[]>()
@@ -3249,8 +3278,42 @@ export default function SessionDetailView() {
     `${pathname}?${new URLSearchParams({ ...(flatView ? { view: 'flat' } : {}), thread: rootId })}`
   // A root's thread: its replies line under the person's bubble, then its task's card on the left as the coordinator's message.
   const rootFooter = (turn: Turn, part: 'line' | 'card') => {
-    const rootId = rootOf(turn)
+    const forwarded = part === 'card' ? taskResults.forwarded.get(turn.key) : undefined
+    const rootId = forwarded ?? rootOf(turn)
     const summary = rootId ? threadSummaries.get(rootId) : undefined
+    const call = turn.kind === 'user' && turn.messageId ? taskCalls.get(turn.messageId) : undefined
+    if (webTaskCards && threadsView && part === 'card' && !summary?.task && call && turn.kind === 'user')
+      return (
+        <div className="mt-[6px] w-full">
+          <ThreadFooter
+            part="card"
+            rootId={turn.messageId}
+            resultText=""
+            taskAction={call.phase}
+            footer={{
+              replies: 0,
+              participants: [],
+              readable: true,
+              running: call.phase === 'starting',
+              task: {
+                title: call.title,
+                tone: call.phase === 'starting' ? 'running' : 'idle',
+                stateKey: call.phase === 'starting' ? 'state.open' : 'state.idle',
+                starting: call.phase === 'starting'
+              }
+            }}
+            {...(owner
+              ? {
+                  from: {
+                    name: agentLabel(owner),
+                    mark: <AgentIconView icon={owner.icon} runtime={owner.runtime} size={26} />,
+                    href: orgPath(`/agents/${encodeURIComponent(owner.id)}`)
+                  }
+                }
+              : {})}
+          />
+        </div>
+      )
     if (!rootId || !summary || (part === 'card' && !summary.task)) return null
     // The replies line sits under its message, on whichever side the message is drawn.
     const rootIsMine = turn.kind === 'user' && turn.self === true
@@ -3265,6 +3328,16 @@ export default function SessionDetailView() {
       >
         <RootThreadFooter
           part={part}
+          {...(webTaskCards && part === 'card'
+            ? {
+                resultText: '',
+                taskAction: forwarded
+                  ? ('forwarded' as const)
+                  : call?.phase === 'starting' || summary.task?.starting
+                    ? ('starting' as const)
+                    : ('created' as const)
+              }
+            : {})}
           {...(part === 'card' && owner
             ? {
                 from: {
@@ -3297,6 +3370,9 @@ export default function SessionDetailView() {
       <div className={part === 'line' ? '-mt-[6px] flex w-full' : 'flex w-full'}>
         <RootThreadFooter
           part={part}
+          {...(webTaskCards && part === 'card'
+            ? { resultText: '', taskAction: summary.task?.starting ? ('starting' as const) : ('created' as const) }
+            : {})}
           agentId={session.agentId ?? ''}
           parentSessionId={session.id}
           summary={summary}
@@ -3311,9 +3387,9 @@ export default function SessionDetailView() {
       </div>
     )
   }
-  // A message the coordinator handed into a task's thread says so above its bubble, as Slack's "replied to a thread", and opens it.
+  // Ordinary thread replies and other platforms keep their existing caption and thread link.
   const handedLead = (turn: Turn) => {
-    if (!threadsView || turn.kind !== 'user' || !turn.handedTo) return null
+    if (!threadsView || turn.kind !== 'user' || !turn.handedTo || taskResults.forwarded.has(turn.key)) return null
     const rootId = turn.handedTo
     const summary = threadSummaries.get(rootId)
     const name = summary?.task?.title ?? summary?.rootExcerpt ?? rootTextOf.get(rootId)
@@ -3329,6 +3405,49 @@ export default function SessionDetailView() {
           {name ? firstWords(name) : tt('inThreadBare')}
         </span>
       </button>
+    )
+  }
+  const taskResultFooter = (step: FmtStep) => {
+    const facts = step.taskReply!
+    const entry = [...threadSummaries].find(([, summary]) => summary.task?.sessionId === facts.sessionId)
+    if (entry)
+      return (
+        <RootThreadFooter
+          part="card"
+          agentId={session.agentId!}
+          parentSessionId={session.realSessionId ?? session.id}
+          summary={entry[1]}
+          rootId={entry[0]}
+          href={threadHref(entry[0])}
+          onOpen={() => openRootThread(entry[0])}
+          resultText={step.text}
+        />
+      )
+    const title = facts.title ?? taskListT('untitled')
+    if (facts.sessionId) {
+      const link: TaskLink = { sessionId: facts.sessionId, title, how: 'opened' }
+      return (
+        <TaskThreadFooter
+          agentId={session.agentId!}
+          parentSessionId={session.realSessionId ?? session.id}
+          link={link}
+          resultText={step.text}
+          onOpen={() => openTaskThread(link)}
+        />
+      )
+    }
+    return (
+      <ThreadFooter
+        part="card"
+        resultText={step.text}
+        footer={{
+          replies: 0,
+          participants: [],
+          readable: true,
+          running: false,
+          task: { title, tone: 'idle', stateKey: 'state.idle' }
+        }}
+      />
     )
   }
   const threadLine =
@@ -3950,7 +4069,7 @@ export default function SessionDetailView() {
         {dropEnabled && fileDrop.over ? (
           <FileDropOverlay top={dropHeader ? dropHeader.offsetTop + dropHeader.offsetHeight : 0} />
         ) : null}
-        {/* Cards that arrive in the main conversation after its first page open the viewer in the dock. */}
+        {/* Cards that arrive in the main conversation after its first page let the open viewer follow its artifact. */}
         <ArtifactArrivals turns={turns} ready={transcriptRead} scope={transcriptSid ?? session.id} />
         {/* Only a transcript on screen is read: the file viewer hides it, so nothing is recorded meanwhile. */}
         {!paneTaken ? <SeenRecorder newestMs={newestTurnMs} markSeen={seen.markSeen} /> : null}
@@ -4282,9 +4401,10 @@ export default function SessionDetailView() {
         <div
           data-transcript-scroll=""
           ref={setTranscriptScroller}
+          // A taken pane keeps `.content`'s 30px off the inline dock too, so its card never touches the dock's border.
           className={
             paneTaken
-              ? 'flex min-h-0 min-w-0 flex-1 flex-col desktop:pt-[10px]'
+              ? 'flex min-h-0 min-w-0 flex-1 flex-col desktop:pt-[10px] wide:pr-[30px]'
               : '@container flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto desktop:max-wide:-mr-[30px] desktop:-ml-1 desktop:pt-[10px] desktop:pl-1 desktop:max-wide:pr-[30px] wide:pr-[10px]'
           }
         >
@@ -4339,7 +4459,7 @@ export default function SessionDetailView() {
               <SessionArtifactViewer
                 key={artifactPaneViewer.artifactId}
                 viewer={artifactPaneViewer}
-                onClose={() => closeArtifact(artifactPaneViewer)}
+                onClose={() => setArtifactViewer(null)}
                 onRevision={(revision) => setArtifactViewer({ ...artifactPaneViewer, revision, path: null })}
                 onPath={syncArtifactPath}
               />
@@ -4510,6 +4630,9 @@ export default function SessionDetailView() {
                                   openedTasks={openedTaskCards.get(turn.key) ?? []}
                                   taskFooter={(link, opened) => (
                                     <TaskThreadFooter
+                                      {...(webTaskCards && opened
+                                        ? { resultText: '', taskAction: 'created' as const }
+                                        : {})}
                                       agentId={opened ? session.agentId! : turn.agentId!}
                                       link={link}
                                       parentSessionId={
@@ -4519,6 +4642,7 @@ export default function SessionDetailView() {
                                       onOpen={() => openTaskThread(link)}
                                     />
                                   )}
+                                  {...(webTaskCards ? { taskResultFooter } : {})}
                                   {...(threadsView ? { rootFooter: ownRootFooter } : {})}
                                   answerElicitation={answerElicitation}
                                   appRpc={appRpc}
@@ -4823,6 +4947,7 @@ export default function SessionDetailView() {
                             onClick={() => setAttachMenuOpen(false)}
                           ></div>
                           <div
+                            ref={attachMenuRef}
                             role="menu"
                             className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[166px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
                           >
@@ -5148,7 +5273,7 @@ export default function SessionDetailView() {
           {artifactsEnabled ? (
             <ArtifactsPanel
               viewer={dockArtifactViewer}
-              onClose={() => dockArtifactViewer && closeArtifact(dockArtifactViewer)}
+              onClose={() => dockArtifactViewer && setArtifactViewer(null)}
               onRevision={(revision) =>
                 dockArtifactViewer && setArtifactViewer({ ...dockArtifactViewer, revision, path: null })
               }

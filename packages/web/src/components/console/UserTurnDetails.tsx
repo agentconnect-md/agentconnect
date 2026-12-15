@@ -89,6 +89,16 @@ export function SessionMessageCaption({ facts }: { facts: MessageFacts }) {
   )
 }
 
+// The same task provenance is shown on a live post and its saved transcript row.
+export function TaskReplyCaption({ facts }: { facts: import('@agentconnect.md/protocol').TaskReplyFacts }) {
+  const t = useTranslations('Sessions.userTurnDetails')
+  return (
+    <p className="mb-1 font-sans text-[11.5px] leading-normal text-(--text-tertiary)" data-task-id={facts.taskId}>
+      {t('messageCaption.taskReply', { task: facts.title ?? facts.taskId })}
+    </p>
+  )
+}
+
 /** A session message's header facts and the guidance the agent received around its body, verbatim. */
 export function SessionMessageTurnFacts({ facts }: { facts: MessageFacts }) {
   const t = useTranslations('Sessions.userTurnDetails')

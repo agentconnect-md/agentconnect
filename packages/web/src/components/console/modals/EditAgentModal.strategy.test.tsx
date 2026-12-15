@@ -156,7 +156,9 @@ async function openEditor(dto: Record<string, unknown>, prefill?: ComponentProps
 async function switchToVm(dto: Record<string, unknown>): Promise<HTMLButtonElement> {
   await openEditor(dto)
   await act(async () => host!.querySelector<HTMLButtonElement>('[aria-label="Execution strategy"]')!.click())
-  const vm = [...host!.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((row) => row.textContent === 'VM')!
+  const vm = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+    (row) => row.textContent === 'VM'
+  )!
   await act(async () => vm.click())
   const save = [...host!.querySelectorAll<HTMLButtonElement>('.modalfoot button')].at(-1)!
   await act(async () => save.click())
@@ -198,7 +200,7 @@ const saveButton = () => [...host!.querySelectorAll<HTMLButtonElement>('.modalfo
 
 async function chooseCredentials(saved: boolean) {
   await act(async () => button('Model credentials').click())
-  const options = [...host!.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+  const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
   expect(options.map((option) => option.textContent)).toEqual(['Daemon login', 'Provider key (Beta)'])
   await act(async () => options[saved ? 1 : 0]!.click())
 }

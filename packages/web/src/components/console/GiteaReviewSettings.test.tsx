@@ -57,8 +57,9 @@ afterEach(async () => {
 describe('GiteaReviewSettings', () => {
   it('reads a stored commit-status value back as the Details tile', async () => {
     await render({ reviewPolicy: 'full', reportingMode: 'status' })
-    expect(formatTile('details')?.getAttribute('aria-pressed')).toBe('true')
-    expect(formatTile('custom')?.getAttribute('aria-pressed')).toBe('false')
+    expect(formatTile('details')?.getAttribute('aria-checked')).toBe('true')
+    expect(formatTile('custom')?.getAttribute('aria-checked')).toBe('false')
+    expect(formatTile('details')?.closest('[role="radiogroup"]')?.getAttribute('aria-label')).toBe('Review format')
   })
 
   it('names the switch a commit status and writes that mode when it is turned on', async () => {

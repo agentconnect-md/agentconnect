@@ -10,7 +10,7 @@ body {
 
 /* The page scrolls inside #root, so the viewers can observe it as their scroll root. */
 #root {
-  height: 100vh;
+  height: 100dvh;
   overflow: auto;
 }
 
@@ -59,7 +59,7 @@ body {
 .sheet-view {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100dvh;
   background: #fff;
 }
 

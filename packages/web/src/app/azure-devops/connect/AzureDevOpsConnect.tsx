@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { Spinner, Wordmark } from '@/components/marks'
+import { Segmented } from '@/components/ui/Segmented'
 import { TooltipLayer } from '@/components/console/Tooltip'
 import {
   ApiError,
@@ -624,22 +625,18 @@ function AccessControls({
   const t = useTranslations('Auth.azureDevOpsConnect')
   return (
     <span className="flex flex-none items-center gap-3">
-      <span role="group" aria-label={t('groupFor', { project: label })} className="pillbar flex-none gap-[2px] p-[2px]">
-        {(['readers', 'contributors'] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={access.group === value}
-            disabled={busy}
-            className={
-              access.group === value ? 'pill on px-[10px] py-[3px] text-[12px]' : 'pill px-[10px] py-[3px] text-[12px]'
-            }
-            onClick={() => onGroup(value)}
-          >
-            {value === 'readers' ? t('read') : t('write')}
-          </button>
-        ))}
-      </span>
+      <Segmented
+        ariaLabel={t('groupFor', { project: label })}
+        value={access.group}
+        onChange={onGroup}
+        disabled={busy}
+        className="flex-none gap-[2px] p-[2px]"
+        itemClassName="px-[10px] py-[3px] text-[12px]"
+        options={[
+          { value: 'readers', label: t('read') },
+          { value: 'contributors', label: t('write') }
+        ]}
+      />
       <label
         data-azure-devops-allow-triggers={triggersFor ?? 'all'}
         className="flex cursor-pointer items-center gap-[6px] text-[12.5px] text-(--text-secondary)"

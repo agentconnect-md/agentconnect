@@ -163,7 +163,8 @@ export function msgStepBody(m: SessionMessageDto, toolSessionId?: string, platfo
   const published = k === 'text' ? parseArtifactMarker(m.text) : null
   const shared = k === 'text' && !published ? sharedFileMarker(m.text) : null
   // A delivered session message shows its body; its header facts and the agent's guidance fold beneath it.
-  const sessionMessage = k === 'text' ? parseUserTurnBody(m.body)?.sessionMessage : undefined
+  const body = k === 'text' ? parseUserTurnBody(m.body) : undefined
+  const sessionMessage = body?.sessionMessage
   const taskLink = k === 'text' ? taskLinkOfBody(m.body) : null
   return {
     lane: '',
@@ -182,6 +183,7 @@ export function msgStepBody(m: SessionMessageDto, toolSessionId?: string, platfo
     ...(shared ? { file: shared.file, ...(toolSessionId ? { toolSessionId } : {}) } : {}),
     ...(sessionMessage ? { sessionMessage } : {}),
     ...(taskLink ? { taskLink } : {}),
+    ...(body?.taskReply ? { taskReply: body.taskReply } : {}),
     ...(k === 'text' && m.sharedImage
       ? {
           sharedImage: m.sharedImage,
@@ -231,6 +233,7 @@ export interface FmtStep {
   sessionMessage?: SessionMessageTurnFacts
   // A coordinator's post that links to a task, drawn as the task's card.
   taskLink?: TaskLink
+  taskReply?: import('@agentconnect.md/protocol').TaskReplyFacts
   // A coordinator's replyToMessage call, drawn in the main timeline as one line opening the thread it answered in (webchat-threads.md §6.1).
   answeredIn?: string
   // The thread a coordinator's row belongs to (its root), whose panel draws it instead of the main timeline.
@@ -307,6 +310,7 @@ export function fmtStep(stp: SessionStep, platform?: string): FmtStep {
     ...(stp.kind === 'app' && stp.app ? { app: stp.app } : {}),
     ...(stp.demoted ? { demoted: true } : {}),
     ...(stp.taskLink ? { taskLink: stp.taskLink } : {}),
+    ...(stp.taskReply ? { taskReply: stp.taskReply } : {}),
     ...(platform ? { platform } : {}),
     ...(stp.sharedImage
       ? sharedImageFields(stp)

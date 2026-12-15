@@ -74,6 +74,8 @@ export interface PlatformChannelInfo {
   isIm?: boolean
   isMpim?: boolean
   isPrivate?: boolean
+  // Platform-verified open admission/read access for this conversation; never inferred from its name.
+  publiclyJoinable?: boolean
   user?: string
   /** Display glyph and tint where the platform gives the conversation one (a Linear team). */
   icon?: string
@@ -428,7 +430,7 @@ export interface PlatformConnection {
   // ── 3. read / query port (the MessageGateway surface) ──
   /** A person's id here is unique only inside the bot's own organization, so a name learned for one is kept for this bot alone; absent ⇒ unique across organizations. */
   readonly personIdsPerOrganization?: boolean
-  getChannelInfo(channel: string): Promise<PlatformChannelInfo>
+  getChannelInfo(channel: string, opts?: { thread?: string; signal?: AbortSignal }): Promise<PlatformChannelInfo>
   listMembers(channel: string): Promise<PlatformMemberRef[]>
   listChannels(options?: PlatformChannelListOptions): Promise<PlatformChannelRef[]>
   getUserProfile(user: string): Promise<PlatformUserProfile>

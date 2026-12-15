@@ -5,10 +5,12 @@
 // an unknown address becomes an invited row that its owner claims the first
 // time they sign in with SSO; an existing user gains access immediately.
 
-import { useState } from 'react'
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { addMember, ApiError, type MemberRole } from '@/lib/api'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 const dotOn = 'mt-[3px] h-[14px] w-[14px] flex-none rounded-full border-4 border-(--brand) bg-(--surface-card)'
 const dotOff =
@@ -17,6 +19,7 @@ const dotOff =
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function InviteMembersModal({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
+  const fid = useId()
   const t = useTranslations('Settings.members.inviteDialog')
   const [role, setRole] = useState<MemberRole>('collaborator')
   const [raw, setRaw] = useState('')
@@ -65,20 +68,17 @@ export default function InviteMembersModal({ onClose, onAdded }: { onClose: () =
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="user-plus" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="user-plus" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="fld">
-          <span className="fldlbl">{t('emailAddresses')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-email-addresses`}>
+            {t('emailAddresses')}
+          </label>
           <div className="inp">
             <input
+              id={`${fid}-email-addresses`}
               className="mono min-w-0 flex-1 border-0 bg-transparent font-[inherit] normal-nums text-[12.5px] outline-none"
               value={raw}
               onChange={(e) => setRaw(e.target.value)}
@@ -90,13 +90,16 @@ export default function InviteMembersModal({ onClose, onAdded }: { onClose: () =
           </span>
         </div>
         <div className="fldlbl mx-0 mt-[18px] mb-2">{t('role')}</div>
-        <div className="flex flex-col gap-[10px]">
+        <RadioGroup value={role} aria-label={t('role')} className="flex flex-col gap-[10px]">
           {roleTiles.map((tile) => {
             const on = role === tile.role
             return (
-              <div
+              <RadioItem
+                value={tile.role}
                 key={tile.role}
-                className={on ? 'ptile on cursor-pointer items-start' : 'ptile cursor-pointer items-start'}
+                className={
+                  on ? 'ptile on text-left cursor-pointer items-start' : 'ptile text-left cursor-pointer items-start'
+                }
                 onClick={() => setRole(tile.role)}
               >
                 <span
@@ -118,10 +121,10 @@ export default function InviteMembersModal({ onClose, onAdded }: { onClose: () =
                   </div>
                 </div>
                 <span className={on ? dotOn : dotOff} />
-              </div>
+              </RadioItem>
             )
           })}
-        </div>
+        </RadioGroup>
         <div className="mt-[14px] flex items-start gap-2 rounded-md bg-(--surface-sunken) px-3 py-[11px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
           <Icon name="mail" size={14} className="mt-[1px] flex-none" />
           <span>{t('noEmail')}</span>

@@ -59,7 +59,7 @@ public callback endpoint is required; the CP only orchestrates. Concretely:
 | `@agentconnect.md/message`            | TypeScript                         | Pure Slack, Lark, Telegram, and Discord normalization; depends on protocol types and contains no platform SDKs or I/O.                                                                                       |
 | `@agentconnect.md/protocol`           | zod                                | Shared wire contract — frames, normalized message schemas, and fencing fields (`sessionEpoch`/`seq`/`launchId`). Single source of truth for every wire consumer.                                             |
 | `@agentconnect.md/connection`         | TypeScript                         | Wire-agnostic WS dial-out/accept primitives (transport, correlator, backoff, keepalive) shared by daemon, relay, and control-plane.                                                                          |
-| `@agentconnect.md/observability`      | OpenTelemetry                      | The Node services' shared OTel bootstrap plus the span-name hygiene that keeps credentials out of exported names. Control-plane and relay each pass only their own name, version, and extra instrumentation. |
+| `@agentconnect.md/observability`      | OpenTelemetry                      | Shared OTel bootstrap, the span-name hygiene that keeps credentials out of exported names, and path-only request logs. Control-plane and relay pass their own name, version, instrumentation, and path rule. |
 | `@agentconnect.md/cli`                | Node CLI (commander)               | The stable `agentconnect` bin: daemon lifecycle (`up`/`down`/`restart`/`status`), service install, `login`, and version management/upgrades.                                                                 |
 | `@agentconnect.md/daemon`             | Node CLI (commander)               | The edge unit. Exposes the `agentconnect-daemon` bin (`run`, `chat`, `agent list`, plus hidden `mcp-bridge`/`git-credential`/`secrets` helpers).                                                             |
 | `@agentconnect.md/control-plane`      | Fastify + Prisma (Postgres)        | One Fastify process co-hosts the C2 BFF REST surface **and** the daemon WS endpoint on one port / one Postgres connection.                                                                                   |
@@ -131,8 +131,11 @@ Web styling is Tailwind-utility-first over the CSS-variable design tokens —
 **read [`packages/web/STYLE.md`](packages/web/STYLE.md) before writing console
 styles** (var-shorthand color utilities, the `font:`-shorthand/`leading-normal`
 rule, the single `desktop:`/`max-desktop:` breakpoint, `shadow-(--shadow-*)`,
-the SWC same-line-space gotcha). Inline `style` is reserved for data-driven
-values only.
+the SWC same-line-space gotcha) **and before adding a dialog, drawer, menu or
+any other overlay** (rule 17: a modal layer is the `Dialog` from
+`components/ui`, never a hand-written backdrop). Inline `style` is reserved for
+data-driven values only. Read rules 18–21 before adding segmented controls,
+single-choice cards, tabs or a dropdown. Use the components in `components/ui` for these.
 
 The console has a **≤768px mobile responsive layer** — the `max-width: 768px`
 media block in `globals.css` plus `lib/use-is-mobile.ts` (`useIsMobile()`,

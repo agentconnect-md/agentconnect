@@ -1,10 +1,10 @@
 'use client'
 
 // The Artifacts page's dialogs (artifacts.md §6.3, §11.5): rename, delete, and revoking or resetting a moderated link.
-import { useId, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { Button, Icon } from '@/components/ui'
-import { Dialog } from '@/components/ui/Dialog'
+import { Button } from '@/components/ui'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import {
   ApiError,
@@ -55,23 +55,11 @@ export function DialogFrame({
   testId: string
 }) {
   const t = useTranslations('Artifacts.manage')
-  const titleId = useId()
   return (
-    <Dialog
-      onClose={onClose}
-      busy={busy}
-      className="max-w-[480px]"
-      aria-labelledby={titleId}
-      data-artifact-dialog={testId}
-    >
-      <div className="modalhead">
-        <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[16px] font-semibold leading-normal">
-          {title}
-        </span>
-        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[480px]" data-artifact-dialog={testId}>
+      <DialogHeader>
+        <span className="block truncate">{title}</span>
+      </DialogHeader>
       <div className="modalbody">{children}</div>
       {footer ? <div className="modalfoot">{footer}</div> : null}
     </Dialog>

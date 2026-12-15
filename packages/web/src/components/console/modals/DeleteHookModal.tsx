@@ -11,6 +11,7 @@ import { githubFamilyTile, githubHookFamily } from '@/lib/github-events'
 import { gitlabFamilyTile, gitlabHookFamily } from '@/lib/gitlab-events'
 import { azureDevOpsFamilyTile, azureDevOpsHookFamily } from '@/lib/azure-devops-events'
 import { Button, Icon } from '@/components/ui'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // The subject-family pill a code-host row is named by; total, so a new host never reads as an unnamed row.
 const CODE_HOST_FAMILY_PILL: Record<CodeHostProvider, (hook: HookDto) => string | undefined> = {
@@ -72,21 +73,20 @@ export default function DeleteHookModal({ hook, onClose }: { hook: HookDto | Hoo
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name={provider ? 'folder-git-2' : 'webhook'} size={16} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {group
-            ? t('disconnectTitle', { host: hostName })
-            : provider
-              ? t('removeTitle', { noun: CODE_HOST_PROJECTION[provider].repoNoun })
-              : t('deleteWebhookTitle')}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        leading={
+          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
+            <Icon name={provider ? 'folder-git-2' : 'webhook'} size={16} color="var(--status-error)" />
+          </span>
+        }
+        onClose={onClose}
+      >
+        {group
+          ? t('disconnectTitle', { host: hostName })
+          : provider
+            ? t('removeTitle', { noun: CODE_HOST_PROJECTION[provider].repoNoun })
+            : t('deleteWebhookTitle')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {group

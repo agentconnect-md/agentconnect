@@ -25,6 +25,16 @@ function fixture(initial?: ChatState) {
 }
 
 describe('AHP official chat reducer projection', () => {
+  it('retains task reply provenance in live and completed turns', () => {
+    const { projection, emit, converges } = fixture()
+    const taskReply = { taskId: 'task-1', messageId: 'msg-result', inReplyTo: 'msg-input' }
+    emit({ kind: 'started', text: 'Build passed', origin: 'agent', taskReply })
+    expect(projection.snapshot().activeTurn?.message._meta).toEqual({ 'agentconnect.md': { taskReply } })
+    emit({ kind: 'finished', outcome: 'complete' })
+    expect(projection.snapshot().turns[0]?.message._meta).toEqual({ 'agentconnect.md': { taskReply } })
+    converges()
+  })
+
   it('preserves interleaved text, reasoning, pending tools and final input/output', () => {
     const { projection, emit, converges } = fixture()
     emit({ kind: 'started', text: 'Hello', origin: 'user' })

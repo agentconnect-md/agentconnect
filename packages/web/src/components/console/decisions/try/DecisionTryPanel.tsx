@@ -2,6 +2,7 @@
 
 // Every Try (decisions.md §9.3): one sample state, edited as its JSON or as Raw JSON, run against the draft.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -167,24 +168,15 @@ export function DecisionTryPanel<L extends TryLane, R>({
           <div className="flex flex-wrap items-center gap-2">
             <span className="fldlbl m-0">{t('sample')}</span>
             <span className="flex-1" />
-            <span className="pillbar" role="group" aria-label={t('editor')}>
-              <button
-                type="button"
-                className={mode === 'fields' ? 'pill on' : 'pill'}
-                aria-pressed={mode === 'fields'}
-                onClick={() => mode === 'raw' && toFields()}
-              >
-                {t('fields')}
-              </button>
-              <button
-                type="button"
-                className={mode === 'raw' ? 'pill on' : 'pill'}
-                aria-pressed={mode === 'raw'}
-                onClick={() => mode === 'fields' && toRaw()}
-              >
-                {t('raw')}
-              </button>
-            </span>
+            <Segmented
+              ariaLabel={t('editor')}
+              value={mode}
+              onChange={(next) => (next === 'raw' ? toRaw() : toFields())}
+              options={[
+                { value: 'fields', label: t('fields') },
+                { value: 'raw', label: t('raw') }
+              ]}
+            />
           </div>
           {mode === 'fields' ? (
             <StateJson label={t('sample')}>{fields(value, edit)}</StateJson>

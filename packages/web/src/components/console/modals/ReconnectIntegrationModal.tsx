@@ -3,10 +3,11 @@ import { useTranslations } from 'next-intl'
 import { AgentPicker } from '../AgentPicker'
 import { platformRegistry } from '../platforms/registry'
 import { PlatformMark } from '@/components/marks'
-import { Button, Icon } from '@/components/ui'
+import { Button } from '@/components/ui'
 import { agentCapabilitySource, agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 export default function ReconnectIntegrationModal({ botId, onClose }: { botId: string; onClose: () => void }) {
   const t = useTranslations('Integrations.dialog')
@@ -50,14 +51,9 @@ export default function ReconnectIntegrationModal({ botId, onClose }: { botId: s
 
   return (
     <>
-      <div className="modalhead">
-        <div className="min-w-0 flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('reconnectIntegration')}
-        </div>
-        <button className="iconbtn" aria-label={t('close')} disabled={saving} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader busy={saving} onClose={onClose}>
+        {t('reconnectIntegration')}
+      </DialogHeader>
       <div className="modalbody">
         {bot && (
           <div className="mb-5 flex items-center gap-3 rounded-md border border-(--border-subtle) p-3">

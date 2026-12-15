@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Spinner } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { useIsMobile } from '@/lib/use-is-mobile'
+import { isImeKey } from '@/lib/ime'
 
 const CODE_EXT = new Set([
   'ts',
@@ -224,7 +225,7 @@ export function FileBrowserBreadcrumb({
             value={draftLeaf}
             onChange={(event) => updateDraftLeaf(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && onSubmit) {
+              if (event.key === 'Enter' && onSubmit && !isImeKey(event)) {
                 event.preventDefault()
                 onSubmit()
                 return

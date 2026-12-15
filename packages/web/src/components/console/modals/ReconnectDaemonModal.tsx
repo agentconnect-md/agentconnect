@@ -8,6 +8,7 @@ import type { MintedKeyDto } from '@/lib/api'
 import { daemonCommands } from '@/lib/daemon-commands'
 import { Button, Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // Reconnect an OFFLINE daemon: mint it a fresh key + the same start command as
 // first-time connect, shown once. Re-running it on the daemon's host re-auths it
@@ -56,15 +57,9 @@ export default function ReconnectDaemonModal({ daemon, onClose }: { daemon: Daem
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="refresh-cw" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="refresh-cw" tone="neutral" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="mb-[14px] flex items-start gap-[9px] rounded-md border border-(--amber-500) bg-(--status-paused-soft) px-3 py-[11px]">
           <Icon name="triangle-exclamation-point" size={15} color="var(--amber-500)" className="mt-[1px] flex-none" />

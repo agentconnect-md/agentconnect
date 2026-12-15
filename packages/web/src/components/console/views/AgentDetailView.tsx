@@ -92,6 +92,7 @@ import { AgentApiCard } from '@/components/console/AgentApiCard'
 import { RecentSessionsCard } from '@/components/console/RecentSessionsCard'
 import { TriggerSelect } from '@/components/console/TriggerSelect'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { Dialog, DialogBody, DialogHeader } from '@/components/ui/Dialog'
 import { discordBotInviteUrl } from '@/components/console/platforms/discord/invite'
 import { WorkspaceCard, type WorkspaceHeaderInfo } from '@/components/console/WorkspaceCard'
 import { WorkspaceFiles, workspaceReadModelKey } from '@/components/console/WorkspaceFiles'
@@ -235,8 +236,8 @@ import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { CODE_HOST_PROJECTION, codeHostRecord } from '@/lib/code-hosts'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
-import { EscapeLayer } from '@/components/console/Scrim'
 import { AgentKnowledgeCard } from '@/components/console/AgentKnowledgeCard'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'tools' | 'activity'
 const HOOK_REFRESH_MS = 30_000
@@ -268,7 +269,7 @@ function IntegrationStatePill({
   agentOffline,
   mobile
 }: {
-  integration: Pick<IntegrationRow, 'platform' | 'revoked' | 'rejected' | 'credentialCode'>
+  integration: Pick<IntegrationRow, 'platform' | 'revoked' | 'rejected' | 'credentialCode' | 'disconnected'>
   agentOffline: boolean
   mobile: boolean
 }) {
@@ -290,7 +291,7 @@ function IntegrationStatePill({
       </span>
     )
   }
-  if (agentOffline) {
+  if (agentOffline || integration.disconnected) {
     return (
       <span className={`${shape} bg-(--surface-active) text-(--text-tertiary)`}>
         <span className="dot h-[6px] w-[6px] bg-(--text-disabled)" />
@@ -1096,8 +1097,10 @@ function AgentDetail() {
   // One open-state drives both agent-actions surfaces: the desktop kebab dropdown
   // and the mobile bottom sheet (only one is ever visible — CSS gates them).
   const [actionsOpen, setActionsOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setActionsOpen(false))
   const [actionSaving, setActionSaving] = useState(false)
   const [actionErr, setActionErr] = useState<string | null>(null)
+  const [playgroundFailed, setPlaygroundFailed] = useState(false)
   const openActions = () => {
     setActionErr(null)
     setActionsOpen(true)
@@ -1269,6 +1272,7 @@ function AgentDetail() {
     da.outputMode && da.outputMode !== '—' ? da.outputMode[0]!.toUpperCase() + da.outputMode.slice(1) : da.outputMode
 
   const onPlayground = () => {
+    setPlaygroundFailed(false)
     // auto-session-mode.md §10: the playground is the member's private coordinator with the agent, on its session once it has one.
     void openAgentPlayground({
       agent: da,
@@ -1276,7 +1280,9 @@ function AgentDetail() {
       coordinator: opensCoordinator(da, daemons, memberSets),
       prewarm: prewarmsOnOpen(da, orgSetIds),
       openPlayground
-    }).then((id) => router.push(orgPath(`/sessions/${id}`)))
+    })
+      .then((id) => router.push(orgPath(`/sessions/${id}`)))
+      .catch(() => setPlaygroundFailed(true))
   }
   const pauseActionLabel = da.pause ? t('actions.unpause') : t('actions.pause')
   const pauseActionIcon = da.pause ? 'play' : 'pause'
@@ -1392,13 +1398,18 @@ function AgentDetail() {
             {t('actions.playground')}
           </Button>
           <div className="relative">
-            <button className="iconbtn" onClick={toggleActions} title={t('actions.agentActions')}>
+            <button
+              className="iconbtn"
+              aria-expanded={actionsOpen}
+              onClick={toggleActions}
+              title={t('actions.agentActions')}
+            >
               <Icon name="ellipsis" size={16} />
             </button>
             {actionsOpen && (
               <>
                 <div onClick={() => setActionsOpen(false)} className="fixed inset-0 z-[45]" />
-                <div className="dmenu" onClick={(e) => e.stopPropagation()}>
+                <div ref={menuRef} className="dmenu" onClick={(e) => e.stopPropagation()}>
                   {/* Edit lives on the General card now, not here. */}
                   <button className="dmi" onClick={() => void togglePause()} disabled={actionSaving}>
                     <Icon name={pauseActionIcon} size={15} />
@@ -1491,8 +1502,18 @@ function AgentDetail() {
         </button>
       </div>
 
+      {playgroundFailed && (
+        <div role="alert" className="mb-4 flex items-center gap-3 px-4 text-(--red-600) desktop:px-0">
+          <span>{t('playgroundUnavailable')}</span>
+          <Button onClick={onPlayground}>{t('tryAgain')}</Button>
+        </div>
+      )}
+
       {/* One tab strip: `.tab` styles desktop, `max-desktop:` utilities make it the phone's scrollable strip. */}
-      <div className="flex gap-6 overflow-x-auto border-b border-(--border-default) bg-(--surface-card) px-4 [-webkit-overflow-scrolling:touch] desktop:mb-[18px] desktop:gap-0 desktop:overflow-x-visible desktop:bg-transparent desktop:px-0">
+      <nav
+        aria-label={t('navLabel')}
+        className="flex gap-6 overflow-x-auto border-b border-(--border-default) bg-(--surface-card) px-4 [-webkit-overflow-scrolling:touch] desktop:mb-[18px] desktop:gap-0 desktop:overflow-x-visible desktop:bg-transparent desktop:px-0"
+      >
         {(
           [
             ['integrations', t('tabs.integrations')],
@@ -1507,6 +1528,7 @@ function AgentDetail() {
           return (
             <Link
               key={t}
+              aria-current={on ? 'page' : undefined}
               href={tabHref(t)}
               className={`${tabCls(t)} whitespace-nowrap no-underline max-desktop:-mb-px max-desktop:mr-0 max-desktop:flex-none max-desktop:border-solid max-desktop:border-b-2 max-desktop:px-0 max-desktop:pt-3 max-desktop:pb-[10px] max-desktop:text-[14px] ${
                 on
@@ -1518,7 +1540,7 @@ function AgentDetail() {
             </Link>
           )
         })}
-      </div>
+      </nav>
 
       {/* Config tab: mobile stacks the cards in flex order; desktop puts Basics + Runtime left and the rest right. */}
       {tab === 'config' && (
@@ -3541,87 +3563,65 @@ function AgentDetail() {
         </>
       )}
 
-      {/* One review/check settings surface, rendered as a bottom sheet on mobile
-          and a centered dialog on desktop. The dense repository rows only open
-          it; they do not duplicate policy controls. */}
+      {/* One review/check settings surface: the dense repository rows only open it, they do not duplicate policy controls. */}
       {routingEvaluationsDrawer}
       {githubAppDialog.dialog}
 
       {reviewSettingsDraft && reviewSettingsHook && (
-        <div
-          onClick={closeReviewSettings}
-          className="fixed inset-0 z-50 flex items-end bg-[rgba(17,22,29,.5)] backdrop-blur-[2px] desktop:items-center desktop:justify-center desktop:p-6"
-        >
-          <EscapeLayer onEscape={closeReviewSettings} />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="code-host-review-settings-title"
-            onClick={(event) => event.stopPropagation()}
-            className="flex max-h-[88vh] w-full flex-col rounded-t-xl bg-(--surface-card) shadow-[0_-8px_32px_rgba(0,0,0,.18)] desktop:max-w-[620px] desktop:rounded-xl desktop:shadow-(--shadow-xl)"
-          >
-            <div className="flex items-center gap-3 border-b border-(--border-subtle) px-4 py-[13px] desktop:px-5">
+        <Dialog onClose={closeReviewSettings} busy={reviewSettingsSaving} dismissOnBackdrop className="max-w-[620px]">
+          <DialogHeader
+            leading={
               <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md bg-(--surface-inverse)">
                 <span className="flex h-[17px] w-[17px] items-center justify-center">
                   {REVIEW_DIALOG_MARK[reviewSettingsDraft.kind]}
                 </span>
               </span>
-              <div className="min-w-0 flex-1">
-                <div
-                  id="code-host-review-settings-title"
-                  className="font-sans text-[14px] font-semibold leading-normal text-(--text-primary)"
-                >
-                  {rowSettingsTitle(reviewSettingsHook)}
-                </div>
-                <div className="mono mt-[2px] truncate text-[11.5px] text-(--text-tertiary)">
-                  {reviewSettingsHook.repoFullName ?? reviewSettingsHook.name}
-                </div>
+            }
+            subtitle={<span className="mono">{reviewSettingsHook.repoFullName ?? reviewSettingsHook.name}</span>}
+          >
+            {rowSettingsTitle(reviewSettingsHook)}
+          </DialogHeader>
+          <DialogBody>
+            {reviewSettingsEditor(
+              reviewSettingsDraft,
+              rowCarriesReviews(reviewSettingsHook),
+              rowCarriesLabels(reviewSettingsHook)
+            )}
+            {/* Repository-wide, so it saves itself rather than riding the row's PUT; an installation row has no repository to keep it on. */}
+            {!reviewSettingsHook.installationAccount && reviewSettingsDraft.kind !== 'azure-devops' && (
+              <div className="mt-4">
+                <TrustedUsersField
+                  hookId={reviewSettingsHook.id}
+                  provider={reviewSettingsDraft.kind}
+                  flushRef={trustedUsersFlush}
+                />
               </div>
-              <button className="iconbtn" title={t('reviewDialog.close')} onClick={closeReviewSettings}>
-                <Icon name="x" size={16} />
-              </button>
-            </div>
-            <div className="overflow-y-auto px-4 py-4 desktop:px-5">
-              {reviewSettingsEditor(
-                reviewSettingsDraft,
-                rowCarriesReviews(reviewSettingsHook),
-                rowCarriesLabels(reviewSettingsHook)
-              )}
-              {/* Repository-wide, so it saves itself rather than riding the row's PUT; an installation row has no repository to keep it on. */}
-              {!reviewSettingsHook.installationAccount && reviewSettingsDraft.kind !== 'azure-devops' && (
-                <div className="mt-4">
-                  <TrustedUsersField
-                    hookId={reviewSettingsHook.id}
-                    provider={reviewSettingsDraft.kind}
-                    flushRef={trustedUsersFlush}
-                  />
-                </div>
-              )}
-              {reviewSettingsError && (
-                <div className="mt-3 flex items-start gap-2 rounded-md border border-(--status-error) bg-(--status-error-soft) px-3 py-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
-                  <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
-                  {reviewSettingsError}
-                </div>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-(--border-subtle) px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] desktop:px-5 desktop:py-3">
-              <Button variant="ghost" onClick={closeReviewSettings}>
-                {t('reviewDialog.cancel')}
-              </Button>
-              <button
-                type="button"
-                disabled={reviewSettingsSaving || reviewSettingsBlocked}
-                onClick={() => void saveReviewSettings()}
-                className={`dsbtn dsbtn-primary ${
-                  reviewSettingsSaving || reviewSettingsBlocked ? 'cursor-default opacity-50' : ''
-                }`}
-              >
-                <Icon name="check" size={15} />
-                {reviewSettingsSaving ? t('reviewDialog.saving') : t('reviewDialog.save')}
-              </button>
-            </div>
+            )}
+            {reviewSettingsError && (
+              <div className="mt-3 flex items-start gap-2 rounded-md border border-(--status-error) bg-(--status-error-soft) px-3 py-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+                <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
+                {reviewSettingsError}
+              </div>
+            )}
+          </DialogBody>
+          {/* The sheet's own footer on a phone clears the home indicator, which `.modalfoot` alone does not. */}
+          <div className="modalfoot justify-end max-desktop:pb-[calc(15px+env(safe-area-inset-bottom))]">
+            <Button variant="ghost" onClick={closeReviewSettings}>
+              {t('reviewDialog.cancel')}
+            </Button>
+            <button
+              type="button"
+              disabled={reviewSettingsSaving || reviewSettingsBlocked}
+              onClick={() => void saveReviewSettings()}
+              className={`dsbtn dsbtn-primary ${
+                reviewSettingsSaving || reviewSettingsBlocked ? 'cursor-default opacity-50' : ''
+              }`}
+            >
+              <Icon name="check" size={15} />
+              {reviewSettingsSaving ? t('reviewDialog.saving') : t('reviewDialog.save')}
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {/* Mobile agent-actions bottom sheet (Pause/Unpause / Delete) — same open-state as the

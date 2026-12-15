@@ -99,25 +99,15 @@ export interface InheritedEntry {
   folder: ArtifactFolderRef
 }
 
-/** The general access a folder above gives an item, the widest one in the chain. */
-export interface InheritedGeneralAccess {
-  tier: ArtifactGeneralAccessTier
-  role: ArtifactGrantRole
-  folder: ArtifactFolderRef
-  conversation: ArtifactSharing['conversation']
-}
-
 export interface Inherited {
   entries: Map<string, InheritedEntry>
-  generalAccess: InheritedGeneralAccess | null
 }
 
-export const NOTHING_INHERITED: Inherited = { entries: new Map(), generalAccess: null }
+export const NOTHING_INHERITED: Inherited = { entries: new Map() }
 
-/** What the folders above an item give it (rule 9), nearest folder first: each list entry and owner (an editor, rule 10), and general access. */
+/** Named entries and ownership inherited from folders, nearest first; General access is supplied by the control plane. */
 export function inheritedFrom(chain: readonly Pick<ArtifactFolderDto, 'id' | 'name' | 'sharing'>[]): Inherited {
   const entries = new Map<string, InheritedEntry>()
-  let generalAccess: InheritedGeneralAccess | null = null
   // The highest role wins; between equals, the nearest folder, which is the one to change.
   const keep = (next: InheritedEntry) => {
     const held = entries.get(next.key)
@@ -125,7 +115,7 @@ export function inheritedFrom(chain: readonly Pick<ArtifactFolderDto, 'id' | 'na
   }
   for (const folder of chain) {
     const ref = { id: folder.id, name: folder.name }
-    const { owner, entries: listed, generalAccess: general, conversation } = folder.sharing
+    const { owner, entries: listed } = folder.sharing
     if (owner?.userId) {
       const identity = `user:${owner.userId}`
       keep({
@@ -136,23 +126,8 @@ export function inheritedFrom(chain: readonly Pick<ArtifactFolderDto, 'id' | 'na
       })
     }
     for (const entry of listed) keep({ key: entry.key, principal: entry.principal, role: entry.role, folder: ref })
-    if (general.tier !== 'restricted' && (!generalAccess || accessRank(general) > accessRank(generalAccess)))
-      generalAccess = { tier: general.tier, role: general.role, folder: ref, conversation }
   }
-  return { entries, generalAccess }
-}
-
-const accessRank = (access: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole }) =>
-  TIER_RANK[access.tier] * 2 + ROLE_RANK[access.role]
-
-/** Who can open an item: its own general access, or the wider tier a folder above gives (rule 9). */
-export function openedBy(
-  sharing: Pick<ArtifactSharing, 'generalAccess' | 'conversation'>,
-  inherited: InheritedGeneralAccess | null
-): { tier: ArtifactGeneralAccessTier; conversation: ArtifactSharing['conversation'] } {
-  return inherited && TIER_RANK[inherited.tier] > TIER_RANK[sharing.generalAccess.tier]
-    ? { tier: inherited.tier, conversation: inherited.conversation }
-    : { tier: sharing.generalAccess.tier, conversation: sharing.conversation }
+  return { entries }
 }
 
 /** A row of People with access: an own entry, or one a folder gives at least as much as the entry itself does. */
@@ -181,19 +156,6 @@ export function shareRows(
 /** Whether a role picked for an inherited row is lower than what the folder gives, which only the folder can change (rule 9). */
 export function lowersInherited(role: ArtifactGrantRole, inherited: Pick<InheritedEntry, 'role'>): boolean {
   return ROLE_RANK[role] < ROLE_RANK[inherited.role]
-}
-
-/** Whether lowering general access to `next` changes nothing because a folder above already gives the current access (rule 9). */
-export function generalAccessHeldByFolder(
-  current: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole },
-  next: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole },
-  inherited: InheritedGeneralAccess | null
-): boolean {
-  if (!inherited) return false
-  const lowers =
-    narrowsAccess(current.tier, next.tier) ||
-    (current.tier === next.tier && current.tier !== 'restricted' && ROLE_RANK[next.role] < ROLE_RANK[current.role])
-  return lowers && accessRank(current) <= accessRank(inherited)
 }
 
 /** The member an entry can transfer ownership to: a member's own entry, never a group or a chat identity (§6.4). */

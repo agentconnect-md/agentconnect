@@ -6,6 +6,7 @@
 // Purely presentational — rows come straight from the agent's mock nested
 // `workspace.files`; live agents stream the real working tree from the daemon.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import dynamic from 'next/dynamic'
@@ -140,20 +141,17 @@ function MockPreview({
         onBack={onBack}
         actions={
           isMd && file.content ? (
-            <span className="pillbar flex-none">
-              <button
-                className={mode === 'preview' ? 'pill on py-[3px]' : 'pill py-[3px]'}
-                onClick={() => setMode('preview')}
-              >
-                {t('preview')}
-              </button>
-              <button
-                className={mode === 'code' ? 'pill on py-[3px]' : 'pill py-[3px]'}
-                onClick={() => setMode('code')}
-              >
-                {t('code')}
-              </button>
-            </span>
+            <Segmented
+              ariaLabel={t('displayLabel')}
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: 'preview', label: t('preview') },
+                { value: 'code', label: t('code') }
+              ]}
+              className="flex-none"
+              itemClassName="py-[3px]"
+            />
           ) : undefined
         }
       />

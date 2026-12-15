@@ -274,6 +274,13 @@ describe('Daemon CP agent → memory + reconcile', () => {
     await daemon.stop()
   })
 
+  it('reports an integration whose Slack socket is down as a degraded scope', () => {
+    const { daemon } = makeDaemon(root1())
+    ;(daemon as any).connByIntegration.set('int-down', { socketDown: true })
+    ;(daemon as any).connByIntegration.set('int-up', { socketDown: false })
+    expect((daemon as any).cpDegradedScopes()).toEqual(['integration:int-down'])
+  })
+
   it('reports marker-only CP ownership after restart and accepts an offline remove', async () => {
     const root = root1()
     const first = makeDaemon(root).daemon

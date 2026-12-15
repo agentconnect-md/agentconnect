@@ -8,6 +8,7 @@ import useSWR, { useSWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { AgentIconView, LoadingState, OrgIconView } from '@/components/marks'
 import { useMobileFilterSlot } from '@/components/console/Shell'
 import { FilterSelect, type FilterOption } from '@/components/console/FilterSelect'
@@ -25,6 +26,7 @@ import {
 } from '@/components/console/artifact/ArtifactFolderDialogs'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
 import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
+import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
 import {
   DeleteArtifactDialog,
   RenameArtifactDialog,
@@ -35,7 +37,6 @@ import {
 } from '@/components/console/artifact/ArtifactManageDialogs'
 import {
   ApiError,
-  getArtifactFolder,
   listArtifactFolders,
   listArtifacts,
   listOrgArtifactFolderShares,
@@ -132,19 +133,7 @@ function usePagedRows<T extends { id: string }>(
   }
 }
 
-/** The open folder's read, for its breadcrumbs, its actions and the place it belongs to. */
-function useOpenFolder(folderId: string | null) {
-  const { activeOrg } = useOrgs()
-  return useSWR(
-    folderId ? consoleKeys.artifactFolder(activeOrg?.id, folderId) : null,
-    ([, , , id]) => getArtifactFolder(id),
-    {
-      revalidateOnFocus: false,
-      shouldRetryOnError: (err) => !(err instanceof ApiError && [403, 404, 409].includes(err.status))
-    }
-  )
-}
-type OpenFolder = ReturnType<typeof useOpenFolder>
+type OpenFolder = ReturnType<typeof useArtifactFolder>
 
 export default function ArtifactsView() {
   const params = useSearchParams()
@@ -156,7 +145,7 @@ export default function ArtifactsView() {
   const tab: ArtifactsPageTab = isOrgOwner ? readArtifactsTab(params) : 'artifacts'
   const read = readArtifactFilters(params)
   // The open folder; a link without a place names the place from the folder (§15).
-  const folder = useOpenFolder(tab === 'artifacts' && enabled ? read.folderId : null)
+  const folder = useArtifactFolder(tab === 'artifacts' && enabled ? read.folderId : null)
   const filters: ArtifactsPageFilters = {
     ...read,
     place: folderPlace(params.get('place') === null ? null : read.place, folder.data)
@@ -183,12 +172,8 @@ export default function ArtifactsView() {
     <div className="wrap max-desktop:pt-3 max-desktop:pb-24">
       {tab === 'public' ? (
         <>
-          <ArtifactFilters
-            places={places}
-            filters={filters}
-            onFilters={(next) => navigate(next, 'artifacts')}
-            action={null}
-          />
+          <LocationBar places={places} />
+          <ArtifactFilters places={places} filters={filters} onFilters={(next) => navigate(next, 'artifacts')} />
           <PublicShares />
           <PublicFolders />
         </>
@@ -216,7 +201,7 @@ function usePlaceOptions(places: Places): { options: FilterOption[]; publicLinks
   return { options: ARTIFACT_PLACES.map(option), publicLinks: places.withPublic ? [option('public')] : [] }
 }
 
-/** The filter row's first dropdown, in place of a rail; Public links sits under a divider for organization owners. */
+/** A place's top-level breadcrumb, in place of a rail; Public links sits under a divider for organization owners. */
 function PlaceSelect({ places }: { places: Places }) {
   const t = useTranslations('Artifacts.manage')
   const { options, publicLinks } = usePlaceOptions(places)
@@ -229,6 +214,7 @@ function PlaceSelect({ places }: { places: Places }) {
       ariaLabel={t('place')}
       testId="place"
       searchable={false}
+      crumb
     />
   )
 }
@@ -349,9 +335,13 @@ function ArtifactListBody({
   const [dialog, setDialog] = useState<Dialog>(null)
   const editor = useArtifactEdit()
   const editLabel = useArtifactEditLabel()
+  const { data: listVersion = 0, mutate: bumpListVersion } = useSWR<number>(
+    consoleKeys.orgArtifactListVersion(activeOrg?.id),
+    null
+  )
   const list = usePagedRows<OrgArtifactDto>(
-    (cursor) => consoleKeys.orgArtifacts(activeOrg?.id, filterKey, cursor),
-    async ([, orgId, , key, cursor]) => {
+    (cursor) => consoleKeys.orgArtifacts(activeOrg?.id, filterKey, listVersion, cursor),
+    async ([, orgId, , key, , cursor]) => {
       const page = await listArtifacts(parseArtifactFilterKey(key ?? ''), {
         orgId,
         limit: ARTIFACTS_PAGE_SIZE,
@@ -380,11 +370,14 @@ function ArtifactListBody({
     }
   )
   const open = filters.folderId ? folder.data : undefined
-  const refresh = () => {
-    void list.mutate()
+  const refreshFolders = () => {
     void folders.mutate()
     // A folder's name, place or sharing shows in its breadcrumbs and in what Share dialogs inherit.
     void mutate((key) => Array.isArray(key) && (key[2] === 'artifact-folder' || key[2] === 'artifact-folder-chain'))
+  }
+  const refresh = () => {
+    void list.mutate()
+    refreshFolders()
   }
   const pageHref = (next: ArtifactsPageFilters) => {
     const query = artifactsPageQuery(next)
@@ -507,23 +500,21 @@ function ArtifactListBody({
 
   return (
     <>
-      {open ? (
-        <FolderBar
-          filters={filters}
-          folder={open}
-          rootHref={pageHref({ ...filters, folderId: null })}
-          folderHref={folderHref}
-          items={folderItems(open, true)}
-          newFolder={newFolder}
-        />
-      ) : null}
-      {/* At a place's top level New folder shares the filter row, so it takes no row of its own. */}
-      <ArtifactFilters
+      <LocationBar
         places={places}
-        filters={filters}
-        onFilters={onFilters}
-        action={filters.folderId ? null : newFolder}
+        {...(filters.folderId
+          ? {
+              folder: {
+                open,
+                rootHref: pageHref({ ...filters, folderId: null }),
+                folderHref,
+                items: open ? folderItems(open, true) : []
+              }
+            }
+          : {})}
+        action={newFolder}
       />
+      <ArtifactFilters places={places} filters={filters} onFilters={onFilters} />
       {loading ? (
         <div className="card max-desktop:mx-4">
           <LoadingState size={22} padding={28} />
@@ -665,63 +656,98 @@ function ArtifactListBody({
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === 'move' && <MoveDialog item={dialog.subject} onDone={refresh} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'move' && (
+        <MoveDialog
+          item={dialog.subject}
+          onDone={() => {
+            if (dialog.subject.kind === 'folder') return refresh()
+            // A move changes artifact lists in other locations and filters, including lists that are unmounted.
+            void bumpListVersion((version = 0) => version + 1, { revalidate: false })
+            refreshFolders()
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </>
   )
 }
 
-/** Above the list in an open folder: its breadcrumbs, its actions and New folder. */
-function FolderBar({
-  filters,
-  folder,
-  rootHref,
-  folderHref,
-  items,
-  newFolder
-}: {
-  filters: ArtifactsPageFilters
-  folder: ArtifactFolderDto
+/** An open folder's place in the location bar, and what its own menu offers. */
+type OpenFolderCrumbs = {
+  open: ArtifactFolderDto | undefined
   rootHref: string
   folderHref: (id: string) => string
   items: RowMenuItem[]
-  newFolder: ReactNode
-}) {
+}
+
+/** Above the list everywhere on the page: the breadcrumbs, the open folder's actions and New folder. */
+function LocationBar({ places, folder, action }: { places: Places; folder?: OpenFolderCrumbs; action?: ReactNode }) {
   const t = useTranslations('Artifacts.manage')
   const tf = useTranslations('Artifacts.folders')
+  const place = t(`places.${places.current}`)
+  const open = folder?.open
   return (
-    <div className="mb-3 flex min-h-[34px] min-w-0 items-center gap-2 max-desktop:mx-4" data-artifact-folder-bar="">
-      {/* A folder whose parent the person cannot see has no folder crumbs above it (§15). */}
-      <nav
-        aria-label={tf('breadcrumbs')}
-        data-artifact-breadcrumbs=""
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto font-sans text-[13px] leading-normal [scrollbar-width:none]"
-      >
-        <Link
-          href={rootHref}
-          data-crumb="root"
-          className="flex-none text-(--text-secondary) no-underline hover:text-(--text-primary)"
+    <div className="mb-3 flex min-h-[34px] min-w-0 items-center gap-2 max-desktop:mx-4" data-artifact-location-bar="">
+      {folder ? (
+        // A folder whose parent the person cannot see has no folder crumbs above it (§15).
+        <nav
+          aria-label={tf('breadcrumbs')}
+          data-artifact-breadcrumbs=""
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto font-sans text-[13px] leading-normal [scrollbar-width:none]"
         >
-          {t(`places.${filters.place}`)}
-        </Link>
-        {folder.path.map((above) => (
-          <Fragment key={above.id}>
-            <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
-            <Link
-              href={folderHref(above.id)}
-              data-crumb={above.id}
-              className="max-w-[160px] flex-none truncate text-(--text-secondary) no-underline hover:text-(--text-primary)"
-            >
-              {above.name}
-            </Link>
-          </Fragment>
-        ))}
-        <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
-        <span aria-current="page" data-crumb="current" className="min-w-0 truncate font-semibold text-(--text-primary)">
-          {folder.name}
-        </span>
-      </nav>
-      {items.length > 0 ? <ArtifactRowMenu title={folder.name} items={items} /> : null}
-      {newFolder}
+          <Link
+            href={folder.rootHref}
+            data-crumb="root"
+            className="flex-none text-(--text-secondary) no-underline hover:text-(--text-primary)"
+          >
+            {place}
+          </Link>
+          {open?.path.map((above) => (
+            <Fragment key={above.id}>
+              <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
+              <Link
+                href={folder.folderHref(above.id)}
+                data-crumb={above.id}
+                className="max-w-[160px] flex-none truncate text-(--text-secondary) no-underline hover:text-(--text-primary)"
+              >
+                {above.name}
+              </Link>
+            </Fragment>
+          ))}
+          {open ? (
+            <>
+              <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
+              <span
+                aria-current="page"
+                data-crumb="current"
+                className="min-w-0 truncate font-semibold text-(--text-primary)"
+              >
+                {open.name}
+              </span>
+            </>
+          ) : null}
+        </nav>
+      ) : (
+        // At a place's top level the place is the only crumb; on a phone the filter sheet switches it.
+        <nav
+          aria-label={tf('breadcrumbs')}
+          data-artifact-breadcrumbs=""
+          className="flex min-w-0 flex-1 items-center font-sans text-[13px] leading-normal"
+        >
+          <span className="hidden min-w-0 desktop:flex">
+            <PlaceSelect places={places} />
+          </span>
+          <span
+            aria-current="page"
+            data-crumb="current"
+            className="min-w-0 truncate font-semibold text-(--text-primary) desktop:hidden"
+          >
+            {place}
+          </span>
+        </nav>
+      )}
+      {open && folder && folder.items.length > 0 ? <ArtifactRowMenu title={open.name} items={folder.items} /> : null}
+      {action}
     </div>
   )
 }
@@ -976,14 +1002,11 @@ const catFace = (name: string) => <Icon name={name} size={15} color="var(--text-
 function ArtifactFilters({
   places,
   filters,
-  onFilters,
-  action
+  onFilters
 }: {
   places: Places
   filters: ArtifactsPageFilters
   onFilters: (next: ArtifactsPageFilters) => void
-  /** New folder at a place's top level, at the row's end; on a phone it is all the row shows. */
-  action: ReactNode
 }) {
   const t = useTranslations('Artifacts.manage')
   const { agents } = useConsoleData()
@@ -1041,32 +1064,25 @@ function ArtifactFilters({
 
   return (
     <>
-      <div
-        className={`mb-4 items-center gap-[10px] max-desktop:mx-4 max-desktop:mb-3 ${action ? 'flex' : 'hidden desktop:flex'}`}
-        data-artifacts-filters=""
-      >
-        <div className="hidden min-w-0 flex-1 flex-wrap items-center gap-[10px] desktop:flex">
-          <PlaceSelect places={places} />
-          {listing && (
-            <>
-              <FilterSelect
-                value={filters.agentId ?? 'all'}
-                onChange={setAgent}
-                options={agentOptions}
-                placeholder={t('filterAgents')}
-                ariaLabel={t('filterAgentsLabel')}
-                testId="agent"
-              />
-              <FilterSelect
-                value={filters.type ?? 'all'}
-                onChange={setType}
-                options={typeOptions}
-                placeholder={t('filterTypes')}
-                ariaLabel={t('filterTypesLabel')}
-                testId="type"
-              />
-            </>
-          )}
+      {/* Public links lists links alone, so it has no filter row; the place is the location bar's. */}
+      {listing && (
+        <div className="mb-4 hidden min-w-0 flex-wrap items-center gap-[10px] desktop:flex" data-artifacts-filters="">
+          <FilterSelect
+            value={filters.agentId ?? 'all'}
+            onChange={setAgent}
+            options={agentOptions}
+            placeholder={t('filterAgents')}
+            ariaLabel={t('filterAgentsLabel')}
+            testId="agent"
+          />
+          <FilterSelect
+            value={filters.type ?? 'all'}
+            onChange={setType}
+            options={typeOptions}
+            placeholder={t('filterTypes')}
+            ariaLabel={t('filterTypesLabel')}
+            testId="type"
+          />
           {active && (
             <button type="button" className="lnk ml-auto text-(--text-tertiary)" onClick={() => onFilters(cleared)}>
               <Icon name="x" size={13} />
@@ -1074,8 +1090,7 @@ function ArtifactFilters({
             </button>
           )}
         </div>
-        {action ? <span className="ml-auto flex flex-none">{action}</span> : null}
-      </div>
+      )}
       {chips.length > 0 && (
         <div className="mb-2 flex items-center gap-2 overflow-x-auto border-b border-(--border-subtle) px-4 py-[10px] desktop:hidden [scrollbar-width:none]">
           {chips.map((chip) => (
@@ -1166,12 +1181,15 @@ function PillRow({
       >
         {label}
       </div>
-      <div className="-mx-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-[2px] [scrollbar-width:none]">
+      <RadioGroup
+        value={value}
+        aria-label={label}
+        className="-mx-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-[2px] [scrollbar-width:none]"
+      >
         {options.map((option) => (
-          <button
+          <RadioItem
             key={option.v}
-            type="button"
-            aria-pressed={option.v === value}
+            value={option.v}
             onClick={() => onPick(option.v)}
             className={`inline-flex h-[34px] flex-none items-center gap-[7px] whitespace-nowrap rounded-full border px-[14px] font-sans text-[13px] leading-none ${
               option.v === value
@@ -1180,9 +1198,9 @@ function PillRow({
             }`}
           >
             {option.label}
-          </button>
+          </RadioItem>
         ))}
-      </div>
+      </RadioGroup>
     </>
   )
 }

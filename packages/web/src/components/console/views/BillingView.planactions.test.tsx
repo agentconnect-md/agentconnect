@@ -224,8 +224,22 @@ const rows = () =>
 const resultRows = () =>
   [...dialog()!.querySelectorAll('[data-plan-done] dl > div')].map((r) => [...r.children].map((c) => c.textContent))
 const notes = () => [...dialog()!.querySelectorAll('[data-plan-note]')].map((n) => n.textContent)
-const pressed = (attr: string) =>
-  [...dialog()!.querySelectorAll(`[${attr}][aria-pressed="true"]`)].map((b) => b.getAttribute(attr))
+const card = (tier: string) => dialog()!.querySelector(`[data-plan-tier="${tier}"]`)!
+const targeted = () =>
+  [...dialog()!.querySelectorAll('[data-plan-target]')].map((x) => x.getAttribute('data-plan-tier'))
+const cardButtons = (tier: string) =>
+  [...card(tier).querySelectorAll('[data-plan-actions] > *')].map((b) => b.textContent)
+/** Presses a card's own action button. */
+async function press(tier: string, label: string) {
+  const button = buttonIn(card(tier), label)
+  expect(button, `${tier} has ${label}`).toBeDefined()
+  await click(button)
+}
+/** Picks a size from a card's sessions menu. */
+async function pickSize(tier: string, label: string) {
+  await click(card(tier).querySelector('[aria-haspopup="menu"]'))
+  await click([...document.querySelectorAll('[role="menuitemradio"]')].find((m) => m.textContent?.includes(label)))
+}
 
 async function openChangePlan() {
   await click(buttonIn(q('[data-plan-card]')!, 'Change plan'))
@@ -288,49 +302,45 @@ describe('plan actions: who sees them', () => {
 })
 
 describe('Change plan: choose', () => {
-  it('shows every tier’s terms and the selected plan’s details without a comparison toggle', async () => {
+  it('shows every tier’s terms on its own card, with the button for what taking it does', async () => {
     await render()
     await openChangePlan()
     const tiers = [...dialog()!.querySelectorAll('[data-plan-tier]')]
     expect(tiers.map((x) => x.getAttribute('data-plan-tier'))).toEqual(['free', 'pro', 'max', 'business'])
-    expect(tiers[0]!.textContent).toBe('Free$0/ mo1K sessionsTop-ups only7-day history')
+    expect(tiers[0]!.textContent).toBe('Free$0/ moTop-ups only1K sessions7-day historyDowngrade')
     expect(tiers[1]!.textContent).toBe(
-      'ProCurrentFrom $40/ mo5K–10K sessions$40 credits / moUnlimited historyAgent email'
+      'ProCurrent$40/ mo$40 credits / mo5K sessionsUnlimited historyAgent emailCurrent plan'
+    )
+    // A tier names the one below it instead of repeating its features or the history it shares.
+    expect(tiers[2]!.textContent).toBe(
+      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plus:Single sign-onUpgrade'
     )
     expect(tiers[3]!.textContent).toBe(
-      'BusinessCustomby contractCustom sessionsCustom creditsUnlimited historyEverything in Max, plus:SCIM provisioningAudit logs'
+      'BusinessCustomCustom creditsCustom sessionsEverything in Max, plus:SCIM provisioningAudit logsContact us'
     )
-    // A tier names the one below it instead of repeating its features; a name the console does not know is not shown.
+    // A name the console does not know is not shown.
     const listed = tiers.map((x) =>
       [...x.querySelectorAll('[data-plan-feature]')].map((f) => f.getAttribute('data-plan-feature'))
     )
     expect(listed).toEqual([[], ['email'], ['organizationSso'], ['scim', 'auditLog']])
-    expect(tiers[2]!.textContent).toContain('Everything in Pro, plus:Single sign-on')
-    expect(buttonIn(dialog()!, 'Compare details')).toBeUndefined()
-    expect(pressed('data-plan-tier')).toEqual(['pro'])
-    expect(dialog()!.textContent).toContain('Pro details$40 credits / mo · Unlimited history · Agent email')
-    const options = [...dialog()!.querySelectorAll('[data-plan-option]')].map((o) => o.textContent)
-    expect(options).toEqual(['5,000 sessions$40 / mo · current', '10,000 sessions$50 / mo'])
-    expect(buttonIn(dialog()!, 'Review change')!.disabled).toBe(true)
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    await click(tiers[1])
-    expect(pressed('data-plan-option')).toEqual(['double'])
-    expect(dialog()!.querySelector('.modalfoot')!.textContent).toContain('Pro ×2 · 10,000 sessions')
-    expect(buttonIn(dialog()!, 'Review change')!.disabled).toBe(false)
-    await click(tiers[0])
-    expect(dialog()!.textContent).toContain('Free detailsTop-ups only · 7-day history')
-    expect(dialog()!.querySelector('[data-plan-option]')).toBeNull()
+    expect(buttonIn(card('pro'), 'Current plan')!.disabled).toBe(true)
+    // The size menu sets the card's price and turns its button into the change it would be.
+    await pickSize('pro', '10K sessions')
+    expect(card('pro').getAttribute('data-plan-size')).toBe('double')
+    expect(card('pro').textContent).toContain('$50/ mo')
+    expect(cardButtons('pro')).toEqual(['Upgrade'])
+    await pickSize('pro', '5K sessions')
+    expect(cardButtons('pro')).toEqual(['Current plan'])
+    expect(dialog()!.querySelector('.modalfoot')).toBeNull()
   })
 
-  it('turns a contract tier into Contact us, linked to the deployment’s support address', async () => {
+  it('gives a contract tier Contact us, linked to the deployment’s support address', async () => {
     await render('billing,subscriptions', { HELP_SUPPORT_URL: 'https://support.example.test/sales' })
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="business"]'))
-    expect(dialog()!.textContent).toContain('Priced by contract — session limit, credits and retention.')
-    expect(dialog()!.querySelector('[data-plan-option]')).toBeNull()
-    const contact = [...dialog()!.querySelectorAll('a')].find((a) => a.textContent === 'Contact us')!
+    const contact = [...card('business').querySelectorAll('a')].find((a) => a.textContent === 'Contact us')!
     expect(contact.getAttribute('href')).toBe('https://support.example.test/sales')
-    expect(buttonIn(dialog()!, 'Review change')).toBeUndefined()
+    expect(contact.getAttribute('target')).toBe('_blank')
+    expect(card('business').querySelector('[aria-haspopup="menu"]')).toBeNull()
   })
 
   it('tells an org on a contract that changes go through sales, with the contract’s end date', async () => {
@@ -351,15 +361,15 @@ describe('Change plan: an immediate upgrade', () => {
   it('reviews the server’s quote, pays it with an idempotency key, confirms and refreshes the plan', async () => {
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await pickSize('pro', '10K sessions')
+    await press('pro', 'Upgrade')
     expect(step()).toBe('review')
     expect(mocks.quote).toHaveBeenLastCalledWith('org_example', { tierId: 'pro', optionId: 'double' })
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Review upgrade')
     // Escape on the review is its Back button.
     await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
     expect(step()).toBe('choose')
-    await click(buttonIn(dialog()!, 'Review change'))
+    await press('pro', 'Upgrade')
     expect(dialog()!.textContent).toContain('Current planPro Standard')
     expect(dialog()!.textContent).toContain('New planPro ×2')
     expect(rows()).toEqual([
@@ -403,8 +413,8 @@ describe('Change plan: an immediate upgrade', () => {
     mocks.subscription.mockResolvedValue({ ...PRO, scheduled })
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await pickSize('pro', '10K sessions')
+    await press('pro', 'Upgrade')
     expect(mocks.quote).toHaveBeenLastCalledWith('org_example', { tierId: 'pro', optionId: 'double' })
     expect(notes()).toEqual([note])
   })
@@ -417,8 +427,8 @@ describe('Change plan: an immediate upgrade', () => {
       .mockResolvedValue(change('completed'))
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await pickSize('pro', '10K sessions')
+    await press('pro', 'Upgrade')
     await click(buttonIn(dialog()!, 'Pay $5.00'))
     expect(step()).toBe('paying')
     const pay = [...dialog()!.querySelectorAll('a')].find((a) => a.textContent === 'Complete payment')!
@@ -439,8 +449,8 @@ describe('Change plan: an immediate upgrade', () => {
     // Set after the page's own Increase-limit preview took its quote.
     mocks.quote.mockResolvedValueOnce(QUOTE).mockResolvedValue({ ...QUOTE, quoteId: 'quote_2', amountCents: 520 })
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await pickSize('pro', '10K sessions')
+    await press('pro', 'Upgrade')
     await click(buttonIn(dialog()!, 'Pay $5.00'))
     expect(step()).toBe('review')
     expect(rows()[0]).toEqual(['Due today', '$5.20 Prorated'])
@@ -455,8 +465,8 @@ describe('Change plan: an immediate upgrade', () => {
     await render()
     mocks.quote.mockRejectedValueOnce(new BillingError('billing is unavailable', 503))
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await pickSize('pro', '10K sessions')
+    await press('pro', 'Upgrade')
     expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe('billing is unavailable')
     await click(buttonIn(dialog()!, 'Try again'))
     expect(buttonIn(dialog()!, 'Pay $5.00')).toBeDefined()
@@ -469,8 +479,8 @@ describe('Change plan: changes at renewal', () => {
     mocks.plans.mockImplementation(async () => catalogOn('pro', 'double'))
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-option="standard"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await pickSize('pro', '5K sessions')
+    await press('pro', 'Downgrade')
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Review scheduled change')
     expect(dialog()!.textContent).toContain('New planPro Standard')
     expect(rows()).toEqual([
@@ -496,8 +506,7 @@ describe('Change plan: changes at renewal', () => {
     mocks.subscription.mockResolvedValue({ ...PRO, retention: { days: null, next: null, shortenHoldDays: 14 } })
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="free"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await press('free', 'Downgrade')
     expect(notes()).toEqual(['History older than 7 days is deleted from Dec 18.', 'Cancel anytime before Dec 4.'])
   })
 
@@ -507,8 +516,7 @@ describe('Change plan: changes at renewal', () => {
     mocks.plans.mockImplementation(async () => catalogOn('pro', 'double'))
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="free"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await press('free', 'Downgrade')
     expect(notes()).toEqual(['Cancel anytime before Dec 4.'])
   })
 
@@ -523,8 +531,7 @@ describe('Change plan: changes at renewal', () => {
   it('falls back to the new window after the renewal on an older service', async () => {
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="free"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await press('free', 'Downgrade')
     expect(rows()).toEqual([
       ['Due today', '$0.00'],
       ['Takes effect', 'Dec 4'],
@@ -540,8 +547,7 @@ describe('Change plan: changes at renewal', () => {
     mocks.schedule.mockRejectedValue(new BillingError('a plan change for this organization has not settled yet', 409))
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="free"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await press('free', 'Downgrade')
     await click(buttonIn(dialog()!, 'Schedule'))
     expect(step()).toBe('review')
     expect(dialog()!.querySelector('[role="alert"]')!.textContent).toContain('has not settled yet')
@@ -663,8 +669,7 @@ describe('a pending upgrade', () => {
     mocks.schedule.mockRejectedValue(new BillingError('a plan change for this organization has not settled yet', 409))
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="free"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await press('free', 'Downgrade')
     mocks.subscription.mockResolvedValue(pending('upgrade'))
     await click(buttonIn(dialog()!, 'Schedule'))
     expect(blocked()!.textContent).toContain('Your plan upgrade is waiting for payment')
@@ -680,8 +685,7 @@ describe('Change plan: first purchase from Free', () => {
     expect(q('[data-plan-increase]')!.textContent).toBe('Increase limit')
     expect(mocks.quote).not.toHaveBeenCalled()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="pro"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await press('pro', 'Upgrade')
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Review upgrade')
     expect(rows()).toEqual([
       ['Due today', '$40.00'],
@@ -740,10 +744,10 @@ describe('Change plan: plan sales paused', () => {
       .filter((x) => x.textContent!.includes('Paused'))
       .map((x) => x.getAttribute('data-plan-tier'))
     expect(badged).toEqual(['pro', 'max'])
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    expect(buttonIn(dialog()!, 'Review change')!.disabled).toBe(true)
-    await click(dialog()!.querySelector('[data-plan-tier="free"]'))
-    await click(buttonIn(dialog()!, 'Review change'))
+    await pickSize('pro', '10K sessions')
+    expect(buttonIn(card('pro'), 'Upgrade')!.disabled).toBe(true)
+    expect(buttonIn(card('max'), 'Upgrade')!.disabled).toBe(true)
+    await press('free', 'Downgrade')
     await click(buttonIn(dialog()!, 'Schedule'))
     expect(mocks.schedule).toHaveBeenCalledWith('org_example', { tierId: 'free', optionId: 'standard' })
   })
@@ -779,8 +783,9 @@ describe('Increase limit', () => {
     await render()
     await click(q('[data-plan-increase] button'))
     expect(step()).toBe('choose')
-    expect(pressed('data-plan-tier')).toEqual(['pro'])
-    expect(pressed('data-plan-option')).toEqual(['double'])
+    expect(targeted()).toEqual(['pro'])
+    expect(card('pro').getAttribute('data-plan-size')).toBe('double')
+    expect(cardButtons('pro')).toEqual(['Upgrade'])
   })
 
   it('steps to the next tier from a tier’s largest option, previewing only what the service quotes', async () => {
@@ -790,7 +795,8 @@ describe('Increase limit', () => {
     await render()
     expect(q('[data-plan-increase]')!.textContent).toBe('Increase limit+$25.00 today')
     await click(q('[data-plan-increase] button'))
-    expect(pressed('data-plan-tier')).toEqual(['max'])
+    expect(targeted()).toEqual(['max'])
+    expect(cardButtons('max')).toEqual(['Upgrade'])
   })
 
   it('leads to contact sales at the top of the catalog', async () => {
@@ -800,8 +806,8 @@ describe('Increase limit', () => {
     expect(q('[data-plan-increase]')!.textContent).toBe('Need more?Contact sales')
     expect(mocks.quote).not.toHaveBeenCalled()
     await click(q('[data-plan-increase] button'))
-    expect(pressed('data-plan-tier')).toEqual(['business'])
-    expect([...dialog()!.querySelectorAll('a')].some((a) => a.textContent === 'Contact us')).toBe(true)
+    expect(targeted()).toEqual(['business'])
+    expect(cardButtons('business')).toEqual(['Contact us'])
   })
 
   it('gives the limit banner the Increase-limit entry, never Add credits', async () => {
@@ -810,7 +816,7 @@ describe('Increase limit', () => {
     const banner = q('[data-plan-banner="session-limit"]')!
     expect(buttonIn(banner, 'Add credits')).toBeUndefined()
     await click(buttonIn(banner, 'Increase limit'))
-    expect(pressed('data-plan-option')).toEqual(['double'])
+    expect(card('pro').getAttribute('data-plan-size')).toBe('double')
   })
 
   it('names the next tier in the banner on Free, and offers nothing at the top of the catalog', async () => {
@@ -819,8 +825,8 @@ describe('Increase limit', () => {
     mocks.plans.mockImplementation(async () => catalogOn('free'))
     await render()
     await click(buttonIn(q('[data-plan-banner="session-limit"]')!, 'Upgrade to Pro'))
-    expect(pressed('data-plan-tier')).toEqual(['pro'])
-    expect(pressed('data-plan-option')).toEqual(['standard'])
+    expect(targeted()).toEqual(['pro'])
+    expect(card('pro').getAttribute('data-plan-size')).toBe('standard')
   })
 
   it('offers no banner CTA at the top of the catalog', async () => {
@@ -875,8 +881,7 @@ describe('plan trial', () => {
       )
       await render()
       await openChangePlan()
-      await click(dialog()!.querySelector('[data-plan-tier="pro"]'))
-      expect(footButtons()).toEqual(['Cancel', 'Review change'])
+      expect(cardButtons('pro')).toEqual(['Upgrade'])
       expect(host.textContent).not.toMatch(/trial/i)
       // useId differs between mounts; everything else must match.
       html.push(host.innerHTML.replace(/_r_\w+_/g, '_r_'))
@@ -897,14 +902,8 @@ describe('plan trial', () => {
     const offers = [...dialog()!.querySelectorAll('[data-plan-trial-offer]')]
     expect(offers.map((o) => o.closest('[data-plan-tier]')!.getAttribute('data-plan-tier'))).toEqual(['pro'])
     expect(offers[0]!.textContent).toBe('14-day free trial')
-    expect(footButtons()).toEqual(['Cancel', 'Review change'])
-    await click(dialog()!.querySelector('[data-plan-tier="pro"]'))
-    expect(dialog()!.querySelector('.modalfoot [role="status"]')!.textContent).toBe(
-      '14 days free, then $40 / moPro Standard · 5,000 sessions'
-    )
-    expect(footButtons()).toEqual(['Cancel', 'Subscribe now', 'Start free trial'])
-    await click(dialog()!.querySelector('[data-plan-tier="max"]'))
-    expect(footButtons()).toEqual(['Cancel', 'Review change'])
+    expect(cardButtons('pro')).toEqual(['Start free trial', 'Subscribe now'])
+    expect(cardButtons('max')).toEqual(['Upgrade'])
   })
 
   it('starts a trial at $0 with the card note and sends trial on the checkout', async () => {
@@ -912,8 +911,7 @@ describe('plan trial', () => {
     mocks.plans.mockImplementation(async () => trialCatalog())
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="pro"]'))
-    await click(buttonIn(dialog()!, 'Start free trial'))
+    await press('pro', 'Start free trial')
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Start free trial')
     expect(rows()).toEqual([
       ['Due today', '$0.00'],
@@ -935,8 +933,7 @@ describe('plan trial', () => {
       mocks.plans.mockImplementation(async () => trialCatalog(grant))
       await render()
       await openChangePlan()
-      await click(dialog()!.querySelector('[data-plan-tier="pro"]'))
-      await click(buttonIn(dialog()!, 'Start free trial'))
+      await press('pro', 'Start free trial')
       expect(rows()).toEqual([['Due today', '$0.00'], ['Trial ends', 'Dec 10'], ...row, ['Then', '$40.00 / mo']])
       await act(async () => root.unmount())
       host.remove()
@@ -950,8 +947,7 @@ describe('plan trial', () => {
     mocks.plans.mockImplementation(async () => trialCatalog())
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-tier="pro"]'))
-    await click(buttonIn(dialog()!, 'Subscribe now'))
+    await press('pro', 'Subscribe now')
     expect(rows()[0]).toEqual(['Due today', '$40.00'])
     await click(buttonIn(dialog()!, 'Pay $40.00'))
     expect(mocks.checkout.mock.calls[0]![1].trial).toBe(false)
@@ -1066,21 +1062,20 @@ describe('plan trial', () => {
     const pro = dialog()!.querySelector('[data-plan-tier="pro"]')!
     expect(pro.textContent).toContain('Trial')
     expect(pro.textContent).not.toContain('Current')
-    expect(footButtons()).toEqual(['Cancel', 'Pay now'])
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    expect(footButtons()).toEqual(['Cancel', 'Switch on Dec 10', 'Pay now'])
-    await click(dialog()!.querySelector('[data-plan-tier="free"]'))
-    expect(footButtons()).toEqual(['Cancel', 'Cancel trial'])
+    expect(cardButtons('pro')).toEqual(['Pay now'])
+    await pickSize('pro', '10K sessions')
+    expect(cardButtons('pro')).toEqual(['Pay now', 'Switch on Dec 10'])
+    expect(cardButtons('max')).toEqual(['Pay now', 'Switch on Dec 10'])
+    expect(cardButtons('free')).toEqual(['Cancel trial'])
   })
 
   it('hides the switch and disables Cancel trial once the trial is cancelled, keeping Pay now', async () => {
     mocks.subscription.mockResolvedValue({ ...TRIAL, scheduled: FREE_REF })
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    expect(footButtons()).toEqual(['Cancel', 'Pay now'])
-    await click(dialog()!.querySelector('[data-plan-tier="free"]'))
-    expect(buttonIn(dialog()!, 'Cancel trial')!.disabled).toBe(true)
+    await pickSize('pro', '10K sessions')
+    expect(cardButtons('pro')).toEqual(['Pay now'])
+    expect(buttonIn(dialog()!.querySelector('[data-plan-tier="free"]')!, 'Cancel trial')!.disabled).toBe(true)
   })
 
   it('reviews Pay now with the four facts from the trial-ending quote and subscribes', async () => {
@@ -1097,7 +1092,7 @@ describe('plan trial', () => {
     mocks.confirm.mockResolvedValue({ ...change('completed'), optionId: 'standard' })
     await render()
     await openChangePlan()
-    await click(buttonIn(dialog()!, 'Pay now'))
+    await press('pro', 'Pay now')
     expect(mocks.quote).toHaveBeenCalledWith('org_example', { tierId: 'pro', optionId: 'standard' })
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Pay now')
     expect(rows()).toEqual([
@@ -1123,8 +1118,8 @@ describe('plan trial', () => {
     mocks.subscription.mockResolvedValue(TRIAL)
     await render()
     await openChangePlan()
-    await click(dialog()!.querySelector('[data-plan-option="double"]'))
-    await click(buttonIn(dialog()!, 'Switch on Dec 10'))
+    await pickSize('pro', '10K sessions')
+    await press('pro', 'Switch on Dec 10')
     expect(mocks.quote).not.toHaveBeenCalled()
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Switch at trial end')
     expect(rows()).toEqual([
@@ -1190,6 +1185,6 @@ describe('plan trial', () => {
     mocks.subscription.mockResolvedValue(TRIAL)
     await click(blocked.querySelector('[data-plan-pending-cancel]'))
     await click(buttonIn(dialog()!.querySelector('[role="dialog"]')!, 'Cancel payment'))
-    expect(footButtons()).toEqual(['Cancel', 'Pay now'])
+    expect(cardButtons('pro')).toEqual(['Pay now'])
   })
 })

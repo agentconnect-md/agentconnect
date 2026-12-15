@@ -44,7 +44,7 @@ import {
   type GitlabOrgAccountDto,
   type GitlabProjectBindingDto
 } from '@/lib/api'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 /** Machine-readable CP refusals the card says better itself (all takeover, today). */
 const REFUSAL: Record<string, string> = {
@@ -882,19 +882,20 @@ function ConfirmGitlab({
   const t = useTranslations('Integrations.codeHostCards')
   return (
     <>
-      <div className="modalhead">
-        <span
-          className={`flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] ${danger ? 'bg-(--status-error-soft)' : 'bg-(--surface-active)'}`}
-        >
-          <span className="flex h-4 w-4 items-center justify-center">
-            <GitlabMark />
+      <DialogHeader
+        leading={
+          <span
+            className={`flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] ${danger ? 'bg-(--status-error-soft)' : 'bg-(--surface-active)'}`}
+          >
+            <span className="flex h-4 w-4 items-center justify-center">
+              <GitlabMark />
+            </span>
           </span>
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+        }
+        onClose={onClose}
+      >
+        {title}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">{body}</p>
       </div>

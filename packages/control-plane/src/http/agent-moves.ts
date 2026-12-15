@@ -48,6 +48,7 @@ export function buildAgentMoves(deps: HttpDeps, log: FastifyBaseLogger): AgentMo
     collabRoutes: deps.collabRoutes,
     mutations: deps.agentMutations,
     sessionOwners: deps.sessionOwners,
+    coordinators: deps.repos.webchatConversation,
     placement: deps.placementResolver,
     memberSets: deps.repos.memberSet,
     taskLocks: { sessions: deps.repos.session, stores: deps.repos.memberSet },

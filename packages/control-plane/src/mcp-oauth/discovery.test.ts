@@ -8,6 +8,7 @@ import {
   discoverProtectedResource,
   issuerCovers,
   issuerEquivalent,
+  offlineAccess,
   parseWwwAuthenticate,
   probeMcpEndpoint,
   protectedResourceMetadataUrls,
@@ -407,6 +408,21 @@ describe('selectScopes', () => {
     ])
     expect(selectScopes({ scope: 'x' }, prm, { ...as, scopesSupported: ['x'] })).toEqual(['x'])
   })
+
+  it('asks an OpenID Provider for offline_access when it lists no scopes at all', () => {
+    const op = { ...as, openIdProvider: true }
+    expect(selectScopes({ scope: 'x' }, prm, op)).toEqual(['x', 'offline_access'])
+    expect(offlineAccess(op)).toBe('oidc')
+  })
+
+  it('does not infer offline_access for a plain OAuth server, or for a provider whose scope list omits it', () => {
+    expect(selectScopes({ scope: 'x' }, prm, as)).toEqual(['x'])
+    expect(offlineAccess(as)).toBe('none')
+    const listed = { ...as, openIdProvider: true, scopesSupported: ['openid', 'x'] }
+    expect(selectScopes({ scope: 'x' }, prm, listed)).toEqual(['x'])
+    expect(offlineAccess(listed)).toBe('none')
+    expect(offlineAccess({ ...listed, scopesSupported: ['offline_access'] })).toBe('advertised')
+  })
 })
 
 describe('discoverMcpAuthorization', () => {
@@ -421,7 +437,30 @@ describe('discoverMcpAuthorization', () => {
     if (!result.ok) return
     expect(result.value.resource).toBe(MCP_URL)
     expect(result.value.scopes).toEqual(['files:read', 'files:write', 'offline_access'])
+    expect(result.value.promptConsent).toBe(false)
     expect(result.value.metadata.registrationEndpoint).toBe(`${ISSUER}/register`)
+  })
+
+  it('asks for offline_access with consent from an OpenID Provider that publishes no scopes, for a resource that sends no challenge', async () => {
+    const { scopes_supported: _drop, registration_endpoint: _none, ...noScopes } = AS_DOC
+    const dial = fakeDial({
+      [MCP_URL]: ok(200, { jsonrpc: '2.0', id: 0, result: {} }),
+      'https://mcp.example.test/.well-known/oauth-protected-resource/mcp': ok(200, {
+        ...PRM_DOC,
+        authorization_servers: [`${ISSUER}/`],
+        scopes_supported: ['files:read', 'files:write']
+      }),
+      'https://auth.example.test/.well-known/oauth-authorization-server': ok(200, {
+        ...noScopes,
+        id_token_signing_alg_values_supported: ['RS256']
+      })
+    })
+    const result = await discoverMcpAuthorization(dial, MCP_URL)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.metadata.openIdProvider).toBe(true)
+    expect(result.value.scopes).toEqual(['files:read', 'files:write', 'offline_access'])
+    expect(result.value.promptConsent).toBe(true)
   })
 
   it('connects a server whose resource names a per-tenant issuer path served by an ancestor issuer', async () => {

@@ -1600,7 +1600,13 @@ delivering anywhere else. Replying into one of the session's own tasks is admitt
 An obligation belongs to one message. A message sent with `needsReply` opens one; the first
 delivered explicit reply to it settles it, and later replies to the same message are still
 delivered. A reply to another message, even from the same source, settles nothing else. For a
-task, explicit replies settle nothing: the round's automatic report does (§8.5).
+background task, explicit replies settle nothing: the round's automatic report does (§8.5).
+Coordinator handoffs instead open one obligation per input, including threaded tasks and later
+`messageTask` handoffs. Completion settles that input only, forwarding its result unless the
+same answer was already delivered explicitly
+([auto-session-mode.md](auto-session-mode.md) §6.2). The coordinator's visible answer retains
+`taskReply: {taskId, sessionId?, title?, messageId, inReplyTo}` in its post and transcript body;
+it is not attribution inferred from a textual prefix.
 
 Inference and failure reporting are addressed by message as well. A turn started by one message
 with an open obligation can have its final output forwarded as the reply to that message; a

@@ -347,6 +347,13 @@ that safe move is unavailable and name the daemon the operator needs to bring on
 The target picker must not lead to a request that can only fail without explaining this
 first.
 
+Opening the member's coordinator after a move starts a new coordinator if the old
+session cannot continue there, including after a return to its former machine.
+Its conversation keeps its identity and its old history remains where it was written.
+A session that can continue from a shared store stays current. A failed coordinator
+open offers a retry and preserves an unsent message; it never silently opens an
+ordinary chat instead.
+
 A force reassign is disaster recovery, not another ordinary move mode. It becomes the
 move's behavior only when the operator chooses an online, compatible target while the
 current daemon is offline — there is no separate control to arm it. It bypasses only
@@ -1012,8 +1019,9 @@ A folder that is Anyone with the link has a public page at `/share/folders/<toke
 ([artifacts.md](designs/artifacts.md) §15), needing no sign-in and never indexed. Under the
 same user-generated-content notice as an artifact's share page, it shows the folder's name, the
 organization and when it was shared, then its folders by name and its artifacts most recently
-updated first. Everything in the folder opens through its link, whatever its own general access,
-as in Google Drive: a folder in it opens with its path back to the shared folder, and an artifact
+updated first. An item opens only while its effective public source has a live link, either
+inherited or explicitly its own; every intermediate folder must also be public. A folder in
+it opens with its path back to the shared folder, and an artifact
 opens in the share page's viewer with its newest revision and a way back to its folder, with
 Download and no Fork. It shows no owner, list, session or conversation. Turning the link off, or
 leaving Anyone with the link, stops the page at once; a reset gives it a new address and the old
@@ -1036,16 +1044,33 @@ owner changes the list and general access; everyone else sees them read-only. **
 console address, or the public share page under Anyone with the link; either opens the latest
 revision, and the dialog has no link to one revision. Someone who may not share sees who has
 access and Copy link, with no controls. On a phone the dialog is a bottom sheet.
-A folder has the same dialog, on the folder's routes, with a note that everything in it gets
-what it gives. Anyone with the link on a folder turns on its public page, first saying that
-everything in it, including what is put in it later, opens for anyone holding the link; Copy
-link then copies that page's address, and the folder's console address under every other tier.
-On an item in a folder, the entries and the
-general access each folder above it gives (its list, its owner as an editor, and the widest
-general access) are shown greyed with "From <folder>"; an own entry the folder matches or
-exceeds shows as the folder's. Raising an inherited role adds the entry on the item; lowering
-it, or lowering general access the folder already gives, changes nothing and says "Change it on
-the folder".
+General access names its actual conversation when the reader independently passes that
+conversation's access check, for example “Anyone in #marketing”. An inherited value uses
+the granting folder's scope. With no authorized name, keep the accurate platform fallback;
+public share pages do not disclose channel names. A platform-confirmed open channel defaults
+new root artifacts/folders to Organization · Viewer: only signed-in organization members,
+with no anonymous share token. Anyone with the link remains an explicit owner choice. Trust current platform type,
+privacy and admission metadata, never names, usernames supplied by a caller, or an outer
+server's publicity alone. Unknown/private/DM cases keep the existing restricted fallback.
+This creation default never rewrites an owner's explicit choice or existing records when a
+channel later changes visibility; folder inheritance and real-move resets take precedence.
+See artifacts.md D54/D55 for each platform's evidence, rollout compatibility and limitations.
+
+A folder has the same dialog. General access is one effective value for both owners and
+read-only viewers: without an override it inherits the parent folder’s tier, role and actual
+conversation scope. Only the owner can override it, including Restricted; ancestor General
+access then stops granting on that item. Parent changes propagate only through items without
+an override. A real move clears the moved item’s setting and old public links, then inherits
+the destination or becomes Restricted at root; a same-parent move changes nothing. Ownership
+and direct People with access entries stay. Named grants inherited from folders still appear
+with “From <folder>” and follow the existing rules; only lowering those named grants says
+“Change it on the folder.” An inherited public choice copies the granting folder’s link to
+this item; that token cannot bypass a Restricted or member-only override. Explicit public
+children remain visible through their own current public source. See D53 in the artifact design.
+The D53 migration resets old nested items to inheritance, except fixed notes and choices backed
+by a matching live independent latest link. Root settings, owners and named People remain.
+This owner-approved one-time reset can replace an old manual Private or conversation choice;
+subsequent explicit overrides and no-op moves follow the normal rules.
 The viewer's info line and the conversation card name each live link's kind and audience,
 never its address. A share page names "Latest revision (rN)", and reloads itself when the link
 moves on while it is open; a link that was fixed to one revision answers "This link has been
@@ -1205,7 +1230,7 @@ person the turn acts as can open, with their role on each.
 - **Sharing is the Share dialog.** Toward a control plane that also serves share links, the
   session gets `shareArtifact` and `unshareArtifact`, which only the artifact's owner may use. Toward a control plane that takes
   general access (`artifact-sharing-v1`), `shareArtifact` sets it as the console's Share
-  dialog does: Restricted, Anyone in the conversation (only for an artifact made in one),
+  dialog does: Restricted, Anyone in the conversation (its inherited scope, or its creation scope),
   the organization or Anyone with the link, with
   Viewer or Editor for the last three. Anyone with the link turns on the artifact's public
   link, which opens its newest revision; leaving it turns that link off, and choosing it
@@ -1239,9 +1264,9 @@ person the turn acts as can open, with their role on each.
   (`artifact-folders-v1`), the session also gets `listArtifactFolders`, the folders the person
   can open with their role on each, who can open it and its console link, and
   `createArtifactFolder`, which makes one that is theirs, at their top level or in a folder they
-  can edit. A folder the agent makes in a channel is open to that conversation's members as
-  viewers, and one made elsewhere follows where it was made as a new artifact does; a folder
-  made in the console is Restricted. `publishArtifact` takes a `folderId` for a new artifact:
+  can edit. A new nested folder inherits its parent’s General access; a root folder follows
+  where it was made: Organization Viewer in a confirmed open channel, otherwise the existing scoped
+  default, or Restricted in the console. `publishArtifact` takes a `folderId` for a new artifact:
   it goes in only when the person can edit the folder, stays theirs and gets what the folder
   grants. When it cannot go in, because the person only views the folder, cannot see it or is
   not a linked member, it is published at their top level anyway and the result says why, for
@@ -1996,6 +2021,30 @@ patrol running at the upgrade finishes as that follow-up's check.
 
 ## Tasks
 
+Every task input handed over by a coordinator requests a reply, including the first input and
+later messages to an existing task. Each result returns to the coordinator session and message
+that requested it, even when other tasks or messages are outstanding. The coordinator shows the
+result in the requesting conversation; if it leaves the report undecided, the task's result
+is shown when that coordinator turn ends. An explicit ignore is a completed decision and
+does not publish that report. Automatic completion selects the runtime's final answer,
+leaving progress in the task transcript. The visible answer carries structured task provenance
+in live delivery and saved history. Replayed inputs and results are not shown twice.
+In a Web coordinator conversation, the creation card keeps its place and task link and
+shows “Starting a new task…” when a creation call runs, then “Started a new task: …” after confirmed
+success, never a summary, result or copy of the user's message. Both creation phases show only
+the action, task name where available, state icon and existing task link. A root message
+forwarded to an existing task stays on the user's side and gets a separate coordinator card
+confirming the handoff immediately with a “Sent to task: …” caption, task state and link.
+Neither action card repeats the user's text or displays coordinator background instructions. All
+published results, including the first, appear as task cards in the main conversation, using the coordinator's
+actual published words above the muted task title and state icon. These cards share the task's thread link. The task
+thread keeps its own work, incoming messages and original output, without another copy of
+the coordinator's published result. Ordinary thread replies keep their scope and captions;
+internal reports never appear as published answers.
+The receiving task is told that the coordinator has already performed the handoff. It does the
+assigned work rather than repeating the original message's routing instructions, and returns
+the requested result rather than a notice that it created or messaged another task.
+
 A task is work that runs in the background in a context of its own and belongs to one
 conversation, which it reports to: a delegated task, a follow-up (see "Assistant-mode follow-ups") or
 an approved proposal (see "Assistant-mode proposals"). What the agent's runtime itself reports
@@ -2031,9 +2080,9 @@ existed keeps its own page and its link cards until it closes.
 
 The console draws that conversation as Slack draws a channel. Under each message at the root sits
 its thread's footer: the reply count, who replied and when, a preview of the latest reply, and the
-task holding the thread with its state and title. Replies stay in their thread, out of the main
-conversation. The coordinator's turns stay in the main conversation; one that answered a reply in a
-thread says "In thread:" and the root's first words, and an answer the coordinator posted in a thread
+task holding the thread with its state and title. Ordinary replies stay in their thread, out of the main
+conversation; published Web task results follow the card rules above. The coordinator's turns stay
+in the main conversation; one that answered a reply in a thread says "In thread:" and the root's first words, and an answer the coordinator posted in a thread
 shows as one line, "Answered in the thread". The footer, that label, that line, or Reply in thread
 on a hovered root opens the thread beside the conversation, and the conversation's address names it
 with `?thread=`, without changing the dock's chosen width. There the owner reads the whole thread and

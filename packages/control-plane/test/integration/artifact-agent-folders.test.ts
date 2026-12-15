@@ -119,7 +119,7 @@ describe('publishing into a folder (§15)', () => {
     const { dana, shared, publishInto } = await world()
     await folders.changeSharing(DEFAULT_ORG_ID, shared.id, (state) => ({ ...state, generalAccess: 'link' }))
     const { published } = await publishInto(shared.id, console_(dana))
-    expect(published.access).toMatchObject({ generalAccess: { tier: 'restricted' }, public: true })
+    expect(published.access).toMatchObject({ generalAccess: { tier: 'link' }, public: true })
   })
 })
 
@@ -161,7 +161,7 @@ describe('creating and listing folders as the person (§15)', () => {
     expect(inPrivate).toMatchObject({
       parentId: inChannel.folderId,
       path: ['Launch notes'],
-      access: { generalAccess: { tier: 'restricted' } }
+      access: { generalAccess: { tier: 'conversation' } }
     })
     expect(await prisma.artifactFolder.findUniqueOrThrow({ where: { id: inPrivate.folderId } })).toMatchObject({
       externalProvider: null,

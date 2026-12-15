@@ -1378,6 +1378,8 @@ export interface SessionStep {
    *  history view gets, via the existing `fetchToolBody` read. */
   toolCallId?: string
   toolStatus?: string
+  // AHP includes the same tool body that legacy streams read on demand.
+  toolBody?: import('./api').ToolBody
   /** A `msg` step sent INTO a running turn (#1847), awaiting the daemon's verdict until `steered` lands. */
   steer?: boolean
   /** The daemon confirmed it delivered this steer into the running turn: from here the reply that follows starts a fresh block below it. */
@@ -1390,6 +1392,7 @@ export interface SessionStep {
   postId?: string
   /** A coordinator's post that links to a task, which the transcript draws as the task's card. */
   taskLink?: TaskLinkFacts
+  taskReply?: import('@agentconnect.md/protocol').TaskReplyFacts
   /** The coordinator-conversation thread this live step is in, its root's postId; absent at the root (webchat-threads.md §6). */
   thread?: string
   /** The agent's in-band question — present only on an `elicit` step. `outcome` is absent
@@ -2427,6 +2430,8 @@ export interface IntegrationRow {
   rejected?: boolean
   /** The platform's own code behind `revoked`, else behind `rejected`, when one was recorded. */
   credentialCode?: string | null
+  /** A live daemon reports this integration's inbound connection down, so it receives nothing. */
+  disconnected?: boolean
   channels: IntegrationChannelRow[]
 }
 

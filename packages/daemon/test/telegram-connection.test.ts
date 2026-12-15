@@ -338,7 +338,7 @@ describe('TelegramConnection gateway', () => {
   it('getChannelInfo maps a supergroup with a username (public → not private, not IM)', async () => {
     const { conn } = makeConn()
     const info = await conn.getChannelInfo('-100')
-    expect(info).toEqual({ id: '-100', name: 'devs', isIm: false, isPrivate: false })
+    expect(info).toEqual({ id: '-100', name: 'devs', isIm: false, isPrivate: false, publiclyJoinable: true })
   })
 
   it('getChannelInfo labels a private chat from first/last name when there is no username', async () => {
@@ -353,8 +353,21 @@ describe('TelegramConnection gateway', () => {
       name: 'Ada Lovelace',
       isIm: true,
       user: '42',
-      isPrivate: true
+      isPrivate: true,
+      publiclyJoinable: false
     })
+  })
+
+  it.each([
+    { type: 'private', username: 'public_looking' },
+    { type: 'group', username: 'public_looking' },
+    { type: 'supergroup' },
+    { type: 'supergroup', username: 'community', join_by_request: true },
+    { type: 'supergroup', username: 'community', is_direct_messages: true },
+    { type: 'channel', username: 'news', has_protected_content: true }
+  ])('never publishes a restricted chat from its handle: %j', async (chat) => {
+    const { conn } = makeConn({}, fakeApi({ getChat: vi.fn(async () => ({ id: -100, ...chat })) }))
+    expect((await conn.getChannelInfo('@public_looking')).publiclyJoinable).toBe(false)
   })
 
   it('getChannelInfo reports a broadcast channel private unless it has a public username', async () => {
@@ -364,7 +377,7 @@ describe('TelegramConnection gateway', () => {
     }
     const { conn } = makeConn({}, fakeApi({ getChat: vi.fn(async (id: string | number) => chats[String(id)]!) }))
     expect(await conn.getChannelInfo('-1')).toMatchObject({ isIm: false, isPrivate: true })
-    expect(await conn.getChannelInfo('-2')).toMatchObject({ isIm: false, isPrivate: false })
+    expect(await conn.getChannelInfo('-2')).toMatchObject({ isIm: false, isPrivate: false, publiclyJoinable: true })
   })
 
   it('listMembers returns administrators (id/name/isBot), best-effort []', async () => {

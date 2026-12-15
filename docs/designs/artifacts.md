@@ -130,7 +130,7 @@ artifacts exist.
 | D20 | Artifact pages may make outbound requests; isolation comes from the content domain and the sandboxed frame (§5.5)                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | D21 | When a member leaves the organization, their artifacts pass to the organization owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | D22 | The viewer has three places: the right dock, the left conversation pane, and a standalone page; it opens on the side opposite the card (§11.2)                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| D23 | On desktop, the viewer opens by itself when the agent publishes in the session being watched                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| D23 | On desktop, the viewer opens by itself when the agent publishes in the session being watched. **Superseded by D52:** nothing opens the viewer by itself                                                                                                                                                                                                                                                                                                                                                                                                           |
 | D24 | Rollout in five steps (§14)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | D25 | An update names the revision it was built on; one built on a superseded revision is refused, and the agent merges and publishes again (§5.6)                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | D26 | The content domain is served by the existing web service, which answers only the shim and its service worker on that domain; there is no separate artifact server. The console's viewer files reach a revision origin over its port, not from the web service                                                                                                                                                                                                                                                                                                     |
@@ -159,6 +159,10 @@ artifacts exist.
 | D49 | (2026-12-09) The owner and editors' one action is Open session, with the Sessions entry's icon. It returns the person to their own last session on the artifact: the web conversation of the newest revision they started, a task thread, sub-session or background work climbed to its conversation, while they own it and can continue it. Only with none does it start a new web session as D48's did. People expect to continue where they last worked on an artifact; there is no second action for a new session (amends D48 and P12; §11.7)                |
 | D50 | (2026-12-09) Only the three sharing changes a person cannot undo themselves ask first: making an item Anyone with the link, transferring ownership, and removing yourself. Each asks in one sentence, in the console's standard confirmation dialog stacked over the Share dialog; narrowing general access and removing someone else apply at once. Decided by the owner after reviewing the dialog; replaces the notices §8.3 required before Anyone with the link (§6.4, §8.3)                                                                                 |
 | D51 | (2026-12-09) Restore this revision applies at once, without a confirmation: every revision stays in the history, so the person can restore the one that was latest before. Only a change a person cannot undo themselves asks first, across the console (amends D46; §11.4)                                                                                                                                                                                                                                                                                       |
+| D52 | (2026-12-09) The viewer never opens by itself: it opens when the person opens a card, and a new revision of the artifact it shows still moves it to that revision. Replaces D23 (§11.2, §11.4)                                                                                                                                                                                                                                                                                                                                                                    |
+| D53 | (2026-12-10) General access is one effective choice. Without an override an item inherits its parent folder’s tier, role and conversation scope; only its owner can override it, including Restricted. Ancestor General access never adds another grant around an override. A real move clears the moved item’s setting, inheriting its destination or becoming Restricted at root; a same-parent move changes nothing. Named People with access and ownership keep their existing rules (§6.1, §6.2, §15, §16.1).                                                |
+| D54 | (2026-12-10) Name the effective conversation in General access when the reader may see its metadata. New root artifacts and folders in a platform-confirmed open channel default to Anyone with the link · Viewer (superseded by D55); private, restricted and unknown conversations keep the existing scoped fallback. Platform facts, not model arguments or names, select the default. Owner overrides, folder inheritance and move resets take precedence; old records and later channel visibility changes do not silently change existing sharing (§6.2).   |
+| D55 | (2026-12-11) Correct D54's confirmed open-channel default to Organization · Viewer, for both artifacts and folders across all covered platforms. No automatic anonymous link; explicit owner sharing, inheritance and move resets remain. New wire metadata safely falls back on an old CP, and new CPs interpret the old metadata as organization access. Historical default-vs-owner intent was not recorded, so existing links need owner review before remediation (§6.2).                                                                                    |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -220,8 +224,11 @@ The details are settled in the implementing changes; this is the shape.
 - **The artifact row** keeps `ownerIdentity` (`user:<id>` or `<im>:<uid>`; null means
   organization owners act as owner). It gains the general access tier and its role, "listed on
   the Artifacts page", "editors can share", and `folderId`. The channel scope recorded at
-  creation (`externalProvider`, `externalScopeId`) stays: it is the conversation Anyone in the
-  conversation refers to. `visibility` and `editorsAgentId` are replaced by the new fields and
+  creation (`externalProvider`, `externalScopeId`) stays as provenance for scoped defaults;
+  D55's organization-channel default keeps any recorded creation scope as well. D53 adds
+  `generalAccessOverride` and materialized effective `generalAccessProvider`,
+  `generalAccessScopeId`, and `generalAccessSourceId`; the existing tier and role fields now
+  carry the effective choice. `false` means inherit, while an explicit Restricted is `true`. `visibility` and `editorsAgentId` are replaced by the new fields and
   list entries at migration (§16) and no longer used.
 - **People with access** (a new table): each row is an object (an artifact or a folder), who,
   and a role. Who is an identity (`user:<id>`, `<im>:<uid>`) or a group (the whole
@@ -586,22 +593,28 @@ instead and what adding each later costs).
    on the list; one created in a private session is Restricted.
 8. **A folder is like an artifact:** it has its own owner, list and general access, and uses the
    same share dialog.
-9. What is in a folder gets what the folder grants. A single item can grant more than its folder,
-   never less.
+9. An item without a General access override inherits its parent’s effective tier, role and
+   conversation scope. Its owner may override that choice, including Restricted; the ancestors’
+   General access then grants nothing on that item (D53). Named People with access and folder
+   ownership still inherit independently.
 10. Someone who can edit a folder can create in it, put things in, organize them and move them
     out. Whoever creates something owns it; the folder's owner does not become its owner, but can
     edit it.
 11. A move needs rights at both ends: edit on what is moved, and edit on the destination folder.
-    Once moved, what it got from the old folder is gone, replaced by what the new folder grants.
+    A real move clears the moved item’s General access setting and old public address, then
+    inherits the destination’s choice; at root it becomes Restricted. Moving to the same parent
+    is a no-op. Direct named entries and ownership stay; inherited named entries follow the new
+    folder ancestry (D53).
 12. Only the owner can delete their own things. A folder's editor can only move someone else's
     item out of the folder, and it goes back to its owner's top level.
 
-Rules 1, 2, 4, 6 and 8 to 12 are copied from Google. Anyone in the conversation in rule 4, rule 7,
+Rules 1, 2, 4, 6 and 8 to 12 began with Google; D53 replaces General access inheritance and move reset semantics. Anyone in the conversation in rule 4, rule 7,
 the second half of rule 3, and rule 5's editors who never share (D42) are this product's own.
 
 **A person's role on an artifact** is the highest of: whether they are its owner; their own
 entry on the list, or the entry of a group they belong to; what general access gives them; and
-what each folder above it gives them, worked out the same way.
+the named entries and ownership of each folder above it. General access is evaluated once,
+using the item’s effective choice, never as a union of ancestor tiers.
 
 | Can                                                                                              | Viewer | Editor | Owner |
 | ------------------------------------------------------------------------------------------------ | ------ | ------ | ----- |
@@ -619,14 +632,15 @@ is linked ([session-visibility.md](session-visibility.md) §2).
 | Tier                       | Who can open it                                                                               | Role             | In Google?                    |
 | -------------------------- | --------------------------------------------------------------------------------------------- | ---------------- | ----------------------------- |
 | Restricted                 | Only the owner and the people on the list                                                     | None             | Yes                           |
-| Anyone in the conversation | The people in the conversation it was created in, such as a Slack channel's current members   | Viewer or Editor | **No**, added by this product |
+| Anyone in the conversation | Current members of its effective conversation scope, inherited or chosen at creation          | Viewer or Editor | **No**, added by this product |
 | The organization           | Any member of the organization, who finds it under Shared with me on the Artifacts page (D47) | Viewer or Editor | Yes ("your organization")     |
 | Anyone with the link       | Anyone, without signing in                                                                    | Viewer or Editor | Yes                           |
 
 **What Anyone in the conversation means exactly:**
 
-- **The people in the conversation it was created in, not the session record.** The scope is
-  recorded at creation and decided live against the channel's **current** members: someone who
+- **The people in the effective conversation, not the session record.** A root item starts
+  with its creation scope. An inheriting item uses the granting folder’s actual provider and
+  scope, even when it was created in a different channel. Membership is decided live: someone who
   joins later can open it, someone who leaves cannot. Purging the session record does not affect
   it. This is exactly what today's channel-scoped audience (`external`) does; the tier only gives
   it a name.
@@ -638,16 +652,155 @@ is linked ([session-visibility.md](session-visibility.md) §2).
   does not list people. An unlinked person cannot be recognized before linking and sees nothing;
   once linked, and while still in the channel, the tier covers them as it covers everyone else.
 
-**Defaults for a new artifact:**
+**Inheritance and overrides (D53).** The dialog shows exactly one General access value and,
+for the owner, one selector. An inheriting item can show a short “Inherited from its folder”
+note; there is no second tier row and no tier-ranking or “change it on the folder” guard for
+General access. Choosing a tier or role is an explicit override, even when it equals the
+inherited value. Restricted is an explicit choice, not an absence of a setting. Parent
+changes flow through unconfigured descendants until an override; that includes role changes
+and distinct conversations with the same provider name.
+
+**Conversation names (D54, tracked in #4773).** The authenticated sharing DTO adds optional
+`conversation.displayName`, resolved from the newest settled session metadata for the exact
+organization, provider and effective scope. The reader must independently pass that scope's
+current membership policy before its name is returned: being the artifact owner or having a
+named file grant alone does not disclose a private channel name. Unknown names and non-chat
+scopes retain the provider-specific conversation fallback. Web says “Anyone in #marketing”
+(or the platform's group/space name) in the value, option, hint and public-sharing confirmation.
+An inherited value uses the granting folder's effective scope, never its folder name or the
+artifact's creation conversation. Public share responses do not contain this metadata.
+
+Restricted stops General access; it does not remove the owner, direct named entries, named
+entries inherited from folders, or a folder owner’s editing rights. These remain visible in
+People with access. Only the actual owner can share, as determined by the permission DTO;
+display names and email addresses do not establish the caller’s identity. Editors and viewers
+read the same one effective value without a selector.
+
+**Defaults for a new artifact at root:**
 
 | Where it is created                                                                                                      | Owner                                                                       | General access                      | List                                                   |
 | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------ |
 | A private session; a headless cron or hook                                                                               | The initiator (or the creator)                                              | Restricted                          | Only the owner                                         |
-| A channel session (one with a recorded channel scope)                                                                    | The person who started the turn                                             | Anyone in the conversation · Viewer | Only the owner                                         |
+| A private/restricted channel session (one with a recorded channel scope)                                                 | The person who started the turn                                             | Anyone in the conversation · Viewer | Only the owner                                         |
 | An organization session (visible to the whole organization, such as a channel without member sync)                       | The person who started the turn                                             | The organization · Viewer, listed   | Only the owner                                         |
 | A session whose audience is the agent's editors (such as a conversation a person outside the organization opens by mail) | Found from the session's initiator (§7.3), typically that person's identity | Restricted                          | The owner, and the agent's editors as a group · Editor |
 | The initiator is a chat user who has not linked an account                                                               | Their `<im>:<uid>`                                                          | As the three rows above             | Only the owner                                         |
 
+**Confirmed open conversations (D54, corrected by D55 on 2026-12-11).** A new root artifact
+or folder in a confirmed open conversation uses **Organization · Viewer**. Here an open
+channel is open within its organization, not an instruction to publish anonymously. Only
+members of the artifact's organization can read and sign files through this default. Creation
+and publication never mint an anonymous token or return a `publicLink` for it. Anyone with
+the link remains an explicit owner choice; a deliberately public parent still grants its
+effective access to inheriting children. Origin scope is preserved where recorded.
+
+The daemon reports optional `organizationConversation: true` in publish-begin/folder-create.
+It is trusted metadata, never a model argument, rejected on append and ignored for
+private/headless/notes sessions. A new CP also interprets the old `publicConversation: true`
+as Organization Viewer. A new daemon never sends that old field: a pre-D55 CP strips the new
+field and keeps its previous scoped/organization fallback, rather than creating an anonymous
+link. Missing evidence retains the existing default. Upgrade all CP writers first; an old
+daemon paired with an old CP still has the pre-correction behavior until that CP is replaced.
+After the CP rollout, old and new daemons both use safe defaults. This is not a rewrite of
+existing choices, and retries of earlier publications retain their recorded choice.
+
+**Self-hosted upgrade note:** upgrading only the daemon does not correct other old daemons
+still publishing through an old CP. Upgrade the CP to stop automatic anonymous defaults for
+all writers. Keep accepting the legacy field until the minimum admitted daemon version
+includes D55; remove it only when pre-D55 daemons are no longer supported or admitted.
+
+The classifier reuses memory's `MemoryLayers.audienceOf` / `layerOfPlace`
+(`packages/daemon/src/memory/layers.ts`) and the platform privacy ports, but **internal shared
+memory alone is not enough to select this default**. A fresh channel-info result must also affirm
+non-private access. Platforms that can prove open admission independently expose
+`PlatformChannelInfo.publiclyJoinable`; this does not change their memory layer or membership
+rules. Direct/group DMs and a platform's explicit private result always win.
+
+The daemon resolves the origin's transport scope to an integration on the publishing agent;
+missing or mismatched bindings fail closed. Known external/guest conversations veto this
+default even if the provider reports open admission. Slack additionally requires both memory's
+confirmed internal channel audience and a fresh `externalReason: null`. The sender's console
+account link is a separate check: an unlinked sender may create an organization-readable item
+when the channel evidence passes, with their platform identity as owner, but still cannot
+fetch, edit or share existing items or enter existing folders. `session.visibility = external`
+is the session's access classification, not proof that a Slack channel is private or externally
+shared. Self-service channel joining and a channel name are not sufficient evidence.
+
+Organization means the **AgentConnect organization owning the publishing agent**, not every
+member of the platform workspace or room. This correction deliberately gives confirmed public
+Telegram/Discord community rooms the same organization default as the other covered adapters,
+when the agent's integration is bound and the conversation is not classified external. Their
+open-admission evidence does not prove every sender is an organization member. A stranger who
+is already allowed to invoke that agent may therefore create an organization-listed item owned
+by their platform identity; that does not give the stranger organization read/edit authority.
+The existing trigger authorization and external-conversation policy remain separate gates.
+
+| Platform                                   | Positive evidence for the organization default                                                                                                            | Restricted/unknown cases                                                                                           |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Slack                                      | Memory confirms an internal open channel; `conversations.info` says non-private                                                                           | Private/MPIM/DM, shared or unconfirmed audience, failed metadata lookup                                            |
+| Microsoft Teams                            | Standard channel in a Graph-confirmed public team, with memory's internal-audience proof                                                                  | Private/shared channel, group chat, unknown team/type                                                              |
+| Mattermost                                 | Channel type `O`, with memory's internal-audience proof                                                                                                   | `P`, `D`, `G`, shared/unknown audience                                                                             |
+| Telegram                                   | Bot API `getChat` confirms `supergroup`/`channel` with its public username, without join approval, protected content or direct-message mode               | Basic/private groups, DM, approval/protected/direct-message chats, API failure; never infer from the input handle  |
+| Discord                                    | Discoverable guild with invites enabled, and effective `@everyone` View Channel + Read Message History on the actual channel and a public thread's parent | Private thread, restricted parent/channel, non-discoverable guild, missing role/permission metadata, fetch failure |
+| Lark/Feishu                                | `getChat` confirms `group`, `public`, and not external                                                                                                    | Private/P2P/external/unknown chat type                                                                             |
+| Google Chat                                | No sufficient public-admission evidence in the current space projection                                                                                   | Space type alone does not prove joinability; keep the existing fallback                                            |
+| QQ, DingTalk, WeChat, WeCom, email, Linear | No sufficient open-admission/read evidence in their current channel-info projection                                                                       | Keep existing restricted/scoped/organization defaults; no guessed public access                                    |
+
+Telegram's [channel model](https://core.telegram.org/api/channel) and
+[Bot API ChatFullInfo](https://core.telegram.org/bots/api#chatfullinfo) supply the typed public
+address and restrictions. Discord's [permission rules](https://github.com/discord/discord-api-docs/blob/main/developers/topics/permissions.mdx)
+and [thread rules](https://github.com/discord/discord-api-docs/blob/main/developers/topics/threads.mdx)
+require checking the actual channel and parent; an open server is insufficient. A non-discoverable
+server with a separately circulated invite is deliberately not guessed public.
+
+These are creation defaults, not a synchronization job. They do not reclassify existing records;
+a later public/private channel transition affects newly created root items only. Previously
+published items keep their explicit choice, including an owner's Restricted override, until
+that owner changes it or a real move clears it. Folder changes continue to propagate only to
+items with no override. The separate one-time nested-item migration is described in §16.1.
+Mobile can read the same effective tier; consuming the optional name and inherited `linkPath`
+requires a mobile display update outside this Web change.
+
+**Historical anonymous defaults (D55).** There is no safe automatic remediation from the
+persisted rows alone. Neither creation verdict is stored. `generalAccessOverride = true`
+represents both a creation default and a later explicit choice. Automatic and deliberate links
+use the same `createdByIdentity` / `enabledByIdentity`, kind and audience; reselecting Anyone
+with the link can reuse that same live row. Timestamps do not prove intent. An artifact's
+`originSessionId` may be purged and current session classification does not prove its earlier
+channel state; folders have no origin-session column. Even a row consistent with automatic
+creation may have been deliberately reaffirmed. The correction therefore changes no existing
+links, including inherited descendants, and includes no revocation migration.
+
+For an explicitly authorized, read-only impact review, select one organization and the actual
+pre-D55 deployment window. Inventory artifact and folder sources created in that window with
+effective `link` access and a live, non-legacy `latest/public` share. Report source IDs, owners,
+creation/update times, roles and available origin metadata as **candidates, not proven automatic
+shares**. Separately include inherited folders/artifacts whose `generalAccessSourceId` names
+each candidate, regardless of their creation time. Compare their current parent chain so
+Private/member-only overrides and independent public children are not mistaken for inherited
+access. Count and report independently public descendants separately; never infer their intent
+from the ancestor. Do not export tokens, token hashes, sealed tokens or file contents. Record
+any missing origin and do not silently omit it from the candidate inventory. No production
+audit is part of this change.
+
+[Issue #4839](https://github.com/agentconnect-md/agentconnect/issues/4839) tracks the historical
+impact review. The installation operator must establish the actual deployment window and
+coordinate an explicitly authorized inventory before that issue can close; production exposure
+has not been established by this change. The source owners must be notified through an
+authorized support channel and decide which exact sources should change.
+
+After that review, each source owner changes only their approved source IDs through the existing
+owner-only General access UI/API, using Organization Viewer. An installation operator cannot
+impersonate an owner; an unreachable owner needs a separately authorized support remedy, not a
+database edit. That path revokes the source link and refreshes all
+inheriting descendants while preserving explicit overrides, named grants and ownership. A
+fresh read must confirm the reviewed setting and share are still current before the change;
+concurrent owner edits require review again. Already-issued signed URLs retain their normal
+expiry. The public-folder regression exercises propagation and token revocation, but does not
+authorize applying that operation to historical data.
+
+- A new artifact or folder placed in a folder inherits that folder’s General access instead
+  of taking the session default. Notes retain their fixed sharing rules.
 - In an organization session, Anyone in the conversation is the whole organization, the same as
   the organization tier, so the tier is not shown; in a private session it equals Restricted and
   is not shown either.
@@ -737,7 +890,8 @@ Share "Q4 sales dashboard"
   removing yourself ("Remove yourself?"). Narrowing general access and removing someone else
   apply at once, since the owner can put either back.
 - On an item in a folder, inherited entries are shown greyed out with the folder they come from;
-  trying to lower one says "change it on the folder" (rule 9).
+  trying to lower a named grant says "change it on the folder" (rule 9). General access is the
+  single effective selector and may be overridden, including narrowed (D53).
 - Someone without access who opens an address sees "No access" and who the owner is. There is no
   request-access button (§6.5).
 
@@ -964,7 +1118,13 @@ it is the only link: no link stays on one revision.
   which opens the newest ready revision at the time it is opened. It is live while the
   artifact's general access is Anyone with the link, with that tier's role, and it keeps the
   address an existing public `latest` link already had. Copy link gives this public address
-  under Anyone with the link and the console address under every other tier (§6.4).
+  under Anyone with the link and the console address under every other tier (§6.4). An inherited
+  public choice uses the granting folder’s token with `?artifact=<id>` or `?folder=<id>`; it
+  creates no independent link. A public folder also lists and opens an explicitly public child
+  through that child's own live public source. Every intermediate folder must independently
+  qualify as public; a Restricted, organization or conversation override blocks traversal.
+  Listing, reads and file signing check the same current links and path. A real move revokes
+  the moved item’s standalone links and removes access through its former folder’s token.
 - **No link to one revision (D45).** Revisions are viewed and restored (§11.4), never shared on
   their own. Asking for a revision's link is refused: 410 `ARTIFACT_REVISION_LINKS_REMOVED` from
   `createArtifactShare`, `revision-links-removed` to an agent, and to a daemon older than D27 that
@@ -1136,14 +1296,8 @@ keeps its composer:
 - Without an open viewer the Artifacts tab lists the artifacts this session published or
   updated, with a link to the Artifacts page. With no artifact and no open viewer, the tab
   is gone.
-- Opening by itself (D23) follows the same table. It switches the dock away from its current
-  tab, which is accepted. It does not happen on a phone.
-- A card opens the viewer by itself only when it arrives after the transcript's first page,
-  below the turns the page already showed; a page of history loaded on demand never does.
-- It does not reopen a revision the person closed during the visit, take the left pane from an
-  open workspace file, or open a collapsed dock over a composer being typed in, where it only
-  switches the dock's tab. A card for the artifact the viewer already shows is left to §11.4.
-- A hidden tab keeps the newest card that arrived and opens it when the person comes back.
+- The viewer opens only when the person opens a card (D52). A card that arrives for the
+  artifact the viewer already shows is left to §11.4.
 
 ### 11.3 The viewer
 
@@ -1154,8 +1308,13 @@ keeps its composer:
   rule 9), never the old `audience` field. No live link is named beside it: a live link always
   follows the tier (§8.3), so naming it again only repeats the tier (2026-12-09).
 - The standalone page is laid out like a session's, as the notes page is (notes.md §7.3): one
-  header bar with the title, a fork's source as a chip, the producing agent's card, Open session
+  header bar with breadcrumbs, a fork's source as a chip, the producing agent's card, Open session
   (§11.7), the revision menu, Details, Share and Download, borderless as the session header's.
+  The breadcrumbs are the way back to the list: the place it is listed under (My artifacts when
+  the person owns its folder, or the artifact itself at the top level, else Shared with me,
+  §11.5), then the folders down to its own as the folder's path gives them (§15), each linking
+  to its list, then the title. A folder the person cannot view is not named, so an artifact in
+  one shows only its place.
   Details holds the info line: first, Created in, a link to the session the artifact was created
   in while that session exists and the person can open it (`getArtifact`'s
   `originSessionVisible`); then who can open it, as on the info line, the update time, and the
@@ -1193,11 +1352,16 @@ keeps its composer:
 
 ### 11.5 The Artifacts page
 
-- The Artifacts page is My Drive (§15). It has no side rail: the first menu of the filter row
+- The Artifacts page is My Drive (§15). It has no side rail: the first breadcrumb above the list
   picks one of two places, **My artifacts** (the folder tree I own and my top-level artifacts)
   and **Shared with me** (what I do not own and am on the list of, a conversation or group I am
   in can see, or the whole organization can see; D47). Organization owners also pick **Public
   links** there, the publicly shared links they moderate.
+- A place's top level and a folder share one location bar above the list (2026-12-09): the
+  breadcrumbs, then the open folder's menu and New folder at its end, with the agent and type
+  filters in the row below, so opening a folder only lengthens the breadcrumbs. At the top level
+  the place is the only crumb and opens the place menu; in a folder it links back to the top
+  level. On the phone the filter sheet picks the place.
 - Columns: title, type, producing agent, owner, last update, size. The type shows the type
   filter's icon, the agent its mark as in the Sessions list, and each person their avatar as in
   the Share dialog; an ownerless item names the organization, with its icon. There is no Shared
@@ -1458,7 +1622,7 @@ Each step can be verified on its own:
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | 1    | Data model; publish, fetch and list tools; signed-prefix storage; the conversation card; the standalone viewer page; download                                                                                                                                                                                                                                                                                                                                                                         | Agent publishes, person opens. Covers single-file HTML, Markdown, images, PDF and source |
 | 2    | The content domain: the configuration and its same-site check, its own route and site block, the web service's `Host` branch, the shim and service worker, every HTML entry moved onto it, `frame-ancestors 'self'` on the console and share pages, feature gating on the content domain, dropping the unused `public` storage mode, and a threat-model entry with a hostile-artifact test (framing the console, top navigation, popups, forms, other revisions' origins, paths outside the manifest) | Interactive multi-file pages                                                             |
-| 3    | In-session viewer: the dock's Artifacts tab, the left-pane viewer, opening by itself, revision switching                                                                                                                                                                                                                                                                                                                                                                                              | Viewing while revising                                                                   |
+| 3    | In-session viewer: the dock's Artifacts tab, the left-pane viewer, opening by itself (withdrawn by D52), revision switching                                                                                                                                                                                                                                                                                                                                                                           | Viewing while revising                                                                   |
 | 4    | Sharing: `public` and `org` links, the share page, the agent's share and unshare tools                                                                                                                                                                                                                                                                                                                                                                                                                | Handing a revision to people outside the session                                         |
 | 5    | Management: the Artifacts page, deletion including the agent's delete tool, retention cleanup, limits                                                                                                                                                                                                                                                                                                                                                                                                 | Long-term upkeep                                                                         |
 | 6    | Editing with the agent: the Edit and Fork buttons on the Artifacts page and the standalone page, and the fork made at the click (§11.7)                                                                                                                                                                                                                                                                                                                                                               |                                                                                          |
@@ -1512,7 +1676,7 @@ here.
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A folder is the same kind of thing as a file: it has an owner, a list and general access, uses the same share dialog, and has the same roles                       | Yes     | Copied (rule 8)                                                                                                                                                     |
 | Sharing a folder gives the files and subfolders in it the same access                                                                                              | Yes     | Copied (rule 9), live                                                                                                                                               |
-| A single file cannot grant less than the folder above it; to be stricter, it has to be moved to another folder                                                     | Yes     | Copied                                                                                                                                                              |
+| A single file cannot grant less than the folder above it; to be stricter, it has to be moved to another folder                                                     | Yes     | Replaced by D53 for General access: the owner may override with Restricted                                                                                          |
 | A single file can grant more than its folder: it can be shared with people outside the folder's list                                                               | No      | Copied                                                                                                                                                              |
 | Access to a file without access to its folder: the file appears in Shared with me, and the folder is not visible                                                   | No      | Copied: the artifact appears in Shared with me, without the folder's name or breadcrumbs                                                                            |
 | A file you create or upload is yours, even in someone else's folder; transferring a folder's ownership does not take the files in it                               | Yes     | Copied (rule 10). The person who started the turn is the owner                                                                                                      |
@@ -1520,17 +1684,17 @@ here.
 | A folder's editors can open, edit and move any file in it and add new ones; by default they can also share                                                         | Yes     | Copied, except that editors never share (D42)                                                                                                                       |
 | Someone with only view access cannot add to a folder or move things out of it                                                                                      | No      | Copied                                                                                                                                                              |
 | A move needs rights at both ends; without them nothing moves and a shortcut is made at the destination; moving into a folder in My Drive needs edit on it          | Yes     | Rights at both ends copied (rule 11); **no shortcuts**: without the rights, the move is refused with the reason                                                     |
-| A move is a move, not a copy; access inherited from the old folder does not come along, access given to the file directly stays                                    | Yes\*   | Copied (rule 11). Before a move, the person is told "these people will lose access"                                                                                 |
+| A move is a move, not a copy; access inherited from the old folder does not come along, access given to the file directly stays                                    | Yes\*   | D53 clears General access on a real move; direct named entries and ownership stay. The move preview reports lost access                                             |
 | Once the owner turns off "Editors can change permissions and share", editors cannot move it                                                                        | No      | Not copied: there is no such switch (D42); editors move under rule 11 and never share                                                                               |
 | You cannot delete a file that is not yours; removing someone else's file from a shared folder returns it to its owner's My Drive, and only the owner can undo that | Yes     | Copied (rule 12): it returns to its owner's top level                                                                                                               |
 | An owner's deletion goes to the trash first, and is permanent after 30 days; until then others can still open it                                                   | Yes     | **The trash is not copied:** deletion stays final (D13). Once there is a trash, this is copied                                                                      |
 | Deleting a folder: the folder and what in it is yours go to the trash together; other people's files go back to their owners                                       | No      | **Different:** with no trash, deleting a folder deletes only the folder itself; none of the artifacts in it is deleted, and each goes back to its owner's top level |
 | An owner leaves the organization: an administrator can transfer their files to someone else in bulk                                                                | Yes     | Kept as today (D21): organization owners act as owner and can transfer it to someone else                                                                           |
 | Nesting has no limit (there is a very deep technical cap)                                                                                                          | No      | Copied: no product limit on depth, only a protective cap of 20 levels                                                                                               |
-| A folder whose general access is Anyone with the link: whoever holds the link can open the folder and everything in it, with the chosen role                       | Yes     | Copied: it opens the folder's share page, with the list, subfolders, viewing and download                                                                           |
+| A folder whose general access is Anyone with the link: whoever holds the link can open the folder and everything in it, with the chosen role                       | Yes     | D53 differs: each descendant and intermediate folder needs its own effective public source; a private override blocks traversal                                     |
 | Shared with me: files and folders others shared with you, and files shared by link that you opened                                                                 | Yes     | The first half copied; "opened by link" is not recorded or listed                                                                                                   |
 | Shortcuts, stars, folder colours (only for yourself), descriptions, search inside a folder                                                                         | Yes     | **None copied.** An artifact is in only one folder; the existing filters work inside a folder                                                                       |
-| A folder's "Limited access" (not inheriting from above), access expiry                                                                                             | Yes     | Not copied                                                                                                                                                          |
+| A folder's "Limited access" (not inheriting from above), access expiry                                                                                             | Yes     | D53 supports General access overrides only; named grants retain their existing inheritance, and expiry is not copied                                                |
 
 \* The help page states this for moves into a shared drive; moves between folders in My Drive
 are handled the same way.
@@ -1548,14 +1712,21 @@ the organization owns", and would be designed on its own if wanted.
   can create a folder for the initiator, and lists the folders the initiator can see. When an
   artifact cannot be put in a folder, it is published at the top level as usual and the agent
   says why; publishing never fails because of a folder.
-- **Anyone in the conversation on a folder:** only a folder an agent created in a channel session
-  has this tier, with "Anyone in the conversation · Viewer" by default. A folder created in the
-  console belongs to no conversation, does not have the tier, and is Restricted by default.
-- **Created in a channel and published into a folder:** it gets both: its own default general
-  access (rule 7), and what the folder grants.
+- **Anyone in the conversation on a folder:** a root folder made in a channel starts with
+  “Anyone in the conversation · Viewer”, or Organization · Viewer for a confirmed
+  open channel (D55); a root console folder starts Restricted. A nested
+  folder inherits its parent’s effective choice and scope, regardless of where it was created.
+- **Created in a channel and published into a folder:** only the folder supplies General
+  access until the item’s owner explicitly overrides it (D53).
+- **Moving a folder:** reset its own General access, then propagate the new effective choice
+  through descendants without overrides. Descendants with explicit settings keep them. Deleting
+  a folder moves its direct contents to root and resets their General access likewise; nested
+  explicit overrides remain. A same-parent no-op preserves all settings and links.
 - **The Artifacts page is My Drive** (§11.5). A folder's address is `?folder=<id>`.
 - **A folder's share page:** a folder whose general access is Anyone with the link has a page
-  that needs no sign-in, with the same viewer as an artifact's share page, and no Fork.
+  that needs no sign-in, with the same viewer as an artifact's share page, and no Fork. Only
+  descendants inheriting that folder’s General access open through this token; explicit
+  overrides form a boundary. File signing checks the same rule on every request.
 - **The mobile app:** the share panel comes with the first step; folders wait for a later
   phase, and the app's lists stay as they are until then.
 
@@ -1605,6 +1776,43 @@ owner asked not to preserve history further ("there are no serious artifacts yet
 **Amended on 2026-12-09 (D45).** A third migration turns every live revision link off, those
 made before D27 included. Their addresses answer 410 ("This link has been revoked"); the person
 who needs that version restores it (D46) and shares the artifact.
+
+**Amended on 2026-12-10 (D53, owner-approved migration B).**
+`20270314000000_artifact_general_access_override` resets existing nested artifacts and folders
+to inherit their parent, then materializes the nearest retained source's exact tier, role,
+provider and scope through the whole tree. Root items keep their settings. Ownership, named
+People grants and their timestamps do not change. Notes retain their fixed sharing rules.
+
+A nested item keeps an explicit choice when it has a current, unrevoked, non-legacy `latest`
+link matching its stored General access: public/link for artifacts or folders, or an old
+members-only/organization link for an artifact. Its token, role and link metadata remain
+unchanged. Revoked or fixed-revision links and links inconsistent with the current tier are
+not evidence of a retained choice; any remaining standalone links on reset items are revoked.
+Public folder traversal also accepts independently public descendants through their own live
+sources, provided every intermediate folder is public (§8.3).
+
+Old rows have no reliable manual-setting marker: a same-value owner write left no durable
+trace. The owner explicitly chose this one-time reset rather than attempting to reconstruct
+missing history. It may replace an old manual Restricted choice or a different conversation
+scope with the folder's audience. No tier ranking is used. After migration, parent changes
+flow through reset items; a new owner override, including Restricted, stops that propagation.
+Real moves clear overrides again, while same-parent moves remain no-ops. Release notes must
+state this historical-data reset and the preserved-link exceptions.
+
+Sharing changes and tree mutations serialize under the organization’s folder-tree lock, then
+materialize the effective tier, role, scope and source on inheriting descendants in the same
+transaction. Member get/list predicates, agent tools and file signing read these same fields;
+ancestor traversal adds only named and ownership grants. Move/reset revokes standalone links
+in that transaction; token reads also verify the current effective source and tier. Already
+issued short-lived storage URLs expire normally; downloaded bytes cannot be recalled.
+
+The existing sharing and move routes retain their request shapes. Older clients read effective
+`tier`, `role`, `listed` and `conversation`; writing General access creates an explicit override.
+Optional `inherited`, `sourceFolderId` and `linkPath` fields describe provenance and the inherited
+public address. Mobile should consume that effective choice without recomputing an ancestor
+union, and use `linkPath` for inherited public copy; no mobile implementation is included here.
+Deploy schema and CP code together; this authorization change does not promise mixed-version
+CP writers will maintain the new materialized inheritance fields.
 
 ### 16.2 Shipped behaviour that changes
 

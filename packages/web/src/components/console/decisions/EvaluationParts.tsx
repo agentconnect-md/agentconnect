@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { Dialog, useOverlayRoot } from '@/components/ui/Dialog'
 import type { DecisionEvaluationEntry } from '@agentconnect.md/protocol/decision'
 import { latencyText } from '@/lib/decisions/evaluations'
 
@@ -90,7 +91,7 @@ export function DetailTitle({ title }: { title: string | null | undefined }) {
   )
 }
 
-/** The right-side drawer both lists open in; Escape steps back from a detail before it closes. */
+/** The right-side drawer both lists open in, a modal layer of its own; Escape steps back from a detail before it closes. */
 export function EvaluationsDrawer({
   title,
   subtitle,
@@ -111,31 +112,22 @@ export function EvaluationsDrawer({
 }) {
   const titleId = useId()
   const closeRef = useRef<HTMLButtonElement>(null)
-  const latest = useRef({ onClose, onBack })
-  useEffect(() => {
-    latest.current = { onClose, onBack }
-  }, [onClose, onBack])
-  useEffect(() => {
-    closeRef.current?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      const { onBack: back, onClose: close } = latest.current
-      if (back) back()
-      else close()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  // Inside the dialog it opens over, whose focus trap would pull the close button's focus back out of `document.body`.
+  const root = useOverlayRoot()
+  useEffect(() => closeRef.current?.focus(), [])
 
   const drawer = (
-    <div className="scrim items-stretch justify-end p-0" onClick={onClose}>
-      <aside
-        role="dialog"
-        aria-modal="true"
+    // A click in the drawer is not a click on the row or card that opened it.
+    <div className="contents" onClick={(event) => event.stopPropagation()}>
+      <Dialog
+        onClose={onClose}
+        onEscape={onBack ?? onClose}
+        dismissOnBackdrop
+        bare
+        scrimClassName="items-stretch justify-end p-0"
+        className="flex h-full w-full flex-col border-l border-(--border-default) bg-(--surface-card) shadow-(--shadow-xl) desktop:w-[600px]"
         aria-labelledby={titleId}
         data-testid={testId}
-        onClick={(event) => event.stopPropagation()}
-        className="flex h-full w-full flex-col border-l border-(--border-default) bg-(--surface-card) shadow-(--shadow-xl) desktop:w-[600px]"
       >
         <div className="flex flex-none items-start gap-[10px] border-b border-(--border-subtle) py-[13px] pl-[18px] pr-[14px]">
           <div className="min-w-0 flex-1">
@@ -149,10 +141,10 @@ export function EvaluationsDrawer({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto">{children}</div>
-      </aside>
+      </Dialog>
     </div>
   )
-  return typeof document === 'undefined' ? drawer : createPortal(drawer, document.body)
+  return root ? createPortal(drawer, root) : drawer
 }
 
 export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {

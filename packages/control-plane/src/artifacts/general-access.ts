@@ -27,7 +27,10 @@ export type FolderGeneralAccessResult =
   | { state: 'no-conversation' | 'gone' }
   | { state: 'set'; folder: ArtifactFolderRecord; publicLink?: PublicLink<ArtifactFolderShareRecord> }
 
-type Shared = Pick<ArtifactRecord, 'externalProvider' | 'externalScopeId' | 'generalAccess'>
+type Shared = Pick<
+  ArtifactRecord,
+  'externalProvider' | 'externalScopeId' | 'generalAccess' | 'generalAccessProvider' | 'generalAccessScopeId'
+>
 
 /** The coupling both objects share: general access first under the object's lock, then the link on for `link` or off otherwise (§8.3). */
 async function withLinkCoupling<O extends Shared, S extends ArtifactLinkRecord>(
@@ -98,10 +101,11 @@ export async function setFolderGeneralAccess(
   return { state: 'set', folder: result.object, ...(result.publicLink ? { publicLink: result.publicLink } : {}) }
 }
 
-/** Anyone in the conversation needs the conversation the object was created in (§6.2); a folder made in the console has none (§15). */
-function lacksConversation(
-  object: Pick<ArtifactRecord, 'externalProvider' | 'externalScopeId'>,
-  change: GeneralAccessChange
-): boolean {
-  return change.tier === 'conversation' && (object.externalProvider === null || object.externalScopeId === null)
+/** Conversation access uses its effective inherited scope, or its creation scope when none was inherited. */
+function lacksConversation(object: Shared, change: GeneralAccessChange): boolean {
+  return (
+    change.tier === 'conversation' &&
+    ((object.generalAccessProvider ?? object.externalProvider) === null ||
+      (object.generalAccessScopeId ?? object.externalScopeId) === null)
+  )
 }

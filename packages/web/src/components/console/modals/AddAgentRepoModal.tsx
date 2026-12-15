@@ -11,13 +11,16 @@
 //
 // Its own Dialog, because Edit workspace shows it over another editor that stays mounted; Escape closes only this layer.
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentRepositorySelector } from '@agentconnect.md/protocol/decision'
 import { GithubMark, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { EscapeLayer } from '@/components/console/Scrim'
+import { pickerTrigger, roveSearchList } from '@/lib/menu-keys'
 import { CODE_HOST_PROJECTION, PICKABLE_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { agentLabel, type Agent } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
@@ -195,6 +198,11 @@ export default function AddAgentRepoModal({
   const [pickInstallation, setPickInstallation] = useState<number | null>(initialInstallationId ?? null)
   const [pickOpen, setPickOpen] = useState(false)
   const [q, setQ] = useState('')
+  const pickTrigger = useRef<HTMLDivElement>(null)
+  const togglePick = () => {
+    setQ('')
+    setPickOpen((v) => !v)
+  }
   const [access, setAccess] = useState<RepoAccess>(initialAccess ?? 'read')
   const [materialize, setMaterialize] = useState<RepoMaterialize>(
     initialInstallationId !== undefined ? 'on-demand' : 'always'
@@ -648,13 +656,14 @@ export default function AddAgentRepoModal({
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
-          <div className="mb-4 flex flex-col gap-[9px]">
+          <RadioGroup value={access} aria-label={t('access')} className="mb-4 flex flex-col gap-[9px]">
             {GITEA_TIERS.map((tier) => {
               const on = access === tier.v
               return (
-                <div
+                <RadioItem
+                  value={tier.v}
                   key={tier.v}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] ${
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] text-left ${
                     on
                       ? 'border-(--border-strong) bg-(--surface-hover)'
                       : 'border-(--border-subtle) bg-(--surface-card)'
@@ -679,10 +688,10 @@ export default function AddAgentRepoModal({
                   >
                     {on && <span className="h-2 w-2 rounded-full bg-(--brand)" />}
                   </span>
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
           <RepositoryMaterializeField value={materialize} decisionBlock={decisionBlock} onChange={setMaterialize} />
         </>
       ),
@@ -727,12 +736,10 @@ export default function AddAgentRepoModal({
           <div className="fld relative mb-[18px] min-w-0">
             <span className="fldlbl">{t('repository')}</span>
             <div
+              ref={pickTrigger}
+              {...(fixedRepo ? {} : pickerTrigger(pickOpen, togglePick))}
               className={fixedRepo ? 'inp min-w-0 cursor-default gap-2' : 'inp min-w-0 cursor-pointer gap-2'}
-              onClick={() => {
-                if (fixedRepo) return
-                setQ('')
-                setPickOpen((v) => !v)
-              }}
+              onClick={() => fixedRepo || togglePick()}
             >
               <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
                 {pickedInstallation ? (
@@ -777,8 +784,19 @@ export default function AddAgentRepoModal({
             {!fixedRepo && pickOpen && (
               <>
                 <div className="fscrim" onClick={() => setPickOpen(false)} />
-                <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
+                <EscapeLayer
+                  // Escape closes the list alone, not the dialog under it, and hands focus back to the trigger.
+                  onEscape={() => {
+                    setPickOpen(false)
+                    pickTrigger.current?.focus()
+                  }}
+                />
+                <div
+                  className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
+                  onKeyDown={roveSearchList}
+                >
                   <input
+                    aria-label={t('searchRepository')}
                     className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
@@ -855,13 +873,14 @@ export default function AddAgentRepoModal({
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
-          <div className="mb-4 flex flex-col gap-[9px]">
+          <RadioGroup value={access} aria-label={t('access')} className="mb-4 flex flex-col gap-[9px]">
             {TIERS.map((t) => {
               const on = access === t.v
               return (
-                <div
+                <RadioItem
+                  value={t.v}
                   key={t.v}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] ${
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] text-left ${
                     on
                       ? 'border-(--border-strong) bg-(--surface-hover)'
                       : 'border-(--border-subtle) bg-(--surface-card)'
@@ -884,10 +903,10 @@ export default function AddAgentRepoModal({
                   >
                     {on && <span className="h-2 w-2 rounded-full bg-(--brand)" />}
                   </span>
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
           <RepositoryMaterializeField
             value={materialize}
             {...(pickedInstallation ? { options: INSTALLATION_MATERIALIZE_OPTIONS } : {})}
@@ -972,13 +991,14 @@ export default function AddAgentRepoModal({
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
-          <div className="mb-4 flex flex-col gap-[9px]">
+          <RadioGroup value={access} aria-label={t('access')} className="mb-4 flex flex-col gap-[9px]">
             {GITLAB_TIERS.map((tier) => {
               const on = access === tier.v
               return (
-                <div
+                <RadioItem
+                  value={tier.v}
                   key={tier.v}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] ${
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] text-left ${
                     on
                       ? 'border-(--border-strong) bg-(--surface-hover)'
                       : 'border-(--border-subtle) bg-(--surface-card)'
@@ -1003,10 +1023,10 @@ export default function AddAgentRepoModal({
                   >
                     {on && <span className="h-2 w-2 rounded-full bg-(--brand)" />}
                   </span>
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
           <RepositoryMaterializeField value={materialize} decisionBlock={decisionBlock} onChange={setMaterialize} />
         </>
       ),
@@ -1073,13 +1093,14 @@ export default function AddAgentRepoModal({
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
-          <div className="mb-4 flex flex-col gap-[9px]">
+          <RadioGroup value={access} aria-label={t('access')} className="mb-4 flex flex-col gap-[9px]">
             {AZURE_DEVOPS_TIERS.map((tier) => {
               const on = access === tier
               return (
-                <div
+                <RadioItem
+                  value={tier}
                   key={tier}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] ${
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] border px-[13px] py-[11px] text-left ${
                     on
                       ? 'border-(--border-strong) bg-(--surface-hover)'
                       : 'border-(--border-subtle) bg-(--surface-card)'
@@ -1108,10 +1129,10 @@ export default function AddAgentRepoModal({
                   >
                     {on && <span className="h-2 w-2 rounded-full bg-(--brand)" />}
                   </span>
-                </div>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
           <RepositoryMaterializeField value={materialize} decisionBlock={decisionBlock} onChange={setMaterialize} />
         </>
       )
@@ -1119,33 +1140,32 @@ export default function AddAgentRepoModal({
 
   return (
     <Dialog onClose={onClose}>
-      <div className="modalhead">
-        {showBack ? (
-          <button className="iconbtn" title={t('backToWorkspace')} onClick={onClose}>
-            <Icon name="arrow-left" size={16} />
-          </button>
-        ) : (
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-            <span className="flex h-[17px] w-[17px] items-center justify-center">
-              <GithubMark color="var(--text-secondary)" />
+      <DialogHeader
+        leading={
+          showBack ? (
+            <button type="button" className="iconbtn" title={t('backToWorkspace')} onClick={onClose}>
+              <Icon name="arrow-left" size={16} />
+            </button>
+          ) : (
+            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
+              <span className="flex h-[17px] w-[17px] items-center justify-center">
+                <GithubMark color="var(--text-secondary)" />
+              </span>
             </span>
-          </span>
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="font-sans text-[16px] font-semibold leading-normal">
-            {workspaceContext ? t('editWorkspace') : t('addRepository')}
-          </div>
-          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+          )
+        }
+        subtitle={
+          <>
             {workspaceContext
               ? t('authorizeAdditional', { noun: hostProjection.repoNoun })
               : t('authorizeRepo', { host: hostProjection.label, noun: hostProjection.repoNoun })}{' '}
             <span className="mono">{agentLabel(agent)}</span>
-          </div>
-        </div>
-        <button className="iconbtn" onClick={onExit ?? onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+          </>
+        }
+        onClose={onExit ?? onClose}
+      >
+        {workspaceContext ? t('editWorkspace') : t('addRepository')}
+      </DialogHeader>
       <div className="modalbody">
         {/* A repository fixed by a manual GitHub workspace pins the host too. */}
         {!fixedRepo && (

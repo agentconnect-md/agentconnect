@@ -5,6 +5,7 @@ import { changeDaemonApproval, creatorLabel } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
 import { useProfile } from '@/lib/profile'
 import { Button, Icon } from '@/components/ui'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 export default function DaemonApprovalModal({
   daemon,
@@ -36,15 +37,9 @@ export default function DaemonApprovalModal({
   }
   return (
     <>
-      <div className="modalhead">
-        <Icon name="shield" size={20} />
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t(revoke ? 'revokeTitle' : 'approveTitle', { name: daemon.name })}
-        </span>
-        <button className="iconbtn" aria-label={t('cancel')} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader leading={<Icon name="shield" size={20} />} onClose={onClose}>
+        {t(revoke ? 'revokeTitle' : 'approveTitle', { name: daemon.name })}
+      </DialogHeader>
       <div className="modalbody">
         <p className="mb-4 text-[13px] text-(--text-secondary)">
           {t(revoke ? 'revokeDescription' : 'approveDescription')}

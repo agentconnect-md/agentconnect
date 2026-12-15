@@ -385,6 +385,9 @@
       "replyInThread": "在会话串中回复",
       "inThread": "在会话串中：{root}",
       "inThreadBare": "在会话串中",
+      "sentToTaskNamed": "已转发给任务：{title}",
+      "startTask": "正在创建新任务…",
+      "startedTask": "已创建新任务：{title}",
       "repliedToThread": "回复了会话串：",
       "redirectedFromCoordinator": "由协调会话转来",
       "answeredInThread": "已在会话串中回复",
@@ -779,6 +782,7 @@
       "awaitsReply": "等待回复",
       "notes": "Agent 收到的提示",
       "messageCaption": {
+        "taskReply": "任务结果：{task}",
         "call": "来自 {agent} 的消息",
         "reply": "{agent} 的回复"
       }
@@ -810,6 +814,7 @@
       "binaryFile": "二进制文件（{size}），无法预览",
       "emptyFile": "此文件为空。",
       "viewerMode": "查看模式",
+      "markdownView": "Markdown 视图",
       "stagedChanges": "此文件已暂存的变更",
       "unstagedChanges": "此文件未暂存的变更",
       "diff": "差异",
@@ -1264,7 +1269,8 @@
       },
       "jumpToLatest": "跳到最新",
       "attachFailed": "无法处理这张图片。",
-      "fillOpenFailed": "无法在这里打开这张填写卡片：{reason}"
+      "fillOpenFailed": "无法在这里打开这张填写卡片：{reason}",
+      "coordinatorUnavailable": "无法打开此对话。"
     },
     "share": {
       "share": "分享",
@@ -1854,6 +1860,7 @@
     }
   },
   "Home": {
+    "recentScopeLabel": "最近会话范围",
     "greeting": {
       "morning": "早上好",
       "afternoon": "下午好",
@@ -1904,7 +1911,9 @@
       "theDaemon": "Daemon",
       "send": "发送",
       "byDecision": "按决策",
-      "addFiles": "添加文件"
+      "addFiles": "添加文件",
+      "coordinatorUnavailable": "无法打开此对话，你的消息仍保留在这里。",
+      "tryAgain": "重试"
     },
     "blocked": {
       "offlineSuffix": " 已离线，Daemon 重新连接前无法开始会话。",
@@ -2454,6 +2463,7 @@
       "builtin": "内置"
     },
     "dialog": {
+      "identityLabel": "机器人身份",
       "workspaceFields": {
         "workspace": "工作区",
         "scratch": "空白工作区",
@@ -2930,6 +2940,9 @@
     }
   },
   "Agents": {
+    "viewLabel": "Agent 视图",
+    "scopeLabel": "Agent 范围",
+    "statusLabel": "Agent 状态",
     "description": "运行在 Daemon 上的 AI Agent。点击任意 Agent 查看其会话。",
     "addAgent": "添加 Agent",
     "add": "添加",
@@ -3040,6 +3053,7 @@
       "showFewer": "收起"
     },
     "workspaceFiles": {
+      "displayLabel": "文件视图",
       "rendering": "正在渲染…",
       "directoryLoadError": "无法加载目录，Daemon 可能已离线。",
       "loading": "加载中…",
@@ -3578,6 +3592,7 @@
       }
     },
     "detail": {
+      "navLabel": "Agent 详情导航",
       "on": "开启",
       "modelByDecision": "由 Decision 选择",
       "dreams": {
@@ -3864,7 +3879,6 @@
         }
       },
       "reviewDialog": {
-        "close": "关闭",
         "cancel": "取消",
         "saving": "保存中…",
         "save": "保存"
@@ -4348,7 +4362,9 @@
         },
         "saving": "正在保存…",
         "returnToFull": "恢复完全访问"
-      }
+      },
+      "playgroundUnavailable": "无法打开此对话。",
+      "tryAgain": "重试"
     }
   },
   "Tools": {
@@ -4511,6 +4527,17 @@
         "action": "打开工具与技能",
         "resolvedTitle": "连接提醒已清除",
         "resolvedMessage": "“{name}”已无需处理。"
+      },
+      "oauthResult": {
+        "connected": "已连接，可以关闭此窗口。",
+        "state_invalid": "这次登录已过期或已被使用，请重新连接。",
+        "browser_mismatch": "登录是在另一个浏览器中完成的，请在当前浏览器重新连接。",
+        "issuer_mismatch": "响应来自预期之外的授权服务器，请重新连接。",
+        "authorization_denied": "授权被拒绝。",
+        "exchange_failed": "授权服务器拒绝了这次登录，请重新连接。",
+        "no_refresh_token": "服务器没有签发 refresh token，连接会在一小时内失效。",
+        "superseded": "这次登录已被更新的登录或断开操作取代。",
+        "close": "关闭"
       }
     },
     "skills": {
@@ -5166,6 +5193,7 @@
     }
   },
   "Knowledge": {
+    "stateLabel": "建议状态",
     "memoryHistory": {
       "kinds": {
         "created": "已创建",
@@ -5463,6 +5491,9 @@
     "publishedAs": "已不经审核发布为版本 {revision}"
   },
   "Usage": {
+    "sourceLabel": "用量来源",
+    "rangeLabel": "时间范围",
+    "groupLabel": "分组方式",
     "metadata": {
       "title": "分析 · AgentConnect"
     },
@@ -5537,6 +5568,7 @@
     }
   },
   "Billing": {
+    "sideLabel": "交易类型",
     "metadata": {
       "title": "账单 · AgentConnect"
     },
@@ -5606,6 +5638,8 @@
       "close": "关闭"
     },
     "activity": {
+      "rangeLabel": "时间范围",
+      "modeLabel": "活动类型",
       "title": "活动",
       "lastPeriod": "过去{period}",
       "modeUsage": "用量",
@@ -5872,11 +5906,8 @@
         "loadError": "无法加载套餐列表：{error}",
         "current": "当前",
         "currentPlan": "当前套餐",
-        "selectedPlan": "已选套餐",
         "perMonth": "/ 月",
-        "from": "<amount>{price}</amount> 起",
         "custom": "定制",
-        "byContract": "按合同",
         "credits": "每月 {amount} 额度",
         "topUpsOnly": "仅限充值",
         "sessions": "{sessions} 个会话",
@@ -5892,22 +5923,19 @@
           "auditLog": "审计日志"
         },
         "sessionsPerMonth": "每月会话数",
-        "details": "{plan} 详情",
-        "detailSummary": "{credits} · {history}",
         "optionMeta": "{price} / 月",
-        "optionCurrent": "{meta} · 当前",
-        "contactNote": "按合同定价——会话上限、额度和保留期。",
         "salesPaused": "套餐购买和升级已暂停。你仍可在续费时切换到 Free、取消已安排的变更，或充值。",
         "salesPausedFree": "付费套餐已暂停销售。你仍可以充值。",
         "paused": "已暂停",
         "contactUs": "联系我们",
+        "upgrade": "升级",
+        "downgrade": "降级",
+        "size": "{plan} 规格",
         "contract": {
           "badge": "合同",
           "ends": "到期",
           "body": "合同套餐由销售团队管理，无法在此更改。如需变更或续约，请联系我们。"
         },
-        "reviewChange": "查看变更",
-        "combo": "{plan} · {sessions} 个会话",
         "review": {
           "upgrade": "确认升级",
           "scheduleTitle": "确认预约变更",
@@ -5950,7 +5978,6 @@
         "trial": {
           "badge": "试用中",
           "offer": "免费试用 {days} 天",
-          "terms": "免费试用 {days, plural, other {# 天}}，之后 {price} / 月",
           "start": "开始免费试用",
           "subscribeNow": "立即订阅",
           "payNow": "立即付费",
@@ -6005,6 +6032,7 @@
     }
   },
   "Settings": {
+    "navLabel": "组织设置",
     "tabs": {
       "general": "常规",
       "members": "成员",
@@ -8281,6 +8309,7 @@
     }
   },
   "Computers": {
+    "sectionsLabel": "电脑详情导航",
     "title": "电脑",
     "description": "成员为 Agent 注册的桌面，供 Agent 查看和操作。每台电脑在已登录的图形会话或桌面容器中运行桌面 Daemon。",
     "addComputer": "添加电脑",
@@ -8312,6 +8341,7 @@
       "mintError": "无法生成命令：{message}",
       "saveError": "无法保存可见范围：{message}",
       "shownOnce": "该命令只显示一次",
+      "installMethod": "安装方式",
       "cancel": "取消",
       "minting": "正在生成命令…",
       "open": "打开电脑",
@@ -8730,6 +8760,8 @@
       "heading": "{agent} 请求新增能力",
       "askedBy": "请求人：{people}",
       "askedByNobody": "在无人值守任务中发起",
+      "askerUnnamedConsole": "一位成员",
+      "askerUnnamedMember": "会话中的某人",
       "externalPlace": "外部会话",
       "openConversation": "打开会话",
       "askedAt": "请求于 {time}",
@@ -8982,7 +9014,7 @@
       "agentEditorsHint": "所有可以编辑此 Agent 的人",
       "inherited": "来自 {folder}",
       "changeOnFolder": "此访问权限来自 {folder}，请在该文件夹上更改。",
-      "folderHint": "此文件夹及其子文件夹中的所有内容都会继承这里设置的访问权限。",
+      "folderHint": "其中的内容继承此常规访问权限，除非其所有者另行修改。",
       "role": {
         "viewer": "查看者",
         "editor": "编辑者"
@@ -8991,15 +9023,18 @@
       "transfer": "转让所有权",
       "remove": "移除",
       "generalAccess": "常规访问权限",
+      "inheritedGeneral": "继承自文件夹。",
       "tier": {
         "restricted": "受限",
         "conversation": "{place} 会话中的任何人",
+        "namedConversation": "{name} 中的任何人",
         "organization": "{org} 的所有人",
         "link": "任何拥有链接的人"
       },
       "tierHint": {
         "restricted": "只有有权访问的人可以打开。",
-        "conversation": "创建此工件所在会话的当前成员可以打开。",
+        "conversation": "此会话中的当前成员可以打开。",
+        "namedConversation": "{name} 中的当前成员可以打开。",
         "organization": "{org} 的任何成员都可以打开。",
         "link": "任何拥有链接的人都可以打开，无需登录。"
       },
@@ -9016,6 +9051,7 @@
         "public": {
           "title": "分享给任何拥有链接的人？",
           "body": "对方无需登录即可打开。",
+          "fromConversation": "访问范围将超出 {name}，且无需登录。",
           "action": "分享"
         },
         "transfer": {
@@ -9241,12 +9277,12 @@
         "loadFailed": "无法加载公开链接，请稍后重试。",
         "forbidden": "只有组织所有者可以查看组织的公开链接。",
         "foldersTitle": "公开的文件夹",
-        "foldersDescription": "任何拥有链接的人都能打开这些文件夹及其中的全部内容。你无需打开文件夹即可关闭或重置它的链接。",
+        "foldersDescription": "公开文件夹链接也可打开继承其常规访问权限的内容。你无需打开文件夹即可关闭或重置它的链接。",
         "folderColumn": "文件夹",
         "cannotViewFolder": "你无法打开此文件夹",
         "openFolder": "打开文件夹",
         "revokeFolderTitle": "关闭此文件夹的公开链接？",
-        "revokeFolderBody": "“{name}”及其全部内容的公开链接将立即失效，此文件夹将变为受限。",
+        "revokeFolderBody": "此公开链接将无法再打开“{name}”及继承其权限的内容，此文件夹将变为受限。",
         "resetFolderBody": "“{name}”的公开链接将更换为新地址，旧地址将立即对所有人失效。",
         "foldersEmpty": "没有公开的文件夹。",
         "foldersLoadFailed": "无法加载公开的文件夹，请稍后重试。"

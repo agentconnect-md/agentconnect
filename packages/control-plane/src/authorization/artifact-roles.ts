@@ -34,10 +34,11 @@ export interface OwnSharing {
   /** Whether `ownerIdentity` resolves to a member now, read by the caller; false for a not-yet-linked `<im>:<uid>` (D39). */
   ownerIsMember: boolean
   generalAccess: ArtifactGeneralAccess
+  generalAccessOverride?: boolean
   generalAccessRole: ArtifactGrantRole
   listed: boolean
   editorsCanShare: boolean
-  /** The conversation Anyone in the conversation refers to, recorded at creation. */
+  /** The effective conversation scope, inherited or recorded at creation. */
   externalProvider: string | null
   externalScopeId: string | null
   entries: readonly ArtifactAccessEntry[]
@@ -114,16 +115,21 @@ export function artifactRoleOf(sharing: ArtifactSharing, viewer: ArtifactViewer)
 }
 
 /** One object's role with `above` the folders over it, nearest first, each worked out the same way. */
-function roleWithin(own: OwnSharing, above: readonly OwnSharing[], viewer: ArtifactViewer): ArtifactRole | null {
+function roleWithin(
+  own: OwnSharing,
+  above: readonly OwnSharing[],
+  viewer: ArtifactViewer,
+  includeGeneral = true
+): ArtifactRole | null {
   if (own.orgId !== viewer.orgId) return null
   if (own.ownerIdentity !== null && viewer.identitySet.has(own.ownerIdentity)) return 'owner'
-  let role: ArtifactRole | null = generalAccessRoleFor(own, viewer)
+  let role: ArtifactRole | null = includeGeneral ? generalAccessRoleFor(own, viewer) : null
   for (const entry of own.entries) {
     if (principalIncludes(entry.principal, viewer)) role = higherRole(role, entry.role)
   }
-  // Rules 9 and 10: never less than the folder above gives, and the folder's owner edits what others created in it.
+  // Named grants and folder ownership still inherit; General access is already resolved on this object.
   const [parent, ...rest] = above
-  if (parent) role = higherRole(role, inheritedRole(roleWithin(parent, rest, viewer)))
+  if (parent) role = higherRole(role, inheritedRole(roleWithin(parent, rest, viewer, false)))
   // D21, as today: organization owners act as a missing owner where they can view it, and are its only viewers when Restricted.
   if (own.ownerIdentity === null && viewer.principal.role === 'owner') {
     return role !== null || own.generalAccess === 'restricted' ? 'owner' : null
@@ -149,10 +155,11 @@ export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, 
       // D47: the organization tier is in Shared with me too, so the page has no Organization place of its own.
       return (
         !mine &&
-        (sharing.generalAccess === 'organization' ||
-          sharing.entries.some((entry) => principalIncludes(entry.principal, viewer)) ||
-          (sharing.generalAccess === 'conversation' &&
-            externalScopeIsAllowed(sharing.externalProvider, sharing.externalScopeId, viewer.externalAccess)))
+        (sharing.entries.some((entry) => principalIncludes(entry.principal, viewer)) ||
+          (sharing.generalAccessOverride !== false &&
+            (sharing.generalAccess === 'organization' ||
+              (sharing.generalAccess === 'conversation' &&
+                externalScopeIsAllowed(sharing.externalProvider, sharing.externalScopeId, viewer.externalAccess)))))
       )
     case 'org':
       // D43: whoever has access through the organization tier finds it under Organization; there is no unlisted state.
@@ -262,6 +269,7 @@ export function migratedSharing(legacy: LegacyArtifactAudience, latestLink: 'pub
 
 /** What older clients' writes change: general access, its switches and the list (§4.1 Compatibility). */
 export interface SharingState extends MigratedSharing {
+  generalAccessOverride?: boolean
   externalProvider: string | null
   externalScopeId: string | null
 }
@@ -278,6 +286,9 @@ export function withEntry(entries: readonly ArtifactAccessEntry[], entry: Artifa
 
 /** An older client turning the `latest` link on as `public` or `org`, or off (null): general access follows the link, one choice (§8.3, D44). */
 export function sharingAfterLatestLink(state: SharingState, link: 'public' | 'org' | null): SharingState {
+  // A moved item has no standalone link; a delayed revocation callback must not replace its inheritance.
+  if (state.generalAccessOverride === false && link === null) return state
+  if (state.generalAccessOverride === false) state = { ...state, generalAccessOverride: true }
   switch (link) {
     case 'public':
       if (state.generalAccess === 'link') return state
@@ -295,6 +306,7 @@ export function sharingAfterLatestLink(state: SharingState, link: 'public' | 'or
 
 /** An older client moving the audience between `private` and `org` (§4.1 Compatibility): one choice that replaces the last, `org` is members as editors (D44). */
 export function sharingAfterAudienceWrite(state: SharingState, audience: 'private' | 'org'): SharingState {
+  if (state.generalAccessOverride === false) state = { ...state, generalAccessOverride: true }
   return audience === 'org'
     ? { ...state, generalAccess: 'organization', generalAccessRole: 'editor' }
     : { ...state, generalAccess: 'restricted', generalAccessRole: 'viewer' }
@@ -327,6 +339,7 @@ export interface GeneralAccessChange {
 export function withGeneralAccess(state: SharingState, change: GeneralAccessChange): SharingState {
   return {
     ...state,
+    ...(state.generalAccessOverride === false ? { generalAccessOverride: true } : {}),
     generalAccess: change.tier,
     generalAccessRole: change.tier === 'restricted' ? 'viewer' : change.role,
     // D43: the organization tier is always on the Artifacts page.
@@ -352,6 +365,7 @@ export function sameSharing(a: SharingState, b: SharingState): boolean {
       .sort()
       .join('\u0000')
   return (
+    (a.generalAccessOverride ?? true) === (b.generalAccessOverride ?? true) &&
     a.generalAccess === b.generalAccess &&
     a.generalAccessRole === b.generalAccessRole &&
     a.listed === b.listed &&

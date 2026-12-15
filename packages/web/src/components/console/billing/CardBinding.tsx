@@ -4,7 +4,7 @@
 // reports a return from the hosted card page. Nothing here names an amount — whether free credit
 // is on offer is the service's `cardPromoAvailable`, and what it added shows on the balance.
 
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { BillingError, removeBillingCard, type BillingAccount, type BillingCard } from '@/lib/billing-api'
@@ -117,12 +117,7 @@ export function AddCardDialog({
   const title = replacing ? t('replaceTitle') : t('title')
   return (
     <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[500px]" ariaLabel={title}>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button className="iconbtn" onClick={onClose} aria-label={t('cancel')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader>{title}</DialogHeader>
       <div className="modalbody">
         <p className="m-0 mb-3.5 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {replacing ? t(onPlan ? 'replaceBodyPlan' : 'replaceBody') : t(planNeedsCard ? 'bodyPlan' : 'body')}

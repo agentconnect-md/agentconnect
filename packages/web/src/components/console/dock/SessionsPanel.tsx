@@ -21,6 +21,7 @@ import { fetchSessionDetail, sessionFromDetailDto, type SessionRelationDto } fro
 import { useOrgs } from '@/lib/org-context'
 import { useConsoleData } from '@/lib/data-context'
 import { Button, Icon } from '@/components/ui'
+import { roveSearchList } from '@/lib/menu-keys'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
 import { AgentIconView, PlatformMark } from '@/components/marks'
@@ -609,7 +610,7 @@ function PanelAgentFilter({
         <>
           <div className="fscrim" onClick={() => setOpen(false)} />
           {/* .fmenu anchors to the row's left edge with its own 210px minimum, which the dock beats at every width. */}
-          <div className="fmenu" role="listbox">
+          <div className="fmenu" role="listbox" onKeyDown={roveSearchList}>
             <input
               className="fsearch"
               value={query}

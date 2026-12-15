@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { GithubMark } from '@/components/marks'
 import { uninstallGithubInstallation, type GithubInstallationDto } from '@/lib/api'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // Confirm the destructive GitHub-side uninstall. The CP asks GitHub to revoke
 // the App's repository access, retires its matching local installation, and
@@ -38,17 +39,18 @@ export default function UninstallGithubInstallationModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <span className="flex h-4 w-4 items-center justify-center">
-            <GithubMark color="var(--status-error)" />
+      <DialogHeader
+        leading={
+          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
+            <span className="flex h-4 w-4 items-center justify-center">
+              <GithubMark color="var(--status-error)" />
+            </span>
           </span>
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+        }
+        onClose={onClose}
+      >
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {t.rich('body', {

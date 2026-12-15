@@ -392,7 +392,7 @@ export interface CpClientDeps
   listsConversations?: (integrationId: string) => boolean
   /** Tenant lookup for cron control frames, which name only the cron. */
   orgForCron?: (cronId: string) => string | undefined
-  /** Unservable CP-rule agentIds, surfaced in heartbeat.degradedScopes. Defaults to []. */
+  /** Unservable CP-rule agentIds and `integration:<id>` for a socket that is down, surfaced in heartbeat.degradedScopes. */
   degradedScopes?: () => string[]
   /** Duty-lease digest + headroom for the heartbeat (frames/duty.ts). Only read on
    *  an install-wide (frame-mode) connection; absent ⇒ this daemon does not

@@ -11,7 +11,8 @@
 // (`.mtop`), which is where the section/entity title still shows.
 
 import { Dialog } from '@/components/ui/Dialog'
-import { createContext, Fragment, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { SiModelcontextprotocol } from 'react-icons/si'
 import { SWRConfig } from 'swr'
@@ -74,6 +75,7 @@ import { NAV_GROUPS, NAV_LABEL_KEYS, SECTIONS, navVisible } from './nav'
 import { useNavHolds } from './useNavHolds'
 import { HELP_LINK_DEFAULTS, helpDocsBase, helpSupportUrl } from '@/lib/help-links'
 import { DaemonApprovalCount } from './DaemonApproval'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 // A section's own page owns the list app bar (menu button, no back) on mobile; anything
 // nested under it is a "push" screen (back-button app bar). `/conversations/:key` is the
@@ -245,6 +247,7 @@ function RailAccount({
   const t = useTranslations('Shell')
   const [open, setOpen] = useState(false)
   const [orgQuery, setOrgQuery] = useState('')
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const orgName = activeOrg ? (activeOrg.name ?? activeOrg.slug) : ''
   const searchable = orgs.length > ORG_SEARCH_THRESHOLD
   const shownOrgs = searchable ? filterOrgs(orgs, orgQuery) : orgs
@@ -252,6 +255,7 @@ function RailAccount({
   return (
     <div className="relative min-w-0 flex-1">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => {
           setOrgQuery('')
@@ -294,7 +298,13 @@ function RailAccount({
       {open && (
         <>
           <div className="fixed inset-0 z-45" onClick={() => setOpen(false)} />
-          <EscapeLayer onEscape={() => setOpen(false)} />
+          <EscapeLayer
+            // Focus sat in the menu being removed, so Escape hands it back to the trigger.
+            onEscape={() => {
+              setOpen(false)
+              triggerRef.current?.focus()
+            }}
+          />
           <div className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-[238px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)">
             {display.email && (
               <div className="mono truncate px-3 pt-2 pb-[6px] text-[11px] text-(--text-tertiary)">{display.email}</div>
@@ -483,6 +493,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
   const goCreateOrg = () => router.push('/welcome?new=1')
   // Rail-footer help popover + the shortcuts modal it can open.
   const [helpMenu, setHelpMenu] = useState(false)
+  const helpMenuRef = useMenuKeys(() => setHelpMenu(false))
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [connectAiOpen, setConnectAiOpen] = useState(false)
   const [githubNotice, setGithubNotice] = useState<GithubCallbackNotice | null>(null)
@@ -870,6 +881,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                 <div className="railhelp relative mr-[2px] flex-none">
                   <button
                     type="button"
+                    aria-expanded={helpMenu}
                     onClick={() => setHelpMenu((v) => !v)}
                     className="railiconbtn"
                     title={t('help.menu')}
@@ -880,7 +892,10 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                   {helpMenu && (
                     <>
                       <div className="fixed inset-0 z-45" onClick={() => setHelpMenu(false)} />
-                      <div className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-max rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)">
+                      <div
+                        ref={helpMenuRef}
+                        className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-max rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)"
+                      >
                         {/* The desktop way back to a skipped checklist, both auth modes — the
                           pill has no other desktop re-entry point. Owner-only, like the
                           checklist itself. */}
@@ -1183,9 +1198,11 @@ function UserMenu({
 }) {
   const t = useTranslations('Shell')
   const [open, setOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setOpen(false))
   return (
     <div className="relative">
       <button
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="cursor-pointer border-0 bg-transparent p-0 leading-[0]"
         title={t('actions.yourProfile')}
@@ -1195,7 +1212,7 @@ function UserMenu({
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="usermenu">
+          <div ref={menuRef} className="usermenu">
             <div className="usermenu-head">
               <Avatar src={display.picture} initials={display.initials} size={34} fontSize={12} />
               <div className="min-w-0">
@@ -1234,7 +1251,7 @@ function KeyboardShortcutsModal({ onClose }: { onClose: () => void }) {
     { label: t('shortcuts.close'), keys: ['Esc'] }
   ]
   return (
-    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[420px]">
+    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[420px]" ariaLabel={t('shortcuts.title')}>
       <div className="modalhead">
         <Icon name="command" size={18} color="var(--text-tertiary)" />
         <span className="font-sans text-[15px] font-semibold leading-normal">{t('shortcuts.title')}</span>
@@ -1515,13 +1532,16 @@ function MobileAccountSheet({
         <div className="msheet-row min-h-[52px]">
           <Icon name="sun-moon" size={20} color="var(--text-tertiary)" />
           <span className="flex-1">{t('actions.theme')}</span>
-          <div className="flex gap-[2px] rounded-[9px] border border-(--border-subtle) bg-(--surface-sunken) p-[2px]">
+          <RadioGroup
+            value={theme}
+            aria-label={t('actions.theme')}
+            className="flex gap-[2px] rounded-[9px] border border-(--border-subtle) bg-(--surface-sunken) p-[2px]"
+          >
             {THEME_OPTIONS.map((value) => (
-              <button
+              <RadioItem
                 key={value}
-                type="button"
+                value={value}
                 aria-label={t(THEME_MENU_LABEL[value])}
-                aria-pressed={theme === value}
                 onClick={() => onSelectTheme(value)}
                 className={
                   theme === value
@@ -1530,9 +1550,9 @@ function MobileAccountSheet({
                 }
               >
                 <Icon name={THEME_ICON[value]} size={16} />
-              </button>
+              </RadioItem>
             ))}
-          </div>
+          </RadioGroup>
         </div>
         <div className="msheet-divider" />
         <button type="button" className="msheet-row" onClick={onSignOut}>

@@ -24,6 +24,7 @@ import { isMobileViewport } from '@/lib/use-is-mobile'
 import { Button, Icon } from '@/components/ui'
 import { DEVICE_PLATFORM_NAMES, orgDisplayName } from '@/components/console/ConnectedRow'
 import { signInThroughOrgSso } from '@/components/console/OrgGate'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 /** The poll that is also the link's heartbeat: the CP drops a link not polled for ten seconds. */
 export const DEVICE_LINK_POLL_MS = 2000
@@ -486,15 +487,9 @@ export default function AddDeviceModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="smartphone" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('addDevice')}</span>
-        <button type="button" className="iconbtn" aria-label={t('add.close')} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="smartphone" tone="brand" onClose={onClose}>
+        {t('addDevice')}
+      </DialogHeader>
       <div className="modalbody">
         {stage === 'code' || stage === 'failed' ? settings : null}
         {body}

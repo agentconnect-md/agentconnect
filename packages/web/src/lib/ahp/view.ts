@@ -25,6 +25,7 @@ import type {
 import { fmtCost, fmtCountCompact } from '@/lib/api'
 import type { McpAppCard, McpAppOutcome, WebchatFileAttachment } from '@agentconnect.md/protocol'
 import { filesMarker } from '@/lib/webchat-file'
+import { TaskReplyFacts } from '@agentconnect.md/protocol/user-turn-body'
 
 const text = (value: StringOrMarkdown | undefined): string =>
   typeof value === 'string' ? value : (value?.markdown ?? '')
@@ -116,6 +117,10 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
   const turns = [...chat.turns, ...(chat.activeTurn ? [chat.activeTurn] : [])]
   for (const turn of turns) {
     const base = { turnId: turn.id, agentId, observedAtMs: Date.parse(turn.startedAt ?? '') || undefined }
+    const taskReply = TaskReplyFacts.safeParse(
+      (turn.message._meta?.['agentconnect.md'] as { taskReply?: unknown } | undefined)?.taskReply
+    )
+    const imported = turn.message._meta?.['agentconnect.md.history'] !== undefined
     const files =
       (turn.message._meta?.['agentconnect.md'] as { files?: WebchatFileAttachment[] } | undefined)?.files ?? []
     const marker = filesMarker(files)
@@ -123,22 +128,23 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
     const image = turn.message.attachments?.find(
       (item) => item.type === 'embeddedResource' && ['image/png', 'image/jpeg', 'image/webp'].includes(item.contentType)
     )
-    steps.push({
-      ...base,
-      kind: 'msg',
-      text: marker ? `${turn.message.text}\n${marker}`.trim() : turn.message.text,
-      ...(previews.length ? { images: previews } : {}),
-      turnComplete: 'state' in turn,
-      ...(image?.type === 'embeddedResource'
-        ? {
-            image: {
-              name: image.label,
-              mimeType: image.contentType as 'image/png' | 'image/jpeg' | 'image/webp',
-              data: image.data
+    if (!taskReply.success)
+      steps.push({
+        ...base,
+        kind: 'msg',
+        text: marker ? `${turn.message.text}\n${marker}`.trim() : turn.message.text,
+        ...(previews.length ? { images: previews } : {}),
+        turnComplete: 'state' in turn,
+        ...(image?.type === 'embeddedResource'
+          ? {
+              image: {
+                name: image.label,
+                mimeType: image.contentType as 'image/png' | 'image/jpeg' | 'image/webp',
+                data: image.data
+              }
             }
-          }
-        : {})
-    })
+          : {})
+      })
     // A plan leads the work it planned, as the persisted plan row does.
     if (meta?.plan?.turnId === turn.id) steps.push({ ...base, kind: 'planblock', text: '', plan: meta.plan.entries })
     for (const part of turn.responseParts) {
@@ -147,7 +153,8 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
           ...base,
           kind: part.kind === 'markdown' ? 'done' : 'plan',
           segmentId: part.id,
-          text: part.content
+          text: part.content,
+          ...(taskReply.success && imported ? { taskReply: taskReply.data } : {})
         })
       else if (part.kind === 'error') steps.push({ ...base, kind: 'notice', text: part.error.message, standing: true })
       else if (part.kind === 'systemNotification') {
@@ -172,7 +179,16 @@ export function ahpSteps(chat: ChatState, agentId: string, session?: SessionStat
           text: ahpToolTitle(tool),
           toolCallId: tool.toolCallId,
           toolStatus: tool.status === 'completed' ? (tool.success ? 'completed' : 'failed') : tool.status,
-          toolSessionId: meta?.sessionId
+          toolSessionId: meta?.sessionId,
+          ...('toolInput' in tool
+            ? {
+                toolBody: {
+                  toolCallId: tool.toolCallId.replace(/^runtime:/, ''),
+                  rawInput: tool.toolInput,
+                  ...(tool.status === 'completed' ? { rawOutput: { content: tool.content } } : {})
+                }
+              }
+            : {})
         })
         if (tool.status === 'pending-confirmation' || tool.status === 'pending-result-confirmation') {
           const options = 'options' in tool ? tool.options : undefined

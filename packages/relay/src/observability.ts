@@ -19,6 +19,11 @@ import { otelFastifyPlugin, startOpenTelemetry, type OpenTelemetryHandle } from 
 export type { OpenTelemetryHandle }
 export { shouldIgnoreUndiciRequest, undiciClientSpanName } from '@agentconnect.md/observability'
 
+/** The generic-webhook token in `POST /webhooks/in/<token>` is the hook's only authenticator by default, so logs and spans never show it. */
+export function redactWebhookToken(path: string): string {
+  return path.replace(/^(\/webhooks\/in\/)[^/?#]+/, '$1<redacted>')
+}
+
 export function relayOtelFastifyPlugin(): ReturnType<typeof otelFastifyPlugin> {
   return otelFastifyPlugin()
 }
@@ -27,7 +32,8 @@ export function startRelayOpenTelemetry(env: NodeJS.ProcessEnv = process.env): O
   return startOpenTelemetry({
     serviceName: 'agentconnect-relay',
     serviceVersion: readPackageVersion(),
-    env
+    env,
+    redactPath: redactWebhookToken
   })
 }
 

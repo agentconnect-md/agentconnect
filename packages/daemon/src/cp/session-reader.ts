@@ -21,6 +21,7 @@ import type {
   ToolBody,
   Platform
 } from '@agentconnect.md/protocol'
+import { senderNameOf } from '../messages/system-senders.js'
 import {
   parseSharedImageJson,
   transcriptChannelKey,
@@ -356,7 +357,7 @@ async function threadSummaries(
       )
     : new Map<string, string>()
   const author = (sender: string) => {
-    const senderName = names.get(sender)
+    const senderName = senderNameOf(sender, names)
     const senderAvatarUrl = avatars.get(sender)
     return { sender, ...(senderName ? { senderName } : {}), ...(senderAvatarUrl ? { senderAvatarUrl } : {}) }
   }
@@ -488,7 +489,7 @@ async function readTranscriptPage(
       )
     : new Map<string, string>()
   const built = projected.map<SessionMessage>(({ row: r, sender }) => {
-    const senderName = names.get(sender)
+    const senderName = senderNameOf(sender, names)
     const senderAvatarUrl = avatars.get(sender)
     const attachments = transcriptAttachments(r.attachmentsJson, req.imagesPerMessage ?? 1)
     const sharedImage = parseSharedImageJson(r.sharedImageJson)
@@ -734,9 +735,8 @@ export async function projectSessionRows(
     const names = namesByScope.get(r.transportScope ?? '')!
     const usage = parseUsage(r.usage)
     const channelName = names.get(r.channel)
-    const triggeredByName = r.triggeredBy ? names.get(r.triggeredBy) : undefined
-    // Titles (explicit OR the first-message fallback) can carry raw `<@U…>`
-    // mentions — rewrite to `@name` like the transcript does.
+    const triggeredByName = r.triggeredBy ? senderNameOf(r.triggeredBy, names) : undefined
+    // A title (explicit or first-message) can carry raw `<@U…>` mentions: rewrite them to `@name`.
     const title = rawTitle ? substituteUserMentions(rawTitle, names) : undefined
     // A link captured by the ingress wins. The strategy fallback keeps links
     // derivable from live platform identity (Slack workspace URLs) available

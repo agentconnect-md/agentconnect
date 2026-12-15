@@ -124,7 +124,7 @@ describe('AddAgentRepoModal, GitHub checkout', () => {
   it('offers Always, By decision and On demand; By decision waits for a ready provider', async () => {
     await render({ initialRepo: 'example-org/example-repo' })
 
-    const group = document.querySelector('[role="group"][aria-label="Checkout"]')
+    const group = document.querySelector('[role="radiogroup"][aria-label="Checkout"]')
     const buttons = Array.from(group?.querySelectorAll('button') ?? [])
     expect(buttons.map((button) => button.textContent)).toEqual(['Always', 'By decision', 'On demand'])
     expect(buttons[1]?.disabled).toBe(true)
@@ -135,7 +135,7 @@ describe('AddAgentRepoModal, GitHub checkout', () => {
     window.__AC_ENV = {}
     await render({ initialRepo: 'example-org/example-repo' })
 
-    const group = document.querySelector('[role="group"][aria-label="Checkout"]')
+    const group = document.querySelector('[role="radiogroup"][aria-label="Checkout"]')
     const buttons = Array.from(group?.querySelectorAll('button') ?? [])
     expect(buttons.map((button) => button.textContent)).toEqual(['Always', 'On demand'])
   })
@@ -154,6 +154,29 @@ describe('AddAgentRepoModal, GitHub checkout', () => {
       access: 'read',
       materialize: 'on-demand'
     })
+  })
+
+  it('opens the repository list from the keyboard, walks it with the arrows, and closes it alone on Escape', async () => {
+    await render()
+    const press = async (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => void document.activeElement!.dispatchEvent(event))
+      return event
+    }
+    const trigger = document.querySelector<HTMLDivElement>('.inp')!
+    expect([trigger.getAttribute('role'), trigger.getAttribute('aria-expanded')]).toEqual(['button', 'false'])
+    trigger.focus()
+    await press('Enter')
+    const search = document.querySelector<HTMLInputElement>('.fmenu input')!
+    expect(document.activeElement).toBe(search)
+    await press('ArrowDown')
+    expect(document.activeElement?.className).toContain('fopt')
+    await press('ArrowUp')
+    expect(document.activeElement).toBe(search)
+    // Claimed, so the dialog this form sits in does not close with it.
+    expect((await press('Escape')).defaultPrevented).toBe(true)
+    expect(document.querySelector('.fmenu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('keeps the hook editor shortcut on the Always default', async () => {

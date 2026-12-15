@@ -29,7 +29,7 @@ import {
   type ThreadRecordRef
 } from '@/components/console/task-thread'
 import { buildTurns, turnTimeMs, type Turn } from '@/components/console/session-turns'
-import { ArtifactArrivals } from '@/components/console/artifact/artifact-auto-open'
+import { ArtifactArrivals } from '@/components/console/artifact/artifact-arrivals'
 import { turnTimeLabel } from '@/lib/transcript-time'
 import { BotTurnView, UserTurnView } from '@/components/console/TurnViews'
 import type { TaskLink } from '@/components/console/task-link'
@@ -68,6 +68,7 @@ import { messageLink, useLocateMessage } from '@/lib/message-link'
 import { takeUnsentThreadReplies } from '@/lib/unsent-queued-turns'
 import { usePersistedDraft } from '@/lib/use-persisted-draft'
 import { approvalNotice, raisedIn, WebchatMcpApprovalCard } from '@/components/console/WebchatMcpApprovalCard'
+import { isImeKey } from '@/lib/ime'
 
 const HEADER_BTN =
   'flex h-[26px] w-[26px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-(--text-secondary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
@@ -237,7 +238,11 @@ export function ThreadPanel({
     ownThread ? getPgThreadSteps(ownThread.sessionId, ownThread.rootId) : holderId ? getLiveSteps(id) : EMPTY
   )
   // Already this thread's own, so no step is left out as another thread's.
-  const liveShown = unsavedLive(live, messages, agentId).map(({ thread: _thread, ...step }) => step)
+  const liveShown = unsavedLive(
+    platform === 'webchat' || platform === 'playground' ? live.filter((step) => !step.taskReply) : live,
+    messages,
+    agentId
+  ).map(({ thread: _thread, ...step }) => step)
   // The session page's turns: this visit's sends are the reader's own, and a person's name falls back as the page's does.
   const built = buildTurns({
     session: {
@@ -513,7 +518,7 @@ export function ThreadPanel({
       {...(record ? { 'data-thread-panel': record.rootId } : {})}
       className="flex min-h-0 flex-1 flex-col"
     >
-      {/* Cards that arrive in this thread after it was first read open the viewer opposite it, in the left pane. */}
+      {/* Cards that arrive in this thread after it was first read let the open viewer follow its artifact. */}
       <ArtifactArrivals turns={turns} ready={page !== undefined} scope={record?.rootId ?? id} />
       <ArtifactArrivals turns={fromMain} ready scope={record?.rootId ?? id} />
       {shareSessionId ? (
@@ -879,10 +884,10 @@ function ThreadComposer({
       {dropEnabled && fileDrop.over ? <FileDropOverlay /> : null}
       {dock}
       <div className="mb-2 empty:hidden">{queue}</div>
-      <div className="flex flex-col rounded-[11px] border border-(--border-default) bg-(--surface-card) shadow-(--shadow-xs) transition-[border-color,box-shadow] focus-within:border-(--border-strong) focus-within:shadow-(--focus-shadow)">
+      <div className="flex flex-col rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)">
         {attach ? (
           <AttachmentCards
-            className="px-[15px] pt-3"
+            className="px-4 pt-3"
             cards={composerCards(files, image)}
             onRemove={(key) =>
               key === INLINE_IMAGE_KEY
@@ -896,7 +901,7 @@ function ThreadComposer({
           data-thread-composer=""
           aria-label={placeholder}
           placeholder={placeholder}
-          rows={2}
+          rows={1}
           value={draft}
           disabled={!canReply}
           onChange={(e) => setDraft(e.target.value)}
@@ -908,23 +913,23 @@ function ThreadComposer({
             void pick(selected)
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e)) {
               e.preventDefault()
               if (canSend) onSend()
             }
           }}
-          className="max-h-[160px] min-h-[56px] min-w-0 resize-none border-0 bg-transparent px-[15px] pt-[13px] pb-[2px] font-sans text-[14px] font-normal leading-[1.55] text-(--text-primary) outline-none placeholder:text-(--text-tertiary)"
+          className="max-h-[160px] min-h-[54px] min-w-0 resize-none border-0 bg-transparent px-4 pt-[13px] pb-[6px] font-sans text-[14px] font-normal leading-[1.4] text-(--text-primary) outline-none placeholder:text-(--text-tertiary)"
         />
         {attachError ? (
           <div
             role="alert"
-            className="px-[15px] pb-1 font-sans text-[12px] font-normal leading-normal text-(--status-error)"
+            className="px-4 pb-1 font-sans text-[12px] font-normal leading-normal text-(--status-error)"
           >
             {attachError}
           </div>
         ) : null}
         {/* The conversation composer's toolbar: attach and the runtime on the left, stop or send at the right. */}
-        <div className="flex items-center gap-2 border-t border-(--border-subtle) py-[7px] pr-[9px] pl-[10px]">
+        <div className="flex min-h-[39px] items-center gap-[6px] pr-[9px] pb-[9px] pl-[10px]">
           {attach ? (
             <>
               <input
@@ -937,7 +942,7 @@ function ThreadComposer({
               <button
                 type="button"
                 data-task-thread-attach=""
-                className="flex h-7 w-7 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-(--text-tertiary) hover:bg-(--surface-hover) hover:text-(--text-secondary)"
+                className="flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-(--text-tertiary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-secondary) pointer-coarse:size-10"
                 aria-label={t('attachFile')}
                 title={t('attachFile')}
                 disabled={!canReply || preparing}

@@ -1,15 +1,18 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { DaemonRow } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { Button, Icon } from '@/components/ui'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { SessionRetentionFields } from '@/components/console/SessionRetentionField'
+import { isImeKey } from '@/lib/ime'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // The daemon's rename + retention + sharing editor: name and both retention windows PATCH (canEdit), visibility rides /sharing (canManageSharing); unchanged fields skip their write.
 export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow; onClose: () => void }) {
+  const fid = useId()
   const { renameDaemon, setDaemonSessionRetention, setDaemonWorkspaceRetention, saveSharing } = useConsoleData()
   const t = useTranslations('Daemons.dialog')
   const [name, setName] = useState(daemon.name)
@@ -42,19 +45,16 @@ export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="server" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('editDaemon')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="server" tone="neutral" onClose={onClose}>
+        {t('editDaemon')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="fld">
-          <span className="fldlbl">{t('name')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-name`}>
+            {t('name')}
+          </label>
           <input
+            id={`${fid}-name`}
             className="inp"
             value={name}
             maxLength={64}
@@ -64,7 +64,7 @@ export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow
             disabled={!daemon.canEdit}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void save()
+              if (e.key === 'Enter' && !isImeKey(e)) void save()
             }}
           />
         </div>

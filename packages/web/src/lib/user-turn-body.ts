@@ -3,15 +3,11 @@ import {
   CodehostTurnFacts,
   FollowUpWakeFacts,
   LinearTurnFacts,
-  SessionMessageTurnFacts
+  SessionMessageTurnFacts,
+  TaskReplyFacts
 } from '@agentconnect.md/protocol/user-turn-body'
 
-/**
- * The `UserTurnBody` behind a text row (transcript-full-tool-body.md §9), decoded fail-closed
- * against the protocol's own schemas: a row from before the body existed, a tool body, a corrupt
- * string, or a fact of the wrong shape yields no fold rather than one that throws when opened.
- * The console never reads `prompt`; only the facts, each validated whole.
- */
+// Decode display facts against their protocol schemas, leaving model prompts and malformed details out.
 export function parseUserTurnBody(body: string | undefined): UserTurnBody | undefined {
   if (!body) return undefined
   let parsed: unknown
@@ -21,11 +17,12 @@ export function parseUserTurnBody(body: string | undefined): UserTurnBody | unde
     return undefined
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-  const { linear, codehost, sessionMessage, followUpWake } = parsed as {
+  const { linear, codehost, sessionMessage, followUpWake, taskReply } = parsed as {
     linear?: unknown
     codehost?: unknown
     sessionMessage?: unknown
     followUpWake?: unknown
+    taskReply?: unknown
   }
   const facts: UserTurnBody = {}
   const linearFacts = LinearTurnFacts.safeParse(linear)
@@ -36,7 +33,11 @@ export function parseUserTurnBody(body: string | undefined): UserTurnBody | unde
   if (messageFacts.success) facts.sessionMessage = messageFacts.data
   const wakeFacts = FollowUpWakeFacts.safeParse(followUpWake)
   if (wakeFacts.success) facts.followUpWake = wakeFacts.data
-  return facts.linear || facts.codehost || facts.sessionMessage || facts.followUpWake ? facts : undefined
+  const taskFacts = TaskReplyFacts.safeParse(taskReply)
+  if (taskFacts.success) facts.taskReply = taskFacts.data
+  return facts.linear || facts.codehost || facts.sessionMessage || facts.followUpWake || facts.taskReply
+    ? facts
+    : undefined
 }
 
 /** `7830b10` — the seven characters a person quotes a commit by. */

@@ -673,7 +673,13 @@ export function integrationRoutes(deps: HttpDeps) {
           }
           return pending
         }
-        return Promise.all(
+        // A heartbeat older than the offline grace no longer speaks for its daemon.
+        const disconnected = await deps.repos.daemon.disconnectedIntegrations(
+          orgIdOf(req),
+          rows.map((i) => i.id),
+          new Date(deps.clock.now() - (deps.config.DAEMON_OFFLINE_GRACE_MS ?? 0))
+        )
+        const dtos = await Promise.all(
           effectiveRows.map(async ({ integration, channels }) => {
             if (!channels.some((c) => c.trigger === 'decision')) return toDto(integration, channels)
             const bot = bots.get(integration.botId)
@@ -703,6 +709,7 @@ export function integrationRoutes(deps: HttpDeps) {
             })
           })
         )
+        return dtos.map((dto) => (disconnected.has(dto.id) ? { ...dto, disconnected: true } : dto))
       }
     )
 

@@ -385,7 +385,7 @@ it('switches the menu to the coordinator, which offers no approval and keeps the
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.querySelector('select[aria-label="Approval"]')).not.toBeNull()
   const tab = (name: string) =>
-    [...dialog.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find((b) => b.textContent === name)!
+    [...dialog.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] button')].find((b) => b.textContent === name)!
   await act(async () => tab('Coordinator').click())
   expect(dialog.querySelector('select[aria-label="Approval"]')).toBeNull()
   expect(dialog.querySelector('button[aria-label$="· model-small"]')!.getAttribute('aria-pressed')).toBe('true')
@@ -427,7 +427,7 @@ it('turns the coordinator off from its tab, and back on with a model', async () 
   await act(async () => trigger.click())
   let dialog = document.querySelector('[role="dialog"]')!
   const tab = (name: string) =>
-    [...dialog.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find((b) => b.textContent === name)!
+    [...dialog.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] button')].find((b) => b.textContent === name)!
   const disable = () =>
     [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Disable coordinator')
   // The task tab offers no such row.
@@ -493,7 +493,7 @@ it('picks and removes the coordinator filter from its own group, hidden while th
   const dialog = () => document.querySelector('[role="dialog"]')!
   const buttons = () => [...dialog().querySelectorAll<HTMLButtonElement>('button')]
   const tab = (name: string) =>
-    [...dialog().querySelectorAll<HTMLButtonElement>('[role="group"] button')].find((b) => b.textContent === name)!
+    [...dialog().querySelectorAll<HTMLButtonElement>('[role="radiogroup"] button')].find((b) => b.textContent === name)!
   // The task tab has no filter.
   expect(dialog().textContent).not.toContain('Filter')
   await act(async () => tab('Coordinator').click())
@@ -558,5 +558,5 @@ it('shows the coordinator alone on its own field', async () => {
   expect(trigger.textContent).toContain('model-small')
   expect(trigger.textContent).not.toContain('model-standard')
   await act(async () => trigger.click())
-  expect(document.querySelector('[role="dialog"] [role="group"]')).toBeNull()
+  expect(document.querySelector('[role="dialog"] [role="radiogroup"]')).toBeNull()
 })

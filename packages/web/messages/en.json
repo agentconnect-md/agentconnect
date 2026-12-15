@@ -385,6 +385,9 @@
       "replyInThread": "Reply in thread",
       "inThread": "In thread: {root}",
       "inThreadBare": "In thread",
+      "sentToTaskNamed": "Sent to task: {title}",
+      "startTask": "Starting a new task…",
+      "startedTask": "Started a new task: {title}",
       "repliedToThread": "Replied to a thread:",
       "redirectedFromCoordinator": "Redirected from coordinator",
       "answeredInThread": "Answered in thread",
@@ -779,6 +782,7 @@
       "awaitsReply": "Awaits reply",
       "notes": "Guidance the agent received",
       "messageCaption": {
+        "taskReply": "Result from task: {task}",
         "call": "Message from {agent}",
         "reply": "Reply from {agent}"
       }
@@ -810,6 +814,7 @@
       "binaryFile": "Binary file ({size}), preview unavailable",
       "emptyFile": "This file is empty.",
       "viewerMode": "Viewer mode",
+      "markdownView": "Markdown view",
       "stagedChanges": "Staged changes to this file",
       "unstagedChanges": "Unstaged changes to this file",
       "diff": "Diff",
@@ -1264,7 +1269,8 @@
       },
       "jumpToLatest": "Jump to latest",
       "attachFailed": "Couldn’t prepare that image.",
-      "fillOpenFailed": "This Fill card can’t be opened here: {reason}"
+      "fillOpenFailed": "This Fill card can’t be opened here: {reason}",
+      "coordinatorUnavailable": "Couldn’t open this conversation."
     },
     "share": {
       "share": "Share",
@@ -1854,6 +1860,7 @@
     }
   },
   "Home": {
+    "recentScopeLabel": "Recent session scope",
     "greeting": {
       "morning": "Good morning",
       "afternoon": "Good afternoon",
@@ -1904,7 +1911,9 @@
       "theDaemon": "the daemon",
       "send": "Send",
       "byDecision": "By decision",
-      "addFiles": "Add files"
+      "addFiles": "Add files",
+      "coordinatorUnavailable": "Couldn’t open this conversation. Your message is still here.",
+      "tryAgain": "Try again"
     },
     "blocked": {
       "offlineSuffix": " is offline. You can’t start a session until its daemon reconnects.",
@@ -2454,6 +2463,7 @@
       "builtin": "builtin"
     },
     "dialog": {
+      "identityLabel": "Bot identity",
       "workspaceFields": {
         "workspace": "Workspace",
         "scratch": "Scratch",
@@ -2930,6 +2940,9 @@
     }
   },
   "Agents": {
+    "viewLabel": "Agent view",
+    "scopeLabel": "Agent scope",
+    "statusLabel": "Agent status",
     "description": "AI agents running across your daemons. Click one to inspect its sessions.",
     "addAgent": "Add agent",
     "add": "Add",
@@ -3040,6 +3053,7 @@
       "showFewer": "Show fewer"
     },
     "workspaceFiles": {
+      "displayLabel": "File view",
       "rendering": "Rendering…",
       "directoryLoadError": "Couldn't load directory. The daemon may be offline.",
       "loading": "Loading…",
@@ -3578,6 +3592,7 @@
       }
     },
     "detail": {
+      "navLabel": "Agent sections",
       "on": "On",
       "modelByDecision": "By decision",
       "dreams": {
@@ -3864,7 +3879,6 @@
         }
       },
       "reviewDialog": {
-        "close": "Close",
         "cancel": "Cancel",
         "saving": "Saving…",
         "save": "Save"
@@ -4348,7 +4362,9 @@
         },
         "saving": "Saving…",
         "returnToFull": "Return to Full access"
-      }
+      },
+      "playgroundUnavailable": "Couldn’t open this conversation.",
+      "tryAgain": "Try again"
     }
   },
   "Tools": {
@@ -4511,6 +4527,17 @@
         "action": "Open Tools & Skills",
         "resolvedTitle": "Connection warning cleared",
         "resolvedMessage": "“{name}” no longer needs your attention."
+      },
+      "oauthResult": {
+        "connected": "Connected. You can close this window.",
+        "state_invalid": "This sign-in expired or was already used. Connect again.",
+        "browser_mismatch": "This sign-in finished in a different browser. Connect again from this one.",
+        "issuer_mismatch": "The response came from an unexpected authorization server. Connect again.",
+        "authorization_denied": "Access was declined.",
+        "exchange_failed": "The authorization server rejected the sign-in. Connect again.",
+        "no_refresh_token": "The server issued no refresh token, so the connection would stop working within the hour.",
+        "superseded": "A newer sign-in or a disconnect replaced this one.",
+        "close": "Close"
       }
     },
     "skills": {
@@ -5166,6 +5193,7 @@
     }
   },
   "Knowledge": {
+    "stateLabel": "Suggestion status",
     "memoryHistory": {
       "kinds": {
         "created": "Created",
@@ -5463,6 +5491,9 @@
     "publishedAs": "Published without review as rev {revision}"
   },
   "Usage": {
+    "sourceLabel": "Usage source",
+    "rangeLabel": "Time range",
+    "groupLabel": "Group by",
     "metadata": {
       "title": "Analytics · AgentConnect"
     },
@@ -5537,6 +5568,7 @@
     }
   },
   "Billing": {
+    "sideLabel": "Transaction type",
     "metadata": {
       "title": "Billing · AgentConnect"
     },
@@ -5606,6 +5638,8 @@
       "close": "Close"
     },
     "activity": {
+      "rangeLabel": "Time range",
+      "modeLabel": "Activity type",
       "title": "Activity",
       "lastPeriod": "last {period}",
       "modeUsage": "Usage",
@@ -5872,11 +5906,8 @@
         "loadError": "Couldn't load the plans: {error}",
         "current": "Current",
         "currentPlan": "Current plan",
-        "selectedPlan": "Selected plan",
         "perMonth": "/ mo",
-        "from": "From <amount>{price}</amount>",
         "custom": "Custom",
-        "byContract": "by contract",
         "credits": "{amount} credits / mo",
         "topUpsOnly": "Top-ups only",
         "sessions": "{sessions} sessions",
@@ -5892,22 +5923,19 @@
           "auditLog": "Audit logs"
         },
         "sessionsPerMonth": "Sessions / month",
-        "details": "{plan} details",
-        "detailSummary": "{credits} · {history}",
         "optionMeta": "{price} / mo",
-        "optionCurrent": "{meta} · current",
-        "contactNote": "Priced by contract — session limit, credits and retention.",
         "salesPaused": "Plan purchases and upgrades are paused for now. You can still switch to Free at renewal, cancel a scheduled change and buy top-ups.",
         "salesPausedFree": "Paid plans are paused for now. You can still buy top-ups.",
         "paused": "Paused",
         "contactUs": "Contact us",
+        "upgrade": "Upgrade",
+        "downgrade": "Downgrade",
+        "size": "{plan} size",
         "contract": {
           "badge": "Contract",
           "ends": "Ends",
           "body": "Contract plans are managed by our sales team and can't be changed here. Contact us to change the plan or renew it."
         },
-        "reviewChange": "Review change",
-        "combo": "{plan} · {sessions} sessions",
         "review": {
           "upgrade": "Review upgrade",
           "scheduleTitle": "Review scheduled change",
@@ -5950,7 +5978,6 @@
         "trial": {
           "badge": "Trial",
           "offer": "{days}-day free trial",
-          "terms": "{days, plural, one {# day} other {# days}} free, then {price} / mo",
           "start": "Start free trial",
           "subscribeNow": "Subscribe now",
           "payNow": "Pay now",
@@ -6005,6 +6032,7 @@
     }
   },
   "Settings": {
+    "navLabel": "Organization settings",
     "tabs": {
       "general": "General",
       "members": "Members",
@@ -8281,6 +8309,7 @@
     }
   },
   "Computers": {
+    "sectionsLabel": "Computer sections",
     "title": "Computers",
     "description": "Desktops that members register for agents to view and control. Each runs the desktop daemon in a signed-in graphical session or a desktop container.",
     "addComputer": "Add computer",
@@ -8312,6 +8341,7 @@
       "mintError": "Couldn't create the command: {message}",
       "saveError": "Couldn't save visibility: {message}",
       "shownOnce": "The command is shown only once",
+      "installMethod": "Install method",
       "cancel": "Cancel",
       "minting": "Creating the command…",
       "open": "Open computer",
@@ -8730,6 +8760,8 @@
       "heading": "{agent} requested a capability",
       "askedBy": "Asked by {people}",
       "askedByNobody": "Requested during an unattended run",
+      "askerUnnamedConsole": "a member",
+      "askerUnnamedMember": "someone in the conversation",
       "externalPlace": "An external conversation",
       "openConversation": "Open conversation",
       "askedAt": "Asked {time}",
@@ -8982,7 +9014,7 @@
       "agentEditorsHint": "Everyone who can edit this agent",
       "inherited": "From {folder}",
       "changeOnFolder": "This access comes from {folder}. Change it on the folder.",
-      "folderHint": "Everything in this folder and its subfolders inherits the access set here.",
+      "folderHint": "Items inherit this General access unless their owner changes it.",
       "role": {
         "viewer": "Viewer",
         "editor": "Editor"
@@ -8991,15 +9023,18 @@
       "transfer": "Transfer ownership",
       "remove": "Remove",
       "generalAccess": "General access",
+      "inheritedGeneral": "Inherited from its folder.",
       "tier": {
         "restricted": "Restricted",
         "conversation": "Anyone in the {place} conversation",
+        "namedConversation": "Anyone in {name}",
         "organization": "Everyone in {org}",
         "link": "Anyone with the link"
       },
       "tierHint": {
         "restricted": "Only people with access can open it.",
-        "conversation": "Current members of the conversation it was created in can open it.",
+        "conversation": "Current members of this conversation can open it.",
+        "namedConversation": "Current members of {name} can open it.",
         "organization": "Any member of {org} can open it.",
         "link": "Anyone with the link can open it, without signing in."
       },
@@ -9016,6 +9051,7 @@
         "public": {
           "title": "Share with anyone who has the link?",
           "body": "They won’t need to sign in.",
+          "fromConversation": "Access will extend beyond {name}, without sign-in.",
           "action": "Share"
         },
         "transfer": {
@@ -9241,12 +9277,12 @@
         "loadFailed": "Public links couldn’t be loaded. Try again later.",
         "forbidden": "Only organization owners can see the organization’s public links.",
         "foldersTitle": "Public folders",
-        "foldersDescription": "Folders anyone with the link can open, with everything in them. You can turn a folder’s link off or reset it without opening the folder.",
+        "foldersDescription": "Public folder links also open items inheriting their General access. You can turn a folder’s link off or reset it without opening the folder.",
         "folderColumn": "Folder",
         "cannotViewFolder": "You can’t open this folder",
         "openFolder": "Open folder",
         "revokeFolderTitle": "Turn off this folder’s public link?",
-        "revokeFolderBody": "The public link to “{name}” and everything in it will stop working immediately, and the folder becomes Restricted.",
+        "revokeFolderBody": "This public link to “{name}” and its inherited contents will stop working, and the folder becomes Restricted.",
         "resetFolderBody": "The public link to “{name}” will get a new address. The old address will stop working immediately for everyone who has it.",
         "foldersEmpty": "No public folders.",
         "foldersLoadFailed": "Public folders couldn’t be loaded. Try again later."

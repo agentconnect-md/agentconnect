@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { enterMenu, roveMenuFocus } from '@/lib/menu-keys'
 import { useOverlayRoot } from './Dialog'
 
 export type AnchoredFlyoutStyle = Pick<CSSProperties, 'top' | 'bottom' | 'left' | 'width' | 'maxHeight'>
@@ -19,11 +20,14 @@ interface AnchoredFlyoutProps {
   trigger: (controls: AnchoredFlyoutControls) => ReactNode
   children: (controls: Pick<AnchoredFlyoutControls, 'close'>) => ReactNode
   ariaLabel: string
-  role?: 'menu' | 'dialog'
+  /** `group` is a passive surface whose children own the popup role and the keys, as a listbox does. */
+  role?: 'menu' | 'dialog' | 'group'
   width?: number
   /** Grow to the trigger's width when it is wider than `width` — a full-width mobile control. */
   matchTriggerWidth?: boolean
   estimatedHeight?: number
+  /** Caps the height below the room the viewport leaves. */
+  maxHeight?: number
   align?: 'start' | 'end'
   gap?: number
   viewportMargin?: number
@@ -39,6 +43,7 @@ export function placeAnchoredFlyout(
     width: number
     matchTriggerWidth?: boolean
     estimatedHeight: number
+    maxHeight?: number
     align: 'start' | 'end'
     gap: number
     margin: number
@@ -51,11 +56,12 @@ export function placeAnchoredFlyout(
   const left = Math.min(Math.max(options.margin, alignedLeft), maxLeft)
   const roomBelow = Math.max(0, viewport.height - trigger.bottom - options.gap - options.margin)
   const roomAbove = Math.max(0, trigger.top - options.gap - options.margin)
+  const cap = options.maxHeight ?? Infinity
 
   if (roomBelow >= options.estimatedHeight || roomBelow >= roomAbove) {
-    return { left, top: trigger.bottom + options.gap, width, maxHeight: roomBelow }
+    return { left, top: trigger.bottom + options.gap, width, maxHeight: Math.min(roomBelow, cap) }
   }
-  return { left, bottom: viewport.height - trigger.top + options.gap, width, maxHeight: roomAbove }
+  return { left, bottom: viewport.height - trigger.top + options.gap, width, maxHeight: Math.min(roomAbove, cap) }
 }
 
 /** Shared body-portaled menu surface for controls inside clipped cards,
@@ -69,6 +75,7 @@ export function AnchoredFlyout({
   width = 280,
   matchTriggerWidth = false,
   estimatedHeight = 160,
+  maxHeight,
   align = 'end',
   gap = 5,
   viewportMargin = 8,
@@ -83,24 +90,26 @@ export function AnchoredFlyout({
   const open = style !== null
 
   const close = useCallback((restoreFocus = false) => {
+    const focusTrigger = () => triggerRef.current?.querySelector<HTMLElement>('button, [href]')?.focus()
+    // Focus still inside the closing menu would be dropped with it, so it goes back to the trigger at once.
+    if (menuRef.current?.contains(document.activeElement)) focusTrigger()
+    else if (restoreFocus) requestAnimationFrame(focusTrigger)
     setStyle(null)
-    if (restoreFocus) {
-      requestAnimationFrame(() => triggerRef.current?.querySelector<HTMLElement>('button, [href]')?.focus())
-    }
   }, [])
 
-  const toggle = () => {
-    if (open) return close(true)
+  const place = useCallback(() => {
     const anchor = triggerRef.current
     if (!anchor) return
     setStyle(
       placeAnchoredFlyout(
         anchor.getBoundingClientRect(),
         { width: window.innerWidth, height: window.innerHeight },
-        { width, matchTriggerWidth, estimatedHeight, align, gap, margin: viewportMargin }
+        { width, matchTriggerWidth, estimatedHeight, maxHeight, align, gap, margin: viewportMargin }
       )
     )
-  }
+  }, [width, matchTriggerWidth, estimatedHeight, maxHeight, align, gap, viewportMargin])
+
+  const toggle = () => (open ? close(true) : place())
 
   useEffect(() => {
     if (!open) return
@@ -111,20 +120,36 @@ export function AnchoredFlyout({
       event.stopPropagation()
       close(true)
     }
+    // A focused field inside means the on-screen keyboard moved the viewport, so the flyout follows its trigger instead of closing.
+    const typing = () => {
+      const focused = document.activeElement
+      return !!focused?.matches('input, textarea, [contenteditable]') && !!menuRef.current?.contains(focused)
+    }
+    const move = () => (typing() ? place() : close())
     const onScroll = (event: Event) => {
       if (menuRef.current && event.composedPath().includes(menuRef.current)) return
-      close()
+      move()
     }
-    const onResize = () => close()
+    // Bubble phase: a list that roves its own items has already claimed the key by then.
+    const onArrow = (event: KeyboardEvent) => {
+      if (role === 'menu' && menuRef.current) roveMenuFocus(menuRef.current, event)
+    }
     document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('keydown', onArrow)
     window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onResize)
+    window.addEventListener('resize', move)
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('keydown', onArrow)
       window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onResize)
+      window.removeEventListener('resize', move)
     }
-  }, [close, open])
+  }, [close, open, place, role])
+
+  // A menu takes focus when it opens; its children's own effects ran first, so a list that focuses its checked item keeps it.
+  useEffect(() => {
+    if (open && role === 'menu' && menuRef.current) enterMenu(menuRef.current)
+  }, [open, role])
 
   const controls = { open, menuId, toggle, close }
   return (

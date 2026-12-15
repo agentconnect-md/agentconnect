@@ -3,7 +3,12 @@ import { describe, it, expect, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { coordinatorConversationId, type RdChatEvent, type RdMsgWebchat } from '@agentconnect.md/protocol'
+import {
+  coordinatorConversationId,
+  type RdChatEvent,
+  type RdMsgWebchat,
+  type TaskReplyFacts
+} from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import { sessionHostKey } from '../src/acp/host-key.js'
 import { coordinatorSessionTools } from '../src/auto-session/coordinator-prompt.js'
@@ -51,7 +56,7 @@ function scaffold(features: Record<string, unknown>): string {
   return root
 }
 
-type Say = (text: string) => void
+type Say = (text: string, facts?: { messageId: string; _meta?: { codex: { phase: string } } }) => void
 
 async function boot(
   prompt: (sessionId: string, text: string, say: Say) => Promise<unknown>,
@@ -64,8 +69,11 @@ async function boot(
     start: vi.fn(async () => {}),
     newSession: vi.fn(async () => `acp-${++sessions}`),
     prompt: vi.fn(async (sessionId: string, blocks: { type: string; text?: string }[]) => {
-      await prompt(sessionId, blocks.map((block) => block.text ?? '').join('\n'), (text) =>
-        onUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+      const input = blocks.map((block) => block.text ?? '').join('\n')
+      // Leave task reports unanswered so the real coordinator fallback publishes their attributed results.
+      if (input.includes('<report id=')) return { stopReason: 'end_turn' }
+      await prompt(sessionId, input, (text, facts) =>
+        onUpdate(sessionId, { ...facts, sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
       )
       return { stopReason: 'end_turn' }
     }),
@@ -87,16 +95,25 @@ async function boot(
   const d = daemon as any
   d.orgForAgent = () => ORG
   const posts: { text: string; initiator?: string; taskLink?: unknown; thread?: string }[] = []
+  const taskReplies: { text: string; taskReply: TaskReplyFacts; thread?: string }[] = []
   d.relays = {
     stop: vi.fn(async () => {}),
     sendWebchatPost: vi.fn(
-      (post: { post: { text: string; taskLink?: unknown; thread?: string }; initiator?: string }) =>
+      (post: {
+        post: { text: string; taskLink?: unknown; taskReply?: TaskReplyFacts; thread?: string }
+        initiator?: string
+      }) => {
+        if (post.post.taskReply) {
+          taskReplies.push({ ...post.post, taskReply: post.post.taskReply })
+          return
+        }
         posts.push({
           text: post.post.text,
           ...(post.initiator ? { initiator: post.initiator } : {}),
           ...(post.post.taskLink ? { taskLink: post.post.taskLink } : {}),
           ...(post.post.thread ? { thread: post.post.thread } : {})
         })
+      }
     )
   }
   let turns = 0
@@ -159,10 +176,52 @@ async function boot(
     writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...patch }))
     await daemon.reconcile()
   }
-  return { daemon, d, host, posts, turn, send, coordinator, hostRuntimes, updateAgent }
+  return { daemon, d, host, posts, taskReplies, turn, send, coordinator, hostRuntimes, updateAgent }
 }
 
 describe("a member's coordinator conversation in webchat (auto-session-mode.md ยง10)", () => {
+  it('a stale recorder blocks a fresh destination, while a cleared binding creates one coordinator', async () => {
+    const source = await boot(async (_id, _text, say) => say('source reply'))
+    const target = await boot(async (_id, _text, say) => say('target reply'))
+    try {
+      source.d.cfg.daemonId = 'daemon-source'
+      target.d.cfg.daemonId = 'daemon-target'
+      await source.send('before move')
+      const previous = await source.coordinator()
+      expect(await target.d.store.getSession(previous.key)).toBeUndefined()
+      const ack = await target.d.handleRelayMsg(
+        {
+          source: 'webchat',
+          agentId: AGENT,
+          sessionKey: CONV,
+          msgId: 'stale-recorder',
+          chatId: CONV,
+          recordedDaemonId: 'daemon-source',
+          payload: {
+            op: 'turn',
+            text: 'after move',
+            user: OWNER,
+            userId: OWNER,
+            turnId: '77777777-7777-4777-8777-777777777777'
+          }
+        },
+        () => {}
+      )
+      expect(ack).toMatchObject({ accepted: false, reason: 'content_elsewhere' })
+      expect(target.host.newSession).not.toHaveBeenCalled()
+      await target.send('fresh coordinator after clearing the stale binding')
+      const fresh = await target.coordinator()
+      expect(fresh.key).not.toBe(previous.key)
+      expect(isCoordinatorCoordinate(fresh.ctx.thread)).toBe(true)
+      await target.send('retry uses the current coordinator')
+      expect((await target.coordinator()).key).toBe(fresh.key)
+      expect(target.host.newSession).toHaveBeenCalledTimes(1)
+    } finally {
+      await source.daemon.stop()
+      await target.daemon.stop()
+    }
+  })
+
   it('runs every message on the coordinator, addressed to it, and streams a one-message reply once', async () => {
     const prompts: string[] = []
     const { daemon, d, host, posts, send } = await boot(async (_id, text, say) => {
@@ -468,6 +527,9 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md ย
         const first = await send('check repository access')
         const index = d.store.assistantSubsessions
         expect(await index.get(AGENT, taskKey)).toMatchObject({ state: 'failed' })
+        expect(booted.taskReplies).toEqual([
+          expect.objectContaining({ text: 'The task failed.', taskReply: expect.objectContaining({ taskId: taskKey }) })
+        ])
         expect(posts).toEqual([
           ...(stage === 'runtime' ? [{ text: 'Checking.', initiator: 'agent', thread: first.postId }] : []),
           {
@@ -507,6 +569,38 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md ย
       }
     }
   )
+
+  it('automatically reports only the final task message and retains progress in the task thread', async () => {
+    const booted = await boot(async (_id, text, say) => {
+      const id = /<message id="(msg-[^"]+)"/.exec(text)?.[1]
+      if (id) {
+        const { ctx } = await booted.coordinator()
+        await booted.d.coordinators.decide(ctx, { action: 'delegateTask', messageId: id, title: 'Check result' })
+      } else {
+        say('Checking the source first.', { messageId: 'progress', _meta: { codex: { phase: 'commentary' } } })
+        say('Final ', { messageId: 'answer', _meta: { codex: { phase: 'final_answer' } } })
+        say('result.', { messageId: 'answer', _meta: { codex: { phase: 'final_answer' } } })
+      }
+    })
+    try {
+      const first = await booted.send('Open a task to check the result')
+      await vi.waitFor(() => expect(booted.taskReplies).toHaveLength(1), WAIT)
+      expect(booted.taskReplies[0]).toMatchObject({ text: 'Final result.' })
+      const { key } = await booted.coordinator()
+      const sessionId = await booted.d.store.ensureOutwardSessionId(key, AGENT)
+      const reader = createSessionReader(booted.d.store)
+      const history = await reader.history({ agentId: AGENT, sessionId, view: 'roots', limit: 50 })
+      expect(history.messages.filter((m) => m.body && JSON.parse(m.body).taskReply).map((m) => m.text)).toEqual([
+        'Final result.'
+      ])
+      const thread = await reader.thread({ agentId: AGENT, sessionId, rootId: first.postId, limit: 50 })
+      expect(thread.messages.map((m) => m.text)).toContain('Checking the source first.')
+      expect(thread.messages.map((m) => m.text)).toContain('Final result.')
+      expect(thread.messages.some((m) => m.body && JSON.parse(m.body).taskReply)).toBe(false)
+    } finally {
+      await booted.daemon.stop()
+    }
+  })
 
   // webchat-threads.md ยง4: a task opens on the message's thread and answers there, as a Slack coordinator's does.
   it("opens a task on the message's thread, which answers there, takes the thread's replies, and is handed and fallen back to", async () => {
@@ -554,6 +648,15 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md ย
     const { key: coordinatorKey } = await booted.coordinator()
     // The task is keyed on the root's thread in the conversation, as a Slack threaded task is (ยง5.2).
     expect(taskId).toBe(sessionKey('webchat', CONV, first.postId, AGENT))
+    expect(booted.taskReplies).toHaveLength(1)
+    const initialResult = booted.taskReplies[0]!
+    expect(initialResult).toMatchObject({
+      text: 'task answer 1',
+      thread: first.postId,
+      taskReply: { taskId, title: 'Fix the retry' }
+    })
+    const request = await d.store.sessionMessages.received(initialResult.taskReply.inReplyTo)
+    expect(request).toMatchObject({ recipientKey: taskId, replyState: 'replied' })
     expect(await index.get(AGENT, taskId)).toMatchObject({
       parentSessionKey: coordinatorKey,
       title: 'Fix the retry',
@@ -570,7 +673,15 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md ย
     // No link card: the task's answer is its post in the root's thread, recorded there.
     expect(posts).toEqual([{ text: 'task answer 1', initiator: 'agent', thread: first.postId }])
     const inRoot = await d.store.transcriptPage(channel, first.postId, null, 50, AGENT)
-    expect(inRoot.rows.map((row: { text: string }) => row.text).sort()).toEqual(['fix the retry', 'task answer 1'])
+    expect(
+      inRoot.rows
+        .filter(
+          (row: { body?: string }) =>
+            !row.body || !JSON.parse(row.body).taskReply || !JSON.parse(row.body).sessionMessage
+        )
+        .map((row: { text: string }) => row.text)
+        .sort()
+    ).toEqual(['fix the retry', 'task answer 1', 'task answer 1'])
     expect(coordinatorPrompts).toHaveLength(1)
     expect(coordinatorPrompts[0]).toContain(
       'The task answers in its own thread: a message at the conversation root joins'
@@ -591,6 +702,9 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md ย
     await vi.waitFor(() => expect(taskPrompts).toHaveLength(3), WAIT)
     await vi.waitFor(() => expect(posts.at(-1)?.text).toBe('task answer 3'), WAIT)
     expect(taskPrompts[2]).toContain('also handle 429')
+    expect(booted.taskReplies).toHaveLength(2)
+    expect(booted.taskReplies[1]).toMatchObject({ text: 'task answer 3', taskReply: { taskId }, thread: first.postId })
+    expect(booted.taskReplies[1]!.taskReply.inReplyTo).not.toBe(initialResult.taskReply.inReplyTo)
     expect(receipts.at(-1)).toEqual({ ok: true, taskId, joinedThread: `msg-${first.postId}` })
     expect((await index.threadsOf(AGENT, taskId)).map((one: { thread: string }) => one.thread)).toEqual([first.postId])
     expect(posts.at(-1)).toEqual({ text: 'task answer 3', initiator: 'agent', thread: first.postId })
@@ -636,7 +750,13 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md ย
       rootId: first.postId,
       limit: 50
     })
-    expect(taskThread.messages.map((m) => [m.text, m.handedTo])).toEqual([
+    const attributed = timeline.messages.filter((m) => m.body && JSON.parse(m.body).taskReply)
+    expect(taskThread.messages.some((m) => m.body && JSON.parse(m.body).taskReply)).toBe(false)
+    expect(attributed).toHaveLength(2)
+    expect(attributed.map((m) => JSON.parse(m.body!).taskReply)).toEqual(booted.taskReplies.map((p) => p.taskReply))
+    expect(
+      taskThread.messages.filter((m) => !m.body || !JSON.parse(m.body).taskReply).map((m) => [m.text, m.handedTo])
+    ).toEqual([
       ['fix the retry', undefined],
       ['task answer 1', undefined],
       ['use jitter too', undefined],
@@ -839,8 +959,15 @@ describe("a member's coordinator conversation in webchat (auto-session-mode.md ย
       thread: handed.postId
     })
     await vi.waitFor(() => expect(d.pending.size + d.inflight.size).toBe(0), WAIT)
-    // Its answer stays on its page: nothing of it is posted in the conversation.
+    // The task's output stays on its page; its coordinator publishes the attributed result in the asking thread.
     expect(posts.some((post) => post.text === 'page answer')).toBe(false)
+    expect(booted.taskReplies).toEqual([
+      expect.objectContaining({
+        text: 'page answer',
+        thread: handed.postId,
+        taskReply: expect.objectContaining({ taskId: pageTask })
+      })
+    ])
     await booted.daemon.stop()
   })
 

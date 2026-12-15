@@ -526,7 +526,7 @@ describe('one runtime tab per strategy a serving member offers', () => {
       'SRT: process isolation with bubblewrap on Linux. For trusted internal development and automation.',
       'microsandbox: one microVM per session (requires KVM). For general-purpose tasks and less-trusted code.'
     ])
-    expect(control()!.querySelector('[aria-pressed="true"]')?.textContent).toBe('Host')
+    expect(control()!.querySelector('[aria-checked="true"]')?.textContent).toBe('Host')
     expect(host.textContent).toContain('Only runtimes available on every serving member')
     unmount()
   })

@@ -1,5 +1,6 @@
 'use client'
 
+import { Segmented } from '@/components/ui/Segmented'
 import { SendButton } from '@/components/console/SendButton'
 import { RuntimeModelSelect } from '@/components/console/RuntimeModelSelect'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
@@ -85,6 +86,8 @@ import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { agentStrategyValue, HOST_STRATEGY, strategyModelSource, strategyUsesImage } from '@/lib/execution-strategy'
 import { memberDisplayName, openCoordinatorConversation } from '@/lib/api'
 import { opensCoordinator, prewarmAgentOnOpen, prewarmsOnOpen } from '@/components/console/playground/coordinator'
+import { isImeKey } from '@/lib/ime'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 // Design composer selectors: agent/model are "pills" (rounded, with a leading
 // mark), effort/permission are plain "chips". Full literal strings so Tailwind's
@@ -97,8 +100,6 @@ const DASH_CARD =
   'rounded-lg shadow-none [&>.cardhead]:min-h-[42px] [&>.cardhead]:border-(--surface-active) [&>.cardhead]:px-[14px] [&>.cardhead]:py-2 desktop:[&>.cardhead]:h-[42px] desktop:[&>.cardhead]:py-0'
 const DASH_ROW =
   'relative min-h-14 border-b-0 px-[14px] py-2 after:pointer-events-none after:absolute after:inset-x-[14px] after:bottom-0 after:h-px after:bg-(--surface-active) last:after:hidden desktop:h-14 desktop:content-center desktop:py-0'
-const RECENT_SCOPE_BUTTON = 'pill rounded-sm px-2 py-1 text-[12px]'
-const SELECTED_RECENT_SCOPE_BUTTON = `${RECENT_SCOPE_BUTTON} on bg-(--surface-active) shadow-none`
 
 type RecentScope = 'mine' | 'all'
 const RECENT_SCOPE_KEY = 'ac.home.recent-scope'
@@ -258,6 +259,9 @@ export default function HomeView() {
   const [image, setImage] = useState<SessionImage | undefined>(undefined)
   const [imagePreparing, setImagePreparing] = useState(false)
   const [imageError, setImageError] = useState<string | null>(null)
+  const [coordinatorFailed, setCoordinatorFailed] = useState(false)
+  const [coordinatorOpening, setCoordinatorOpening] = useState(false)
+  const coordinatorPending = useRef(false)
   const imageInputRef = useRef<HTMLInputElement>(null)
   // Non-image files upload before the session exists: the presigned PUT needs only the agent.
   const [files, setFiles] = useState<ComposerFile[]>([])
@@ -265,6 +269,7 @@ export default function HomeView() {
   const readyFiles = files.flatMap((f) => (f.status === 'ready' && f.attachment ? [f.attachment] : []))
   // Which selector menu is open (only one at a time), and the run-runtime overrides.
   const [menu, setMenu] = useState<'agent' | 'model' | 'attach' | null>(null)
+  const attachMenuRef = useMenuKeys(() => setMenu(null))
   const [runtime, setRuntime] = useState<{
     runtime?: string
     model?: string
@@ -411,6 +416,7 @@ export default function HomeView() {
   }
 
   const onAttachFiles = (selected: File[]): void => {
+    if (coordinatorPending.current) return
     if (imageInputRef.current) imageInputRef.current.value = ''
     if (!selected.length || !agent) return
     const transfer = uploadPreviewsCapable(agentCapabilitySource(agent, daemons, memberSets)?.caps?.features)
@@ -449,7 +455,7 @@ export default function HomeView() {
     setImageError(null)
   }
 
-  /** The message goes to the member's coordinator conversation, opened on its session once it has one; a refused mint falls back to a session of its own. */
+  // Send only after the coordinator opens; a refusal leaves the draft available for retry.
   const sendToCoordinator = async (
     target: Agent,
     orgId: string,
@@ -457,10 +463,9 @@ export default function HomeView() {
     attached: SessionImage | undefined,
     uploaded: typeof readyFiles
   ): Promise<void> => {
-    const entry = await openCoordinatorConversation(orgId, target.id).catch(() => undefined)
+    const entry = await openCoordinatorConversation(orgId, target.id)
     const id =
-      entry?.sessionId ??
-      openPlayground(target, undefined, entry ? { conversationId: entry.conversationId, coordinator: true } : undefined)
+      entry?.sessionId ?? openPlayground(target, undefined, { conversationId: entry.conversationId, coordinator: true })
     pgSend(id, target.id, text, entry?.conversationId, undefined, attached, undefined, uploaded)
     router.push(orgPath(`/sessions/${id}`))
   }
@@ -468,10 +473,19 @@ export default function HomeView() {
   const send = () => {
     const text = input.trim()
     if ((!text && !image && !readyFiles.length) || imagePreparing || filesUploading || mention.joining) return
-    if (!agent || !canSend) return // offline / unsigned-in agents can't take a session
+    if (coordinatorPending.current || !agent || !canSend) return // offline / unsigned-in agents can't take a session
     if (coordinated && activeOrg) {
+      coordinatorPending.current = true
+      setCoordinatorOpening(true)
+      setCoordinatorFailed(false)
+      setMenu(null)
       void sendToCoordinator(agent, activeOrg.id, text, image, readyFiles)
-      clearComposer()
+        .then(clearComposer)
+        .catch(() => setCoordinatorFailed(true))
+        .finally(() => {
+          coordinatorPending.current = false
+          setCoordinatorOpening(false)
+        })
       return
     }
     const id = openPlayground(agent, members, !multi && gitWorkspace ? { worktree } : undefined)
@@ -642,19 +656,24 @@ export default function HomeView() {
           type="file"
           multiple
           hidden
+          disabled={coordinatorOpening}
           onChange={(event) => onAttachFiles(Array.from(event.target.files ?? []))}
         />
         <AttachmentCards
           className="px-[15px] pt-3"
           cards={composerCards(files, image)}
-          onRemove={(key) =>
-            key === INLINE_IMAGE_KEY ? setImage(undefined) : setFiles((cur) => cur.filter((f) => f.key !== key))
+          onRemove={
+            coordinatorOpening
+              ? undefined
+              : (key) =>
+                  key === INLINE_IMAGE_KEY ? setImage(undefined) : setFiles((cur) => cur.filter((f) => f.key !== key))
           }
         />
         <div className="relative">
           <textarea
             ref={textareaRef}
             value={input}
+            disabled={coordinatorOpening}
             onChange={(e) => {
               setInput(e.target.value)
               mention.sync(e.target.value, e.target.selectionStart ?? e.target.value.length)
@@ -677,7 +696,7 @@ export default function HomeView() {
               if (mention.handleKeyDown(e)) return
               // Enter sends, except during IME composition (candidate-confirming Enter)
               // or with Shift (newline).
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e)) {
                 e.preventDefault()
                 send()
               }
@@ -695,6 +714,14 @@ export default function HomeView() {
             onPick={mention.pick}
           />
         </div>
+        {coordinatorFailed && (
+          <div role="alert" className="flex items-center gap-3 px-4 pb-2 text-(--red-600)">
+            <span>{t('composer.coordinatorUnavailable')}</span>
+            <button type="button" className="lnk" onClick={send} disabled={coordinatorOpening}>
+              {t('composer.tryAgain')}
+            </button>
+          </div>
+        )}
         {imageError && (
           <div className="px-[15px] pb-2 font-sans text-[11.5px] font-medium leading-normal text-(--red-600)">
             {imageError}
@@ -709,7 +736,7 @@ export default function HomeView() {
               aria-haspopup="menu"
               aria-expanded={menu === 'attach'}
               title={t('composer.attachFile')}
-              disabled={imagePreparing}
+              disabled={imagePreparing || coordinatorOpening}
               onClick={() => setMenu((cur) => (cur === 'attach' ? null : 'attach'))}
             >
               {imagePreparing ? <Spinner size={14} /> : <Icon name="paperclip" size={15} />}
@@ -718,6 +745,7 @@ export default function HomeView() {
               <>
                 <div aria-hidden="true" className="fixed inset-0 z-40" onClick={() => setMenu(null)}></div>
                 <div
+                  ref={attachMenuRef}
                   role="menu"
                   className="absolute top-[calc(100%+8px)] left-0 z-50 w-[166px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
                 >
@@ -749,7 +777,9 @@ export default function HomeView() {
                   pickedIds={peopleIds}
                   open={menu === 'agent'}
                   className="max-desktop:static"
-                  onOpenChange={(o) => setMenu(o ? 'agent' : null)}
+                  onOpenChange={(o) => {
+                    if (!coordinatorPending.current) setMenu(o ? 'agent' : null)
+                  }}
                   onSwitch={(id) => {
                     setAgentId(id)
                     setMemberIds([])
@@ -829,10 +859,10 @@ export default function HomeView() {
             )}
           </div>
           <SendButton
-            className="h-[30px] w-[30px] [&>span]:size-[30px] [&>span]:rounded-sm disabled:[&>span]:bg-(--surface-active) disabled:[&>span]:text-(--text-tertiary) [&_svg]:size-[14px]"
             label={t('composer.send')}
             disabled={
               (!input.trim() && !image && !readyFiles.length) ||
+              coordinatorOpening ||
               !canSend ||
               imagePreparing ||
               filesUploading ||
@@ -931,24 +961,17 @@ export default function HomeView() {
           className={`${DASH_CARD} ${aligned ? '' : 'desktop:self-start'}`}
           replyPreview
           tabs={
-            <span className="pillbar flex-none border-0 bg-transparent p-0">
-              <button
-                type="button"
-                aria-pressed={mine}
-                className={mine ? SELECTED_RECENT_SCOPE_BUTTON : RECENT_SCOPE_BUTTON}
-                onClick={() => pickRecentScope('mine')}
-              >
-                {t('dashboard.scopeMine')}
-              </button>
-              <button
-                type="button"
-                aria-pressed={!mine}
-                className={mine ? RECENT_SCOPE_BUTTON : SELECTED_RECENT_SCOPE_BUTTON}
-                onClick={() => pickRecentScope('all')}
-              >
-                {t('dashboard.scopeAll')}
-              </button>
-            </span>
+            <Segmented
+              ariaLabel={t('recentScopeLabel')}
+              value={recentScope}
+              onChange={pickRecentScope}
+              options={[
+                { value: 'mine', label: t('dashboard.scopeMine') },
+                { value: 'all', label: t('dashboard.scopeAll') }
+              ]}
+              className="flex-none border-0 bg-transparent p-0"
+              itemClassName="rounded-sm px-2 py-1 text-[12px] data-[state=checked]:bg-(--surface-active) data-[state=checked]:shadow-none"
+            />
           }
         />
 

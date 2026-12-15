@@ -98,4 +98,39 @@ describe('shared AnchoredFlyout', () => {
     act(() => document.body.querySelector<HTMLElement>('[data-anchored-flyout-backdrop]')?.click())
     expect(document.body.querySelector('[data-anchored-flyout]')).toBeNull()
   })
+
+  it('stays open and follows its trigger while a field inside it has focus', () => {
+    act(() =>
+      root.render(
+        <AnchoredFlyout
+          role="dialog"
+          ariaLabel="Pick a model"
+          trigger={({ toggle }) => <button onClick={toggle}>Pick</button>}
+        >
+          {() => <input aria-label="Search" />}
+        </AnchoredFlyout>
+      )
+    )
+    const trigger = host.querySelector('button')!
+    const anchor = trigger.parentElement!
+    const opened = () => document.body.querySelector<HTMLElement>('[data-anchored-flyout]')
+    const rect = (top: number) => ({ left: 10, right: 110, top, bottom: top + 30 }) as DOMRect
+
+    anchor.getBoundingClientRect = () => rect(100)
+    act(() => trigger.click())
+    expect(opened()?.style.top).toBe('135px')
+
+    // The on-screen keyboard resizes and scrolls the page under a focused search field.
+    act(() => opened()?.querySelector('input')?.focus())
+    anchor.getBoundingClientRect = () => rect(40)
+    act(() => void window.dispatchEvent(new Event('resize')))
+    expect(opened()?.style.top).toBe('75px')
+    anchor.getBoundingClientRect = () => rect(20)
+    act(() => void document.dispatchEvent(new Event('scroll')))
+    expect(opened()?.style.top).toBe('55px')
+
+    act(() => opened()?.querySelector('input')?.blur())
+    act(() => void window.dispatchEvent(new Event('resize')))
+    expect(opened()).toBeNull()
+  })
 })

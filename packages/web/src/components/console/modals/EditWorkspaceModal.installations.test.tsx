@@ -138,8 +138,8 @@ describe('EditWorkspaceModal installation grants', () => {
 
     const row = grantRow(12345)
     expect(row?.textContent).toContain('All of acme')
-    expect(segment(12345, 'Read & write')?.getAttribute('aria-pressed')).toBe('true')
-    expect(segment(12345, 'Read only')?.getAttribute('aria-pressed')).toBe('false')
+    expect(segment(12345, 'Read & write')?.getAttribute('aria-checked')).toBe('true')
+    expect(segment(12345, 'Read only')?.getAttribute('aria-checked')).toBe('false')
     expect(row?.textContent).toContain('On demand')
     expect(revoke()?.disabled).toBe(false)
     expect(document.body.textContent).not.toContain('No additional repositories authorized.')
@@ -153,7 +153,7 @@ describe('EditWorkspaceModal installation grants', () => {
     expect(grantRow(12345)).not.toBeNull()
     expect(revoke()?.disabled).toBe(true)
     expect(segment(12345, 'Read & write')?.disabled).toBe(true)
-    expect(segment(12345, 'Read & write')?.closest('[role="group"]')?.parentElement?.title).toBe(
+    expect(segment(12345, 'Read & write')?.closest('[role="radiogroup"]')?.parentElement?.title).toBe(
       'Only organization owners can authorize or revoke an installation'
     )
 
@@ -173,7 +173,7 @@ describe('EditWorkspaceModal installation grants', () => {
     await act(async () => segment(12345, 'Read & write')?.click())
     expect(mocks.updateAgentInstallation).toHaveBeenCalledWith('agent-a', 'grant-1', { access: 'write' })
     expect(onChange).toHaveBeenCalledWith([grant({ access: 'write' })])
-    expect(segment(12345, 'Read & write')?.getAttribute('aria-pressed')).toBe('true')
+    expect(segment(12345, 'Read & write')?.getAttribute('aria-checked')).toBe('true')
 
     expect(segment(12345, 'Read only')?.disabled).toBe(true)
     await act(async () => segment(12345, 'Read only')?.click())
@@ -197,7 +197,7 @@ describe('EditWorkspaceModal installation grants', () => {
     await act(async () => document.querySelector<HTMLButtonElement>('[data-installation="23456"]')?.click())
     expect(document.body.textContent).toContain('All of example-org')
     // A whole installation checks out By decision or On demand, never Always.
-    const checkout = document.querySelector('[role="group"][aria-label="Checkout"]')
+    const checkout = document.querySelector('[role="radiogroup"][aria-label="Checkout"]')
     expect(Array.from(checkout?.querySelectorAll('button') ?? []).map((b) => b.textContent)).toEqual([
       'By decision',
       'On demand'

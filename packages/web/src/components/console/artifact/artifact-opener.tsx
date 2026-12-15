@@ -5,16 +5,11 @@ import { createContext, useContext, type ReactNode } from 'react'
 import type { ArtifactMarker } from '@/lib/artifact'
 import type { ArtifactPlacement, ArtifactViewerTarget } from '@/lib/artifact-viewer-url'
 
-/** `reveal: false` switches the dock's tab without opening a collapsed dock over the composer being typed in. */
-export interface ArtifactOpenOptions {
-  reveal?: boolean
-}
-
-/** Opens the session page's viewer at a placement, and hears the cards that arrive live (D23). */
+/** Opens the session page's viewer at a placement, and hears the cards that arrive live. */
 export interface ArtifactOpener {
-  open: (target: ArtifactViewerTarget, placement: ArtifactPlacement, options?: ArtifactOpenOptions) => void
-  /** Cards that arrived live in a transcript whose cards open at `placement`, oldest first. */
-  arrived?: (markers: readonly ArtifactMarker[], placement: ArtifactPlacement) => void
+  open: (target: ArtifactViewerTarget, placement: ArtifactPlacement) => void
+  /** Cards that arrived live in a transcript, oldest first. */
+  arrived?: (markers: readonly ArtifactMarker[]) => void
 }
 
 const OpenerContext = createContext<ArtifactOpener | null>(null)

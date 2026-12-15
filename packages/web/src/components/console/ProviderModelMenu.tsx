@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react'
 import { MarkSlot } from '@/components/marks'
 import { Icon } from '@/components/ui'
+import { isMobileViewport } from '@/lib/use-is-mobile'
 
 export interface ProviderColumnItem {
   id: string
@@ -102,7 +103,8 @@ export function ProviderModelMenu({
       <div className="flex min-w-0 flex-1 flex-col p-[6px]">
         {search && (
           <input
-            autoFocus
+            // A phone opens the list, not the keyboard that would cover it.
+            autoFocus={!isMobileViewport()}
             className="fsearch"
             aria-label={search.placeholder}
             placeholder={search.placeholder}

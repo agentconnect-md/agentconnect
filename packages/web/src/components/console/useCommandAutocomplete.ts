@@ -15,6 +15,7 @@ import {
   type ControlCommand
 } from '@/components/console/composer-control-commands'
 import type { MentionCoords } from '@/components/console/useMentionAutocomplete'
+import { isImeKey } from '@/lib/ime'
 
 /** Mirrors CommandMenu's `max-h` — the worst-case height used to decide whether the list fits below. */
 export const COMMAND_MENU_MAX_HEIGHT = 280
@@ -147,7 +148,7 @@ export function useCommandAutocomplete(params: {
 
   /** Call from onKeyDown BEFORE the mention picker's and before Enter-sends. */
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (!open || event.nativeEvent.isComposing) return false
+    if (!open || isImeKey(event)) return false
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const step = event.key === 'ArrowDown' ? 1 : -1

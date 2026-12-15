@@ -4,7 +4,6 @@ import type { ArtifactAccessEntry, ArtifactShareDto, ArtifactSharing } from '@/l
 import {
   chatIdentityOf,
   copyLinkAddress,
-  generalAccessHeldByFolder,
   folderCopyLinkAddress,
   generalAccessTiers,
   inheritedFrom,
@@ -12,7 +11,6 @@ import {
   shareRows,
   liveShares,
   narrowsAccess,
-  openedBy,
   principalKey,
   principalOf,
   shareLink,
@@ -181,14 +179,14 @@ describe('what folders above give an item (rule 9)', () => {
     })
   }
 
-  it('keeps each principal’s highest role, the folder owner as an editor, and the widest general access', () => {
+  it('keeps each principal’s highest role, the folder owner as an editor, without reapplying ancestor general access', () => {
     const inherited = inheritedFrom([near, far])
     expect([...inherited.entries.values()].map((e) => [e.key, e.role, e.folder.name])).toEqual([
       ['identity:user:u-dan', 'editor', 'Launch'],
       ['identity:user:u-ben', 'editor', 'Team'],
       ['identity:user:u-cleo', 'viewer', 'Team']
     ])
-    expect(inherited.generalAccess).toMatchObject({ tier: 'organization', role: 'viewer', folder: { name: 'Team' } })
+    expect(inherited).not.toHaveProperty('generalAccess')
   })
 
   it('merges an own entry a folder matches into the folder’s row, and adds what only folders give', () => {
@@ -207,33 +205,9 @@ describe('what folders above give an item (rule 9)', () => {
     ])
   })
 
-  it('says a lower role or general access only changes on the folder', () => {
+  it('keeps named inherited grants independent of General access', () => {
     expect(lowersInherited('viewer', { role: 'editor' })).toBe(true)
     expect(lowersInherited('editor', { role: 'viewer' })).toBe(false)
-    const from = inheritedFrom([far]).generalAccess
-    const org = { tier: 'organization' as const, role: 'viewer' as const }
-    expect(generalAccessHeldByFolder(org, { tier: 'restricted', role: 'viewer' }, from)).toBe(true)
-    // An item that gives more than the folder can come down to it.
-    expect(
-      generalAccessHeldByFolder({ tier: 'link', role: 'viewer' }, { tier: 'restricted', role: 'viewer' }, from)
-    ).toBe(false)
-    expect(generalAccessHeldByFolder({ tier: 'restricted', role: 'viewer' }, org, from)).toBe(false)
-    expect(generalAccessHeldByFolder(org, { tier: 'restricted', role: 'viewer' }, null)).toBe(false)
-  })
-
-  it('says who can open an item: its own general access, or a wider tier a folder gives', () => {
-    const from = inheritedFrom([far]).generalAccess
-    expect(openedBy(sharing(), from)).toEqual({ tier: 'organization', conversation: null })
-    expect(openedBy(sharing(), null)).toEqual({ tier: 'restricted', conversation: null })
-    // The item's own tier holds when it is as wide or wider, with its own conversation.
-    const slack = { provider: 'slack', scopeId: 'C1' }
-    const own = sharing({ generalAccess: { tier: 'link', role: 'viewer', listed: false }, conversation: slack })
-    expect(openedBy(own, from)).toEqual({ tier: 'link', conversation: slack })
-    const inConversation = { tier: 'conversation' as const, role: 'editor' as const, folder: { id: 'f', name: 'F' } }
-    expect(openedBy(sharing(), { ...inConversation, conversation: slack })).toEqual({
-      tier: 'conversation',
-      conversation: slack
-    })
   })
 
   it('copies a folder’s public page under Anyone with the link, and its console address otherwise', () => {

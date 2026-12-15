@@ -842,7 +842,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
                 : result.outcome === 'stale_target'
                   ? 'the target has a newer revision; regenerate the suggestion'
                   : result.outcome === 'target_missing'
-                    ? 'the target artifact no longer exists'
+                    ? 'the target entry no longer exists, or is About, Channels or People, which agents write through their memory files'
                     : 'a managed skill with this name already exists'
           return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: reason })
         }

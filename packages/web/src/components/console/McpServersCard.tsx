@@ -14,7 +14,7 @@
 // create — never retrievable afterward. Self-contained (own create/edit/delete
 // dialogs in a scrim, like the API-keys card).
 
-import { useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import useSWR from 'swr'
 import { CompactToggleField } from '@/components/console/CompactToggleField'
 import { useConsoleData } from '@/lib/data-context'
@@ -30,6 +30,7 @@ import {
   type ConnectorAuthDefinition
 } from '@/lib/api'
 import { credentialFieldsFor, initialAuthType, type CredentialField } from '@/lib/connectors'
+import { MCP_OAUTH_MESSAGE, MCP_OAUTH_RETURN_PATH, isMcpOauthResult } from '@/lib/mcp-provider-oauth'
 import { VisibilityField, VisibilityValue, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { ProviderMark, ToolTile, ToolTileGrid, useConnectorIcons } from '@/components/console/ToolTile'
 import { ConnectorsModal } from '@/components/console/ConnectorsModal'
@@ -37,12 +38,14 @@ import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { useTranslations } from 'next-intl'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 export function McpServersCard({ canWrite }: { canWrite: boolean }) {
   const t = useTranslations('Tools')
-  const { mcpProviders, mcpProvidersLoading, connectorsEnabled } = useConsoleData()
+  const tResult = useTranslations('Tools.mcp.oauthResult')
+  const { mcpProviders, mcpProvidersLoading, connectorsEnabled, refresh } = useConsoleData()
   const [creating, setCreating] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
   const [editing, setEditing] = useState<McpProviderDto | null>(null)
   const [deleting, setDeleting] = useState<McpProviderDto | null>(null)
   const [addingConnectors, setAddingConnectors] = useState(false)
@@ -53,6 +56,19 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
   // to decorate — custom providers keep the generic plug glyph.
   const hasConnectorRows = mcpProviders.some((p) => p.kind === 'open_connector' && p.service)
   const iconByService = useConnectorIcons(connectorsEnabled && hasConnectorRows)
+
+  // The authorization popup reports its outcome from MCP_OAUTH_RETURN_PATH before it closes.
+  useEffect(() => {
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.data?.type !== MCP_OAUTH_MESSAGE) return
+      const result: unknown = event.data.result
+      if (!isMcpOauthResult(result)) return
+      refresh()
+      setNotice(result === 'connected' ? null : tResult(result))
+    }
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [refresh, tResult])
 
   const empty = (
     <div className="px-4 py-7 text-center">
@@ -136,6 +152,15 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
         )}
       </div>
 
+      {notice && (
+        <div className="flex items-center gap-2 border-b border-(--border-subtle) px-4 py-[9px]">
+          <span className="flex-1 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{notice}</span>
+          <button className="iconbtn h-6 w-6" title={tResult('close')} onClick={() => setNotice(null)}>
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+      )}
+
       {mcpProvidersLoading && mcpProviders.length === 0 ? (
         <LoadingState size={22} padding={20} />
       ) : mcpProviders.length === 0 ? (
@@ -150,6 +175,7 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
               canWrite={canWrite}
               onEdit={() => setEditing(p)}
               onDelete={() => setDeleting(p)}
+              onConnectFailed={setNotice}
             />
           ))}
         </ToolTileGrid>
@@ -192,13 +218,15 @@ function ProviderTile({
   iconUrl,
   canWrite,
   onEdit,
-  onDelete
+  onDelete,
+  onConnectFailed
 }: {
   p: McpProviderDto
   iconUrl?: string
   canWrite: boolean
   onEdit: () => void
   onDelete: () => void
+  onConnectFailed: (message: string) => void
 }) {
   const t = useTranslations('Tools')
   return (
@@ -219,7 +247,11 @@ function ProviderTile({
               <button
                 className="iconbtn h-6 w-6"
                 title={p.oauth?.status === 'reauth_required' ? t('mcp.reconnect') : t('mcp.connect')}
-                onClick={() => void beginProviderOauth(p.id)}
+                onClick={() =>
+                  void beginProviderOauth(p.id).catch((e: unknown) =>
+                    onConnectFailed(e instanceof Error ? e.message : String(e))
+                  )
+                }
               >
                 <Icon name="plug" size={12} />
               </button>
@@ -455,6 +487,7 @@ export function CreateMcpProviderModal({
   /** Why a submitted registration did not land — a native card reports a refusal as well as a save. */
   onFailed?: (message: string) => void
 }) {
+  const fid = useId()
   const t = useTranslations('Tools.mcp.create')
   const { createMcpProvider } = useConsoleData()
   const { me } = useProfile()
@@ -508,21 +541,18 @@ export function CreateMcpProviderModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="plug" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="plug" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('name')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-name`}>
+              {t('name')}
+            </label>
             <input
+              id={`${fid}-name`}
               className="inp mn"
               placeholder={t('namePlaceholder')}
               value={name}
@@ -532,8 +562,11 @@ export function CreateMcpProviderModal({
             />
           </div>
           <div className="fld">
-            <span className="fldlbl">{t('url')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-url`}>
+              {t('url')}
+            </label>
             <input
+              id={`${fid}-url`}
               className="inp mn"
               placeholder={t('urlPlaceholder')}
               value={url}
@@ -572,12 +605,14 @@ export function CreateMcpProviderModal({
               <summary className="fldlbl cursor-pointer">{t('advancedOauth')}</summary>
               <div className="mt-2 flex flex-col gap-2">
                 <input
+                  aria-label={t('clientIdPlaceholder')}
                   className="inp mn"
                   placeholder={t('clientIdPlaceholder')}
                   value={clientId}
                   onChange={(e) => setClientId(e.target.value)}
                 />
                 <input
+                  aria-label={t('clientSecretPlaceholder')}
                   className="inp mn"
                   placeholder={t('clientSecretPlaceholder')}
                   type="password"
@@ -628,6 +663,7 @@ export function EditMcpProviderModal({
   onSaved?: () => void
   onClose: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Tools.mcp.edit')
   const { updateMcpProvider, saveSharing } = useConsoleData()
   const [url, setUrl] = useState(provider.url)
@@ -700,28 +736,26 @@ export function EditMcpProviderModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="plug" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="plug" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('name')}</span>
-            <input className="inp mn opacity-60" value={provider.name} readOnly disabled />
+            <label className="fldlbl" htmlFor={`${fid}-name`}>
+              {t('name')}
+            </label>
+            <input id={`${fid}-name`} className="inp mn opacity-60" value={provider.name} readOnly disabled />
             <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
               {t('nameLocked')}
             </span>
           </div>
           <div className="fld">
-            <span className="fldlbl">{t('url')}</span>
-            <input className="inp mn" value={url} onChange={(e) => setUrl(e.target.value)} />
+            <label className="fldlbl" htmlFor={`${fid}-url`}>
+              {t('url')}
+            </label>
+            <input id={`${fid}-url`} className="inp mn" value={url} onChange={(e) => setUrl(e.target.value)} />
           </div>
           {provider.auth === 'oauth2' ? (
             <OauthConnectionField provider={provider} />
@@ -799,6 +833,7 @@ export function EditMcpProviderModal({
 // multi-method one is ambiguous (the row doesn't record which was used), so we let the
 // user pick. Visibility stays editable regardless.
 export function EditConnectorModal({ provider, onClose }: { provider: McpProviderDto; onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Tools.mcp.editConnector')
   const { reconnectConnectorConnection, saveSharing } = useConsoleData()
   const { data: catalog, error: catalogErr } = useSWR('connector-catalog', () => fetchConnectorCatalog(), {
@@ -881,21 +916,17 @@ export function EditConnectorModal({ provider, onClose }: { provider: McpProvide
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="plug" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="plug" tone="brand" onClose={onClose}>
+        {title}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('connection')}</span>
-            <input className="inp mn opacity-60" value={provider.name} readOnly disabled />
+            <label className="fldlbl" htmlFor={`${fid}-connection`}>
+              {t('connection')}
+            </label>
+            <input id={`${fid}-connection`} className="inp mn opacity-60" value={provider.name} readOnly disabled />
             <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
               {provider.service
                 ? t('openConnectorService', { service: provider.service })
@@ -1067,17 +1098,13 @@ function ConnectorCredentialInput({
   )
 }
 
-/**
- * Open the CP's authorization funnel in a popup. The url runs on the CP's PUBLIC origin —
- * the browser hop that binds this window to the grant — and finally redirects back to the
- * console carrying `?mcpOauth=<outcome>`, so there is nothing to poll here.
- */
+/** Open the CP's authorization funnel in a popup, which ends on MCP_OAUTH_RETURN_PATH and posts its outcome back here. */
 async function beginProviderOauth(
   providerId: string,
   client: { clientId?: string; clientSecret?: string } = {}
 ): Promise<void> {
   const { url } = await startMcpProviderOauth(providerId, {
-    returnPath: `${window.location.pathname}${window.location.search}`,
+    returnPath: MCP_OAUTH_RETURN_PATH,
     ...client
   })
   window.open(url, 'mcp_provider_oauth', oauthPopupFeatures())
@@ -1114,15 +1141,9 @@ function DeleteMcpProviderModal({ provider, onClose }: { provider: McpProviderDt
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name="trash" size={16} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="trash" tone="danger" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {t.rich('body', { name: () => <span className="mono text-(--text-primary)">{provider.name}</span> })}

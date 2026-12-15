@@ -502,9 +502,15 @@ const Heartbeat = z.object({
   load: z.object({ cpu: z.number(), mem: z.number(), agents: z.number().int() }),
   health: z.enum(['ok', 'degraded']),
   activeSessions: z.number().int(),
-  degradedScopes: z.array(z.string()).default([]) // e.g. expired-lease bindings (§6)
+  degradedScopes: z.array(z.string()).default([]) // unservable agent ids; `integration:<id>` for a down inbound connection
 })
 ```
+
+An `integration:<id>` entry names an integration whose inbound connection the daemon holds and cannot keep up, such as a
+Slack Socket Mode socket still down after its first in-place restart. The entry leaves with the first heartbeat after the
+connection is back. The CP reads it back only for the console: `GET /integrations` marks an integration `disconnected`
+when a daemon of the organization or the install pool reported it on a heartbeat within the offline grace, and the agent
+page shows that integration as Offline.
 
 ### 7.2 `event/session` (D→C, EVT) — session-metadata sync (dashboard + deep links)
 

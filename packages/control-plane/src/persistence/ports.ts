@@ -485,6 +485,8 @@ export interface DaemonRepo {
   list(orgId?: OrgId, viewer?: ViewCtx): Promise<DaemonRecord[]>
   /** Display/placement fleet including install-wide pool members. */
   listAvailable(orgId: OrgId, viewer?: ViewCtx): Promise<DaemonRecord[]>
+  /** Which of these integrations a daemon of the org or the pool, heartbeating since `since`, reports as disconnected. */
+  disconnectedIntegrations(orgId: OrgId, integrationIds: readonly string[], since: Date): Promise<Set<string>>
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1069,6 +1071,10 @@ export interface ArtifactFolderSharingRecord {
   ownerIdentity: string | null
   generalAccess: ArtifactGeneralAccess
   generalAccessRole: ArtifactGrantRole
+  generalAccessOverride?: boolean
+  generalAccessProvider?: string | null
+  generalAccessScopeId?: string | null
+  generalAccessSourceId?: string | null
   listed: boolean
   editorsCanShare: boolean
   externalProvider: string | null
@@ -1093,6 +1099,10 @@ export interface ArtifactRecord extends ArtifactAudience {
   /** General access and People with access (artifacts.md §4.1). */
   generalAccess: ArtifactGeneralAccess
   generalAccessRole: ArtifactGrantRole
+  generalAccessOverride?: boolean
+  generalAccessProvider?: string | null
+  generalAccessScopeId?: string | null
+  generalAccessSourceId?: string | null
   listed: boolean
   editorsCanShare: boolean
   accessEntries: readonly ArtifactAccessEntry[]
@@ -1352,8 +1362,15 @@ export interface ArtifactRepo {
   ): Promise<ArtifactRecord[]>
   /** The notes of one source, with or without a ready revision (notes.md §5). */
   findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
-  /** Artifacts with a ready revision directly in `folderId`, newest-updated first, whoever can view them: a folder's public page (§15). */
-  listInFolder(orgId: string, folderId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
+  /** Ready public artifacts directly in `folderId`, reached through a public path from `publicRootId`, newest first. */
+  listInFolder(
+    orgId: string,
+    folderId: string,
+    page: ArtifactPageQuery,
+    publicRootId: string
+  ): Promise<ArtifactRecord[]>
+  /** A ready artifact with its own live public source and a public folder path from the root. */
+  getPublicInFolder(orgId: string, publicRootId: string, id: string): Promise<ArtifactRecord | null>
   /** Artifacts with a ready revision published in `sessionId`, unfiltered by audience; the caller checks each. */
   listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
 }
@@ -1452,12 +1469,15 @@ export interface ArtifactFolderRepo {
     change: (state: SharingState, link: 'public' | null) => SharingState,
     byIdentity?: string
   ): Promise<ArtifactFolderRecord | null>
-  /** The folders directly in `parentId`, by name, whoever can view them: what a folder's public page lists (§15). */
+  /** Public folders directly in `parentId`, with a public path from the root, by name (§15). */
   listChildren(
     orgId: string,
     parentId: string,
-    page: { limit: number; cursor?: ArtifactFolderCursor }
+    page: { limit: number; cursor?: ArtifactFolderCursor },
+    publicRootId: string
   ): Promise<ArtifactFolderRecord[]>
+  /** A folder with a live public source at every segment from the public root. */
+  getPublicDescendant(orgId: string, publicRootId: string, id: string): Promise<ArtifactFolderRecord | null>
   transferOwnership(
     orgId: string,
     id: string,
@@ -2955,6 +2975,8 @@ export interface SessionRepo {
    *  filters. Called before ORDER/LIMIT so membership filtering is pagination-safe. */
   listExternalScopes(q: SessionFilterQuery): Promise<ExternalScopeRecord[]>
   getExternalScopes(ids: string[]): Promise<ExternalScopeRecord[]>
+  /** Recorded channel name for an exact scope; callers must independently authorize that scope. */
+  externalScopeName(orgId: OrgId, provider: string, scopeId: string): Promise<string | null>
   getExternalAccessPolicy(orgId: OrgId, provider: string): Promise<SessionExternalAccessPolicyRecord | null>
   countExternalUnresolved(orgId: OrgId, provider: string): Promise<number>
   /** Owner-only HTTP route calls this transactional transition. Enabling places
@@ -3426,9 +3448,11 @@ export interface WebchatParticipant {
 export interface WebchatResumeBinding {
   primaryAgentId: AgentId
   ownerUserId: string
-  /** One slot per roster participant — null until that participant has a session (a partial roster is normal: a
-   *  targeted turn or a refused delivery leaves peers unmaterialized); the conversation's own pointer on a pre-roster row. */
+  // One nullable slot per participant, or the conversation pointer before the roster backfill.
   currentSessionIds: Array<SessionId | null>
+  currentSessionRev?: number
+  participantSessionRev?: number
+  coordinatorResetBefore?: Date | null
 }
 
 /** A chat API the agent accepts calls on, as its Integrations tab lists it (shared-bot-relay.md §10.4). */
@@ -3490,10 +3514,25 @@ export interface WebchatConversationRepo {
   /** Owner check for the conversation-scoped mint path: returns the primary
    *  agent when (conversationId, orgId, userId) matches, else null. */
   ownedBy(conversationId: string, orgId: OrgId, userId: string): Promise<{ primaryAgentId: AgentId } | null>
-  /** The resume-authorization subject of a conversation (null = unknown/foreign): its owner plus the
-   *  current session of every participant, which the `session.continue` policy is applied to for
-   *  anyone who is not the owner. */
+  // The owner and participants' current sessions for resume authorization; null for unknown or foreign conversations.
   resumeBinding(conversationId: string, orgId: OrgId): Promise<WebchatResumeBinding | null>
+  // Reset only the owner's canonical coordinator, comparing placement and both current-session revisions under locks.
+  resetCoordinatorSession(
+    input: WebchatConversationBinding & {
+      expectedPlacement: PlacementRef
+      expectedPlacementChangedAt: Date
+      expectedSessionId: SessionId
+      currentSessionRev: number
+      participantSessionRev?: number
+    }
+  ): Promise<boolean>
+  // A confirmed local cutover retires its coordinator even when placement later fails to commit.
+  retireLocalCoordinators(
+    orgId: OrgId,
+    agentId: AgentId,
+    daemonId: DaemonId,
+    expectedPlacementChangedAt: Date
+  ): Promise<void>
   /** Session-targeted continuation (webchat-cross-integration-continuation.md
    *  §6.2): find-or-create the caller's ONE conversation adopting
    *  `targetSessionId` — concurrent mints converge on the
@@ -9012,6 +9051,8 @@ export interface McpProviderOauthRecord {
   /** RFC 9207: when true, an authorization response that omits `iss` must be rejected. */
   issParameterSupported: boolean
   clientSecretAuth: McpOauthClientSecretAuth
+  /** The authorization request carries `prompt=consent` (OIDC Core §11, for an `offline_access` the server did not advertise). */
+  promptConsent: boolean
   status: McpProviderOauthStatus
   connectedByUserId: string | null
   accessExpiresAt: Date | null
@@ -9041,6 +9082,7 @@ export interface PrepareMcpProviderOauthInput {
   clientSource: McpOauthClientSource
   issParameterSupported: boolean
   clientSecretAuth: McpOauthClientSecretAuth
+  promptConsent: boolean
   sealedClientSecret?: string
 }
 

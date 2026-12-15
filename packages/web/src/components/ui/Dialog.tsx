@@ -34,20 +34,28 @@ export function Dialog({
   onClose,
   busy = false,
   dismissOnBackdrop = false,
+  onEscape,
+  bare = false,
   className,
+  scrimClassName,
   ariaLabel,
   children,
   ...rest
 }: {
   onClose: () => void
+  /** What Escape does where that is not `onClose`: a drawer steps back from a detail first. */
+  onEscape?: () => void
   /** Swallows Escape and disables the header's close button while a request is under way. */
   busy?: boolean
   /** Close on a backdrop click; off by default because it discards form state. */
   dismissOnBackdrop?: boolean
+  /** Drops the `.modal` card, for a layer that draws its own panel: a drawer. */
+  bare?: boolean
   className?: string
+  scrimClassName?: string
   /** Names a dialog that has no `DialogHeader`. */
   ariaLabel?: string
-  /** The id of a hand-written title, for a dialog that has no `DialogHeader` yet. */
+  /** The id of a hand-written title, for a dialog whose head is not a `DialogHeader`. */
   'aria-labelledby'?: string
   [data: `data-${string}`]: string | undefined
   children: ReactNode
@@ -58,27 +66,13 @@ export function Dialog({
   const [opener] = useState(() => {
     const held = typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)
     const host = held?.closest<HTMLElement>('[role="dialog"]')
-    return held ? [held, ...((host && openers.get(host)) ?? [])] : []
+    // `body` means nothing held focus: handing it "back" would only take it from whoever the caller focuses on close.
+    return held && held !== document.body ? [held, ...((host && openers.get(host)) ?? [])] : []
   })
   const state = useMemo(() => ({ node, titleId, busy, onClose }), [node, titleId, busy, onClose])
-  const named = Boolean(ariaLabel || rest['aria-labelledby'])
   useEffect(() => {
     if (node) openers.set(node, opener)
   }, [node, opener])
-  // A hand-written `.modalhead` names the dialog too: its title takes the id `aria-labelledby` points at.
-  useEffect(() => {
-    if (!node || named) return
-    const name = () => {
-      if (document.getElementById(titleId)) return
-      const parts = Array.from(node.querySelector('.modalhead')?.children ?? [])
-      const title = parts.find((part) => part.tagName !== 'BUTTON' && part.textContent?.trim())
-      if (title && !title.id) title.id = titleId
-    }
-    name()
-    const observer = new MutationObserver(name)
-    observer.observe(node, { childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [node, named, titleId])
   // FocusScope pulls stray focus back to the last element it saw focused, and an `autoFocus` child took focus before it was listening.
   useEffect(() => {
     const held = document.activeElement
@@ -87,7 +81,8 @@ export function Dialog({
 
   return (
     <Scrim
-      onEscape={busy ? undefined : onClose}
+      className={scrimClassName}
+      onEscape={busy ? undefined : (onEscape ?? onClose)}
       // Only a click on the backdrop itself: a keyboard-activated button inside bubbles a click with no press for Scrim to see.
       onClick={dismissOnBackdrop && !busy ? (event) => event.target === event.currentTarget && onClose() : undefined}
     >
@@ -112,7 +107,7 @@ export function Dialog({
           aria-label={ariaLabel}
           aria-labelledby={ariaLabel ? undefined : titleId}
           {...rest}
-          className={`modal outline-none ${className ?? ''}`}
+          className={`${bare ? '' : 'modal '}outline-none ${className ?? ''}`}
         >
           <DialogContext.Provider value={state}>
             <OverlayRootContext.Provider value={node}>{children}</OverlayRootContext.Provider>
@@ -124,40 +119,67 @@ export function Dialog({
 }
 
 const TONE = {
+  brand: { tile: 'bg-(--brand-soft)', color: 'var(--brand)' },
+  neutral: { tile: 'border border-(--border-subtle) bg-(--surface-sunken)', color: 'var(--brand)' },
   warning: { tile: 'bg-(--status-paused-soft)', color: 'var(--amber-500)' },
   danger: { tile: 'bg-(--status-error-soft)', color: 'var(--status-error)' }
 } as const
 
-/** The dialog's title row: optional toned icon tile, the title that names the dialog, and its close button. */
+/** The dialog's title row: an optional toned icon tile, the title that names the dialog, and its close button. */
 export function DialogHeader({
   icon,
   tone = 'warning',
+  leading,
+  subtitle,
+  actions,
+  busy,
+  onClose,
   children
 }: {
   icon?: string
   tone?: keyof typeof TONE
+  /** Stands where the icon tile would: an avatar, a brand mark, an icon picker. */
+  leading?: ReactNode
+  /** One muted line under the title; it is not part of the dialog's name. */
+  subtitle?: ReactNode
+  /** Sits before the close button: a docs link. */
+  actions?: ReactNode
+  /** Disables the close button for content whose host dialog is not told it is busy. */
+  busy?: boolean
+  /** What the close button does where that is not the dialog's own `onClose`. */
+  onClose?: () => void
   children: ReactNode
 }) {
   const t = useTranslations('Common.actions')
   const dialog = useContext(DialogContext)
   return (
     <div className="modalhead">
-      {icon && (
+      {icon ? (
         <span
           className={`flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] ${TONE[tone].tile}`}
         >
           <Icon name={icon} size={16} color={TONE[tone].color} />
         </span>
+      ) : (
+        leading
       )}
-      <span id={dialog?.titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-        {children}
-      </span>
+      <div className="min-w-0 flex-1">
+        <div id={dialog?.titleId} className="font-sans text-[16px] font-semibold leading-normal">
+          {children}
+        </div>
+        {subtitle ? (
+          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+            {subtitle}
+          </div>
+        ) : null}
+      </div>
+      {actions}
       <button
         type="button"
         className="iconbtn"
         aria-label={t('close')}
-        disabled={dialog?.busy}
-        onClick={dialog?.onClose}
+        disabled={busy || dialog?.busy}
+        onClick={onClose ?? dialog?.onClose}
       >
         <Icon name="x" size={16} />
       </button>

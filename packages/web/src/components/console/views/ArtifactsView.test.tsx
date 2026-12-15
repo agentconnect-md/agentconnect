@@ -11,6 +11,7 @@ import type {
   OrgArtifactPageDto,
   OrgArtifactShareDto
 } from '@/lib/artifact'
+import { CONSOLE_SWR_CONFIG } from '@/lib/console-swr'
 
 const api = vi.hoisted(() => ({
   listArtifacts: vi.fn(),
@@ -172,11 +173,11 @@ async function settle() {
     })
 }
 
-async function renderView(search = '') {
+async function renderView(search = '', dedupingInterval = 0) {
   nav.search = search
   await act(async () => {
     root.render(
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval }}>
         <ArtifactsView />
       </SWRConfig>
     )
@@ -201,7 +202,7 @@ async function openMenu(rowSelector: string) {
 const actionKeys = (items: Element[]) => items.map((el) => el.getAttribute('data-action'))
 const currentPlace = () => container.querySelector('[data-filter="place"]')?.textContent
 const placeOptions = () =>
-  [...container.querySelectorAll('[data-artifacts-filters] [role="listbox"] [data-option]')].map((el) => [
+  [...document.querySelectorAll('[role="listbox"] [data-option]')].map((el) => [
     el.getAttribute('data-option'),
     el.textContent,
     el.getAttribute('aria-selected')
@@ -268,20 +269,21 @@ describe('ArtifactsView states', () => {
 })
 
 describe('ArtifactsView places (artifacts.md §11.5)', () => {
-  it('picks My artifacts or Shared with me from the filter row’s first menu, with no rail', async () => {
+  it('picks My artifacts or Shared with me from the first breadcrumb’s menu, with no rail', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('place=shared')
     expect(container.querySelector('[data-artifact-places]')).toBeNull()
     expect(currentPlace()).toBe('Shared with me')
+    expect(container.querySelector('[data-artifacts-filters] [data-filter="place"]')).toBeNull()
     await click(container.querySelector('[data-filter="place"]'))
     expect(placeOptions()).toEqual([
       ['mine', 'My artifacts', 'false'],
       ['shared', 'Shared with me', 'true']
     ])
     // Two places need no search box.
-    expect(container.querySelector('[data-artifacts-filters] [role="listbox"] input')).toBeNull()
+    expect(document.querySelector('[data-anchored-flyout] input')).toBeNull()
     expect(container.querySelector('[data-scope]')).toBeNull()
-    await click(container.querySelector('[data-artifacts-filters] [data-option="mine"]'))
+    await click(document.querySelector('[data-option="mine"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts', { scroll: false })
   })
 
@@ -291,7 +293,7 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
     await renderView('place=shared')
     await click(container.querySelector('[data-filter="place"]'))
     expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared', 'public'])
-    await click(container.querySelector('[data-artifacts-filters] [data-option="public"]'))
+    await click(document.querySelector('[data-option="public"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?tab=public&place=shared', { scroll: false })
   })
 })
@@ -360,10 +362,10 @@ describe('ArtifactsView list', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('type=page')
     await click(container.querySelector('[data-filter="place"]'))
-    await click(container.querySelector('[data-artifacts-filters] [data-option="shared"]'))
+    await click(document.querySelector('[data-option="shared"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=shared&type=page', { scroll: false })
     await click(container.querySelector('[data-filter="agent"]'))
-    await click(container.querySelector(`[data-artifacts-filters] [data-option="${AGENT}"]`))
+    await click(document.querySelector(`[data-option="${AGENT}"]`))
     expect(nav.replace).toHaveBeenLastCalledWith(`/acme/artifacts?agent=${AGENT}&type=page`, { scroll: false })
   })
 
@@ -371,7 +373,7 @@ describe('ArtifactsView list', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView()
     await click(container.querySelector('[data-filter="agent"]'))
-    const menu = container.querySelector('[data-artifacts-filters] [role="listbox"]')!
+    const menu = document.querySelector('[data-anchored-flyout]')!
     const shown = () => [...menu.querySelectorAll('[data-option]')].map((el) => el.getAttribute('data-option'))
     const search = async (value: string) => {
       const input = menu.querySelector('input')!
@@ -618,9 +620,9 @@ describe('ArtifactsView public links', () => {
     api.listOrgArtifactShares.mockResolvedValue({ shares: [share(1, false), share(2, true)], nextCursor: null })
     api.revokeArtifactShare.mockResolvedValue(undefined)
     await renderView('tab=public')
-    // Public links lists links, so the row keeps the place menu and drops the agent and type filters.
+    // Public links lists links, so the place menu stays and the filter row is not drawn.
     expect(currentPlace()).toBe('Public links')
-    expect(container.querySelector('[data-filter="agent"]')).toBeNull()
+    expect(container.querySelector('[data-artifacts-filters]')).toBeNull()
     const [hidden, visible] = [...container.querySelectorAll('[data-public-share]')]
     expect(hidden!.textContent).toContain('Shared 1')
     expect(hidden!.textContent).toContain('Acme')
@@ -797,9 +799,11 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(container.querySelector(`[data-artifact-folder-row="${F(1)}"] a`)?.getAttribute('href')).toBe(
       `/acme/artifacts?place=mine&folder=${F(1)}`
     )
-    // No breadcrumbs at the top level, and New folder sits in the filter row rather than a row of its own.
-    expect(container.querySelector('[data-artifact-folder-bar]')).toBeNull()
-    expect(container.querySelector('[data-artifacts-filters] [data-artifact-new-folder]')).toBeTruthy()
+    // The top level has the same location bar as a folder: the place as its only crumb, then New folder.
+    expect(crumbs()).toEqual(['My artifacts'])
+    expect(container.querySelector('[data-artifact-location-bar] [data-filter="place"]')).toBeTruthy()
+    expect(container.querySelector('[data-artifact-location-bar] [data-artifact-new-folder]')).toBeTruthy()
+    expect(container.querySelector('[data-artifacts-filters] [data-artifact-new-folder]')).toBeNull()
   })
 
   it('opens a folder with breadcrumbs, lists everything in it, and keeps the filters working inside it', async () => {
@@ -813,8 +817,10 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(container.querySelector(`[data-crumb="${F(1)}"]`)?.getAttribute('href')).toBe(
       `/acme/artifacts?place=mine&folder=${F(1)}`
     )
-    // Inside a folder New folder stays beside the breadcrumbs.
-    expect(container.querySelector('[data-artifact-folder-bar] [data-artifact-new-folder]')).toBeTruthy()
+    // Inside a folder the place is a link back to its top level, and New folder stays beside the breadcrumbs.
+    expect(container.querySelector('[data-crumb="root"]')?.getAttribute('href')).toBe('/acme/artifacts')
+    expect(currentPlace()).toBeUndefined()
+    expect(container.querySelector('[data-artifact-location-bar] [data-artifact-new-folder]')).toBeTruthy()
     expect(container.querySelector('[data-artifacts-filters] [data-artifact-new-folder]')).toBeNull()
     expect(folderRows()).toEqual([F(3)])
 
@@ -832,7 +838,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     api.listArtifacts.mockResolvedValue(page([]))
     await renderView(`folder=${F(5)}`)
     expect(crumbs()).toEqual(['Shared with me', 'Folder 5'])
-    expect(currentPlace()).toBe('Shared with me')
+    expect(container.querySelector('[data-crumb="root"]')?.getAttribute('href')).toBe('/acme/artifacts?place=shared')
     expect(state()).toBe('empty-folder')
     // A viewer cannot add to it.
     expect(container.querySelector('[data-artifact-new-folder]')).toBeNull()
@@ -1031,6 +1037,72 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(document.body.querySelector('[data-artifact-dialog="move"]')).toBeNull()
   })
 
+  it.each([
+    { location: 'top-level', toRoot: true },
+    { location: 'folder', toRoot: false }
+  ])('refreshes the previously visited $location list after an artifact move', async ({ toRoot }) => {
+    const target = folder(1)
+    let folderId: string | null = toRoot ? target.id : null
+    const artifact = row(1, { viewerIsOwner: true, permissions: { ...all, move: true } })
+    const locatedArtifact = () => ({ ...artifact, folder: folderId ? { id: target.id, name: target.name } : null })
+    api.getArtifactFolder.mockResolvedValue(target)
+    api.listArtifactFolders.mockImplementation(async ({ parentId }: { parentId?: string }) => ({
+      folders: parentId === target.id ? [] : [target],
+      nextCursor: null
+    }))
+    api.listArtifacts.mockImplementation(async (filters: { folderId: string }) =>
+      page(filters.folderId === (folderId ?? 'root') ? [locatedArtifact()] : [])
+    )
+    api.moveArtifact.mockImplementation(async (_id: string, input: { folderId: string | null; dryRun: boolean }) => {
+      if (!input.dryRun) folderId = input.folderId
+      return {
+        dryRun: input.dryRun,
+        losesAccess:
+          toRoot && input.dryRun
+            ? [
+                {
+                  folder: { id: target.id, name: target.name },
+                  source: 'generalAccess',
+                  principal: null,
+                  tier: 'organization',
+                  role: 'viewer'
+                }
+              ]
+            : [],
+        artifact: input.dryRun ? null : locatedArtifact()
+      }
+    })
+    const follow = async (selector: string) => {
+      const href = container.querySelector(selector)?.getAttribute('href')
+      expect(href).toBeTruthy()
+      await renderView(new URL(href!, window.location.origin).search, CONSOLE_SWR_CONFIG.dedupingInterval)
+    }
+    const folderLink = `[data-artifact-folder-row="${target.id}"] a`
+    const rootCrumb = '[data-crumb="root"]'
+
+    await renderView('', CONSOLE_SWR_CONFIG.dedupingInterval)
+    if (!toRoot) await follow(folderLink)
+    expect(rowIds()).toEqual([])
+    await follow(toRoot ? folderLink : rootCrumb)
+    expect(rowIds()).toEqual([artifact.id])
+    const items = await openMenu(`[data-artifact-row="${artifact.id}"]`)
+    await click(items.find((el) => el.getAttribute('data-action') === 'move'))
+    const dialog = document.body.querySelector('[data-artifact-dialog="move"]')!
+    await click(dialog.querySelector(`[data-move-destination="${toRoot ? 'top' : target.id}"]`))
+    await click(dialog.querySelector('[data-move-submit] button'))
+    if (toRoot) {
+      expect(api.moveArtifact).toHaveBeenCalledExactlyOnceWith(artifact.id, { folderId: null, dryRun: true })
+      await click(dialog.querySelector('[data-move-confirm] button'))
+    }
+    expect(api.moveArtifact).toHaveBeenLastCalledWith(artifact.id, {
+      folderId: toRoot ? null : target.id,
+      dryRun: false
+    })
+    expect(rowIds()).toEqual([])
+    await follow(toRoot ? rootCrumb : folderLink)
+    expect(rowIds()).toEqual([artifact.id])
+  })
+
   it('offers the top level for a folder whose parent the person cannot see', async () => {
     // Shared with me lists a folder of theirs whose parent is hidden: its path is empty, yet it is not at the top level.
     api.listArtifactFolders.mockImplementation(async (filters: { parentId?: string; place?: string }) =>
@@ -1059,7 +1131,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(folderRows()).toEqual([F(3)])
     expect(container.querySelector('[data-artifact-new-folder]')).toBeTruthy()
     // The open folder's own actions open in the bottom sheet.
-    await click(container.querySelector('[data-artifact-folder-bar] [data-artifact-actions]'))
+    await click(container.querySelector('[data-artifact-location-bar] [data-artifact-actions]'))
     expect(actionKeys([...container.querySelectorAll('[data-artifact-actions-sheet] [data-action]')])).toEqual([
       'share',
       'move',

@@ -138,6 +138,7 @@ export interface ChatPost {
     attachments?: SessionImageAttachment[]
     image?: SharedImage
     taskLink?: TaskLinkFacts
+    taskReply?: import('@agentconnect.md/protocol').TaskReplyFacts
     // The root postId of the thread this post replies in; absent ⇒ a root.
     thread?: string
   }

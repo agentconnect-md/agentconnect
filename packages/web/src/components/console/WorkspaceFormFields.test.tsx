@@ -79,7 +79,7 @@ describe('WorkspaceFormFields', () => {
       'Clone a repo on a branch.',
       'Clone any Git server anonymously.'
     ])
-    expect(buttons.map((button) => button.getAttribute('aria-pressed'))).toEqual([
+    expect(buttons.map((button) => button.getAttribute('aria-checked'))).toEqual([
       'true',
       'false',
       'false',
@@ -124,7 +124,7 @@ describe('WorkspaceFormFields', () => {
       'Gitea',
       'Git URL'
     ])
-    expect(buttons[5]?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttons[5]?.getAttribute('aria-checked')).toBe('true')
   })
 
   it('returns the shared repository access vocabulary', async () => {
@@ -206,5 +206,36 @@ describe('WorkspaceFormFields', () => {
     const search = dialog.querySelector<HTMLInputElement>('.fmenu input')
     expect(search).not.toBeNull()
     expect(document.activeElement).toBe(search)
+  })
+
+  it('closes an open repository menu on Escape without closing its dialog, and hands focus back to the trigger', async () => {
+    const closeDialog = vi.fn()
+    const closeMenu = vi.fn()
+    const field = (open: boolean) => (
+      <Dialog onClose={closeDialog}>
+        <GithubRepositoryField
+          value=""
+          loading={false}
+          open={open}
+          query=""
+          onToggle={() => undefined}
+          onClose={closeMenu}
+          onQueryChange={() => undefined}
+        >
+          {null}
+        </GithubRepositoryField>
+      </Dialog>
+    )
+    await render(field(false))
+    await act(async () => root?.render(field(true)))
+
+    const search = document.querySelector<HTMLInputElement>('.fmenu input')!
+    await act(async () => {
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+
+    expect(closeMenu).toHaveBeenCalledTimes(1)
+    expect(closeDialog).not.toHaveBeenCalled()
+    expect(document.activeElement?.getAttribute('role')).toBe('button')
   })
 })

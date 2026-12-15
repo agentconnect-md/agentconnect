@@ -64,7 +64,8 @@ console “Connect”
        ├─ redeem the code (verifier + resource); refuse a grant with no refresh token
        ├─ commit status + expiry + sealed pair in ONE transaction
        └─ push rc/mcp-assign carrying `Authorization: Bearer <access token>`
-          → 302 back to the console with ?mcpOauth=<outcome>
+          → 302 to the console's /oauth/mcp?mcpOauth=<outcome>, which posts the outcome
+            to the console that opened the popup and closes
 
 thereafter: McpOauthRefresher renews before expiry → CAS commit → re-push rc/mcp-assign
 ```
@@ -165,6 +166,16 @@ it straight through would silently strip its at-rest encryption on the first suc
 A grant arriving with **no refresh token is refused** at the callback rather than stored. It
 would work for an hour and then fail with nothing able to repair it, and the operator would
 have no way to distinguish that from the server being down.
+
+Asking for one is therefore part of scope selection. The spec's order (the challenge's
+`scope`, else the resource's `scopes_supported`, else none) gains `offline_access` when the
+authorization server advertises it, and also when the server is an OpenID Provider (its
+metadata carries OIDC's required `id_token_signing_alg_values_supported`) that lists no
+scopes at all, since OIDC Core §11 defines the scope. That second case also sends
+`prompt=consent`, as §11 requires: such a provider may issue a refresh token only when the
+user consents, so a re-authorization after a disconnect would otherwise come back without
+one. A server that advertises `offline_access` keeps its request without a forced consent
+prompt (`offlineAccess` in `mcp-oauth/discovery.ts`).
 
 ## 7. Relay: containing an upstream auth failure
 

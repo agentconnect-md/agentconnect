@@ -281,7 +281,7 @@ describe('folders (artifacts.md §6.1 rules 8 to 12, §15)', () => {
     expect(roles(item)).toEqual({ alice: 'owner', bob: 'editor', vera: 'editor', olga: 'viewer' })
   })
 
-  it('works each folder above out the same way, to the top', () => {
+  it('inherits named ownership but never reapplies ancestor General access', () => {
     const top = sharing({
       ownerIdentity: 'user:vera',
       generalAccess: 'conversation',
@@ -291,7 +291,6 @@ describe('folders (artifacts.md §6.1 rules 8 to 12, §15)', () => {
     const middle = sharing({ ownerIdentity: 'user:alice' })
     expect(roles(sharing({ ownerIdentity: 'user:alice', folders: [middle, top] }))).toEqual({
       alice: 'owner',
-      bob: 'viewer',
       vera: 'editor'
     })
   })
@@ -300,10 +299,10 @@ describe('folders (artifacts.md §6.1 rules 8 to 12, §15)', () => {
     expect(roles(sharing({ folders: [sharing({ ownerIdentity: null })] }))).toEqual({ alice: 'owner', olga: 'editor' })
   })
 
-  it('makes an organization owner the stand-in for an ownerless item a folder lets them view (D21)', () => {
+  it('does not let an ancestor tier bypass an ownerless item’s explicit link tier', () => {
     const folder = sharing({ ownerIdentity: 'user:vera', generalAccess: 'organization' })
     const item = sharing({ ownerIdentity: null, generalAccess: 'link', folders: [folder] })
-    expect(roles(item)).toEqual({ alice: 'viewer', bob: 'viewer', vera: 'editor', olga: 'owner' })
+    expect(roles(item)).toEqual({ vera: 'editor' })
   })
 
   it('reads no folder past the protective cap', () => {

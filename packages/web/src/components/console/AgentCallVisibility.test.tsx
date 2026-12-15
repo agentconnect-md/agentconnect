@@ -184,7 +184,7 @@ describe('AgentCallVisibility', () => {
     const el = await renderReadOnly({ selectedIds: [AGENTS[0]!.id], peers: AGENTS.slice(0, 2) })
 
     expect(el.querySelector('input')).toBeNull() // no "Search agents…" field
-    expect(el.querySelector('[role="group"]')).toBeNull() // no All agents/Selected toggle
+    expect(el.querySelector('[role="radiogroup"]')).toBeNull() // no All agents/Selected toggle
     expect(el.querySelectorAll('button')).toHaveLength(0) // no mode or remove buttons
     expect(el.textContent).toContain('Selected agents') // the read-only state line instead
   })

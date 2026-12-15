@@ -191,7 +191,7 @@ describe('AddAgentRepoModal, Gitea repositories', () => {
       button.textContent?.includes('example-org/example-repo')
     )
     await act(async () => option?.click())
-    expect(buttonsNamed('Always')[0]?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttonsNamed('Always')[0]?.getAttribute('aria-checked')).toBe('true')
     await act(async () => buttonsNamed('On demand')[0]?.click())
     await act(async () => buttonsNamed('Add')[0]?.click())
 

@@ -1523,9 +1523,14 @@ export class FeishuConnection implements PlatformConnection {
     }
   }
 
-  async getChannelInfo(
-    channel: string
-  ): Promise<{ id: string; name?: string; isIm?: boolean; isPrivate?: boolean; description?: string }> {
+  async getChannelInfo(channel: string): Promise<{
+    id: string
+    name?: string
+    isIm?: boolean
+    isPrivate?: boolean
+    publiclyJoinable?: boolean
+    description?: string
+  }> {
     try {
       const c = await this.handle.api.getChat(channel)
       return {
@@ -1534,7 +1539,8 @@ export class FeishuConnection implements PlatformConnection {
         ...(c.description ? { description: c.description } : {}),
         isIm: c.chatMode === 'p2p',
         // Only a public group of this tenant is public; a chat whose type was not reported stays undetermined.
-        ...(c.chatType ? { isPrivate: c.chatType !== 'public' || c.external === true } : {})
+        ...(c.chatType ? { isPrivate: c.chatType !== 'public' || c.external === true } : {}),
+        publiclyJoinable: c.chatMode === 'group' && c.chatType === 'public' && c.external === false
       }
     } catch (err) {
       this.rememberPermissionIssue(err, channel)

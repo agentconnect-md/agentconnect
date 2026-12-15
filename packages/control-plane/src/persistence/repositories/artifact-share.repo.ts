@@ -58,14 +58,14 @@ async function lockedTier(
   tx: PrismaLike,
   object: { artifactId: string } | { folderId: string },
   orgId: string
-): Promise<{ generalAccess: string; latestRevision: number } | undefined> {
+): Promise<{ generalAccess: string; generalAccessOverride: boolean; latestRevision: number } | undefined> {
   const rows =
     'artifactId' in object
-      ? await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string }>>`
-          SELECT "latestRevision", "generalAccess"::text AS "generalAccess" FROM "artifact"
+      ? await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string; generalAccessOverride: boolean }>>`
+          SELECT "latestRevision", "generalAccess"::text AS "generalAccess", "generalAccessOverride" FROM "artifact"
           WHERE "id" = ${object.artifactId}::uuid AND "orgId" = ${orgId} FOR SHARE`
-      : await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string }>>`
-          SELECT 0 AS "latestRevision", "generalAccess"::text AS "generalAccess" FROM "artifact_folder"
+      : await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string; generalAccessOverride: boolean }>>`
+          SELECT 0 AS "latestRevision", "generalAccess"::text AS "generalAccess", "generalAccessOverride" FROM "artifact_folder"
           WHERE "id" = ${object.folderId}::uuid AND "orgId" = ${orgId} FOR SHARE`
   return rows[0]
 }
@@ -156,7 +156,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
       const locked = await lockedTier(tx, { artifactId: input.artifactId }, input.orgId)
       const latestRevision = locked?.latestRevision
       // A sharing change that chose the link acts only while general access still says so, so racing changes agree (§8.3).
-      const linkTier = locked?.generalAccess === 'link'
+      const linkTier = locked?.generalAccess === 'link' && locked.generalAccessOverride
       const mayTurnOn = input.forLinkTier ? linkTier : input.mayTurnOn
       if (latestRevision === undefined || latestRevision === 0) return { state: 'gone' }
       if (input.target.kind === 'revision') {
@@ -208,7 +208,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
         tx,
         { folderId: input.folderId, orgId: input.orgId },
         {
-          mayTurnOn: locked.generalAccess === 'link',
+          mayTurnOn: locked.generalAccess === 'link' && locked.generalAccessOverride,
           audience: 'public',
           enabledByIdentity: input.enabledByIdentity,
           ...(input.fresh ? { fresh: input.fresh } : {}),

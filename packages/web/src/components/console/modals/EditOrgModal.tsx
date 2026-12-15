@@ -2,16 +2,18 @@
 
 // Edits the active org's URL name and display name (PATCH /orgs/:id, owner-only) and deletes it, which the CP refuses while daemons remain.
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { ApiError } from '@/lib/api'
 import { useOrgs, orgColor, orgUrlPrefix } from '@/lib/org-context'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 
 export default function EditOrgModal({ onClose }: { onClose: () => void }) {
+  const fid = useId()
   const { activeOrg, updateOrg, deleteOrg } = useOrgs()
   const t = useTranslations('Settings.organization.editDialog')
   const [slug, setSlug] = useState(activeOrg?.slug ?? '')
@@ -55,26 +57,30 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="modalhead">
-        <span
-          className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] font-sans text-[13px] font-semibold leading-normal text-white"
-          style={{ background: orgColor(activeOrg.id) }}
-        >
-          {(activeOrg.name ?? activeOrg.slug).charAt(0).toUpperCase()}
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        leading={
+          <span
+            className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] font-sans text-[13px] font-semibold leading-normal text-white"
+            style={{ background: orgColor(activeOrg.id) }}
+          >
+            {(activeOrg.name ?? activeOrg.slug).charAt(0).toUpperCase()}
+          </span>
+        }
+        onClose={onClose}
+      >
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <div className="fld">
-          <span className="fldlbl">{t('name')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-name`}>
+            {t('name')}
+          </label>
           <div className="inp justify-start gap-0">
             <span className="flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
               {orgUrlPrefix()}
             </span>
             <input
+              id={`${fid}-name`}
               className="mono min-w-0 flex-1 border-0 bg-transparent font-sans text-[12.5px] normal-nums outline-0"
               value={slug}
               onChange={(e) => setSlug(e.target.value.toLowerCase())}
@@ -85,9 +91,12 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
           </span>
         </div>
         <div className="fld mt-[14px]">
-          <span className="fldlbl">{t('displayName')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-display-name`}>
+            {t('displayName')}
+          </label>
           <div className="inp">
             <input
+              id={`${fid}-display-name`}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={activeOrg.slug}

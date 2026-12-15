@@ -1,6 +1,7 @@
 'use client'
 
 // A revision's entry by media type (artifacts.md §5.5, §9): HTML on the content domain, the rest from bytes; nothing renders on the store's origin.
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
@@ -64,25 +65,32 @@ export type ArtifactBodyRevision = Pick<ArtifactRevisionDto, 'number' | 'manifes
 
 /** The entry file's bytes, fetched again whenever the revision changes. */
 function useEntryBlob(fileUrl: ArtifactFileUrl, file: ArtifactManifestFile | undefined): Loaded {
-  const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
   const path = file?.path
   const mediaType = file?.mediaType
+  const request = useMemo(() => ({ fileUrl, path, mediaType }), [fileUrl, path, mediaType])
+  const [loaded, setLoaded] = useState<{ request: typeof request; value: Loaded }>({
+    request,
+    value: { status: 'loading' }
+  })
   useEffect(() => {
+    const { fileUrl, path, mediaType } = request
+    const controller = new AbortController()
+    const settle = (value: Loaded) => {
+      if (!controller.signal.aborted) setLoaded({ request, value })
+    }
     if (!path || !mediaType) {
-      setLoaded({ status: 'failed' })
+      settle({ status: 'failed' })
       return
     }
-    const controller = new AbortController()
-    setLoaded({ status: 'loading' })
+    settle({ status: 'loading' })
     fetchArtifactFile(fileUrl, { path, mediaType }, controller.signal).then(
-      (blob) => setLoaded({ status: 'ready', blob }),
-      () => {
-        if (!controller.signal.aborted) setLoaded({ status: 'failed' })
-      }
+      (blob) => settle({ status: 'ready', blob }),
+      () => settle({ status: 'failed' })
     )
     return () => controller.abort()
-  }, [fileUrl, path, mediaType])
-  return loaded
+  }, [request])
+  // A new request is pending on its first render, before the effect can reset the previous result.
+  return loaded.request === request ? loaded.value : { status: 'loading' }
 }
 
 /** A URL for a loaded blob, revoked when the blob changes or the view goes. */
@@ -389,20 +397,15 @@ function ArtifactDelimited({
       data-artifact-view-switch=""
       className="flex flex-none items-center border-b border-(--border-subtle) bg-(--surface-sunken) px-3 py-[6px]"
     >
-      <div className="pillbar" role="radiogroup" aria-label={t('viewAs')}>
-        {(['table', 'source'] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={view === value}
-            className={view === value ? 'pill on' : 'pill'}
-            onClick={() => setView(value)}
-          >
-            {t(value === 'table' ? 'viewTable' : 'viewSource')}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        ariaLabel={t('viewAs')}
+        value={view}
+        onChange={setView}
+        options={[
+          { value: 'table', label: t('viewTable') },
+          { value: 'source', label: t('viewSource') }
+        ]}
+      />
     </div>
   )
   if (view === 'source')

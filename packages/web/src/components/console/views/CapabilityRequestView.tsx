@@ -19,7 +19,8 @@ import {
   askerName,
   capabilityDiff,
   CAPABILITY_NOTE_MAX,
-  type CapabilityDiffLine
+  type CapabilityDiffLine,
+  type UnnamedAskerLabels
 } from '@/lib/capability-requests'
 import { formatDateTime } from '@/i18n/format'
 import { useOrgs } from '@/lib/org-context'
@@ -90,6 +91,7 @@ export function CapabilityRequestBody({
   const format = useFormatter()
   const { orgPath } = useOrgs()
   const people = askedBy(request)
+  const unnamed = unnamedAskers(t)
   const first = request.origins[0]
   const when = (iso: string) => formatDateTime(format, new Date(iso), { dateStyle: 'medium', timeStyle: 'short' })
   const open = request.status === 'open'
@@ -105,7 +107,7 @@ export function CapabilityRequestBody({
           </Link>
           <span>
             {people.length > 0
-              ? t('page.askedBy', { people: people.map(askerName).join(', ') })
+              ? t('page.askedBy', { people: people.map((p) => askerName(p, unnamed)).join(', ') })
               : t('page.askedByNobody')}
           </span>
           {first && <OriginPlace origin={first} t={t} />}
@@ -329,6 +331,11 @@ function wakeLine(origin: CapabilityRequestOriginDto, t: Translate): string | nu
   return null
 }
 
+/** The neutral names for an asker the page knows no name for. */
+function unnamedAskers(t: Translate): UnnamedAskerLabels {
+  return { console: t('page.askerUnnamedConsole'), member: t('page.askerUnnamedMember') }
+}
+
 function RequestState({
   request,
   t,
@@ -339,6 +346,7 @@ function RequestState({
   when: (iso: string) => string
 }) {
   const settled = request.status !== 'open'
+  const unnamed = unnamedAskers(t)
   const wakes = request.origins.flatMap((origin) => {
     const line = wakeLine(origin, t)
     return line ? [{ origin, line }] : []
@@ -368,7 +376,9 @@ function RequestState({
               <li key={origin.sessionId} className="flex flex-wrap items-center gap-x-3">
                 <OriginPlace origin={origin} t={t} />
                 <span className="text-(--text-tertiary)">
-                  {origin.askers.length > 0 ? origin.askers.map(askerName).join(', ') : t('page.askedByNobody')}
+                  {origin.askers.length > 0
+                    ? origin.askers.map((p) => askerName(p, unnamed)).join(', ')
+                    : t('page.askedByNobody')}
                 </span>
                 {wakeLine(origin, t) && <span className="text-(--text-secondary)">{wakeLine(origin, t)}</span>}
               </li>

@@ -141,7 +141,7 @@ export default function ConnectAiModal({ onClose, moreUrl }: { onClose: () => vo
   }
 
   return (
-    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[520px]">
+    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[520px]" ariaLabel={t('title')}>
       <div className="modalhead">
         <Icon name="plug" size={20} color="var(--text-secondary)" />
         <span className="font-sans text-[17px] font-semibold tracking-[-0.012em] leading-normal">{t('title')}</span>

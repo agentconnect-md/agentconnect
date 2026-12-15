@@ -4,6 +4,7 @@ import {
   artifactPath,
   type ArtifactDto,
   type ArtifactFolderDto,
+  type ArtifactFolderRef,
   type ArtifactKind,
   type ArtifactListFilters,
   type ArtifactPlace,
@@ -147,6 +148,21 @@ export function folderPlace(
 ): ArtifactsPagePlace {
   if (given) return given
   return folder && !folder.viewerIsOwner ? 'shared' : 'mine'
+}
+
+/** Where an artifact's header says it is (artifacts.md §11.3): the place it is listed under and the folders down to its own. */
+export function artifactLocation(
+  artifact: Pick<ArtifactDto, 'viewerIsOwner' | 'folder'>,
+  folder: Pick<ArtifactFolderDto, 'id' | 'name' | 'path' | 'viewerIsOwner'> | undefined
+): { place: ArtifactsPagePlace; folders: ArtifactFolderRef[] } {
+  const own = artifact.folder ?? null
+  if (!own) return { place: artifact.viewerIsOwner ? 'mine' : 'shared', folders: [] }
+  // Until the folder's read answers, its owner is guessed from the artifact's and only its own name is known.
+  const read = folder?.id === own.id ? folder : undefined
+  return {
+    place: folderPlace(null, read ?? { viewerIsOwner: artifact.viewerIsOwner }),
+    folders: read ? [...read.path, { id: read.id, name: read.name }] : [own]
+  }
 }
 
 /** Whether to read the next page by itself: a filtered page can come back short or empty while older rows remain. */

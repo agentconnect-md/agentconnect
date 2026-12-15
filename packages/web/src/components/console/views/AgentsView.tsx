@@ -1,5 +1,7 @@
 'use client'
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { Segmented } from '@/components/ui/Segmented'
 import Link from 'next/link'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
@@ -254,11 +256,16 @@ export default function AgentsView() {
     if (isMobile) {
       return (
         <div className="pb-24">
-          <div className="mx-4 my-3 grid h-10 grid-cols-2 gap-[3px] rounded-md border border-(--border-subtle) bg-(--gray-100) p-1">
+          <RadioGroup
+            value={view}
+            aria-label={t('viewLabel')}
+            orientation="horizontal"
+            className="mx-4 my-3 grid h-10 grid-cols-2 gap-[3px] rounded-md border border-(--border-subtle) bg-(--gray-100) p-1"
+          >
             {views.map((option) => (
-              <button
+              <RadioItem
+                value={option.key}
                 key={option.key}
-                type="button"
                 onClick={() => setView(option.key)}
                 className={
                   option.key === view
@@ -267,9 +274,9 @@ export default function AgentsView() {
                 }
               >
                 {option.label}
-              </button>
+              </RadioItem>
             ))}
-          </div>
+          </RadioGroup>
           <AgentReachabilityOverview
             agents={agents}
             daemons={daemons}
@@ -287,18 +294,13 @@ export default function AgentsView() {
           <div className="flex-1">
             <p className="psub mt-0">{t('topologyDescription')}</p>
           </div>
-          <div className="pillbar">
-            {views.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                className={option.key === view ? 'pill on' : 'pill'}
-                onClick={() => setView(option.key)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            key="agent-view"
+            ariaLabel={t('viewLabel')}
+            value={view}
+            onChange={setView}
+            options={views.map(({ key, label }) => ({ value: key, label }))}
+          />
           <Button size="sm" onClick={() => openModal('agent')}>
             <Icon name="plus" size={15} />
             {t('addAgent')}
@@ -318,11 +320,16 @@ export default function AgentsView() {
     const showLoading = agentsLoading && agents.length === 0
     return (
       <div className="pb-24">
-        <div className="mx-4 mt-3 grid h-10 grid-cols-2 gap-[3px] rounded-md border border-(--border-subtle) bg-(--gray-100) p-1">
+        <RadioGroup
+          value={view}
+          aria-label={t('viewLabel')}
+          orientation="horizontal"
+          className="mx-4 mt-3 grid h-10 grid-cols-2 gap-[3px] rounded-md border border-(--border-subtle) bg-(--gray-100) p-1"
+        >
           {views.map((option) => (
-            <button
+            <RadioItem
+              value={option.key}
               key={option.key}
-              type="button"
               onClick={() => setView(option.key)}
               className={
                 option.key === view
@@ -331,9 +338,9 @@ export default function AgentsView() {
               }
             >
               {option.label}
-            </button>
+            </RadioItem>
           ))}
-        </div>
+        </RadioGroup>
         {/* Metric strip: one bordered 4-up grid card with inner right-dividers. */}
         <div className="mx-4 my-3 grid grid-cols-4 overflow-hidden rounded-lg border border-(--border-subtle) bg-(--surface-card) shadow-(--shadow-xs)">
           {[
@@ -375,41 +382,55 @@ export default function AgentsView() {
 
         {/* Scope + status filters (desktop uses pillbars). */}
         <div className="mx-4 grid h-11 grid-cols-[repeat(2,minmax(0,1fr))_1px_repeat(4,minmax(0,1fr))] gap-[3px] rounded-md border border-(--border-subtle) bg-(--gray-100) p-1">
-          {scopes.map((sg) => {
-            const on = sg.key === scope
-            return (
-              <button
-                key={sg.key}
-                type="button"
-                onClick={() => setScope(sg.key)}
-                className={`cursor-pointer whitespace-nowrap rounded-sm border-0 font-sans text-[12px] leading-normal ${
-                  on
-                    ? 'bg-(--surface-card) font-semibold text-(--text-primary) shadow-(--shadow-xs)'
-                    : 'bg-transparent font-medium text-(--text-secondary)'
-                }`}
-              >
-                {sg.label}
-              </button>
-            )
-          })}
+          <RadioGroup
+            value={scope}
+            aria-label={t('scopeLabel')}
+            orientation="horizontal"
+            className="col-span-2 grid grid-cols-2 gap-[3px]"
+          >
+            {scopes.map((sg) => {
+              const on = sg.key === scope
+              return (
+                <RadioItem
+                  value={sg.key}
+                  key={sg.key}
+                  onClick={() => setScope(sg.key)}
+                  className={`cursor-pointer whitespace-nowrap rounded-sm border-0 font-sans text-[12px] leading-normal ${
+                    on
+                      ? 'bg-(--surface-card) font-semibold text-(--text-primary) shadow-(--shadow-xs)'
+                      : 'bg-transparent font-medium text-(--text-secondary)'
+                  }`}
+                >
+                  {sg.label}
+                </RadioItem>
+              )
+            })}
+          </RadioGroup>
           <span className="my-1 w-px bg-(--border-subtle)" />
-          {segs.map((sg) => {
-            const on = sg.key === seg
-            return (
-              <button
-                key={sg.key}
-                type="button"
-                onClick={() => setSeg(sg.key)}
-                className={`cursor-pointer whitespace-nowrap rounded-sm border-0 font-sans text-[12px] leading-normal ${
-                  on
-                    ? 'bg-(--surface-card) font-semibold text-(--text-primary) shadow-(--shadow-xs)'
-                    : 'bg-transparent font-medium text-(--text-secondary)'
-                }`}
-              >
-                {sg.label}
-              </button>
-            )
-          })}
+          <RadioGroup
+            value={seg}
+            aria-label={t('statusLabel')}
+            orientation="horizontal"
+            className="col-span-4 grid grid-cols-4 gap-[3px]"
+          >
+            {segs.map((sg) => {
+              const on = sg.key === seg
+              return (
+                <RadioItem
+                  value={sg.key}
+                  key={sg.key}
+                  onClick={() => setSeg(sg.key)}
+                  className={`cursor-pointer whitespace-nowrap rounded-sm border-0 font-sans text-[12px] leading-normal ${
+                    on
+                      ? 'bg-(--surface-card) font-semibold text-(--text-primary) shadow-(--shadow-xs)'
+                      : 'bg-transparent font-medium text-(--text-secondary)'
+                  }`}
+                >
+                  {sg.label}
+                </RadioItem>
+              )
+            })}
+          </RadioGroup>
         </div>
 
         {showLoading ? (
@@ -512,44 +533,27 @@ export default function AgentsView() {
           <p className="psub mt-0">{t('description')}</p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="pillbar">
-            {scopes.map((sg) => (
-              <button
-                key={sg.key}
-                type="button"
-                className={sg.key === scope ? 'pill on' : 'pill'}
-                onClick={() => setScope(sg.key)}
-              >
-                {sg.label}
-              </button>
-            ))}
-          </div>
-          <div className="pillbar">
-            {segs.map((sg) => (
-              <button
-                key={sg.key}
-                type="button"
-                className={sg.key === seg ? 'pill on' : 'pill'}
-                onClick={() => setSeg(sg.key)}
-              >
-                {sg.label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            ariaLabel={t('scopeLabel')}
+            value={scope}
+            onChange={setScope}
+            options={scopes.map(({ key, label }) => ({ value: key, label }))}
+          />
+          <Segmented
+            ariaLabel={t('statusLabel')}
+            value={seg}
+            onChange={setSeg}
+            options={segs.map(({ key, label }) => ({ value: key, label }))}
+          />
         </div>
         {/* The view switch sits next to Add agent in both views, so it stays put when the list's filters come and go. */}
-        <div className="pillbar">
-          {views.map((option) => (
-            <button
-              key={option.key}
-              type="button"
-              className={option.key === view ? 'pill on' : 'pill'}
-              onClick={() => setView(option.key)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          key="agent-view"
+          ariaLabel={t('viewLabel')}
+          value={view}
+          onChange={setView}
+          options={views.map(({ key, label }) => ({ value: key, label }))}
+        />
         <Button size="sm" onClick={() => openModal('agent')}>
           <Icon name="plus" size={15} />
           {t('addAgent')}

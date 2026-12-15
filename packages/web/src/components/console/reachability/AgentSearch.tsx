@@ -6,6 +6,7 @@ import type { Agent } from '@/lib/data'
 import { agentLabel } from '@/lib/data'
 import { AgentIconView } from '@/components/marks'
 import { Icon } from '@/components/ui'
+import { isImeKey } from '@/lib/ime'
 
 /** Type-to-find combobox that hands the picked agent to the topology. */
 export function AgentSearch({ agents, onPick }: { agents: Agent[]; onPick: (agentId: string) => void }) {
@@ -27,6 +28,7 @@ export function AgentSearch({ agents, onPick }: { agents: Agent[]; onPick: (agen
     setOpen(false)
   }
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(event)) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       setOpen(true)

@@ -382,12 +382,31 @@ describe('AgentDetailView, code-host repository blocks', () => {
     expect(prDialog.textContent).toContain('Only with labels')
     expect(prDialog.textContent).toContain('Skip drafts until marked ready for review')
     expect(prDialog.textContent).toContain('Trusted users')
-    await act(async () => byTitle(prDialog, 'Close')[0]!.click())
+    await act(async () => prDialog.querySelector<HTMLElement>('[aria-label="Close"]')!.click())
 
     const deployMore = scope.querySelector<HTMLElement>('[aria-label="More for acme/api Deploys"]')!
     await act(async () => deployMore.click())
     expect(menuItem('Settings…')).toBeUndefined()
     expect(menuItem('Recent deliveries')).toBeTruthy()
+  })
+
+  it('names the settings dialog by its title, keeps stray focus inside it, and closes it on Escape', async () => {
+    const scope = await render()
+    await act(async () => scope.querySelector<HTMLElement>('[aria-label="More for acme/api PRs"]')!.click())
+    await act(async () => menuItem('Settings…')!.click())
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Pull requests settings')
+    expect(dialog.querySelector('[aria-label="Close"]')).toBeTruthy()
+    const outside = document.body.appendChild(document.createElement('button'))
+    await act(async () => outside.focus())
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
+    })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    outside.remove()
   })
 
   it('names each recent delivery by its event, keeping the delivery id in the tooltip', async () => {

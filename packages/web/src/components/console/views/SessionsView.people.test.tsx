@@ -112,6 +112,25 @@ afterEach(async () => {
 })
 
 describe('SessionsView, People triggers', () => {
+  it('walks a multi-select filter with the arrow keys', async () => {
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => root?.render(<SessionsView />))
+    for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.selbtn'))) {
+      await act(async () => button.click())
+      if (document.querySelector('[aria-multiselectable="true"]')) break
+      await act(async () => button.click())
+    }
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('[aria-multiselectable="true"] [role="option"]')]
+    expect(rows.length).toBeGreaterThan(1)
+    rows[0]!.focus()
+    await act(async () => {
+      rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(rows[1])
+  })
+
   it('lists People first, the viewer on top, and one row per member', async () => {
     await openTriggerMenu()
 

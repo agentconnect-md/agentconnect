@@ -527,7 +527,16 @@ export function buildTurns(input: BuildTurnsInput): { turns: Turn[]; speakers: M
     // What this visit said in a thread is drawn there; a coordinator turn answering it stays here, labelled.
     const liveThreadOf = new Map<string, string>()
     for (const stp of liveSteps) {
-      if (stp.thread) {
+      if (
+        stp.thread &&
+        !(
+          threadsView &&
+          (session.platform === 'webchat' || session.platform === 'playground') &&
+          stp.kind === 'done' &&
+          stp.taskReply &&
+          stp.agentId === session.agentId
+        )
+      ) {
         if (stp.kind === 'msg') liveThreadOf.set(stp.turnId, stp.thread)
         continue
       }
@@ -610,7 +619,8 @@ export function buildTurns(input: BuildTurnsInput): { turns: Turn[]; speakers: M
         if (step.sharedImage && stp.agentId && stp.agentId !== session.agentId && !stp.toolSessionId)
           step.peerCopy = true
         // A post that just arrived at the root names its thread before its row is read.
-        if (threadsView && stp.kind === 'done' && namesThread(threadShape, stp.postId)) step.rootId = stp.postId
+        if (threadsView && stp.kind === 'done' && !stp.taskReply && namesThread(threadShape, stp.postId))
+          step.rootId = stp.postId
         last.steps.push(step)
         if (last.wake) last.wake = false
         if (!last.time && step.time) last.time = step.time

@@ -1,3 +1,5 @@
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { KeyboardEvent, ReactNode } from 'react'
@@ -5,6 +7,8 @@ import { useTranslations } from 'next-intl'
 import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { AzureDevOpsMark, GiteaMark, GithubMark, GitlabMark } from '@/components/marks'
 import { CodeHostMark } from '@/components/console/CodeHostMark'
+import { EscapeLayer } from '@/components/console/Scrim'
+import { roveSearchList } from '@/lib/menu-keys'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { useOverlayRoot } from '@/components/ui/Dialog'
@@ -145,38 +149,30 @@ export function RepositoryAccessToggle({
 }) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
   return (
-    <span
-      role="group"
-      aria-label={t('accessFor', { name })}
-      className={disabled ? 'pillbar flex-none gap-[2px] p-[2px] opacity-60' : 'pillbar flex-none gap-[2px] p-[2px]'}
-    >
-      {ACCESS_TOGGLE.map((option) => {
-        // Lowering is revoke and authorize again, so read is offered only to a row that has it.
+    <Segmented
+      ariaLabel={t('accessFor', { name })}
+      value={value === 'comment' ? null : value}
+      onChange={onChange}
+      options={ACCESS_TOGGLE.map((option) => {
         const lowers = option.value === 'read' && value !== 'read'
-        return (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={value === option.value}
-            aria-label={t(option.label)}
-            title={lowers ? t('lowerAccessRevoke') : t(option.label)}
-            disabled={disabled || lowers}
-            className={
-              value === option.value
-                ? 'pill on flex h-[22px] w-[26px] cursor-default items-center justify-center p-0'
-                : lowers
-                  ? 'pill flex h-[22px] w-[26px] cursor-not-allowed items-center justify-center p-0 opacity-50'
-                  : 'pill flex h-[22px] w-[26px] items-center justify-center p-0 disabled:cursor-default'
-            }
-            onClick={() => {
-              if (value !== option.value) onChange(option.value)
-            }}
-          >
-            <Icon name={option.icon} size={13} />
-          </button>
-        )
+        return {
+          value: option.value,
+          label: <Icon name={option.icon} size={13} />,
+          ariaLabel: t(option.label),
+          title: lowers ? t('lowerAccessRevoke') : t(option.label),
+          disabled: lowers,
+          className:
+            value === option.value
+              ? 'cursor-default'
+              : lowers
+                ? 'cursor-not-allowed opacity-50'
+                : 'disabled:cursor-default'
+        }
       })}
-    </span>
+      disabled={disabled}
+      className={disabled ? 'flex-none gap-[2px] p-[2px] opacity-60' : 'flex-none gap-[2px] p-[2px]'}
+      itemClassName="flex h-[22px] w-[26px] items-center justify-center p-0"
+    />
   )
 }
 
@@ -210,26 +206,22 @@ function RepositoryMaterializeSwitch({
   const t = useTranslations('Integrations.dialog.workspaceFields')
   const offered = useOfferedMaterialize(options, value)
   return (
-    <span className="pillbar self-start" role="group" aria-label={t('checkout')}>
-      {offered.map((option) => {
+    <Segmented
+      ariaLabel={t('checkout')}
+      value={value}
+      onChange={onChange}
+      options={offered.map((option) => {
         const blocked = option === 'decision' && value !== 'decision' ? decisionBlock : null
-        return (
-          <button
-            key={option}
-            type="button"
-            className={value === option ? 'pill on' : 'pill disabled:cursor-default disabled:opacity-50'}
-            aria-pressed={value === option}
-            title={t(blocked ? DECISION_BLOCK_TITLE[blocked] : MATERIALIZE_COPY[option].title)}
-            disabled={!!blocked}
-            onClick={() => {
-              if (value !== option) onChange(option)
-            }}
-          >
-            {t(MATERIALIZE_COPY[option].label)}
-          </button>
-        )
+        return {
+          value: option,
+          label: t(MATERIALIZE_COPY[option].label),
+          title: t(blocked ? DECISION_BLOCK_TITLE[blocked] : MATERIALIZE_COPY[option].title),
+          disabled: !!blocked
+        }
       })}
-    </span>
+      className="self-start"
+      itemClassName="disabled:cursor-default disabled:opacity-50"
+    />
   )
 }
 
@@ -405,15 +397,18 @@ export function WorkspaceModeField<M extends WorkspaceMode = WorkspaceMode>({
   return (
     <div className={fieldClassName}>
       {label !== null && <span className="fldlbl">{label ?? t('workspace')}</span>}
-      <div className="grid grid-cols-2 gap-2 desktop:grid-cols-5">
+      <RadioGroup
+        value={value}
+        aria-label={label ?? t('workspace')}
+        className="grid grid-cols-2 gap-2 desktop:grid-cols-5"
+      >
         {options.map((option) => {
           const selected = value === option.value
           return (
-            <button
+            <RadioItem
+              value={option.value}
               key={option.value}
-              type="button"
               title={option.hint}
-              aria-pressed={selected}
               className={
                 selected
                   ? 'ptile on min-h-[46px] min-w-0 justify-center gap-[7px] px-2 py-[7px]'
@@ -425,10 +420,10 @@ export function WorkspaceModeField<M extends WorkspaceMode = WorkspaceMode>({
               <span className="min-w-0 whitespace-normal text-left font-sans text-[13px] font-semibold leading-[15px]">
                 {option.label}
               </span>
-            </button>
+            </RadioItem>
           )
         })}
-      </div>
+      </RadioGroup>
     </div>
   )
 }
@@ -662,10 +657,29 @@ function RepositoryPickerField({
     }
   }, [open, onClose])
 
+  // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
+  const closeToTrigger = () => {
+    onClose()
+    triggerRef.current?.focus()
+  }
+
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{label}</span>
-      <div ref={triggerRef} className="inp min-w-0 cursor-pointer gap-2" title={value || undefined} onClick={onToggle}>
+      <div
+        ref={triggerRef}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onKeyDown={(event) => {
+          if ((event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget) return
+          event.preventDefault()
+          onToggle()
+        }}
+        className="inp min-w-0 cursor-pointer gap-2"
+        title={value || undefined}
+        onClick={onToggle}
+      >
         <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
           {value ? (
             <>
@@ -697,8 +711,14 @@ function RepositoryPickerField({
         createPortal(
           <>
             <div className="fixed inset-0 z-[1090]" onClick={onClose} />
-            <div className="fmenu fixed z-[1100] min-w-0 rounded-lg p-2 shadow-(--shadow-xl)" style={menuStyle}>
+            <EscapeLayer onEscape={closeToTrigger} />
+            <div
+              className="fmenu fixed z-[1100] min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
+              style={menuStyle}
+              onKeyDown={roveSearchList}
+            >
               <input
+                aria-label={searchPlaceholder}
                 className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                 value={query}
                 onChange={(event) => onQueryChange(event.target.value)}
@@ -1288,6 +1308,7 @@ export function RepositoryAccessField({
     }
   ]
   const selected = options.find((option) => option.value === value)!
+  const triggerRef = useRef<HTMLDivElement>(null)
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{label ?? t('repositoryAccess')}</span>
@@ -1303,6 +1324,16 @@ export function RepositoryAccessField({
       ) : (
         <>
           <div
+            ref={triggerRef}
+            role={readOnly ? undefined : 'button'}
+            tabIndex={readOnly ? undefined : 0}
+            aria-expanded={readOnly ? undefined : open}
+            onKeyDown={(event) => {
+              if (readOnly || (event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget)
+                return
+              event.preventDefault()
+              onToggle()
+            }}
             className={readOnly ? 'inp min-w-0 cursor-default gap-2' : 'inp min-w-0 cursor-pointer gap-2'}
             onClick={() => {
               if (!readOnly) onToggle()
@@ -1319,6 +1350,13 @@ export function RepositoryAccessField({
           {open && !readOnly && (
             <>
               <div className="fscrim" onClick={onClose} />
+              <EscapeLayer
+                // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
+                onEscape={() => {
+                  onClose()
+                  triggerRef.current?.focus()
+                }}
+              />
               <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
                 {options.map((option) => (
                   <button
@@ -1380,6 +1418,7 @@ export function WorkspaceBranchField({
   const matchingBranches = (branches ?? []).filter(
     (branch) => !query.trim() || branch.toLowerCase().includes(query.trim().toLowerCase())
   )
+  const triggerRef = useRef<HTMLDivElement>(null)
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{t('branch')}</span>
@@ -1394,7 +1433,19 @@ export function WorkspaceBranchField({
         </div>
       ) : branches && branches.length > 0 ? (
         <>
-          <div className="inp min-w-0 cursor-pointer" onClick={onToggle}>
+          <div
+            ref={triggerRef}
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            onKeyDown={(event) => {
+              if ((event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget) return
+              event.preventDefault()
+              onToggle()
+            }}
+            className="inp min-w-0 cursor-pointer"
+            onClick={onToggle}
+          >
             <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
               <Icon name="git-branch" size={16} color="var(--text-tertiary)" className="flex-none" />
               <span
@@ -1412,8 +1463,19 @@ export function WorkspaceBranchField({
           {open && (
             <>
               <div className="fscrim" onClick={onClose} />
-              <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
+              <EscapeLayer
+                // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
+                onEscape={() => {
+                  onClose()
+                  triggerRef.current?.focus()
+                }}
+              />
+              <div
+                className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
+                onKeyDown={roveSearchList}
+              >
                 <input
+                  aria-label={t('searchBranches')}
                   className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                   value={query}
                   onChange={(event) => onQueryChange(event.target.value)}
@@ -1451,6 +1513,7 @@ export function WorkspaceBranchField({
           <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
             <Icon name="git-branch" size={16} color="var(--text-tertiary)" className="flex-none" />
             <input
+              aria-label={t('branch')}
               className="mn min-w-0 flex-1 border-0 bg-transparent font-mono text-[12.5px] font-medium leading-normal text-(--text-primary) outline-none"
               placeholder={t('mainBranch')}
               value={value}

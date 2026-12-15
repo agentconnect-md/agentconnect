@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '@/components/ui'
 import { useTranslations } from 'next-intl'
+import { isImeKey } from '@/lib/ime'
 
 // Default trigger look — the minimal inline chip used by the session composer.
 // Callers (e.g. the Home composer's design-pill selectors) can replace it via
@@ -106,7 +107,7 @@ export function ComposerMenu({
     // An IME candidate window owns Enter / arrows / Escape while composing — confirm,
     // navigate, cancel. Acting on them would pick an agent or close the menu before a
     // CJK term is committed, so leave the whole handler to the IME.
-    if (event.nativeEvent.isComposing) return
+    if (isImeKey(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()

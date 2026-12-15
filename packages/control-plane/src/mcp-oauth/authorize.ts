@@ -42,6 +42,8 @@ export interface AuthorizeRequest {
   scopes: string[]
   /** The RFC 8707 audience, verbatim from protected-resource metadata. */
   resource: string
+  /** `prompt=consent`, so a provider that issues refresh tokens only at consent issues one on every authorization. */
+  promptConsent?: boolean
 }
 
 /** Build the authorization URL. `resource` rides here as well as on the token request. */
@@ -55,6 +57,7 @@ export function buildAuthorizeUrl(req: AuthorizeRequest): string {
   url.searchParams.set('code_challenge_method', 'S256')
   url.searchParams.set('resource', req.resource)
   if (req.scopes.length > 0) url.searchParams.set('scope', req.scopes.join(' '))
+  if (req.promptConsent) url.searchParams.set('prompt', 'consent')
   return url.toString()
 }
 

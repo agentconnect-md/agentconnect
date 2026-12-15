@@ -1,6 +1,7 @@
 'use client'
 
 // A notes page (`/notes/[id]`, notes.md §7.3), laid out like a session: one header bar, the notes, and the source conversation in the dock.
+import { Segmented } from '@/components/ui/Segmented'
 import { useState } from 'react'
 import { useParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -51,20 +52,17 @@ function NotePage({
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col">
         {pane && (
-          <div className="pillbar m-3 self-start" role="group" aria-label={t('page.view.label')}>
-            {(['notes', 'conversation'] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                className={view === v ? 'pill on' : 'pill'}
-                aria-pressed={view === v}
-                data-notes-view={v}
-                onClick={() => setView(v)}
-              >
-                {t(`page.view.${v}`)}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            ariaLabel={t('page.view.label')}
+            value={view}
+            onChange={setView}
+            options={(['notes', 'conversation'] as const).map((value) => ({
+              value,
+              label: t(`page.view.${value}`),
+              data: { 'data-notes-view': value }
+            }))}
+            className="m-3 self-start"
+          />
         )}
         {pane && view === 'conversation' ? <NotesSource read={source} /> : notes}
       </div>

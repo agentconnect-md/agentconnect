@@ -52,6 +52,16 @@ const contents = (page: Awaited<ReturnType<typeof readAhpHistory>>) =>
   page.turns.map((t) => (t.responseParts[0] as { content: string }).content)
 
 describe('authoritative AHP historical imports', () => {
+  it('retains task reply provenance on imported output while masking display text', async () => {
+    const w = await fixture()
+    const taskReply = { taskId: 'task-1', title: 'secret check', messageId: 'msg-result', inReplyTo: 'msg-input' }
+    await w.append('Build passed', { body: JSON.stringify({ taskReply }) })
+    const page = await readAhpHistory(w.store, scope, mask)
+    expect(page.turns[0]!.message._meta).toMatchObject({
+      'agentconnect.md': { taskReply: { ...taskReply, title: '[REDACTED] check' } }
+    })
+  })
+
   it('paginates every scoped row, in chronology, with stable post identifiers', async () => {
     const w = await fixture()
     for (let i = 0; i < 65; i++) await w.append(`row-${i}`, { postId: `post-${i}` })

@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import {
   codeHostReviewCapabilities,
   codeHostReviewSettingsFromCapabilities,
@@ -108,15 +109,14 @@ export function CodeHostReviewSettings({
     return (
       <div className="flex flex-col gap-3">
         <div className="fldlbl">{t('reviewFormat')}</div>
-        <div className="grid grid-cols-3 gap-2">
+        <RadioGroup value={format} aria-label={t('reviewFormat')} className="grid grid-cols-3 gap-2">
           {REVIEW_FORMATS.map((option) => {
             const active = format === option.id
             return (
-              <button
+              <RadioItem
                 key={option.id}
-                type="button"
+                value={option.id}
                 data-review-format={option.id}
-                aria-pressed={active}
                 onClick={() => {
                   setCustomPinned(option.id === 'custom')
                   const next = reviewFormatValue(option.id, statusMode)
@@ -129,10 +129,10 @@ export function CodeHostReviewSettings({
                 }
               >
                 {t(`formats.${option.id}`)}
-              </button>
+              </RadioItem>
             )
           })}
-        </div>
+        </RadioGroup>
         {format === 'custom' && checkboxes}
         {notices}
       </div>
@@ -153,14 +153,13 @@ export function CodeHostReviewSettings({
 
       {expanded && (
         <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-3 gap-2">
+          <RadioGroup value={preset} aria-label={title} className="grid grid-cols-3 gap-2">
             {REVIEW_PRESETS.map((option) => {
               const active = preset === option.id
               return (
-                <button
+                <RadioItem
                   key={option.id}
-                  type="button"
-                  aria-pressed={active}
+                  value={option.id}
                   onClick={() => applyValue(withStatusMode(option.value, statusMode))}
                   className={
                     active
@@ -169,10 +168,10 @@ export function CodeHostReviewSettings({
                   }
                 >
                   {t(`presets.${option.id}`)}
-                </button>
+                </RadioItem>
               )
             })}
-          </div>
+          </RadioGroup>
 
           {preset === 'details' && checkboxes}
         </div>

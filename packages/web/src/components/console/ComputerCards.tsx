@@ -1,6 +1,7 @@
 'use client'
 
 // The Computer detail's read-only cards: `doctor` results with their fixes (§3.5) and the audit of recent activity (§8.2).
+import { Segmented } from '@/components/ui/Segmented'
 import { useState } from 'react'
 import Link from 'next/link'
 import useSWRInfinite from 'swr/infinite'
@@ -141,20 +142,12 @@ export function ComputerActivityCard({ computer }: { computer: ComputerDto }) {
   return (
     <div className="card overflow-hidden max-desktop:rounded-lg">
       <div className="cardhead flex-wrap gap-2">
-        <div className="pillbar" role="radiogroup" aria-label={t('filterLabel')}>
-          {ACTIVITY_FILTERS.map((value) => (
-            <button
-              key={value}
-              type="button"
-              role="radio"
-              aria-checked={filter === value}
-              className={filter === value ? 'pill on' : 'pill'}
-              onClick={() => setFilter(value)}
-            >
-              {t(`filter.${value}`)}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          ariaLabel={t('filterLabel')}
+          value={filter}
+          onChange={setFilter}
+          options={ACTIVITY_FILTERS.map((value) => ({ value, label: t(`filter.${value}`) }))}
+        />
         <span className="ml-auto font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
           {t('note')}
         </span>

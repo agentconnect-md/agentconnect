@@ -1,7 +1,8 @@
 'use client'
 
 // Computer detail (computer-use.md §10): an overview of screen, checks, details and agent access, then policy and activity tabs.
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { Tabs, TabList, TabTrigger, TabPanel } from '@/components/ui/Tabs'
+import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -21,7 +22,7 @@ import { useOrgs } from '@/lib/org-context'
 import { NotFound } from '@/components/console/NotFound'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { VisibilityField, VisibilityValue, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { useAgentName, useMemberName } from '@/components/console/computer-members'
 import { ComputerActivityCard, ComputerDoctorCard } from '@/components/console/ComputerCards'
@@ -30,6 +31,7 @@ import { ComputerAgentAccessCard } from '@/components/console/ComputerAgentAcces
 import { ComputerViewerCard, shownDesktop } from '@/components/console/ComputerViewer'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { useMenuKeys } from '@/lib/menu-keys'
 
 type Confirm = 'revoke' | 'delete' | 'reset' | null
 
@@ -99,6 +101,7 @@ function ComputerDetail({
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const [editingVisibility, setEditingVisibility] = useState(false)
   const showActivity = computer.canEditPolicy
   const asked = search?.get('tab')
@@ -201,7 +204,11 @@ function ComputerDetail({
   ]
 
   return (
-    <div className="wrap max-w-[1240px] px-4 pt-[14px] pb-6 desktop:p-0">
+    <Tabs
+      value={tab}
+      onValueChange={(next) => changeTab(next as Tab)}
+      className="wrap max-w-[1240px] px-4 pt-[14px] pb-6 desktop:p-0"
+    >
       {/* Header: on mobile the Shell push bar carries the name, so the title row is desktop-only. */}
       <div className="mb-[6px] flex items-start gap-[14px]">
         <span className="relative hidden h-11 w-11 flex-none items-center justify-center rounded-[10px] border border-(--border-subtle) bg-(--surface-sunken) desktop:flex">
@@ -281,7 +288,7 @@ function ComputerDetail({
               {menuOpen && (
                 <>
                   <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-                  <div className="dmenu right-0" role="menu" onClick={(e) => e.stopPropagation()}>
+                  <div ref={menuRef} className="dmenu right-0" role="menu" onClick={(e) => e.stopPropagation()}>
                     {canReset && (
                       <>
                         <button role="menuitem" className="dmi" onClick={pick(() => setConfirm('reset'))}>
@@ -323,23 +330,20 @@ function ComputerDetail({
         </div>
       </div>
 
-      <div
+      <TabList
+        aria-label={t('sectionsLabel')}
         className="mb-4 flex items-end overflow-x-auto border-b border-(--border-subtle) desktop:mb-[18px] desktop:overflow-x-visible"
-        role="tablist"
       >
         {tabs.map((item) => (
-          <button
+          <TabTrigger
+            value={item.key}
             key={item.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.key}
             className={tab === item.key ? 'tab on whitespace-nowrap' : 'tab whitespace-nowrap'}
-            onClick={() => changeTab(item.key)}
           >
             {item.label}
-          </button>
+          </TabTrigger>
         ))}
-      </div>
+      </TabList>
 
       {actionError && !confirm && (
         <Banner tone="error" icon="triangle-exclamation-point">
@@ -366,75 +370,77 @@ function ComputerDetail({
         </Banner>
       )}
 
-      {tab === 'overview' && (
-        <div className="flex flex-col gap-4">
-          <ComputerViewerCard computer={computer} control={control} desktop={desktop} onDesktop={setChosenDesktop} />
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] items-start gap-4">
-            <div className="card overflow-hidden max-desktop:rounded-lg">
-              <div className="cardhead">
-                <span className="cardtitle">{t('detail.details')}</span>
-              </div>
-              <div className="-mt-px">
-                <Row label={t('detail.owner')}>{memberName(computer.ownerUserId)}</Row>
-                {computer.ownerAgentId && <Row label={t('detail.ownerAgent')}>{agentName(computer.ownerAgentId)}</Row>}
-                <Row label={t('detail.kind')}>
-                  {t(`kind.${computer.kind}`)} · {t(`isolation.${computer.isolation}`)}
-                </Row>
-                {computer.allocation && (
-                  <Row label={t('detail.allocation')}>
-                    {t(`detail.allocationValue.${computer.allocation}`)}
-                    {' · '}
-                    <span data-pool-phase={computer.poolPhase ?? ''}>
-                      {computer.poolPhase ? t(`poolPhase.${computer.poolPhase}`) : '—'}
-                    </span>
-                  </Row>
-                )}
-                {computer.poolError && (
-                  <Row label={t('pool.error')}>
-                    <span className="text-(--status-error)" title={computer.poolError}>
-                      {computer.poolError}
-                    </span>
-                  </Row>
-                )}
-                <Row label={t('detail.registered')}>
-                  {format.dateTime(new Date(computer.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}
-                </Row>
-                <div className="flex min-h-8 items-center gap-3 border-t border-(--border-subtle) pr-[10px] pl-4">
-                  <span className="w-20 flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-                    {t('detail.visibility')}
+      <TabPanel value="overview" className="flex flex-col gap-4">
+        <ComputerViewerCard computer={computer} control={control} desktop={desktop} onDesktop={setChosenDesktop} />
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] items-start gap-4">
+          <div className="card overflow-hidden max-desktop:rounded-lg">
+            <div className="cardhead">
+              <span className="cardtitle">{t('detail.details')}</span>
+            </div>
+            <div className="-mt-px">
+              <Row label={t('detail.owner')}>{memberName(computer.ownerUserId)}</Row>
+              {computer.ownerAgentId && <Row label={t('detail.ownerAgent')}>{agentName(computer.ownerAgentId)}</Row>}
+              <Row label={t('detail.kind')}>
+                {t(`kind.${computer.kind}`)} · {t(`isolation.${computer.isolation}`)}
+              </Row>
+              {computer.allocation && (
+                <Row label={t('detail.allocation')}>
+                  {t(`detail.allocationValue.${computer.allocation}`)}
+                  {' · '}
+                  <span data-pool-phase={computer.poolPhase ?? ''}>
+                    {computer.poolPhase ? t(`poolPhase.${computer.poolPhase}`) : '—'}
                   </span>
-                  <span className="flex-1" />
-                  {computer.canEdit && !revoked ? (
-                    <button
-                      type="button"
-                      className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-[6px] rounded-sm border border-transparent bg-transparent px-[9px] font-sans text-[12.5px] font-medium leading-normal text-(--text-primary) hover:border-(--border-default) hover:bg-(--surface-hover)"
-                      title={t('visibilityEdit.open')}
-                      aria-label={t('visibilityEdit.open')}
-                      onClick={() => setEditingVisibility(true)}
-                    >
-                      <VisibilityValue visibility={computer.visibility} sharedWith={computer.sharedWith} />
-                      <Icon name="pencil" size={13} color="var(--text-tertiary)" />
-                    </button>
-                  ) : (
-                    <span className="min-w-0 pr-[6px] font-sans text-[12.5px] font-medium leading-normal">
-                      <VisibilityValue visibility={computer.visibility} sharedWith={computer.sharedWith} />
-                    </span>
-                  )}
-                </div>
+                </Row>
+              )}
+              {computer.poolError && (
+                <Row label={t('pool.error')}>
+                  <span className="text-(--status-error)" title={computer.poolError}>
+                    {computer.poolError}
+                  </span>
+                </Row>
+              )}
+              <Row label={t('detail.registered')}>
+                {format.dateTime(new Date(computer.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}
+              </Row>
+              <div className="flex min-h-8 items-center gap-3 border-t border-(--border-subtle) pr-[10px] pl-4">
+                <span className="w-20 flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+                  {t('detail.visibility')}
+                </span>
+                <span className="flex-1" />
+                {computer.canEdit && !revoked ? (
+                  <button
+                    type="button"
+                    className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-[6px] rounded-sm border border-transparent bg-transparent px-[9px] font-sans text-[12.5px] font-medium leading-normal text-(--text-primary) hover:border-(--border-default) hover:bg-(--surface-hover)"
+                    title={t('visibilityEdit.open')}
+                    aria-label={t('visibilityEdit.open')}
+                    onClick={() => setEditingVisibility(true)}
+                  >
+                    <VisibilityValue visibility={computer.visibility} sharedWith={computer.sharedWith} />
+                    <Icon name="pencil" size={13} color="var(--text-tertiary)" />
+                  </button>
+                ) : (
+                  <span className="min-w-0 pr-[6px] font-sans text-[12.5px] font-medium leading-normal">
+                    <VisibilityValue visibility={computer.visibility} sharedWith={computer.sharedWith} />
+                  </span>
+                )}
               </div>
             </div>
-            <ComputerAgentAccessCard computer={computer} />
           </div>
-          <ComputerDoctorCard computer={computer} />
+          <ComputerAgentAccessCard computer={computer} />
         </div>
-      )}
+        <ComputerDoctorCard computer={computer} />
+      </TabPanel>
 
       {/* Kept mounted while hidden, so an unsaved draft survives a look at another tab. */}
-      <div hidden={tab !== 'policy'}>
+      <TabPanel value="policy" forceMount hidden={tab !== 'policy'}>
         <ComputerPolicyCard computer={computer} onSaved={onChanged} />
-      </div>
+      </TabPanel>
 
-      {tab === 'activity' && showActivity && <ComputerActivityCard computer={computer} />}
+      {showActivity && (
+        <TabPanel value="activity">
+          <ComputerActivityCard computer={computer} />
+        </TabPanel>
+      )}
 
       {editingVisibility && (
         <VisibilityDialog
@@ -493,7 +499,7 @@ function ComputerDetail({
           {t('delete.body', { name: computer.name })}
         </ConfirmationDialog>
       )}
-    </div>
+    </Tabs>
   )
 }
 
@@ -508,7 +514,6 @@ function VisibilityDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Computers.visibilityEdit')
-  const titleId = useId()
   const initial: SharingValue = { visibility: computer.visibility, sharedWith: computer.sharedWith }
   const [sharing, setSharing] = useState<SharingValue>(initial)
   const [saving, setSaving] = useState(false)
@@ -526,18 +531,10 @@ function VisibilityDialog({
     }
   }
   return (
-    <Dialog onClose={onClose} busy={saving} className="max-w-[520px]" aria-labelledby={titleId}>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="monitor" size={17} color="var(--brand)" />
-        </span>
-        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('title')}
-        </span>
-        <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={saving} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+    <Dialog onClose={onClose} busy={saving} className="max-w-[520px]">
+      <DialogHeader icon="monitor" tone="neutral">
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)">
           {t('description')}

@@ -631,6 +631,118 @@ describe('Codex 2.12 Auto review as an AIR client', () => {
   })
 })
 
+/** The fork's AIR Guardian review from 2.14.1-agentconnect.2: `rawInput` names the target and the status, and the completion resends it. */
+function codexTargetedGuardian(
+  reviewId: string,
+  targetItemId: string | null,
+  reviewStatus: 'inProgress' | 'approved' | 'denied' | 'aborted' | 'timedOut',
+  tool = 'read_wiki_structure'
+) {
+  const action = { type: 'mcpToolCall', server: AIR_SERVER, toolName: tool, connectorId: null }
+  const rawInput = { action, targetItemId, reviewStatus }
+  const status = reviewStatus === 'inProgress' ? 'in_progress' : reviewStatus === 'approved' ? 'completed' : 'failed'
+  return reviewStatus === 'inProgress'
+    ? update({
+        sessionUpdate: 'tool_call',
+        toolCallId: `guardian_assessment:${reviewId}`,
+        kind: 'think',
+        title: 'Guardian Review',
+        status,
+        rawInput
+      })
+    : update({ sessionUpdate: 'tool_call_update', toolCallId: `guardian_assessment:${reviewId}`, status, rawInput })
+}
+
+describe('Codex Auto review from the fork’s AIR report, which names the target', () => {
+  it('links the review by targetItemId and records the approval with that call’s arguments', () => {
+    const { g, records } = airGate('codex', 'agent')
+    g.observe(SESSION, codexAirToolCall('exec-1'))
+    g.observe(SESSION, codexTargetedGuardian('r1', 'exec-1', 'inProgress'))
+    expect(records.get(AGENT, 'exec-1')).toBeUndefined()
+    g.observe(SESSION, codexTargetedGuardian('r1', 'exec-1', 'approved'))
+    expect(records.get(AGENT, 'exec-1')).toMatchObject({
+      provider: AIR_SERVER,
+      tool: 'read_wiki_structure',
+      source: 'runtime-review',
+      argsDigest: argumentsDigest(AIR_ARGS)
+    })
+  })
+
+  it('records both of two parallel calls of the same Needs approval tool, each from its own review', () => {
+    const { g, records, warn } = airGate('codex', 'agent')
+    const args2 = { repoName: 'example-org/other-repo' }
+    g.observe(SESSION, codexAirToolCall('exec-1'))
+    g.observe(
+      SESSION,
+      update({
+        ...codexAirToolCall('exec-2'),
+        rawInput: { server: AIR_SERVER, tool: 'read_wiki_structure', arguments: args2 }
+      })
+    )
+    g.observe(SESSION, codexTargetedGuardian('r2', 'exec-2', 'inProgress'))
+    g.observe(SESSION, codexTargetedGuardian('r1', 'exec-1', 'inProgress'))
+    g.observe(SESSION, codexTargetedGuardian('r1', 'exec-1', 'approved'))
+    g.observe(SESSION, codexTargetedGuardian('r2', 'exec-2', 'approved'))
+    expect(records.get(AGENT, 'exec-1')).toMatchObject({
+      source: 'runtime-review',
+      argsDigest: argumentsDigest(AIR_ARGS)
+    })
+    expect(records.get(AGENT, 'exec-2')).toMatchObject({ source: 'runtime-review', argsDigest: argumentsDigest(args2) })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('records nothing for a review that is denied, aborted or timed out, or not in Auto review', () => {
+    for (const verdict of ['denied', 'aborted', 'timedOut'] as const) {
+      const { g, records } = airGate('codex', 'agent')
+      g.observe(SESSION, codexAirToolCall('exec-1'))
+      g.observe(SESSION, codexTargetedGuardian('r1', 'exec-1', 'inProgress'))
+      g.observe(SESSION, codexTargetedGuardian('r1', 'exec-1', verdict))
+      expect(records.get(AGENT, 'exec-1')).toBeUndefined()
+    }
+    const full = airGate('codex', 'agent-full-access')
+    full.g.observe(SESSION, codexAirToolCall('exec-2'))
+    full.g.observe(SESSION, codexTargetedGuardian('r2', 'exec-2', 'inProgress'))
+    full.g.observe(SESSION, codexTargetedGuardian('r2', 'exec-2', 'approved'))
+    expect(full.records.get(AGENT, 'exec-2')).toBeUndefined()
+  })
+
+  it('records an approval whose start was missed', () => {
+    const { g, records } = airGate('codex', 'agent')
+    g.observe(SESSION, codexAirToolCall('exec-1'))
+    g.observe(
+      SESSION,
+      update({
+        ...codexTargetedGuardian('r1', 'exec-1', 'approved'),
+        sessionUpdate: 'tool_call',
+        title: 'Guardian Review'
+      })
+    )
+    expect(records.get(AGENT, 'exec-1')).toMatchObject({ source: 'runtime-review' })
+  })
+
+  it('never falls back to the timing link: a null target or one naming another call records nothing for the open call', () => {
+    const { g, records } = airGate('codex', 'agent')
+    g.observe(SESSION, codexAirToolCall('exec-1'))
+    g.observe(SESSION, codexTargetedGuardian('r1', null, 'inProgress'))
+    g.observe(SESSION, codexTargetedGuardian('r1', null, 'approved'))
+    g.observe(SESSION, codexTargetedGuardian('r2', 'exec-9', 'inProgress'))
+    g.observe(SESSION, codexTargetedGuardian('r2', 'exec-9', 'approved'))
+    expect(records.get(AGENT, 'exec-1')).toBeUndefined()
+    expect(records.get(AGENT, 'exec-9')).toBeUndefined()
+  })
+
+  it('keeps a call a review named from being claimed by an older adapter’s timing link', () => {
+    const { g, records } = airGate('codex', 'agent')
+    g.observe(SESSION, codexAirToolCall('exec-1'))
+    g.observe(SESSION, codexTargetedGuardian('r1', 'exec-1', 'inProgress'))
+    g.observe(SESSION, codexAirGuardian('r2', 'in_progress'))
+    g.observe(SESSION, codexAirGuardian('r2', 'completed'))
+    expect(records.get(AGENT, 'exec-1')).toBeUndefined()
+    g.observe(SESSION, codexTargetedGuardian('r1', 'exec-1', 'approved'))
+    expect(records.get(AGENT, 'exec-1')).toMatchObject({ source: 'runtime-review' })
+  })
+})
+
 describe('the §7.3 table', () => {
   it('names which rows record a person or the runtime’s review', () => {
     expect(personRecords('claude', 'default', 'ask')).toBe(true)

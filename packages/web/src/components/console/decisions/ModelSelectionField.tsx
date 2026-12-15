@@ -1,5 +1,6 @@
 'use client'
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useState, type DragEvent, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
@@ -627,30 +628,19 @@ export function ModelSelectionField({
       <div className="flex items-center justify-between gap-3">
         <h3 className="m-0 text-[15px] font-semibold">{t('title')}</h3>
         {api && (
-          <div className="pillbar" role="group" aria-label={t('title')}>
-            <button
-              type="button"
-              className={!active ? 'pill on' : 'pill'}
-              aria-pressed={!active}
-              onClick={() => {
-                setDecisionMode(false)
-                root.onChange(null)
-              }}
-            >
-              {t('fixed')}
-            </button>
-            <button
-              type="button"
-              className={active ? 'pill on' : 'pill'}
-              aria-pressed={active}
-              onClick={() => {
-                setDecisionMode(true)
-                if (!root.value && decisions[0]) root.selectDecision(decisions[0].id)
-              }}
-            >
-              {t('byDecision')}
-            </button>
-          </div>
+          <Segmented
+            ariaLabel={t('title')}
+            value={active}
+            onChange={(next) => {
+              setDecisionMode(next)
+              if (!next) root.onChange(null)
+              else if (!root.value && decisions[0]) root.selectDecision(decisions[0].id)
+            }}
+            options={[
+              { value: false, label: t('fixed') },
+              { value: true, label: t('byDecision') }
+            ]}
+          />
         )}
       </div>
       {sourceStatus === 'loading' && (

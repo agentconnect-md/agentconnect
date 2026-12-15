@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { isImeKey } from '@/lib/ime'
 
 /** A bot seen posting in the conversation; `name` is null until the platform gave one. */
 export interface BotSender {
@@ -139,7 +140,7 @@ export function IgnoredBotsInput({
             setQuery(e.target.value)
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && first) {
+            if (e.key === 'Enter' && first && !isImeKey(e)) {
               e.preventDefault()
               add(first)
             } else if (e.key === 'Backspace' && !query && blocked.length > 0) {

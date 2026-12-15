@@ -1,7 +1,7 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
 // A `manual` computer from the deployment's pool (computer-use.md §10, §15.1): a name and who sees it; agents get it on their Tools tab.
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { createPoolComputer } from '@/lib/api'
@@ -9,8 +9,10 @@ import { useComputerPool } from '@/lib/computers'
 import { useOrgs } from '@/lib/org-context'
 import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
 import { Button, Icon } from '@/components/ui'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 export default function AddPoolComputer({ onClose }: { onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Computers.add')
   const available = useComputerPool().data?.available === true
   const router = useRouter()
@@ -40,19 +42,19 @@ export default function AddPoolComputer({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="monitor" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('poolTitle')}</span>
-      </div>
+      <DialogHeader icon="monitor" tone="neutral" onClose={onClose}>
+        {t('poolTitle')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="mb-[14px] font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)">
           {t('poolDescription')}
         </p>
         <div className="fld">
-          <span className="fldlbl">{t('poolName')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-pool-name`}>
+            {t('poolName')}
+          </label>
           <input
+            id={`${fid}-pool-name`}
             className="inp"
             value={name}
             maxLength={120}

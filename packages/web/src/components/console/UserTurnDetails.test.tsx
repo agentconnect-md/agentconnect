@@ -7,7 +7,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { UserTurnBody } from '@agentconnect.md/protocol'
-import { SessionMessageCaption, UserTurnDetails } from './UserTurnDetails'
+import { SessionMessageCaption, TaskReplyCaption, UserTurnDetails } from './UserTurnDetails'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -56,6 +56,15 @@ const codehost: UserTurnBody = {
 }
 
 describe('UserTurnDetails', () => {
+  it('identifies a task result from structured provenance', async () => {
+    const el = await render(
+      <TaskReplyCaption
+        facts={{ taskId: 'task-1', title: 'Check build', messageId: 'msg-result', inReplyTo: 'msg-input' }}
+      />
+    )
+    expect(el.textContent).toBe('Result from task: Check build')
+    expect(el.querySelector('[data-task-id="task-1"]')).not.toBeNull()
+  })
   it('folds a code-host body behind "more" and shows the facts, not the prompt, on demand', async () => {
     const el = await render(<UserTurnDetails body={{ ...codehost, prompt: 'THE PROMPT' }} platform="hook" />)
     const toggle = el.querySelector('button')!

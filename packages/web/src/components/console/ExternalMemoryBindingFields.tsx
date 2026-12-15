@@ -1,5 +1,6 @@
 'use client'
 
+import { Segmented } from '@/components/ui/Segmented'
 import useSWR from 'swr'
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
@@ -185,60 +186,38 @@ export function ExternalMemoryBindingFields({
       <div className="grid grid-cols-1 gap-3 desktop:grid-cols-2">
         <div className="fld">
           <span className="fldlbl">{t('recall.label')}</span>
-          <div className="pillbar self-start">
-            <button
-              type="button"
-              disabled={disabled}
-              className={
-                value.recall.mode === 'auto' ? 'pill on px-[10px] py-1 text-[12px]' : 'pill px-[10px] py-1 text-[12px]'
-              }
-              onClick={() => onChange({ ...value, recall: { ...value.recall, mode: 'auto' } })}
-            >
-              {t('recall.auto')}
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              className={
-                value.recall.mode === 'tool-only'
-                  ? 'pill on px-[10px] py-1 text-[12px]'
-                  : 'pill px-[10px] py-1 text-[12px]'
-              }
-              onClick={() => onChange({ ...value, recall: { ...value.recall, mode: 'tool-only' } })}
-            >
-              {t('recall.toolOnly')}
-            </button>
-          </div>
+          <Segmented
+            ariaLabel={t('recall.label')}
+            value={value.recall.mode}
+            onChange={(mode) => onChange({ ...value, recall: { ...value.recall, mode } })}
+            options={
+              [
+                { value: 'auto', label: t('recall.auto') },
+                { value: 'tool-only', label: t('recall.toolOnly') }
+              ] as const
+            }
+            size="sm"
+            className="self-start"
+            disabled={disabled}
+          />
           <span className="mt-1 text-[11px] text-(--text-tertiary)">
             {value.recall.mode === 'auto' ? t('recall.autoHint') : t('recall.toolOnlyHint')}
           </span>
         </div>
         <div className="fld">
           <span className="fldlbl">{t('capture.label')}</span>
-          <div className="pillbar self-start">
-            <button
-              type="button"
-              disabled={disabled}
-              className={
-                value.captureMode === 'manual'
-                  ? 'pill on px-[10px] py-1 text-[12px]'
-                  : 'pill px-[10px] py-1 text-[12px]'
-              }
-              onClick={() => setCapture('manual')}
-            >
-              {t('capture.manual')}
-            </button>
-            <button
-              type="button"
-              disabled={disabled || !value.connectionId}
-              className={
-                value.captureMode === 'turn' ? 'pill on px-[10px] py-1 text-[12px]' : 'pill px-[10px] py-1 text-[12px]'
-              }
-              onClick={() => setCapture('turn')}
-            >
-              {t('capture.turn')}
-            </button>
-          </div>
+          <Segmented
+            ariaLabel={t('capture.label')}
+            value={value.captureMode}
+            onChange={setCapture}
+            options={[
+              { value: 'manual', label: t('capture.manual') },
+              { value: 'turn', label: t('capture.turn'), disabled: !value.connectionId }
+            ]}
+            size="sm"
+            className="self-start"
+            disabled={disabled}
+          />
           <span className="mt-1 text-[11px] text-(--text-tertiary)">
             {value.captureMode === 'turn' ? t('capture.turnHint') : t('capture.manualHint')}
           </span>

@@ -11,6 +11,7 @@
 // and the union is cheaper, while a group is machines an operator enrolled by hand and only
 // what they ALL offer is something the group can promise. Hence a pair of each.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
@@ -438,20 +439,13 @@ export function StrategyTabs({
       </span>
     )
   return (
-    <div className="pillbar" role="group" aria-label={t('runtimeEnvironment')}>
-      {tabs.map((slug) => (
-        <button
-          key={slug}
-          type="button"
-          className={value === slug ? 'pill on px-[10px] py-1 text-[12px]' : 'pill px-[10px] py-1 text-[12px]'}
-          aria-pressed={value === slug}
-          title={names.detail(slug)}
-          onClick={() => onChange(slug)}
-        >
-          {names.name(slug)}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      ariaLabel={t('runtimeEnvironment')}
+      value={value}
+      onChange={onChange}
+      options={tabs.map((value) => ({ value, label: names.name(value), title: names.detail(value) }))}
+      size="sm"
+    />
   )
 }
 

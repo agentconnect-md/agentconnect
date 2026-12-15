@@ -757,6 +757,9 @@ export class WebchatTransport {
         postId: contextPost.postId,
         text: contextPost.text,
         ...(contextPost.author.kind === 'agent' ? { trustedAgentBot: true } : {}),
+        ...(contextPost.author.kind === 'agent' && contextPost.taskReply
+          ? { body: JSON.stringify({ taskReply: contextPost.taskReply }) }
+          : {}),
         // A peer's shared image is transcript only: kept for display, never handed to this agent's model.
         ...(contextPost.image && contextPost.author.kind === 'agent' ? { sharedImage: contextPost.image } : {}),
         ...(contextPost.attachments?.length

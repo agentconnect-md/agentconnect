@@ -1,5 +1,6 @@
 'use client'
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
 import {
@@ -36,6 +37,7 @@ import {
 import { formatRelative } from '@/i18n/format'
 import { Button, Icon } from '@/components/ui'
 import { FieldSelect, type FieldSelectOption } from '@/components/console/FieldSelect'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 const EXCERPT_CHARS = 140
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -215,18 +217,14 @@ export function McpToolPermissionsPanel({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="shield-check" size={16} color="var(--brand)" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="font-sans text-[16px] font-semibold leading-normal">{t('title')}</div>
-          <div className="mono truncate text-[11.5px] text-(--text-tertiary)">{providerName}</div>
-        </div>
-        <button type="button" className="iconbtn" aria-label={tc('close')} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader
+        icon="shield-check"
+        tone="brand"
+        subtitle={<span className="mono">{providerName}</span>}
+        onClose={onClose}
+      >
+        {t('title')}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
@@ -269,21 +267,15 @@ export function McpToolPermissionsPanel({
 
           <div className="fld">
             <span className="fldlbl">{t('presetLabel')}</span>
-            <div className="pillbar max-w-full flex-wrap self-start" role="radiogroup" aria-label={t('presetLabel')}>
-              {MCP_TOOL_PRESETS.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  role="radio"
-                  aria-checked={preset === p}
-                  disabled={busy}
-                  className={preset === p ? 'pill on whitespace-nowrap' : 'pill whitespace-nowrap'}
-                  onClick={() => choosePreset(p)}
-                >
-                  {t(`presets.${p}`)}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              ariaLabel={t('presetLabel')}
+              value={preset}
+              onChange={choosePreset}
+              options={MCP_TOOL_PRESETS.map((value) => ({ value, label: t(`presets.${value}`) }))}
+              disabled={busy}
+              className="max-w-full flex-wrap self-start"
+              itemClassName="whitespace-nowrap"
+            />
             <span className="font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
               {t(`presetHints.${preset}`)}
             </span>

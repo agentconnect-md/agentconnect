@@ -44,7 +44,7 @@ import {
   type GiteaRepositoryBindingDto,
   type GiteaRepositoryDto
 } from '@/lib/api'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
 /** Machine-readable CP refusals the card says better itself; everything else is surfaced verbatim. */
 const REFUSAL: Record<string, string> = {
@@ -625,17 +625,17 @@ export default function GiteaCard({ canWrite }: { canWrite: boolean }) {
 
       {picking && connection !== null && (
         <Dialog onClose={() => setPicking(false)} dismissOnBackdrop>
-          <div className="modalhead">
-            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--surface-active)">
-              <span className="flex h-4 w-4 items-center justify-center">
-                <GiteaMark />
+          <DialogHeader
+            leading={
+              <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--surface-active)">
+                <span className="flex h-4 w-4 items-center justify-center">
+                  <GiteaMark />
+                </span>
               </span>
-            </span>
-            <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{ct('addRepository')}</span>
-            <button className="iconbtn" onClick={() => setPicking(false)} aria-label={ct('close')}>
-              <Icon name="x" size={16} />
-            </button>
-          </div>
+            }
+          >
+            {ct('addRepository')}
+          </DialogHeader>
           <div className="modalbody">
             <div className="fld">
               <span className="fldlbl">{ct('repository')}</span>
@@ -751,17 +751,18 @@ function ConfirmGitea({
   const t = useTranslations('Integrations.codeHostCards')
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <span className="flex h-4 w-4 items-center justify-center">
-            <GiteaMark />
+      <DialogHeader
+        leading={
+          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
+            <span className="flex h-4 w-4 items-center justify-center">
+              <GiteaMark />
+            </span>
           </span>
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+        }
+        onClose={onClose}
+      >
+        {title}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">{body}</p>
       </div>

@@ -9,7 +9,7 @@ import useSWR from 'swr'
 import { Avatar, Button, Icon } from '@/components/ui'
 import { GithubAppLogo } from './GithubAppLogo'
 import { FieldSelect, type FieldSelectOption } from '@/components/console/FieldSelect'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import {
   ApiError,
   fetchBuiltinGithubApp,
@@ -185,12 +185,7 @@ export function GithubAppDialog({
 
   return (
     <Dialog onClose={onClose} busy={busy} className="max-w-[520px]" ariaLabel={t('title')}>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader>{t('title')}</DialogHeader>
       <div className="modalbody flex flex-col gap-3">
         <FieldSelect ariaLabel={t('title')} value={choice} options={options} onChange={setChoice} disabled={busy} />
         {choice === CREATE && (

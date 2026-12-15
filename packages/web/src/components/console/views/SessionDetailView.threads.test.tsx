@@ -8,6 +8,8 @@ import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, DaemonRow, Session, SessionStep } from '@/lib/data'
 import { sessionFromDto, type SessionDetailDto, type SessionDto, type SessionMessageDto } from '@/lib/api'
+import { ahpSteps } from '@/lib/ahp/view'
+import type { ChatState } from '@microsoft/agent-host-protocol'
 
 const ROOT = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
 const LATER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
@@ -22,6 +24,7 @@ const wire = vi.hoisted(() => ({
   threadReads: [] as string[],
   threadReplies: [] as unknown[],
   live: [] as unknown[],
+  toolBodies: {} as Record<string, string>,
   pg: null as null | ({ id: string; realSessionId?: string } & Record<string, unknown>),
   owns: true,
   role: 'collaborator',
@@ -81,9 +84,15 @@ vi.mock('@/lib/api', async (importOriginal) => {
         nextCursor: null,
         liveCursor: null,
         liveMore: false,
-        summary: { rootId, replies: 0, participants: [], readable: true }
+        summary: wire.threads.find((item) => (item as { rootId: string }).rootId === rootId) ?? {
+          rootId,
+          replies: 0,
+          participants: [],
+          readable: true
+        }
       })
     }),
+    fetchToolBody: vi.fn((_sessionId: string, callId: string) => Promise.resolve(wire.toolBodies[callId] ?? '{}')),
     fetchSessionDetail: vi.fn(() => Promise.resolve({ ...(wire.detail as object), ownsConversation: wire.owns })),
     fetchMySessionIdentity: vi.fn(() => Promise.reject(new Error('no identity'))),
     // The conversation's one member, still on the daemon that recorded it, so it resumes.
@@ -362,6 +371,7 @@ beforeEach(() => {
   wire.threadReads = []
   wire.threadReplies = []
   wire.live = []
+  wire.toolBodies = {}
   wire.pg = null
   wire.owns = true
   wire.role = 'collaborator'
@@ -423,7 +433,272 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
     expect(messages[2]?.textContent).toContain('Use a warm cache.')
   })
 
-  it('marks a message handed into a task’s thread, opens that thread from it, and draws the coordinator’s work on it there', async () => {
+  it('does not announce success while creation is still running even if task metadata arrives first', async () => {
+    wire.messages = [row(1, '@you', 'Check prices', { postId: ROOT })]
+    wire.threads = [
+      {
+        rootId: ROOT,
+        replies: 0,
+        participants: [],
+        readable: true,
+        running: true,
+        task: { title: 'Prices', sessionId: 'task-1', state: 'open' }
+      }
+    ]
+    wire.live = [
+      {
+        kind: 'tool',
+        text: 'sendMessage',
+        turnId: 'turn',
+        agentId: 'agent-1',
+        toolCallId: 'create',
+        toolStatus: 'in_progress',
+        toolBody: {
+          toolCallId: 'create',
+          rawInput: { action: 'delegateTask', messageId: `msg-${ROOT}`, title: 'Prices' }
+        }
+      }
+    ]
+    await open()
+    expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
+    expect(q('[data-task-card-caption]')?.textContent).toBe('Starting a new task…')
+    expect(container?.textContent).not.toContain('Started a new task')
+  })
+
+  it.each(['legacy', 'ahp', 'playground'] as const)(
+    'updates one creation card only after a real %s tool starts and succeeds',
+    async (mode) => {
+      wire.messages = [row(1, '@you', 'Check the price', { postId: ROOT })]
+      if (mode === 'playground')
+        wire.pg = { ...listRow, id: 'pg_cards', realSessionId: 'session-1', platform: 'playground' }
+      await open()
+      expect(container?.querySelector('[data-task-result-card]')).toBeNull()
+      const input = {
+        action: 'delegateTask',
+        messageId: `msg-${ROOT}`,
+        title: 'Prices',
+        message: 'Private coordinator background'
+      }
+      const tool = (status: string): SessionStep => ({
+        kind: 'tool',
+        text: 'mcp.agentconnect.sendMessage',
+        turnId: 'create-turn',
+        toolCallId: 'call-create',
+        toolStatus: status,
+        agentId: 'agent-1',
+        toolSessionId: 'session-1',
+        thread: ROOT
+      })
+      let callId = 'call-create'
+      const update = async (status: string, ok?: boolean) => {
+        const body = {
+          toolCallId: callId,
+          rawInput: { server: 'agentconnect', tool: 'sendMessage', arguments: input },
+          status,
+          rawOutput: { ok, taskId: 'task-key' }
+        }
+        wire.toolBodies[callId] = JSON.stringify(body)
+        wire.live = [
+          {
+            ...tool(status),
+            toolCallId: callId,
+            ...(mode === 'ahp' ? { toolBody: { ...body, toolCallId: callId } } : {})
+          }
+        ]
+        await open()
+      }
+      await update('pending')
+      expect(container?.querySelector('[data-task-result-card]')).toBeNull()
+      await update('in_progress')
+      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
+      expect(q('[data-task-card-caption]')?.textContent).toBe('Starting a new task…')
+      expect(q('[data-task-card-result]')).toBeNull()
+      expect(container?.textContent?.split('Check the price')).toHaveLength(2)
+      expect(container?.textContent).not.toContain('Private coordinator background')
+      expect(q('[data-task-card-open]')?.tagName).toBe('DIV')
+      await update('completed', false)
+      expect(container?.querySelector('[data-task-result-card]')).toBeNull()
+      callId = 'call-retry'
+      await update('in_progress')
+      await update('completed', true)
+      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
+      expect(q('[data-task-card-caption]')?.textContent).toBe('Started a new task: Prices')
+      expect(q('[data-task-card-result]')).toBeNull()
+      expect(container?.textContent?.split('Check the price')).toHaveLength(2)
+      wire.messages = [
+        ...wire.messages,
+        row(2, 'agent-1', 'agentconnect: sendMessage', {
+          kind: 'tool',
+          thread: ROOT,
+          toolCallId: callId,
+          toolStatus: 'completed',
+          body: wire.toolBodies[callId]
+        })
+      ]
+      wire.threads = [
+        {
+          rootId: ROOT,
+          replies: 0,
+          participants: [],
+          readable: true,
+          running: true,
+          task: { title: 'Prices', sessionId: 'task-1', state: 'open' }
+        }
+      ]
+      wire.live = []
+      wire.pg = null
+      await act(async () => root!.unmount())
+      root = createRoot(container!)
+      await open()
+      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(1)
+      expect(q('[data-task-card-caption]')?.textContent).toBe('Started a new task: Prices')
+      expect(q('[data-task-card-result]')).toBeNull()
+      expect(container?.textContent?.split('Check the price')).toHaveLength(2)
+      expect(q('[data-task-card-open]')?.tagName).toBe('A')
+    }
+  )
+
+  it.each(['live', 'overlap', 'playground', 'ahp'] as const)(
+    'shows task results once with %s delivery and after reload',
+    async (mode) => {
+      const taskReply = (id: string, input: string) => ({
+        taskId: 'task-key',
+        sessionId: 'task-1',
+        title: 'Stock prices',
+        messageId: id,
+        inReplyTo: input
+      })
+      wire.messages = [
+        row(1, '@you', 'Open a task, check stocks', {
+          postId: ROOT,
+          body: JSON.stringify({
+            sessionMessage: {
+              messageId: 'create-input',
+              kind: 'taskInput',
+              source: { agentId: 'agent-1', sessionId: 'session-1' },
+              replyRequested: true
+            }
+          })
+        }),
+        row(2, 'agent-1', 'First published price', {
+          thread: ROOT,
+          body: JSON.stringify({ taskReply: taskReply('first', 'create-input'), threadPost: true })
+        }),
+        row(3, '@you', 'Check Apple', { postId: LATER, handedTo: ROOT }),
+        row(4, 'agent-1', 'Apple published price', {
+          thread: ROOT,
+          body: JSON.stringify({ taskReply: taskReply('apple', 'later-input'), threadPost: true })
+        })
+      ]
+      wire.threads = [
+        {
+          rootId: ROOT,
+          replies: 3,
+          participants: [],
+          readable: true,
+          running: true,
+          task: {
+            sessionId: 'task-1',
+            title: 'Stock prices',
+            state: 'open',
+            summary: 'A task summary that stays out of the creation card'
+          }
+        }
+      ]
+      if (mode === 'playground')
+        wire.pg = { ...listRow, id: 'pg_cards', realSessionId: 'session-1', platform: 'playground' }
+      const saved = wire.messages
+      if (mode !== 'overlap') wire.messages = saved.filter((m) => (m as SessionMessageDto).sender !== 'agent-1')
+      const live: SessionStep[] = [
+        {
+          kind: 'done',
+          turnId: 'live-first',
+          observedAtMs: 1_700_000_002_000,
+          agentId: 'agent-1',
+          thread: ROOT,
+          text: 'First published price',
+          taskReply: taskReply('first', 'create-input')
+        },
+        {
+          kind: 'done',
+          turnId: 'live-apple',
+          observedAtMs: 1_700_000_004_000,
+          agentId: 'agent-1',
+          thread: ROOT,
+          text: 'Apple published price',
+          taskReply: taskReply('apple', 'later-input')
+        }
+      ]
+      wire.live = live
+      if (mode === 'ahp')
+        wire.live = ahpSteps(
+          {
+            resource: 'ahp-chat:/fixture',
+            title: 'Task results',
+            status: 2,
+            turns: live.map((step) => ({
+              id: step.turnId,
+              startedAt: new Date(step.observedAtMs!).toISOString(),
+              message: {
+                text: '',
+                origin: { kind: 'agent' },
+                _meta: {
+                  'agentconnect.md': { taskReply: step.taskReply },
+                  'agentconnect.md.history': { kind: 'text' }
+                }
+              },
+              responseParts: [{ kind: 'markdown', id: step.turnId, content: step.text }]
+            }))
+          } as unknown as ChatState,
+          'agent-1'
+        )
+      await open()
+      expect(container?.querySelectorAll('[data-task-card-result]')).toHaveLength(2)
+      expect(container?.textContent?.split('First published price')).toHaveLength(2)
+      expect(container?.textContent?.split('Apple published price')).toHaveLength(2)
+      expect(container?.querySelector('[data-turn-handed-to]')).toBeNull()
+      expect(container?.querySelectorAll('[data-task-result-card]')).toHaveLength(4)
+      const cards = [...container!.querySelectorAll('[data-task-result-card]')]
+      expect(cards[0]?.querySelector('[data-task-card-result]')).toBeNull()
+      expect(container?.textContent?.split('Open a task, check stocks')).toHaveLength(2)
+      expect(cards[0]?.querySelector('[data-task-card-caption]')?.textContent).toBe('Started a new task: Stock prices')
+      expect(cards[2]?.querySelector('[data-task-card-result]')).toBeNull()
+      expect(cards[2]?.querySelector('[data-task-card-caption]')?.textContent).toBe('Sent to task: Stock prices')
+      for (const card of [cards[1]!, cards[3]!])
+        expect(card.firstElementChild?.hasAttribute('data-task-card-result')).toBe(true)
+      expect(container?.textContent?.split('Check Apple')).toHaveLength(2)
+      expect(cards[1]?.textContent).toContain('First published price')
+      expect(container?.textContent).not.toContain('A task summary that stays out of the creation card')
+      expect(container?.textContent).toContain('Sent to task')
+      expect(container?.textContent).toContain('Check Apple')
+      expect([...container!.querySelectorAll('.items-end')].some((el) => el.textContent?.includes('Check Apple'))).toBe(
+        true
+      )
+      const before = [...container!.querySelectorAll('[data-task-result-card]')].map((card) => card.textContent)
+      wire.threadReplies = [row(5, 'agent-1', 'Task original output')]
+      await click(`[data-thread-card="${ROOT}"] [data-task-card-open]`)
+      const taskPanel = q(`[data-thread-panel="${ROOT}"]`)!
+      expect(taskPanel.textContent).toContain('Task original output')
+      expect(taskPanel.textContent).not.toContain('First published price')
+      expect(taskPanel.textContent).not.toContain('Apple published price')
+      await click('[data-task-thread-close]')
+      wire.live = []
+      wire.messages = saved
+      wire.pg = null
+      await act(async () => {
+        root!.unmount()
+      })
+      root = createRoot(container!)
+      await open()
+      expect([...container!.querySelectorAll('[data-task-result-card]')].map((card) => card.textContent)).toEqual(
+        before
+      )
+      expect(container?.textContent?.split('Open a task, check stocks')).toHaveLength(2)
+      expect(container?.textContent?.split('Check Apple')).toHaveLength(2)
+    }
+  )
+
+  it('shows a confirmed handoff as a separate coordinator task card and keeps its work in the thread', async () => {
     const HANDED = '1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d'
     wire.messages = [
       row(1, 'sam', 'Why is the deploy slow?', { postId: ROOT }),
@@ -448,13 +723,15 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
     expect(message?.closest('.group\\/turn')).toBeNull()
     expect(q(`[data-thread-footer="${ROOT}"] [data-task-card-open]`)).toBeNull()
     const lead = q(`[data-turn-handed-to="${ROOT}"]`)
-    expect(lead?.textContent).toBe('Replied to a thread:Deploy speed')
+    expect(lead).toBeNull()
+    expect(container?.querySelectorAll('[data-task-card-message]')).toHaveLength(2)
+    expect(container?.querySelector('[data-task-card-result]')).toBeNull()
+    expect(container?.textContent?.split('also check the cache')).toHaveLength(2)
+    expect(container?.textContent).toContain('Sent to task')
     // The coordinator's work on the handed message is not on the main timeline.
     expect(container?.querySelectorAll('[data-turn-fold]')).toHaveLength(0)
     // Its hover Reply writes in the thread it joined, not one of its own.
-    const handedReply = q(`[data-turn-handed-to="${ROOT}"]`)
-      ?.closest('.group\\/turn')
-      ?.querySelector('[data-reply-in-thread]')
+    const handedReply = [...container!.querySelectorAll('[data-reply-in-thread]')].at(-1)
     expect(handedReply).not.toBeNull()
     act(() => (handedReply as HTMLButtonElement).click())
     await act(async () => {
@@ -462,7 +739,7 @@ describe('a webchat coordinator’s main timeline (webchat-threads.md §6.1)', (
     })
     expect(q(`[data-thread-panel="${ROOT}"] [data-thread-composer]`)).not.toBeNull()
     await click('[data-task-thread-close]')
-    await click(`[data-turn-handed-to="${ROOT}"]`)
+    await click(`[data-thread-card="${ROOT}"] [data-task-card-open]`)
     const panel = q(`[data-thread-panel="${ROOT}"]`)
     expect(panel).not.toBeNull()
     expect(panel?.querySelector('[data-turn-fold]')?.getAttribute('title')).toBe('ran 1 command')

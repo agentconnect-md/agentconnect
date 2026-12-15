@@ -195,6 +195,8 @@ export interface AuthServerMetadata {
   issParameterSupported: boolean
   /** Draft CIMD: the AS resolves an https client_id url. Recorded now, used when CIMD lands. */
   clientIdMetadataDocumentSupported: boolean
+  /** OIDC Discovery's required `id_token_signing_alg_values_supported`: the server is an OpenID Provider. */
+  openIdProvider?: boolean
 }
 
 /** Why discovery stopped. Every arm is safe to show a console user; none names a host. */
@@ -360,7 +362,8 @@ function readAuthServer(json: unknown, expectedIssuer: string): AuthServerMetada
     ...(grants ? { grantTypesSupported: grants } : {}),
     ...(authMethods ? { tokenEndpointAuthMethodsSupported: authMethods } : {}),
     issParameterSupported: doc.authorization_response_iss_parameter_supported === true,
-    clientIdMetadataDocumentSupported: doc.client_id_metadata_document_supported === true
+    clientIdMetadataDocumentSupported: doc.client_id_metadata_document_supported === true,
+    ...(strArray(doc.id_token_signing_alg_values_supported) ? { openIdProvider: true } : {})
   }
 }
 
@@ -399,14 +402,17 @@ export interface McpAuthorizationTarget {
   scopes: string[]
   metadata: AuthServerMetadata
   protectedResource: ProtectedResourceMetadata
+  /** Send `prompt=consent`, which OIDC Core §11 requires with an `offline_access` the server did not advertise. */
+  promptConsent: boolean
 }
 
-/**
- * Scope selection, in the spec's priority order: the challenge's `scope` is authoritative
- * for this resource; otherwise the whole of `scopes_supported`; otherwise none at all.
- * `offline_access` is requested when the AS advertises it, since a refresh token is the
- * difference between a provider that keeps working and one that dies at first expiry.
- */
+/** How a refresh token is asked for: `offline_access` the server advertises, OIDC Core §11's for an OpenID Provider that lists no scopes at all, or not at all. */
+export function offlineAccess(as: AuthServerMetadata): 'advertised' | 'oidc' | 'none' {
+  if (as.scopesSupported?.includes('offline_access')) return 'advertised'
+  return as.openIdProvider === true && as.scopesSupported === undefined ? 'oidc' : 'none'
+}
+
+/** The spec's scope priority (challenge `scope`, else the resource's `scopes_supported`, else none), plus `offline_access` whenever {@link offlineAccess} asks for it. */
 export function selectScopes(
   challenge: Record<string, string> | null,
   prm: ProtectedResourceMetadata,
@@ -414,9 +420,7 @@ export function selectScopes(
 ): string[] {
   const base = challenge?.scope?.split(/\s+/).filter(Boolean) ?? prm.scopesSupported ?? []
   const scopes = [...new Set(base)]
-  if (as.scopesSupported?.includes('offline_access') && !scopes.includes('offline_access')) {
-    scopes.push('offline_access')
-  }
+  if (offlineAccess(as) !== 'none' && !scopes.includes('offline_access')) scopes.push('offline_access')
   return scopes
 }
 
@@ -442,7 +446,8 @@ export async function discoverMcpAuthorization(
       resource: prm.value.resource,
       scopes: selectScopes(probe.value.challenge, prm.value, as.value),
       metadata: as.value,
-      protectedResource: prm.value
+      protectedResource: prm.value,
+      promptConsent: offlineAccess(as.value) === 'oidc'
     }
   }
 }

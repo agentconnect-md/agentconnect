@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { AgentModelProvider } from '@agentconnect.md/protocol'
 import { ModelProviderField } from '@/components/console/ModelProviderField'
 import { useSavedModelSource } from '@/lib/use-saved-model-source'
@@ -76,6 +76,7 @@ import {
 } from '@/lib/execution-strategy'
 import { isOutputMode, type OutputMode } from '@/lib/output-mode'
 import { useDaemonDetail } from '@/lib/use-daemon-detail'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // The edit dialog mirrors the Add-agent modal: a single scrolling form with a
 // section rail beside it. Every group card on the Configuration page opens this
@@ -148,6 +149,7 @@ export default function EditAgentModal({
   onFailed?: (message: string) => void
   onClose: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Agents.dialog')
   const acpRegistry = useAcpRegistry()
   const {
@@ -822,14 +824,9 @@ export default function EditAgentModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('edit.title')} <span className="mono text-[14px]">{agent.name}</span>
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader onClose={onClose}>
+        {t('edit.title')} <span className="mono text-[14px]">{agent.name}</span>
+      </DialogHeader>
       {!loaded ? (
         <div className="modalbody flex justify-center py-8">
           <Spinner size={28} />
@@ -872,10 +869,13 @@ export default function EditAgentModal({
                   />
                 </div>
                 <div className="fld">
-                  <span className="fldlbl">{t('displayName')}</span>
+                  <label className="fldlbl" htmlFor={`${fid}-display-name`}>
+                    {t('displayName')}
+                  </label>
                   {/* Built-in preset agents keep their fixed brand identity — the CP
                       refuses the change too. */}
                   <input
+                    id={`${fid}-display-name`}
                     className="inp"
                     placeholder={t('displayNamePlaceholder')}
                     value={displayName}

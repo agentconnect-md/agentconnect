@@ -1195,6 +1195,7 @@ export interface IntegrationDto {
   region?: 'feishu' | 'lark' // feishu integrations only: which open-platform gateway
   createdAt: string // ISO-8601
   channels: IntegrationChannelDto[]
+  disconnected?: boolean // a live daemon reports its inbound connection down
 }
 
 // `/bots` row — a durable bot identity. It outlives the integration installing
@@ -7484,10 +7485,7 @@ export async function deleteMcpProvider(id: string): Promise<void> {
   await apiDelete<void>(`${orgBase()}/mcp-providers/${encodeURIComponent(id)}`)
 }
 
-// Start the OAuth funnel for an `auth: 'oauth2'` provider. The returned url is opened in
-// a popup: it continues on the CP's public origin and finally redirects back to the console
-// with `?mcpOauth=<outcome>`. Supplying a clientId uses a pre-registered OAuth client
-// instead of dynamic registration.
+// Start an `auth: 'oauth2'` provider's OAuth funnel; the url opens in a popup that ends on `returnPath?mcpOauth=<outcome>`.
 export async function startMcpProviderOauth(
   id: string,
   body: { returnPath?: string; clientId?: string; clientSecret?: string } = {}

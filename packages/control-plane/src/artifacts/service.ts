@@ -361,11 +361,11 @@ export function accessSummary(artifact: SharedObjectRecord, ownerName: string | 
       // D43: the organization tier is always listed.
       listed: artifact.generalAccess === 'organization'
     },
-    ...(artifact.generalAccess === 'conversation' && artifact.externalProvider
-      ? { conversationProvider: artifact.externalProvider }
+    ...(artifact.generalAccess === 'conversation' && (artifact.generalAccessProvider ?? artifact.externalProvider)
+      ? { conversationProvider: (artifact.generalAccessProvider ?? artifact.externalProvider)! }
       : {}),
     entries: artifact.accessEntries.length,
-    public: artifact.generalAccess === 'link' || artifact.folders.some((folder) => folder.generalAccess === 'link')
+    public: artifact.generalAccess === 'link'
   }
 }
 
@@ -434,7 +434,11 @@ function legacyInitiatorOf(person: TurnPerson): ArtifactInitiator {
 }
 
 /** §6.2: a new artifact's general access and list by where it was created; the owner alone is on the list. */
-export function defaultSharing(session: SessionMetaRecord, person: Pick<TurnPerson, 'trigger'>): MigratedSharing {
+export function defaultSharing(
+  session: SessionMetaRecord,
+  person: Pick<TurnPerson, 'trigger'>,
+  organizationConversation = false
+): MigratedSharing {
   const restricted: MigratedSharing = {
     generalAccess: 'restricted',
     generalAccessRole: 'viewer',
@@ -457,7 +461,11 @@ export function defaultSharing(session: SessionMetaRecord, person: Pick<TurnPers
       return { ...restricted, generalAccess: 'organization', listed: true }
     case 'external':
       return session.externalResolution === 'settled' && session.externalProvider && session.externalScopeId
-        ? { ...restricted, generalAccess: 'conversation' }
+        ? {
+            ...restricted,
+            generalAccess: organizationConversation ? 'organization' : 'conversation',
+            listed: organizationConversation
+          }
         : restricted
   }
 }
@@ -801,6 +809,26 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return `/${encodeURIComponent(slug)}/artifacts?folder=${folder.id}`
   }
 
+  // Public output links use the effective source; inherited items never mint a standalone token.
+  const publicAddress = async (
+    object: ArtifactRecord | ArtifactFolderRecord
+  ): Promise<{ linkPath: string; link?: string } | undefined> => {
+    if (object.generalAccess !== 'link' || !deps.shares) return undefined
+    const folderId = object.generalAccessSourceId ?? ('parentId' in object ? object.id : null)
+    const share = folderId
+      ? await deps.shares.folderLink(object.orgId, folderId)
+      : (await deps.shares.listActive(object.orgId, object.id)).find(
+          (s) => s.kind === 'latest' && s.audience === 'public'
+        )
+    if (!share || share.revokedAt) return undefined
+    const address = await deps.shares.linkOf(share)
+    if (!address) return undefined
+    const suffix = object.generalAccessSourceId
+      ? `?${'folderId' in object ? 'artifact' : 'folder'}=${encodeURIComponent(object.id)}`
+      : ''
+    return { linkPath: address.linkPath + suffix, ...(address.link ? { link: address.link + suffix } : {}) }
+  }
+
   /** A folder as the agent sees it; `viewer` is null for a person who is no member, who only ever sees what they just created. */
   const folderSummary = async (
     folder: ArtifactFolderRecord,
@@ -815,6 +843,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       path: above.reverse().map((f) => f.name),
       role: (viewer ? artifactRoleOf(sharingOf(folder), viewer) : null) ?? 'owner',
       access: accessSummary(folder, await ownerNameOf(folder)),
+      publicLink: await publicAddress(folder),
       linkPath,
       ...absolute(linkPath),
       updatedAt: folder.updatedAt.toISOString()
@@ -898,7 +927,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       audience: audienceSummary(artifact),
       ...(links ? { links } : {}),
       ...(await forkedFromOf(artifact, revision)),
-      access: accessSummary(artifact, await ownerNameOf(artifact))
+      access: accessSummary(artifact, await ownerNameOf(artifact)),
+      publicLink: await publicAddress(artifact)
     }
   }
 
@@ -994,11 +1024,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           legacyInitiatorOf(person)
         )
         const notes = person.kind === 'notes'
+        const sharing = notes
+          ? migratedSharing(legacy, null)
+          : defaultSharing(session, person, !!(req.organizationConversation || req.publicConversation))
         return artifacts.create(
           {
             ...legacy,
             ownerIdentity: notes ? legacy.ownerIdentity : (person.identity ?? null),
-            sharing: notes ? migratedSharing(legacy, null) : defaultSharing(session, person),
+            sharing,
             title,
             originSessionId: req.sessionId,
             ...(placement && 'folder' in placement ? { folderId: placement.folder.id } : {})
@@ -1321,7 +1354,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         throw new ArtifactRefusal(
           'no-conversation',
           'CONFLICT',
-          'this artifact was not created in a conversation, so Anyone in the conversation is not available for it'
+          'this artifact has no effective or creation conversation scope, so Anyone in the conversation is not available for it'
         )
       }
       if (set.state === 'gone') throw notFound()
@@ -1461,9 +1494,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         }
         parentId = parent.folder.id
       }
-      // §15: made in a channel, Anyone in the conversation · Viewer; elsewhere what §6.2 gives a new artifact there.
-      const sharing = defaultSharing(session, person)
-      const conversation = sharing.generalAccess === 'conversation'
+      // Root folders use the creation audience (Organization Viewer for confirmed open channels); nested folders inherit.
+      const sharing = defaultSharing(session, person, !!(req.organizationConversation || req.publicConversation))
+      const conversation =
+        sharing.generalAccess === 'conversation' ||
+        (sharing.generalAccess === 'organization' && session.visibility === 'external')
       const created = await folders.create({
         orgId,
         name: req.name,

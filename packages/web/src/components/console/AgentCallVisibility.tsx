@@ -1,5 +1,6 @@
 'use client'
 
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Agent, AgentCallPolicy, DaemonRow, MemberSetRow } from '@/lib/data'
@@ -166,34 +167,33 @@ export function AgentCallVisibility({
       </span>
     </div>
   ) : (
-    <div
+    <RadioGroup
+      value={mode}
+      orientation="horizontal"
       className={
         variant === 'section'
           ? 'grid h-8 w-full flex-none grid-cols-2 gap-[2px] rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken) p-[3px]'
           : 'flex h-7 flex-none gap-[2px] rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken) p-[3px]'
       }
-      role="group"
       aria-label={direction === 'inbound' ? t('inboundAria') : t('outboundAria')}
     >
-      <button
-        type="button"
-        aria-pressed={mode === 'all'}
+      <RadioItem
+        value="all"
         disabled={!editable || busy}
         onClick={() => pickMode('all')}
         className={mode === 'all' ? segOn : segOff}
       >
         {t('allAgents')}
-      </button>
-      <button
-        type="button"
-        aria-pressed={mode === 'selected'}
+      </RadioItem>
+      <RadioItem
+        value="selected"
         disabled={!editable || busy}
         onClick={() => pickMode('selected')}
         className={mode === 'selected' ? segOn : segOff}
       >
         {t('selected')}
-      </button>
-    </div>
+      </RadioItem>
+    </RadioGroup>
   )
 
   const allAgentsSummary =
@@ -325,6 +325,7 @@ export function AgentCallVisibility({
             />
           )}
           <input
+            aria-label={t('searchAgents')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onFocus={() => setOpen(true)}

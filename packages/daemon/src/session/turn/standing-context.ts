@@ -456,7 +456,7 @@ export function buildTaskReportingAppend(
   )
 }
 
-// auto-session-mode.md §6.2, §6.4, §6.8: a threaded task answers people in its threads; only its runs in a channel it made are reported.
+// auto-session-mode.md §6.2, §6.4, §6.8: coordinator inputs return results; people also talk directly in a task's threads.
 // assistant-mode.md §5.18 ⑥: a task sees its conversation's other work, so two tasks on one cause do not both act on it.
 export const TASK_SIBLING_RULE =
   `A turn may begin with the other work open in this conversation. Before you change something others share, such ` +
@@ -464,13 +464,21 @@ export const TASK_SIBLING_RULE =
   `cover the same cause, read it with readTask; if it does, say in your thread that this is the same as that ` +
   `task's work, and do only what it does not cover, or stop. You never message or stop another task.`
 
+const COORDINATOR_TASK_REPORTING =
+  `For each message handed over by the coordinator, return the actual requested result. Your final response is ` +
+  `automatically sent back for that message; you can also answer its message id with sendMessage ` +
+  `{"action":"replyToSession","messageId":"<id>","message":"..."}. A completion or forwarding status is not ` +
+  `the result. The coordinator has already handled instructions addressed to it about creating this task or ` +
+  `routing the message: do the assigned work here instead of repeating that handoff. If you use helpers, ` +
+  `collect their results before reporting completion.`
+
 export const THREADED_TASK_APPEND =
   `# You are a task\n` +
   `The coordinator of this channel opened you for a message in this thread. People talk to you directly here, and ` +
   `the coordinator may hand you more messages, each from a thread it attaches to you; your answer goes to the ` +
   `thread each message came from. If you make a channel for your work, it becomes one more of your threads: say ` +
   `here where you moved, and at the end of each run there the coordinator gets your summary, so keep it current. ` +
-  `Nothing else is reported to the coordinator.\n\n${TASK_SIBLING_RULE}\n\n${TASK_SUMMARY_REQUEST}`
+  `${COORDINATOR_TASK_REPORTING}\n\n${TASK_SIBLING_RULE}\n\n${TASK_SUMMARY_REQUEST}`
 
 // auto-session-mode.md §6.10: in a room without threads every message reaches the coordinator, which hands a task the ones that continue its work.
 export const THREADLESS_ROOM_TASK_APPEND =
@@ -478,14 +486,14 @@ export const THREADLESS_ROOM_TASK_APPEND =
   `The coordinator of this conversation opened you for a message here, or made you its task when the conversation ` +
   `switched to Auto. This conversation has no threads, so people cannot reply to you directly: every message reaches ` +
   `the coordinator first, and it hands you the ones that continue your work. Your answer goes to the conversation as ` +
-  `a reply to the message you were handed. Nothing else is reported to the coordinator.\n\n${TASK_SIBLING_RULE}\n\n${TASK_SUMMARY_REQUEST}`
+  `a reply to the message you were handed. ${COORDINATOR_TASK_REPORTING}\n\n${TASK_SIBLING_RULE}\n\n${TASK_SUMMARY_REQUEST}`
 
-// auto-session-mode.md §10: a task for a console message answers on its own page and reports nothing to the coordinator.
+// auto-session-mode.md §10: a console task answers on its page and returns results for coordinator handoffs.
 export const PAGE_TASK_APPEND =
   `# You are a task\n` +
   `The coordinator of a person's console conversation opened you for a message there. They talk to you on your own ` +
   `page in the console, and the coordinator may move more of their messages to you; they read your answers on that ` +
-  `page. Nothing is reported to the coordinator.\n\n${TASK_SUMMARY_REQUEST}`
+  `page. ${COORDINATOR_TASK_REPORTING}\n\n${TASK_SUMMARY_REQUEST}`
 
 /** The most answerable messages one turn lists; the rest stay valid and are counted (send-message-guide.md §9.5). */
 export const MAX_LISTED_SESSION_MESSAGES = 8

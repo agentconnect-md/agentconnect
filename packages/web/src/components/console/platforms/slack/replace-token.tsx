@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import type { BotDto } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
 import { slackApi } from './api'
@@ -54,15 +54,9 @@ export function SlackReplaceTokenModal({
         void submit()
       }}
     >
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="key-round" size={15} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button type="button" className="iconbtn" aria-label={t('cancel')} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="key-round" tone="brand" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <SlackBotTokenField value={token} onChange={setToken} invalid={token.trim() !== '' && !valid} autoFocus />
         {err && (

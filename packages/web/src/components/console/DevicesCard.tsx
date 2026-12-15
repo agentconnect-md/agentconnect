@@ -17,7 +17,7 @@ import {
   type OrgDto
 } from '@/lib/api'
 import { profileKeys } from '@/lib/swr-keys'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { useModal } from '@/components/console/ModalProvider'
 import {
@@ -236,15 +236,9 @@ function RenameDeviceModal({
   }
   return (
     <Dialog onClose={onClose} busy={busy} className="max-w-[440px]" ariaLabel={t('renameTitle')}>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="pencil" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('renameTitle')}</span>
-        <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={busy} onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="pencil" tone="brand">
+        {t('renameTitle')}
+      </DialogHeader>
       <form
         onSubmit={(e) => {
           e.preventDefault()

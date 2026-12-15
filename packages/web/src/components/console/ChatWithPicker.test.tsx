@@ -72,7 +72,7 @@ const mount = (ui: React.ReactNode) => {
 }
 const q = <T extends Element = HTMLElement>(sel: string) => container!.querySelector<T & HTMLElement>(sel)!
 const click = (el: HTMLElement) => act(() => el.click())
-const state = () => q('[data-state]').textContent
+const state = () => q('output[data-state]').textContent
 const open = () => click(q('[data-chat-with]'))
 
 afterEach(() => {

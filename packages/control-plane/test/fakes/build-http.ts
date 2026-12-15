@@ -666,6 +666,7 @@ export function buildHttpApp(
     clock,
     repos: {
       daemonAdmission: new PgDaemonAdmissionRepo(prisma),
+      daemon: daemonRepo,
       agent: agentRepo,
       assignment: new PgAssignmentRepo(prisma),
       memberSet: memberSets,

@@ -35,6 +35,7 @@ import { AgentIconView } from '@/components/marks'
 import type { AgentIcon } from '@/lib/agent-icon'
 import { SEARCH_PAGES, navVisible, type ConsolePage } from './nav'
 import { useNavHolds } from './useNavHolds'
+import { isImeKey } from '@/lib/ime'
 
 type SearchKind = 'agent' | 'daemon' | 'schedule' | 'decision' | 'session' | 'page' | 'setting'
 
@@ -438,6 +439,7 @@ export function GlobalSearch({
   }, [])
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(e)) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       if (flat.length) setSel((selClamped + 1) % flat.length)
@@ -510,6 +512,7 @@ export function GlobalSearch({
           <div className="box-border flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-(--border-strong) px-3 shadow-(--focus-shadow)">
             <Icon name="search" size={18} color="var(--text-tertiary)" />
             <input
+              aria-label={t('placeholder')}
               ref={inputRef}
               value={q}
               placeholder={t('placeholder')}
@@ -650,6 +653,7 @@ export function GlobalSearch({
       <div className={open ? 'search focus' : 'search'}>
         <Icon name="search" size={16} color="var(--text-tertiary)" />
         <input
+          aria-label={t('placeholder')}
           ref={inputRef}
           className="srinput"
           placeholder={t('placeholder')}

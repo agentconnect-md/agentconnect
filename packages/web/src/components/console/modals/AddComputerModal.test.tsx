@@ -127,6 +127,7 @@ describe('AddComputerModal', () => {
     mocks.fetchComputerRegistration.mockResolvedValue({ registrationId: 'r1', computerId: null })
     const host = await render()
     const input = host.querySelector<HTMLInputElement>('input.inp')!
+    expect([...input.labels!].map((label) => label.textContent)).toEqual(['Name · optional'])
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'lab desk')
       input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -139,6 +140,7 @@ describe('AddComputerModal', () => {
     mocks.createComputerRegistration.mockResolvedValue(registration)
     mocks.fetchComputerRegistration.mockResolvedValue({ registrationId: 'r1', computerId: null })
     const host = await render()
+    expect(host.querySelector('[role="tablist"]')!.getAttribute('aria-label')).toBe('Install method')
     act(() => button('Docker').click())
     expect(host.textContent).toContain('Docker')
     expect(host.textContent).toContain(

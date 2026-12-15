@@ -229,7 +229,7 @@ type Sendable = Channel & {
 /** What a guild channel exposes for deciding who may view it. */
 interface DiscordViewable {
   type?: ChannelType
-  guild?: { roles?: { everyone?: unknown } } | null
+  guild?: { roles?: { everyone?: unknown }; features?: readonly string[] } | null
   permissionsFor?: (role: never) => { has(flag: bigint): boolean } | null
 }
 
@@ -240,6 +240,20 @@ export function privacyOf(c: DiscordViewable | null | undefined): { isPrivate?: 
   const everyone = c.guild?.roles?.everyone
   const perms = everyone && typeof c.permissionsFor === 'function' ? c.permissionsFor(everyone as never) : null
   return perms ? { isPrivate: !perms.has(PermissionFlagsBits.ViewChannel) } : {}
+}
+
+// Discovery proves open admission; the actual channel and its parent still need @everyone read access.
+export function publiclyJoinable(c: DiscordViewable | null | undefined): boolean {
+  if (
+    !c ||
+    c.type === undefined ||
+    !c.guild?.features?.includes('DISCOVERABLE') ||
+    c.guild.features.includes('INVITES_DISABLED') ||
+    privacyOf(c).isPrivate !== false
+  )
+    return false
+  const everyone = c.guild.roles?.everyone
+  return !!everyone && c.permissionsFor?.(everyone as never)?.has(PermissionFlagsBits.ReadMessageHistory) === true
 }
 
 export class DiscordConnection implements PlatformConnection {
@@ -986,11 +1000,15 @@ export class DiscordConnection implements PlatformConnection {
     }
   }
 
-  async getChannelInfo(channel: string): Promise<{
+  async getChannelInfo(
+    channel: string,
+    opts?: { thread?: string }
+  ): Promise<{
     id: string
     name?: string
     isIm?: boolean
     isPrivate?: boolean
+    publiclyJoinable?: boolean
     parentId?: string
     parentName?: string
     spaceId?: string
@@ -998,7 +1016,8 @@ export class DiscordConnection implements PlatformConnection {
     user?: string
     topic?: string
   }> {
-    const ch = await this.client.channels.fetch(channel).catch(() => null)
+    const target = opts?.thread || channel
+    const ch = await this.client.channels.fetch(target, opts ? { force: true } : undefined).catch(() => null)
     const c = ch as
       | (Channel & {
           name?: string
@@ -1012,14 +1031,14 @@ export class DiscordConnection implements PlatformConnection {
         })
       | null
     const isIm = typeof c?.isDMBased === 'function' ? c.isDMBased() : false
-    // A thread's own name is the turn title the bot generated; readers that want the
-    // enclosing channel ("#general") get it as `parentId`/`parentName`.
+    // A thread keeps its own name; parentId/parentName identify the enclosing channel.
     const isThread = typeof c?.isThread === 'function' && c.isThread()
     const parentId = isThread && c?.parentId ? c.parentId : undefined
-    const parentName = parentId ? await this.channelName(parentId) : undefined
-    // The guild this conversation sits in. A bot in several servers reaches a
-    // "#general" in each of them, so the console can only tell the rows apart by
-    // the server that encloses them. DMs have no guild.
+    const parent = parentId
+      ? await this.client.channels.fetch(parentId, opts ? { force: true } : undefined).catch(() => null)
+      : undefined
+    const parentName = (parent as (Channel & { name?: string }) | null | undefined)?.name
+    // Guild identity distinguishes same-named channels in different servers; DMs have none.
     const spaceId = c?.guild?.id ?? c?.guildId ?? undefined
     const spaceName = c?.guild?.name
     return {
@@ -1033,14 +1052,12 @@ export class DiscordConnection implements PlatformConnection {
       // A 1:1 DM names the person it is with.
       ...(isIm && c?.recipientId ? { user: c.recipientId } : {}),
       ...(isIm ? {} : privacyOf(ch as DiscordViewable | null)),
+      publiclyJoinable:
+        !isIm &&
+        publiclyJoinable(ch as DiscordViewable | null) &&
+        (!isThread || publiclyJoinable(parent as DiscordViewable | null)),
       ...(c?.topic ? { topic: c.topic } : {})
     }
-  }
-
-  /** Name of one channel id (cache-first via channels.fetch), undefined if unreachable. */
-  private async channelName(channel: string): Promise<string | undefined> {
-    const ch = await this.client.channels.fetch(channel).catch(() => null)
-    return (ch as (Channel & { name?: string }) | null)?.name
   }
 
   /** Discord bots cannot cheaply enumerate a channel's full member list — return []

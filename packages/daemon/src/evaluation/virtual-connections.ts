@@ -252,6 +252,11 @@ export class VirtualSlackConnection implements PlatformConnection {
 
   async stop(): Promise<void> {}
 
+  /** A virtual connection holds no socket, so it is never down. */
+  get socketDown(): boolean {
+    return false
+  }
+
   private record(
     kind: OutboundEffectKind,
     channel: string,

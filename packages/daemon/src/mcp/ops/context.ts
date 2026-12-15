@@ -130,12 +130,16 @@ export interface MessageGateway {
   /** Enter a public conversation the bot is not in; offered only where a bot can join one by itself (Slack). */
   joinChannel?(channel: string): Promise<void>
   /** `user` is the counterpart of a 1:1 direct conversation, where the platform names one. */
-  getChannelInfo(channel: string): Promise<{
+  getChannelInfo(
+    channel: string,
+    opts?: { thread?: string; signal?: AbortSignal }
+  ): Promise<{
     id: string
     name?: string
     isIm?: boolean
     isMpim?: boolean
     isPrivate?: boolean
+    publiclyJoinable?: boolean
     user?: string
     externalReason?: PlatformChannelInfo['externalReason']
     topic?: string

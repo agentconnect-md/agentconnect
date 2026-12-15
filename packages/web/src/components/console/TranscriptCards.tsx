@@ -7,6 +7,7 @@ import { type ElicitAnswerValue, type ElicitFieldSpec } from '@/lib/data'
 import { Icon } from '@/components/ui'
 import { foldCustomAnswers, planLabel, typedInvalidReason } from '@/components/console/session-work'
 import type { FmtStep } from '@/components/console/transcript-steps'
+import { isImeKey } from '@/lib/ime'
 
 // How a plan entry reads: ACP's three statuses, an unknown one treated as not yet started.
 const PLAN_PENDING = { icon: 'circle', color: 'var(--text-disabled)', text: 'text-(--text-secondary)' }
@@ -679,7 +680,8 @@ export function ElicitationCard({ step, onAnswer }: { step: FmtStep; onAnswer?: 
                 {...(elicit.text?.maxLength !== undefined ? { maxLength: elicit.text.maxLength } : {})}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && onAnswer && !invalid) onAnswer(elicit.number ? Number(draft) : draft)
+                  if (e.key === 'Enter' && onAnswer && !invalid && !isImeKey(e))
+                    onAnswer(elicit.number ? Number(draft) : draft)
                 }}
               />
               {invalid && (

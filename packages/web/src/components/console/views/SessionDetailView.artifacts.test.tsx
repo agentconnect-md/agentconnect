@@ -372,6 +372,7 @@ function setViewport(mobile: boolean) {
 
 const text = () => container?.textContent ?? ''
 const q = (selector: string) => container?.querySelector<HTMLElement>(selector) ?? null
+const qa = (selector: string) => [...(container?.querySelectorAll<HTMLElement>(selector) ?? [])]
 async function click(selector: string) {
   const target = q(selector)
   if (!target) throw new Error(`no ${selector}`)
@@ -529,7 +530,7 @@ function publishLive(artifactId: string, revision: number, title = 'Runbook') {
 }
 const openedArtifacts = () => nav.replaced.filter((href) => href.includes('artifact='))
 
-describe('the viewer opening by itself (artifacts.md §11.2, D23)', () => {
+describe('nothing opens the viewer by itself (artifacts.md §11.2, D52)', () => {
   it('leaves the cards already in the conversation closed', async () => {
     conversation()
     nav.search = `thread=${ROOT}`
@@ -540,22 +541,23 @@ describe('the viewer opening by itself (artifacts.md §11.2, D23)', () => {
     expect(viewer()).toBeNull()
   })
 
-  it('opens a card that arrives in the main conversation in the dock’s Artifacts tab', async () => {
+  it('leaves a card that arrives in the main conversation closed', async () => {
     conversation()
     await open()
+    const before = qa('[data-transcript-scroll] [data-testid="artifact-card"]').length
     publishLive(RUNBOOK, 1)
     await open()
-    expect(nav.replaced.at(-1)).toBe(`/acme/sessions/session-1?artifact=${RUNBOOK}&artifactRevision=1`)
     await open()
-    expect(q('[data-dock-tab="artifacts"]')?.getAttribute('aria-selected')).toBe('true')
-    expect(viewer()?.dataset.variant).toBe('dock')
-    expect(conversationHidden()).toBe(false)
+    expect(qa('[data-transcript-scroll] [data-testid="artifact-card"]').length).toBe(before + 1)
+    expect(openedArtifacts()).toEqual([])
+    expect(viewer()).toBeNull()
   })
 
-  it('opens a card that arrives in a task thread in the left pane', async () => {
+  it('leaves a card that arrives in a task thread closed', async () => {
     conversation()
     nav.search = `thread=${ROOT}`
     await open()
+    const before = qa(`[data-thread-panel="${ROOT}"] [data-testid="artifact-card"]`).length
     wire.threadReplies = [
       ...wire.threadReplies,
       {
@@ -572,37 +574,9 @@ describe('the viewer opening by itself (artifacts.md §11.2, D23)', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     await settle()
-    expect(nav.replaced.at(-1)).toBe(
-      `/acme/sessions/session-1?thread=${ROOT}&artifact=${RUNBOOK}&artifactRevision=1&artifactIn=pane`
-    )
-  })
-
-  it('does not reopen an artifact the person closed at that revision', async () => {
-    conversation()
-    await open()
-    publishLive(RUNBOOK, 1)
-    await open()
-    await open()
-    await click('[data-artifact-viewer-close]')
-    expect(nav.search).toBe('')
-    // The same card again, as its saved row replaces the stream.
-    wire.live = []
-    wire.messages = [
-      ...wire.messages,
-      row(3, 'sam', 'And a runbook'),
-      row(4, 'agent-1', `Done.\n[artifact: ${RUNBOOK} r1 "Runbook"]`)
-    ]
-    await open()
-    expect(nav.search).toBe('')
-  })
-
-  it('never opens by itself on a phone', async () => {
-    setViewport(true)
-    conversation()
-    await open()
-    publishLive(RUNBOOK, 1)
-    await open()
+    expect(qa(`[data-thread-panel="${ROOT}"] [data-testid="artifact-card"]`).length).toBe(before + 1)
     expect(openedArtifacts()).toEqual([])
+    expect(viewer()).toBeNull()
   })
 })
 

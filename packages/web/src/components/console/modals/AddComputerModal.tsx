@@ -1,7 +1,8 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
 // Add Computer (computer-use.md §3.6): mint a one-time registration token on open and wait for the desktop to come online.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Tabs, TabList, TabTrigger, TabPanel } from '@/components/ui/Tabs'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import {
@@ -19,6 +20,7 @@ import { useConsoleData } from '@/lib/data-context'
 import { Spinner } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 /** How often the dialog asks whether the desktop has registered and connected. */
 export const REGISTRATION_POLL_MS = 3000
@@ -26,6 +28,7 @@ export const REGISTRATION_POLL_MS = 3000
 const KINDS: InstallKind[] = ['desktop', 'docker']
 
 export default function AddComputerModal({ onClose }: { onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Computers.add')
   const ago = useAgo()
   const router = useRouter()
@@ -127,38 +130,38 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name="monitor" size={17} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-      </div>
+      <DialogHeader icon="monitor" tone="neutral" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="mb-[14px] font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)">
           {t('description')}
         </p>
-        <div className="overflow-hidden rounded-[9px] border border-(--gray-800) bg-(--gray-1000)">
-          <div role="tablist" className="flex items-stretch border-b border-(--gray-800)">
-            {KINDS.map((value) => (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                aria-selected={kind === value}
-                onClick={() => {
-                  setKind(value)
-                  setCopied(false)
-                }}
-                className={`inline-flex cursor-pointer items-center gap-[6px] border-0 border-b-2 bg-transparent px-[13px] py-[9px] font-mono text-[11px] font-medium leading-normal ${
-                  kind === value
-                    ? 'border-(--magenta-300) text-[#cdd6e0]'
-                    : 'border-transparent text-(--text-inverse-dim) hover:text-[#cdd6e0]'
-                }`}
-              >
-                <Icon name="terminal" size={13} />
-                {t(`kind.${value}`)}
-              </button>
-            ))}
+        <Tabs
+          value={kind}
+          onValueChange={(next) => {
+            setKind(next as InstallKind)
+            setCopied(false)
+          }}
+          className="overflow-hidden rounded-[9px] border border-(--gray-800) bg-(--gray-1000)"
+        >
+          <div className="flex items-stretch border-b border-(--gray-800)">
+            <TabList className="flex items-stretch" aria-label={t('installMethod')}>
+              {KINDS.map((value) => (
+                <TabTrigger
+                  value={value}
+                  key={value}
+                  className={`inline-flex cursor-pointer items-center gap-[6px] border-0 border-b-2 bg-transparent px-[13px] py-[9px] font-mono text-[11px] font-medium leading-normal ${
+                    kind === value
+                      ? 'border-(--magenta-300) text-[#cdd6e0]'
+                      : 'border-transparent text-(--text-inverse-dim) hover:text-[#cdd6e0]'
+                  }`}
+                >
+                  <Icon name="terminal" size={13} />
+                  {t(`kind.${value}`)}
+                </TabTrigger>
+              ))}
+            </TabList>
             <button
               type="button"
               onClick={() => void copy()}
@@ -169,7 +172,9 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
               {copied ? t('copied') : t('copy')}
             </button>
           </div>
-          <div
+          <TabPanel
+            value={kind}
+            values={KINDS}
             data-install-command
             className="break-all px-[14px] py-[13px] font-mono text-[12px] leading-[1.7] text-[#cdd6e0]"
           >
@@ -182,8 +187,8 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
             ) : (
               <span className="text-(--text-inverse-dim)">{t('minting')}</span>
             )}
-          </div>
-        </div>
+          </TabPanel>
+        </Tabs>
         <p className="mt-[8px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
           {t(`kindHint.${kind}`)}
           {registration && !expired && ` ${t('expires', { when: ago(registration.expiresAt) })}`}
@@ -229,10 +234,11 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
         )}
         {/* The name rides in the command, so it only counts until the desktop registers. */}
         <div className="fld mt-[14px]">
-          <span className="fldlbl">
+          <label className="fldlbl" htmlFor={`${fid}-name`}>
             {t('name')} <span className="font-normal text-(--text-tertiary)">· {t('optional')}</span>
-          </span>
+          </label>
           <input
+            id={`${fid}-name`}
             className="inp"
             value={name}
             maxLength={120}

@@ -10,6 +10,7 @@
 // Integrations page (IntegrationsView), which unlike Settings is reachable in
 // no-auth mode.
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -407,35 +408,17 @@ function AgentVisibilityCard({
             {selected?.sub}
           </div>
         </div>
-        <div
-          className="pillbar self-start desktop:flex-none desktop:self-auto"
-          role="radiogroup"
-          aria-label={t('title')}
-          aria-busy={busy}
+        <Segmented
+          ariaLabel={t('title')}
+          value={policy}
+          onChange={setPolicy}
+          options={options.map(({ key, label }) => ({ value: key, label }))}
+          busy={busy}
+          disabled={disabled}
           title={isOwner ? undefined : t('ownerOnly')}
-        >
-          {options.map((option) => (
-            <button
-              key={option.key}
-              type="button"
-              role="radio"
-              disabled={disabled}
-              aria-checked={policy === option.key}
-              onClick={() => void setPolicy(option.key)}
-              className={
-                policy === option.key
-                  ? disabled
-                    ? 'pill on cursor-not-allowed opacity-50'
-                    : 'pill on'
-                  : disabled
-                    ? 'pill cursor-not-allowed opacity-50'
-                    : 'pill'
-              }
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+          className="self-start desktop:flex-none desktop:self-auto"
+          itemClassName="disabled:cursor-not-allowed disabled:opacity-50"
+        />
       </div>
       {error && (
         <div
@@ -853,8 +836,8 @@ export default function SettingsView() {
   return (
     <div className="wrap max-w-[900px] max-desktop:p-4">
       {/* Same strip as the agent detail tabs: `.tab` on desktop, a full-bleed scrollable row on a phone. */}
-      <div
-        role="tablist"
+      <nav
+        aria-label={t('navLabel')}
         className="flex gap-6 overflow-x-auto border-b border-(--border-default) bg-(--surface-card) px-4 [-webkit-overflow-scrolling:touch] max-desktop:-mx-4 max-desktop:-mt-4 desktop:gap-0 desktop:overflow-x-visible desktop:bg-transparent desktop:px-0"
       >
         {tabs.map((id) => {
@@ -863,8 +846,7 @@ export default function SettingsView() {
             <Link
               key={id}
               href={orgPath(settingsTabHref(id))}
-              role="tab"
-              aria-selected={on}
+              aria-current={on ? 'page' : undefined}
               className={`${on ? 'tab on' : 'tab'} whitespace-nowrap no-underline max-desktop:-mb-px max-desktop:mr-0 max-desktop:flex-none max-desktop:border-solid max-desktop:border-b-2 max-desktop:px-0 max-desktop:pt-3 max-desktop:pb-[10px] max-desktop:text-[14px] ${
                 on
                   ? 'max-desktop:border-b-(--brand) max-desktop:after:hidden'
@@ -875,7 +857,7 @@ export default function SettingsView() {
             </Link>
           )
         })}
-      </div>
+      </nav>
 
       {/* Card ids are GlobalSearch anchor targets — keep in sync with nav.ts SETTING_CARDS. */}
       {tab === 'general' && (

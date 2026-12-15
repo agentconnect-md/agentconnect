@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { mentionQueryAt, mentionSpanEnd } from '@/lib/conversation-addressing'
 import { caretCoordinates } from '@/components/console/caret-coordinates'
+import { isImeKey } from '@/lib/ime'
 
 export interface MentionCandidate {
   id: string
@@ -222,7 +223,7 @@ export function useMentionAutocomplete<T extends MentionCandidate>(params: {
     // An IME candidate window uses Enter/arrows too (to confirm/navigate a
     // composition) — let those through untouched instead of the picker
     // hijacking them while composing.
-    if (event.nativeEvent.isComposing) return false
+    if (isImeKey(event)) return false
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setActiveIndex((i) => nextSelectableIndex(matches, i, 1))

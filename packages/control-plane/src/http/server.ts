@@ -1,4 +1,5 @@
 import { MEMORY_ENTRY_REF_MAX_LENGTH } from '@agentconnect.md/protocol'
+import { pathOnlyRequestLog } from '@agentconnect.md/observability'
 /**
  * `http/server.ts` (design §2.1) — `buildHttpServer(deps)`: the C2 BFF Fastify
  * instance. Installs the zod type provider (validator + bigint-safe serializer),
@@ -107,16 +108,18 @@ import type { CpRouteScope } from '../platforms/provider.js'
 import { controlPlaneOtelFastifyPlugin } from '../observability.js'
 import { releaseTag } from '../package-version.js'
 
+const requestLog = pathOnlyRequestLog()
+
 export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {}): FastifyInstance {
   // Opaque entry refs must reach schema validation instead of failing the router's shorter default limit.
   const app = Fastify({
-    logger: false,
-    ...opts,
+    ...requestLog.serverOptions(opts),
     routerOptions: {
       ...opts.routerOptions,
       maxParamLength: Math.max(opts.routerOptions?.maxParamLength ?? 100, MEMORY_ENTRY_REF_MAX_LENGTH)
     }
   })
+  app.setNotFoundHandler(requestLog.notFound)
 
   /**
    * Every registered platform's route plugins for one mount scope

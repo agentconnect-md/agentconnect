@@ -31,6 +31,7 @@ import { useProfile } from '@/lib/profile'
 import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // Must match the CP's CreateConnectorConnectionBody rule (≤32, alphanumeric-led).
 const CONNECTION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/
@@ -66,23 +67,23 @@ export function ConnectorsModal({
 
   return (
     <>
-      <div className="modalhead">
-        {provider ? (
-          <button className="iconbtn" onClick={() => setSelected(null)} aria-label={t('backToConnectors')}>
+      <DialogHeader
+        icon={provider ? undefined : 'blocks'}
+        tone="brand"
+        leading={
+          <button
+            type="button"
+            className="iconbtn"
+            onClick={() => setSelected(null)}
+            aria-label={t('backToConnectors')}
+          >
             <Icon name="arrow-left" size={16} />
           </button>
-        ) : (
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-            <Icon name="blocks" size={16} color="var(--brand)" />
-          </span>
-        )}
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {provider ? provider.displayName : t('addConnectors')}
-        </span>
-        <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+        }
+        onClose={onClose}
+      >
+        {provider ? provider.displayName : t('addConnectors')}
+      </DialogHeader>
 
       <div className="modalbody">
         {error ? (

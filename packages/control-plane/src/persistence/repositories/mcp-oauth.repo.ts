@@ -51,6 +51,7 @@ function toRecord(row: McpProviderOauth): McpProviderOauthRecord {
     clientSource: row.clientSource as McpOauthClientSource,
     issParameterSupported: row.issParameterSupported,
     clientSecretAuth: row.clientSecretAuth as McpOauthClientSecretAuth,
+    promptConsent: row.promptConsent,
     status: row.status as McpProviderOauthStatus,
     connectedByUserId: row.connectedByUserId,
     accessExpiresAt: row.accessExpiresAt,
@@ -100,7 +101,8 @@ export class PgMcpProviderOauthRepo implements McpProviderOauthRepo {
       clientId: input.clientId,
       clientSource: input.clientSource,
       issParameterSupported: input.issParameterSupported,
-      clientSecretAuth: input.clientSecretAuth
+      clientSecretAuth: input.clientSecretAuth,
+      promptConsent: input.promptConsent
     }
     return this.prisma.$transaction(async (tx) => {
       const row = await tx.mcpProviderOauth.upsert({

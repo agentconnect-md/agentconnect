@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { AgentReadAccessOk, ArtifactGeneralAccess, ArtifactInitiator } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
-import { agentAndSession, channelSession, harness, makeUser, publish } from '../fixtures/artifacts.js'
+import { agentAndSession, channelSession, harness, makeUser, manifestOf, publish } from '../fixtures/artifacts.js'
 import { ArtifactRefusal, type ArtifactServiceDeps } from '../../src/artifacts/service.js'
 import { withEntry } from '../../src/authorization/artifact-roles.js'
 import { PgArtifactRepo, PgUserRepo } from '../../src/persistence/index.js'
@@ -45,6 +45,56 @@ const displayName = async (userId: string) => {
 }
 
 describe('general access from the agent (artifacts.md §7.2)', () => {
+  it('uses the confirmed organization channel default for an unlinked sender without granting that sender member authority', async () => {
+    const { h, dana, bob } = await world()
+    const { agent } = await agentAndSession({ ownerIdentity: `user:${dana}` })
+    const { sessionId } = await channelSession(agent.id)
+    const initiator = chat('U-unlinked')
+    const begin = await h.service.begin(DEFAULT_ORG_ID, agent, {
+      agentId: agent.id,
+      sessionId,
+      initiator,
+      organizationConversation: true,
+      title: 'Unlinked sender report',
+      manifest: manifestOf(['index.html', '<p>report</p>']),
+      network: 'cluster',
+      idempotencyKey: `unlinked-${randomUUID()}`
+    })
+    h.upload(begin)
+    const result = await h.service.complete(DEFAULT_ORG_ID, {
+      agentId: agent.id,
+      artifactId: begin.artifactId,
+      revision: begin.revision
+    })
+    expect(result.access).toMatchObject({
+      owner: 'unlinked',
+      generalAccess: { tier: 'organization', role: 'viewer', listed: true },
+      public: false
+    })
+    expect(result.publicLink).toBeUndefined()
+    expect((await artifactRow(result.artifactId)).ownerIdentity).toBe('slack:T-EXAMPLE:U-unlinked')
+    expect(await latestLinks(result.artifactId)).toEqual([])
+    const req = { agentId: agent.id, sessionId, artifactId: result.artifactId, network: 'cluster' as const }
+    expect((await h.service.fetch(DEFAULT_ORG_ID, { ...req, initiator: console_(bob) })).downloads).toHaveLength(1)
+    expect((await refusal(h.service.fetch(DEFAULT_ORG_ID, { ...req, initiator }))).reason).toBe('no-member-authority')
+    const folder = await h.service.createFolder(DEFAULT_ORG_ID, {
+      agentId: agent.id,
+      sessionId,
+      initiator,
+      organizationConversation: true,
+      name: 'Unlinked sender folder'
+    })
+    expect(folder.access).toMatchObject({
+      owner: 'unlinked',
+      generalAccess: { tier: 'organization', role: 'viewer' },
+      public: false
+    })
+    expect(folder.publicLink).toBeUndefined()
+    expect((await h.service.listFolders(DEFAULT_ORG_ID, { agentId: agent.id, sessionId, initiator })).folders).toEqual(
+      []
+    )
+  })
+
   it('sets each tier as the share dialog does, turning the public latest link on and off with Anyone with the link', async () => {
     const { h, dana } = await world()
     const own = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })

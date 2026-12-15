@@ -276,8 +276,8 @@ describe('repository dropdown', () => {
     expect(trigger()?.getAttribute('aria-expanded')).toBe('true')
     const github = within('[data-repository-authorization="r1"]')
     expect(github?.querySelector('a')?.getAttribute('href')).toBe('https://github.com/example-org/tools')
-    expect(segment(github, 'Read only')?.getAttribute('aria-pressed')).toBe('true')
-    expect(segment(github, 'Read & write')?.getAttribute('aria-pressed')).toBe('false')
+    expect(segment(github, 'Read only')?.getAttribute('aria-checked')).toBe('true')
+    expect(segment(github, 'Read & write')?.getAttribute('aria-checked')).toBe('false')
     expect(github?.querySelector('button[aria-label="Checkout for example-org/tools"]')?.textContent).toBe('Always')
     // A GitLab row has no instance URL on the card to link to.
     const gitlab = within('[data-repository-authorization="r2"]')
@@ -285,7 +285,7 @@ describe('repository dropdown', () => {
     expect(gitlab?.textContent).toContain('example-group/docs')
     const installation = within('[data-installation-grant="12345"]')
     expect(installation?.textContent).toContain('All of acme')
-    expect(segment(installation, 'Read & write')?.getAttribute('aria-pressed')).toBe('true')
+    expect(segment(installation, 'Read & write')?.getAttribute('aria-checked')).toBe('true')
     expect(installation?.querySelector('button[aria-label="Checkout for acme"]')?.textContent).toBe('On demand')
   })
 
@@ -381,7 +381,7 @@ describe('repository dropdown', () => {
     await render(agent({ mode: 'scratch' }))
     await open()
     const row = within('[data-repository-authorization="r1"]')
-    expect(row?.querySelectorAll('button[aria-pressed="true"]').length).toBe(0)
+    expect(row?.querySelectorAll('button[aria-checked="true"]').length).toBe(0)
     expect(segment(row, 'Read only')?.disabled).toBe(true)
     await act(async () => segment(row, 'Read & write')?.click())
     expect(mocks.updateAgentRepo).toHaveBeenCalledWith('agent-a', 'r1', { access: 'write' })
@@ -464,7 +464,7 @@ describe('repository dropdown', () => {
     const row = within('[data-installation-grant="12345"]')
 
     expect(segment(row, 'Read & write')?.disabled).toBe(true)
-    expect(segment(row, 'Read & write')?.closest('[role="group"]')?.parentElement?.title).toBe(
+    expect(segment(row, 'Read & write')?.closest('[role="radiogroup"]')?.parentElement?.title).toBe(
       'Only organization owners can authorize or revoke an installation'
     )
     expect(row?.querySelector<HTMLButtonElement>('button[aria-label="Checkout for acme"]')?.disabled).toBe(true)

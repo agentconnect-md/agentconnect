@@ -110,8 +110,10 @@ async function boot(mode: Mode, platform: Platform = 'slack') {
   await daemon.start()
   const d = daemon as any
   const calls: NormalizedMessage[] = []
-  d.dispatch = vi.fn(async (_agentId: string, msg: NormalizedMessage) => {
+  d.dispatch = vi.fn(async (_agentId: string, msg: NormalizedMessage, ...args: unknown[]) => {
     calls.push(msg)
+    const opts = args[3] as { onAdmission?: (result: { accepted: boolean }) => void } | undefined
+    opts?.onAdmission?.({ accepted: true })
     return null
   })
   const scope: string = d.transportScopeForIntegrationIds(['int-bot-a'])

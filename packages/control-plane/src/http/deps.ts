@@ -244,6 +244,8 @@ export interface HttpDeps {
   clock: Clock
   repos: {
     daemonAdmission: import('../persistence/ports.js').DaemonAdmissionRepo
+    /** Heartbeat reports read back for the console: which integrations a live daemon says are disconnected. */
+    daemon: Pick<import('../persistence/ports.js').DaemonRepo, 'disconnectedIntegrations'>
     agent: AgentRepo
     assignment: AssignmentRepo
     /** CP-commanded daemon restart/upgrade tracking (cli-daemon-split.md §7) — the

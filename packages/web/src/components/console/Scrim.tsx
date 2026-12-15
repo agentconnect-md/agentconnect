@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, type MouseEventHandler, type ReactNode } from 'react'
+import { isImeKey } from '@/lib/ime'
 
 type Layer = { dismiss: () => void }
 
@@ -9,7 +10,7 @@ const layers: Layer[] = []
 
 function onKeyDown(event: KeyboardEvent) {
   // An open menu inside the dialog claims Escape by preventing it; an IME uses it to cancel composition.
-  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+  if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event)) return
   const top = layers.at(-1)
   if (!top) return
   event.preventDefault()
@@ -39,7 +40,7 @@ export function EscapeLayer({ onEscape }: { onEscape: (() => void) | undefined }
   return null
 }
 
-/** The `.scrim` backdrop of a dialog, closing it on Escape; a click whose press began inside the dialog (a drag out) is ignored. */
+/** The `.scrim` backdrop `Dialog` is built on: Escape closes it, a drag out does not. A call site uses `Dialog`; only a lightbox takes this directly. */
 export function Scrim({
   onEscape,
   onClick,

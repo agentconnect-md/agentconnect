@@ -10,6 +10,7 @@ import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { LoadingState } from '@/components/marks'
+import { Dialog } from '@/components/ui/Dialog'
 import { useOrgs } from '@/lib/org-context'
 import { useDecisionsPrototype } from '@/lib/decisions/provider'
 import { errorParts } from '@/lib/decisions/binding'
@@ -130,12 +131,6 @@ export function DecisionRoutingModal({
     if (state.saved && state.phase !== 'saving') dispatch({ type: 'RESET', detail: state.saved })
     onClose()
   }, [state.saved, state.phase, dispatch, onClose])
-  useEffect(() => {
-    if (busy || historyOpen) return
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && close()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [busy, historyOpen, close])
 
   const rootDecision = decisions.find((entry) => entry.id === draft?.decisionId) ?? null
   const decision = rootDecision
@@ -381,19 +376,15 @@ export function DecisionRoutingModal({
     ? (decisions.find((entry) => entry.id === saved.config!.decisionId) ?? null)
     : null
   return createPortal(
-    <>
-      <div className="scrim" onClick={busy ? undefined : close}>
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${channelName} · ${tDecisions('binding.rulesTitleBare')}`}
-          className="modal max-w-[760px]"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {header}
-          <div className="modalbody">{body}</div>
-        </div>
-      </div>
+    <Dialog
+      onClose={close}
+      busy={busy}
+      dismissOnBackdrop
+      className="max-w-[760px]"
+      ariaLabel={`${channelName} · ${tDecisions('binding.rulesTitleBare')}`}
+    >
+      {header}
+      <div className="modalbody">{body}</div>
       {historyOpen && (
         <DecisionRoutingEvaluationsDrawer
           botId={botId}
@@ -407,7 +398,7 @@ export function DecisionRoutingModal({
           onClose={() => setHistoryOpen(false)}
         />
       )}
-    </>,
+    </Dialog>,
     document.body
   )
 }

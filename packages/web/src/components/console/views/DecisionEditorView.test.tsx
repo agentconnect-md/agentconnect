@@ -161,11 +161,11 @@ describe('DecisionEditorView', () => {
     expect(preview.mock.lastCall?.[0]).not.toHaveProperty('daemonId')
 
     await click(picker())
-    await click(document.body.querySelector('.fscrim'))
+    await click(document.body.querySelector('[data-anchored-flyout-backdrop]'))
     expect(picker()?.getAttribute('aria-expanded')).toBe('false')
     await click(picker())
     const options = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')]
-    expect(options.filter((option) => option.dataset.pool)).toHaveLength(1)
+    expect(options.filter((option) => option.querySelector('[data-pool]'))).toHaveLength(1)
     expect(document.body.textContent).not.toContain('Example pool node')
     expect(options.find((option) => option.textContent?.includes('Empty group'))?.disabled).toBe(true)
     expect(options.find((option) => option.textContent?.includes('Example machine'))).toBeTruthy()

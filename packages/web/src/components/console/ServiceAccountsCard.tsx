@@ -2,7 +2,7 @@
 
 // Owner-only Settings card for service accounts: org members that never sign in and act through keys an owner mints (daemon-api-key-auth.md §6).
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -22,7 +22,7 @@ import {
   type ServiceAccountRole
 } from '@/lib/api'
 import { consoleKeys } from '@/lib/swr-keys'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 
 const ROLES: ServiceAccountRole[] = ['collaborator', 'viewer']
@@ -114,6 +114,7 @@ function ServiceAccountFormModal({
   onClose: () => void
   onSaved: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Settings.serviceAccounts')
   const tRole = useTranslations('Settings.members.roles')
   const [name, setName] = useState(editing?.displayName ?? '')
@@ -155,21 +156,18 @@ function ServiceAccountFormModal({
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-          <Icon name="bot" size={16} color="var(--brand)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="bot" tone="brand" onClose={onClose}>
+        {title}
+      </DialogHeader>
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="flex flex-col gap-[6px]">
-            <span className="fldlbl">{editing ? t('displayName') : t('name')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-display-name`}>
+              {editing ? t('displayName') : t('name')}
+            </label>
             <input
+              id={`${fid}-display-name`}
               className="inp placeholder:text-(--text-tertiary)"
               placeholder={editing ? undefined : t('namePlaceholder')}
               value={name}
@@ -248,14 +246,7 @@ function ServiceAccountKeysModal({
   const source = { swrKey: consoleKeys.serviceAccountKeys(org.id, account.userId), ...api, serviceAccount: true }
   return (
     <Dialog onClose={onClose}>
-      <div className="modalhead">
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-          {t('keysTitle', { name: account.displayName })}
-        </span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader>{t('keysTitle', { name: account.displayName })}</DialogHeader>
       <div className="modalbody">
         <ApiKeysCard
           orgs={[org]}

@@ -7,7 +7,7 @@ import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { SQUARE_MARK_FILL_PCT } from '@/components/mark-box'
 import { AzureDevOpsMark, LoadingState } from '@/components/marks'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { CODE_HOST_PROJECTION } from '@/lib/code-hosts'
 import { docsPageUrl } from '@/lib/help-links'
 import { useOrgs } from '@/lib/org-context'
@@ -485,15 +485,15 @@ export default function AzureDevOpsCard({ canWrite }: { canWrite: boolean }) {
 
       {rotating && (
         <Dialog onClose={() => setRotating(null)} dismissOnBackdrop data-azure-devops-rotate={rotating.id}>
-          <div className="modalhead">
-            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--surface-sunken)">
-              <Icon name="key-round" size={16} />
-            </span>
-            <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('rotateTitle')}</span>
-            <button className="iconbtn" onClick={() => setRotating(null)} aria-label={t('close')}>
-              <Icon name="x" size={16} />
-            </button>
-          </div>
+          <DialogHeader
+            leading={
+              <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--surface-sunken)">
+                <Icon name="key-round" size={16} />
+              </span>
+            }
+          >
+            {t('rotateTitle')}
+          </DialogHeader>
           <div className="modalbody">
             <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
               {t('rotateBody', { repo: rotating.repoPath })}
@@ -528,17 +528,17 @@ export default function AzureDevOpsCard({ canWrite }: { canWrite: boolean }) {
 
       {disconnecting && connection && (
         <Dialog onClose={() => setDisconnecting(false)} dismissOnBackdrop>
-          <div className="modalhead">
-            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-              <span className="flex h-4 w-4 items-center justify-center">
-                <AzureDevOpsMark fillPct={100} />
+          <DialogHeader
+            leading={
+              <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
+                <span className="flex h-4 w-4 items-center justify-center">
+                  <AzureDevOpsMark fillPct={100} />
+                </span>
               </span>
-            </span>
-            <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('disconnectTitle')}</span>
-            <button className="iconbtn" onClick={() => setDisconnecting(false)} aria-label={t('close')}>
-              <Icon name="x" size={16} />
-            </button>
-          </div>
+            }
+          >
+            {t('disconnectTitle')}
+          </DialogHeader>
           <div className="modalbody">
             <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
               {t('disconnectBody', { organization: connection.organization })}

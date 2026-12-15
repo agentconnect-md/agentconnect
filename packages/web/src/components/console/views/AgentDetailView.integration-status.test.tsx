@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The agent page's integration pill: revoked, then rejected, then offline when nothing serves the agent, else connected.
+// The agent page's integration pill: revoked, then rejected, then offline when nothing serves the agent or its connection is down.
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { SWRConfig } from 'swr'
@@ -174,6 +174,18 @@ describe('AgentDetailView integration pill', () => {
       expect(pill.textContent).toBe('offline')
       expect(pill.className).toContain('bg-(--surface-active)')
       expect(pill.className).not.toContain('status-error')
+    }
+  })
+
+  it('reads offline while the daemon is up but reports the integration’s connection down', async () => {
+    mocks.agent = agentOn()
+    mocks.daemons = [daemon('online')]
+    mocks.integrations = [slackIntegration(false, { disconnected: true })]
+    const { mobile, desktop } = pills(await render())
+
+    for (const pill of [mobile, desktop]) {
+      expect(pill.textContent).toBe('offline')
+      expect(pill.className).toContain('bg-(--surface-active)')
     }
   })
 

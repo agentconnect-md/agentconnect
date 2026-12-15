@@ -1,15 +1,18 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import type { DaemonRow } from '@/lib/data'
 import { Button, Icon } from '@/components/ui'
+import { isImeKey } from '@/lib/ime'
+import { DialogHeader } from '@/components/ui/Dialog'
 
 // Type-to-confirm delete of an OFFLINE daemon. Removing it from the control plane
 // drops its keys + unplaces its agents; the daemon binary keeps running on the host
 // until stopped there. The CP refuses (409) if the daemon raced back online.
 export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonRow; onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Daemons.deleteModal')
   const { deleteDaemon, agents } = useConsoleData()
   const [confirm, setConfirm] = useState('')
@@ -37,15 +40,9 @@ export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonR
 
   return (
     <>
-      <div className="modalhead">
-        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-          <Icon name="trash" size={16} color="var(--status-error)" />
-        </span>
-        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-        <button className="iconbtn" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-      </div>
+      <DialogHeader icon="trash" tone="danger" onClose={onClose}>
+        {t('title')}
+      </DialogHeader>
       <div className="modalbody">
         <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
           {t('body', { daemon: daemon.name })}
@@ -59,8 +56,11 @@ export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonR
           </div>
         )}
         <div className="fld mt-4">
-          <span className="fldlbl">{t('typeToConfirm', { daemon: daemon.name })}</span>
+          <label className="fldlbl" htmlFor={`${fid}-type-to-confirm`}>
+            {t('typeToConfirm', { daemon: daemon.name })}
+          </label>
           <input
+            id={`${fid}-type-to-confirm`}
             autoFocus
             value={confirm}
             disabled={busy}
@@ -68,7 +68,7 @@ export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonR
             placeholder={daemon.name}
             onChange={(e) => setConfirm(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void onDelete()
+              if (e.key === 'Enter' && !isImeKey(e)) void onDelete()
             }}
             className="dsinput-field mono h-[42px]"
           />

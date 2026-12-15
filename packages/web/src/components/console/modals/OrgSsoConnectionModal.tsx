@@ -1,9 +1,10 @@
 // No 'use client' here: rendered only inside OrganizationSsoCard (a client component).
 
+import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { Dialog } from '@/components/ui/Dialog'
+import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import {
   ApiError,
   prepareOrgSsoConnection,
@@ -136,25 +137,15 @@ function Segments<V extends string>({
   onChange: (next: V) => void
 }) {
   return (
-    <div className="pillbar self-start" role="radiogroup" aria-label={label}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={value === option.value}
-          disabled={disabled}
-          className={
-            value === option.value
-              ? 'pill on whitespace-nowrap disabled:cursor-default'
-              : 'pill whitespace-nowrap disabled:cursor-default disabled:opacity-50'
-          }
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      ariaLabel={label}
+      value={value}
+      onChange={onChange}
+      options={options}
+      disabled={disabled}
+      className="self-start"
+      itemClassName="whitespace-nowrap disabled:cursor-default disabled:data-[state=unchecked]:opacity-50"
+    />
   )
 }
 
@@ -183,7 +174,6 @@ export default function OrgSsoConnectionModal({
 }) {
   const t = useTranslations('Settings.sso.connectionDialog')
   const tc = useTranslations('Common.actions')
-  const titleId = useId()
   const savedOidc = oidcSettings(connection)
   const savedSaml = samlSettings(connection)
   const reconfigure = connection?.needsConfiguration === true
@@ -307,7 +297,7 @@ export default function OrgSsoConnectionModal({
   }
 
   return (
-    <Dialog onClose={onClose} busy={busy} aria-labelledby={titleId}>
+    <Dialog onClose={onClose} busy={busy}>
       <form
         className="contents"
         onSubmit={(event) => {
@@ -315,14 +305,9 @@ export default function OrgSsoConnectionModal({
           void save()
         }}
       >
-        <div className="modalhead">
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {reconfigure ? t('reconfigureTitle') : connection ? t('editTitle') : t('createTitle')}
-          </span>
-          <button type="button" className="iconbtn" aria-label={tc('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
+        <DialogHeader>
+          {reconfigure ? t('reconfigureTitle') : connection ? t('editTitle') : t('createTitle')}
+        </DialogHeader>
         <div className="modalbody flex flex-col gap-[14px]">
           <Segments
             label={t('protocol')}

@@ -433,6 +433,41 @@ describe('People with access (artifacts.md §6.4)', () => {
 })
 
 describe('general access (artifacts.md §6.2)', () => {
+  it.each([
+    ['slack', 'marketing', '#marketing'],
+    ['slack', 'engineering', '#engineering'],
+    ['discord', 'design', '#design'],
+    ['telegram', 'Research group', 'Research group'],
+    ['feishu', 'Launch', 'Launch']
+  ])(
+    'names the actual effective %s conversation in the single value, option and public confirmation',
+    async (provider, displayName, label) => {
+      const artifact = artifactAs('owner', {
+        conversation: { provider, scopeId: SCOPE, displayName },
+        generalAccess: { tier: 'conversation', role: 'viewer', listed: false, inherited: true }
+      })
+      await open(artifact)
+      expect(menu('tier')?.textContent).toContain(`Anyone in ${label}`)
+      expect(dialog().querySelectorAll('[data-share-menu="tier"]')).toHaveLength(1)
+      await click(menu('tier'))
+      expect(document.querySelector('[data-share-choice="conversation"]')?.textContent).toContain(`Anyone in ${label}`)
+      await click(document.querySelector('[data-share-choice="link"]'))
+      expect(confirmation()?.textContent).toContain(`Access will extend beyond ${label}, without sign-in.`)
+    }
+  )
+
+  it('keeps the provider fallback when the viewer has no authorized channel name', async () => {
+    await open(
+      artifactAs('viewer', {
+        conversation: { provider: 'slack', scopeId: SCOPE, displayName: null },
+        generalAccess: { tier: 'conversation', role: 'viewer', listed: false, inherited: true }
+      })
+    )
+    expect(dialog().textContent).toContain('Anyone in the Slack conversation')
+    expect(menu('tier')).toBeNull()
+    expect(dialog().textContent).not.toContain('#')
+  })
+
   it('offers Anyone in the conversation only on an artifact created in one', async () => {
     await open(artifactAs('owner'))
     await click(menu('tier'))
@@ -583,9 +618,8 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
       expect(entry(key).textContent).toContain('From Launch')
     }
     expect(entry('identity:user:u-dan').textContent).toContain('Editor')
-    const general = dialog().querySelector('[data-share-inherited-general]')!
-    expect(general.textContent).toContain('Everyone in Example Org')
-    expect(general.textContent).toContain('From Launch')
+    expect(dialog().querySelector('[data-share-inherited-general]')).toBeNull()
+    expect(dialog().querySelectorAll('[data-share-general]')).toHaveLength(1)
 
     await pick(menu('role', entry(cleoEntry.key)), 'viewer')
     expect(api.setAccess).not.toHaveBeenCalled()
@@ -594,7 +628,7 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     )
   })
 
-  it('raises an inherited viewer to editor on the item, and keeps general access the folder gives', async () => {
+  it('raises a named inherited viewer and lets the owner override inherited General access with Private', async () => {
     api.getFolder.mockResolvedValue(
       folderOf({
         sharing: sharingOf({
@@ -605,7 +639,10 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
       })
     )
     const artifact = {
-      ...artifactAs('owner', { entries: [], generalAccess: { tier: 'organization', role: 'viewer', listed: true } }),
+      ...artifactAs('owner', {
+        entries: [],
+        generalAccess: { tier: 'organization', role: 'viewer', listed: true, inherited: true, sourceFolderId: FOLDER }
+      }),
       folder: { id: FOLDER, name: 'Launch' }
     }
     api.setAccess.mockResolvedValue(answer(artifact, { entries: [cleoEntry] }))
@@ -615,13 +652,53 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
       principal: { kind: 'identity', identity: 'user:u-cleo' },
       role: 'editor'
     })
-    // Restricting the item changes nothing while the folder gives the organization access.
+    api.setGeneral.mockResolvedValue(
+      answer(artifact, { generalAccess: { tier: 'restricted', role: 'viewer', listed: false, inherited: false } })
+    )
+    expect(dialog().querySelectorAll('[data-share-general]')).toHaveLength(1)
     await pick(menu('tier'), 'restricted')
     expect(confirmation()).toBeNull()
-    expect(api.setGeneral).not.toHaveBeenCalled()
-    expect(dialog().querySelector('[data-share-held-by-folder="general"]')?.textContent).toContain(
-      'Change it on the folder.'
+    expect(api.setGeneral).toHaveBeenCalledWith(ID, { tier: 'restricted', role: 'viewer', listed: false })
+    expect(dialog().querySelector('[data-share-inherited-general]')).toBeNull()
+    expect(menu('tier')?.dataset.shareValue).toBe('restricted')
+  })
+
+  it.each(['editor', 'viewer'] as const)('shows one effective inherited tier read-only to a %s', async (role) => {
+    api.getFolder.mockResolvedValue(
+      folderOf({ sharing: sharingOf({ generalAccess: { tier: 'organization', role: 'editor', listed: true } }) })
     )
+    const artifact = {
+      ...artifactAs(role, {
+        generalAccess: { tier: 'conversation', role: 'viewer', listed: false, inherited: true, sourceFolderId: FOLDER },
+        conversation: { provider: 'slack', scopeId: SCOPE }
+      }),
+      folder: { id: FOLDER, name: 'Launch' }
+    }
+    await open(artifact)
+    expect(dialog().querySelectorAll('[data-share-general]')).toHaveLength(1)
+    expect(dialog().querySelector('[data-share-inherited-general]')).toBeNull()
+    expect(dialog().querySelector('[data-share-general]')?.textContent).toContain('Anyone in the Slack conversation')
+    expect(menu('tier')).toBeNull()
+    expect(api.setGeneral).not.toHaveBeenCalled()
+  })
+
+  it('copies the inherited public address supplied by the control plane', async () => {
+    const artifact = artifactAs('owner', {
+      generalAccess: {
+        tier: 'link',
+        role: 'viewer',
+        listed: false,
+        inherited: true,
+        sourceFolderId: FOLDER,
+        linkPath: `/share/folders/token?artifact=${ID}`
+      }
+    })
+    await open(artifact)
+    await click(copyLink())
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(
+      `${window.location.origin}/share/folders/token?artifact=${ID}`
+    )
+    expect(api.setGeneral).not.toHaveBeenCalled()
   })
 
   it('shares a folder through the folder routes, with what its parent gives', async () => {

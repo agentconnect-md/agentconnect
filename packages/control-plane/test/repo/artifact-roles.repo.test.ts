@@ -136,6 +136,7 @@ async function seed(
         folderId: row.folder ? folderIds.get(row.folder)! : null,
         visibility: 'private',
         ownerIdentity: row.owner,
+        generalAccessOverride: true,
         generalAccess: row.access ?? 'restricted',
         generalAccessRole: row.role ?? 'viewer',
         listed: row.listed ?? false,
@@ -322,6 +323,7 @@ async function seedFolders(): Promise<Map<string, string>> {
     await prisma.artifactFolder.update({
       where: { id: created.id },
       data: {
+        generalAccessOverride: true,
         generalAccess: row.access ?? 'restricted',
         generalAccessRole: row.role ?? 'viewer',
         listed: row.listed ?? false,
@@ -420,19 +422,12 @@ describe('folders in SQL (real Postgres)', () => {
     }
     // bob: editor through veraTop all the way down, channel S1 on veraDeep, agent A1's editors on aliceA1.
     expect(got.bob).toEqual({
-      artifacts: [
-        'aliceInVeraTop',
-        'linkInOrg',
-        'ownerlessInDeep',
-        'ownerlessS1InOrg',
-        'veraInAliceA1',
-        'veraInAliceMid'
-      ],
+      artifacts: ['aliceInVeraTop', 'ownerlessInDeep', 'ownerlessS1InOrg', 'veraInAliceA1', 'veraInAliceMid'],
       folders: ['aliceA1', 'aliceMid', 'orgListed', 'orgUnderOwnerless', 'veraDeep', 'veraTop']
     })
     // olga stands in for the ownerless folder, so edits what is in it, and owns ownerless items she can view (D21).
     expect(got.olga).toEqual({
-      artifacts: ['aliceInS2', 'linkInOrg', 'ownerlessInDeep', 'ownerlessS1InOrg', 'veraInAliceA1', 'veraInOwnerless'],
+      artifacts: ['aliceInS2', 'ownerlessInDeep', 'veraInAliceA1', 'veraInOwnerless'],
       folders: ['aliceA1', 'channelS2', 'orgListed', 'orgUnderOwnerless', 'ownerless']
     })
     expect(got.stranger).toEqual({ artifacts: [], folders: [] })

@@ -1,4 +1,4 @@
-import type { ElicitCard } from '@agentconnect.md/protocol'
+import type { ElicitCard, TaskReplyFacts } from '@agentconnect.md/protocol'
 import type { ToolEdit } from './tool-edits.js'
 
 // Observations of the existing runtime; this stream owns neither execution nor durable history.
@@ -8,7 +8,7 @@ export type MaskedChatEvent = {
   generation: number
   at: number
 } & (
-  | { kind: 'started'; text: string; origin: 'user' | 'agent' }
+  | { kind: 'started'; text: string; origin: 'user' | 'agent'; taskReply?: TaskReplyFacts }
   | { kind: 'text'; text: string }
   | { kind: 'reasoning'; text: string }
   | { kind: 'boundary' }
