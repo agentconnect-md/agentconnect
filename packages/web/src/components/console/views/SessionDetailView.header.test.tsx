@@ -20,7 +20,9 @@ const wire = vi.hoisted(() => ({
   agentReads: [] as string[],
   decisions: [] as unknown[][],
   integrations: [] as unknown[],
-  bots: [] as unknown[]
+  bots: [] as unknown[],
+  renames: [] as Array<[string, string]>,
+  listRefreshes: 0
 }))
 
 vi.mock('next/navigation', () => ({
@@ -77,6 +79,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
     decideSessionPermissionRequest: vi.fn((...args: unknown[]) => {
       wire.decisions.push(args)
       return Promise.resolve()
+    }),
+    putSessionTitle: vi.fn((id: string, title: string) => {
+      wire.renames.push([id, title])
+      wire.detail = { ...(wire.detail as object), title: title || 'Usage report' }
+      return Promise.resolve({ id, title: title || 'Usage report', manual: title !== '' })
     })
   }
 })
@@ -140,7 +147,10 @@ vi.mock('@/lib/data-context', () => ({
     serviceAccounts: [],
     sessionActivityVersionById: {},
     sessionStreamGeneration: 0,
-    revalidateSessionLists: () => {}
+    revalidateSessionLists: () => {
+      wire.listRefreshes += 1
+      return Promise.resolve()
+    }
   })
 }))
 
@@ -281,6 +291,8 @@ beforeEach(() => {
   wire.decisions = []
   wire.integrations = []
   wire.bots = []
+  wire.renames = []
+  wire.listRefreshes = 0
   window.matchMedia = ((query: string) => ({
     matches: false,
     media: query,
@@ -486,7 +498,7 @@ describe('the one-line session header', () => {
     Object.assign(listRow, { subsession: true })
     await render()
     Object.assign(listRow, { subsession: undefined })
-    expect(header()?.querySelector('h1 + a')?.getAttribute('href')).toBe('/acme/sessions/owner-1')
+    expect(header()?.querySelector('[data-editable-title] + a')?.getAttribute('href')).toBe('/acme/sessions/owner-1')
   })
 
   it('lets the owner of a webchat coordinator answer its task’s request on the task’s page, read through the coordinator', async () => {
@@ -550,5 +562,48 @@ describe('the one-line session header', () => {
     expect(row.querySelector('[data-task-page-shrink]')).toBeNull()
     expect(row.querySelector('[data-task-page-close]')).toBeNull()
     expect(container?.querySelector('[data-dock-tab="sessions"]')).not.toBeNull()
+  })
+})
+
+describe('renaming the session from its header (session-concept.md §1.2)', () => {
+  const renameButton = () => header()?.querySelector<HTMLButtonElement>('button[aria-label="Rename"]')
+  const type = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    for (let i = 0; i < 3; i++)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+  }
+
+  it('offers no rename to a caller who may not send in the session', async () => {
+    wire.detail = { ...detail(true), canRename: false }
+    await render()
+    expect(header()!.querySelector('h1')?.textContent).toBe('Usage report')
+    expect(renameButton()).toBeNull()
+  })
+
+  it('saves a new title, and an emptied one, through the session rename and refreshes the lists', async () => {
+    wire.detail = { ...detail(true), canRename: true }
+    await render()
+    const refreshesBefore = wire.listRefreshes
+    await act(async () => renameButton()!.click())
+    await type(header()!.querySelector('input')!, '  Release checklist  ')
+    expect(wire.renames).toEqual([['session-1', 'Release checklist']])
+    expect(wire.listRefreshes).toBeGreaterThan(refreshesBefore)
+    expect(header()!.querySelector('input')).toBeNull()
+
+    // Emptying it clears the rename, so the automatic title comes back.
+    await act(async () => renameButton()!.click())
+    await type(header()!.querySelector('input')!, '')
+    expect(wire.renames).toEqual([
+      ['session-1', 'Release checklist'],
+      ['session-1', '']
+    ])
   })
 })

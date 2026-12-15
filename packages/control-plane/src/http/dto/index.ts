@@ -4156,6 +4156,8 @@ export const SessionDetailDto = z.object({
   /** Whether THIS caller may continue this session from the console composer
    *  (webchat-cross-integration-continuation.md §6.5). Server-computed. */
   canContinue: z.boolean(),
+  /** Whether THIS caller may use `PUT /sessions/:id/title`: whoever may send in the session (session-concept.md §1.2). Server-computed. */
+  canRename: z.boolean(),
   /** Bounded product-language reason when `canContinue` is false; null when
    *  continuable. Never exposes component names. */
   continuationUnavailableReason: z
@@ -4185,6 +4187,20 @@ export const SessionDetailDto = z.object({
 
 /** `PUT /sessions/read-state`: the sessions the caller has open now. */
 export const MarkSessionsReadBody = z.object({ sessionIds: z.array(z.string().min(1)).min(1).max(50) }).strict()
+
+/** The longest manual session title, as an artifact title's. */
+export const SESSION_TITLE_MAX = 200
+
+/** `PUT /sessions/:id/title` (session-concept.md §1.2): an empty title clears the rename. */
+export const SetSessionTitleBody = z.object({ title: z.string().trim().max(SESSION_TITLE_MAX) }).strict()
+
+export const SessionTitleDto = z.object({
+  id: z.string(),
+  /** The title the session is shown by now: the rename, or the automatic title after a clear. */
+  title: z.string().nullable(),
+  /** Whether a person's rename is in force. */
+  manual: z.boolean()
+})
 
 /** `PUT /sessions/:id/visibility` (session-visibility.md §4.3). */
 export const SetSessionVisibilityBody = z

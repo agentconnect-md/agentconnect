@@ -118,6 +118,40 @@ The session's `platform` is where the owner agent receives and sends. It may
 differ from a target platform operated on by one message. See
 [case 3 in section 7.4](#74-case-3-send-from-telegram-to-a-slack-channel-without-mentioning-another-agent).
 
+### 1.2 Session title
+
+A session has an automatic title: the daemon reports it on `event/session` (from
+the runtime or the ingress, else a capped excerpt of the first message) and may
+report a newer one on any later snapshot. The control plane stores it in
+`session_meta.title`, where a report without a title keeps the stored one.
+
+A person can rename the session from its page in the console. The rename is a
+separate value, `session_meta.manualTitle`, written only by
+`PUT /sessions/:id/title`:
+
+- **Who may rename.** Whoever may send messages in the session, the rule behind
+  the console composer and the detail's `canRename`: never an organization
+  viewer; on a `private` session only its owner and listed members; otherwise
+  anyone who can view it. A caller who cannot view the session gets 404, one who
+  can view it but may not send gets 403.
+- **The rename wins.** Every control-plane read that names the session presents
+  the rename when one is set: the session detail and lists, parent, sibling and
+  child links, grouped conversations, mobile push, the assistant's task lists,
+  model-choice evaluations, and the control-plane MCP tools that read through
+  those routes. The daemon's later reports keep updating `title` underneath and
+  never overwrite the rename.
+- **Clearing restores the automatic title.** Saving an empty title clears
+  `manualTitle`, and the latest automatic title shows again. A title holds at
+  most 200 characters after trimming.
+- **Known limit: the console only.** The daemon is not told about a rename. The
+  chat thread's title on the platform, the agent's own work board and its task
+  titles keep the automatic title.
+
+On the session page a pencil beside the title, shown only with `canRename`, turns
+it into an input; Enter or leaving it saves, Escape cancels. On the phone the app
+bar's title renames the same way, as an artifact's does
+([artifacts.md §11.3](artifacts.md#113-the-viewer)).
+
 ---
 
 ## 2. Two orthogonal metadata dimensions on session messages

@@ -105,6 +105,8 @@ import {
   SessionSandboxKeepAliveDto,
   type SessionPullRequestDtoT,
   SetSessionVisibilityBody,
+  SetSessionTitleBody,
+  SessionTitleDto,
   MarkSessionsReadBody,
   SessionVisibilityDto,
   SetSessionExternalAccessBody,
@@ -1354,15 +1356,15 @@ export function sessionRoutes(deps: HttpDeps) {
             (await deps.repos.webchatConversation.hasRemovedParticipants(orgOf(req), s.channel ?? '')))
         const hook = hookMetadataForSession(hookMetadata, s)
         const display = sessionDisplayMetadata(s, hook, channelNames)
+        const owningAgent = orgAgents.find((agent) => agent.id === s.agentId)
+        // Who may send in the session may also rename it (session-concept.md §1.2).
+        const maySend = !!owningAgent && (await maySendInSession(deps, req, s, { parent, agent: owningAgent }))
         // Continuation gate (webchat-cross-integration-continuation.md §6.5): the mint route's checks, as one flag and a bounded reason.
         const continuation = await (async (): Promise<{
           reason: ContinuationHostRefusal | 'unauthorized' | 'content_purged' | 'unsupported_platform' | null
           attachments: ContinuationAttachments
         }> => {
-          const owningAgent = orgAgents.find((agent) => agent.id === s.agentId)
-          if (!owningAgent || !(await maySendInSession(deps, req, s, { parent, agent: owningAgent }))) {
-            return { reason: 'unauthorized', attachments: null }
-          }
+          if (!owningAgent || !maySend) return { reason: 'unauthorized', attachments: null }
           if (s.contentPurgedAt) return { reason: 'content_purged', attachments: null }
           if (!continuableSession(s)) return { reason: 'unsupported_platform', attachments: null }
           const host = await resolveContinuationHost(deps, s, owningAgent)
@@ -1458,6 +1460,7 @@ export function sessionRoutes(deps: HttpDeps) {
             access.identitySet
           ),
           canContinue: continuationUnavailableReason === null,
+          canRename: maySend,
           continuationUnavailableReason,
           continuationAttachments: continuation.attachments,
           ownsConversation: s.platform === 'webchat' && ownsSession(s, access.identitySet),
@@ -1716,6 +1719,40 @@ export function sessionRoutes(deps: HttpDeps) {
           totalBytes: chunk.totalBytes,
           nextOffset: chunk.nextOffset ?? null
         }
+      }
+    )
+
+    // A person's rename, kept apart from the daemon's title so its updates never overwrite it (session-concept.md §1.2).
+    r.put(
+      '/sessions/:id/title',
+      {
+        schema: {
+          tags: [Tag.Sessions],
+          summary: 'Rename a session',
+          description:
+            "Sets the title the console shows for a session, up to 200 characters after trimming; an empty title clears the rename so the session's automatic title shows again. Allowed for whoever may send messages in the session (never an organization viewer; on a private session only its owner and listed members). The rename survives later updates from the agent's daemon and is shown wherever the console names the session; the chat thread and the agent keep the automatic title. 404 when the caller cannot view the session, 403 when they can view it but may not send in it.",
+          operationId: 'setSessionTitle',
+          params: IdParam,
+          body: SetSessionTitleBody,
+          response: { 200: SessionTitleDto, 403: ErrorDto, 404: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const owned = await getOrgViewableSession(req, req.params.id)
+        if (!owned) {
+          return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'session not found' })
+        }
+        if (!(await maySendInSession(deps, req, owned.session))) {
+          return reply
+            .code(403)
+            .send({ error: 'Forbidden', statusCode: 403, message: 'not allowed to rename this session' })
+        }
+        const manual = req.body.title === '' ? null : req.body.title
+        const renamed = await deps.repos.session.setManualTitle(orgOf(req), SessionId(owned.session.id), manual)
+        if (!renamed) {
+          return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'session not found' })
+        }
+        return { id: renamed.id, title: renamed.title, manual: manual !== null }
       }
     )
 

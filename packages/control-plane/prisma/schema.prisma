@@ -1623,6 +1623,7 @@ model SessionMeta {
   link                String? // deep-link (NOT a body)
   summary             String?             @db.Text // short milestone text (NOT the stream)
   title               String?             @db.Text // display title: runtime/ingress, else a capped first-message excerpt
+  manualTitle         String?             @db.Text // a person's rename from the console; every read presents it over `title`, and the daemon never writes it
   status              String?
   triggeredBy         String?
   channelName         String?

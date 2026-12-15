@@ -695,6 +695,11 @@
     "daysAgo": "{count}d ago"
   },
   "Sessions": {
+    "rename": {
+      "forbidden": "You can’t rename this session.",
+      "gone": "This session is no longer available.",
+      "failed": "Couldn’t save the new name. Try again."
+    },
     "fileBrowser": {
       "backToFiles": "Back to files",
       "fileNamePlaceholder": "Name your file…",

@@ -55,6 +55,8 @@ export interface PushTriggerClaim {
 }
 
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+// A push names a session by the title the console shows: a person's rename over the daemon's own.
+const PRESENTED_TITLE = Prisma.sql`COALESCE("manualTitle", "title") AS "title"`
 
 export interface PushSessionRow {
   id: string
@@ -331,7 +333,7 @@ export class PgPushRepo {
   async conversation(rootId: string): Promise<PushSessionRow[]> {
     return this.db.$queryRaw<PushSessionRow[]>(Prisma.sql`
       SELECT "id", "orgId", "agentId"::text AS "agentId", "platform", "ownerIdentity", "taskParentSessionId",
-             "activityState"::text AS "activityState", "title", "visibility"::text AS "visibility", "externalProvider"
+             "activityState"::text AS "activityState", ${PRESENTED_TITLE}, "visibility"::text AS "visibility", "externalProvider"
       FROM "session_meta"
       WHERE "id" = ${rootId} OR "taskParentSessionId" = ${rootId}`)
   }
@@ -340,7 +342,8 @@ export class PgPushRepo {
   async primarySession(rootId: string): Promise<PushSessionRow | null> {
     const rows = await this.db.$queryRaw<PushSessionRow[]>(Prisma.sql`
       SELECT ps."id", ps."orgId", ps."agentId"::text AS "agentId", ps."platform", ps."ownerIdentity",
-             ps."taskParentSessionId", ps."activityState"::text AS "activityState", ps."title",
+             ps."taskParentSessionId", ps."activityState"::text AS "activityState",
+             COALESCE(ps."manualTitle", ps."title") AS "title",
              ps."visibility"::text AS "visibility", ps."externalProvider"
       FROM "session_meta" s
       JOIN "webchat_conversation" c
@@ -445,7 +448,7 @@ export class PgPushRepo {
   async awaitingSessions(orgId: string): Promise<PushSessionRow[]> {
     return this.db.$queryRaw<PushSessionRow[]>(Prisma.sql`
       SELECT "id", "orgId", "agentId"::text AS "agentId", "platform", "ownerIdentity", "taskParentSessionId",
-             "activityState"::text AS "activityState", "title", "visibility"::text AS "visibility", "externalProvider"
+             "activityState"::text AS "activityState", ${PRESENTED_TITLE}, "visibility"::text AS "visibility", "externalProvider"
       FROM "session_meta"
       WHERE "orgId" = ${orgId} AND "activityState" = 'awaiting_permission'::"ActivityState"
       LIMIT 1000`)

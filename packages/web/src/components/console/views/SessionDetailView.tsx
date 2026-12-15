@@ -280,6 +280,8 @@ import { buildTurns, turnTimeMs, type SessionParticipant, type Turn } from '@/co
 import { BotTurnView, UserTurnView, lastSpokenSentence } from '@/components/console/TurnViews'
 import { isImeKey } from '@/lib/ime'
 import { useMenuKeys } from '@/lib/menu-keys'
+import { EditableTitle } from '@/components/console/EditableTitle'
+import { useSessionRename } from '@/components/console/useSessionRename'
 type ComposerMenuKey = 'permission' | 'model' | 'effort' | 'addAgent'
 
 // Session composer chips (mirrors HomeView); effort and approval live in the model picker.
@@ -2426,8 +2428,9 @@ export default function SessionDetailView() {
     return () => window.clearInterval(timer)
   }, [session?.id, session?.platform, sessionBusy])
 
-  // Publish the loaded session's title and status to its route-scoped mobile app bar.
+  // Publish the loaded session's title, status and rename to its route-scoped mobile app bar.
   const { register: registerCrumb } = useCrumbSlot()
+  const rename = useSessionRename(currentSessionDetail)
   const crumbTitle = session?.title ?? ''
   const crumbStatusKey = session?.status ?? ''
   const crumbStatusLabel = session?.statusLabel || (crumbStatusKey ? status(crumbStatusKey).label : '')
@@ -2441,10 +2444,11 @@ export default function SessionDetailView() {
       id,
       title: crumbTitle,
       status: crumbStatusKey,
-      statusLabel: crumbStatusLabel
+      statusLabel: crumbStatusLabel,
+      ...(rename ? { rename } : {})
     })
     return () => registerCrumb(null)
-  }, [registerCrumb, id, crumbTitle, crumbStatusKey, crumbStatusLabel])
+  }, [registerCrumb, id, crumbTitle, crumbStatusKey, crumbStatusLabel, rename])
 
   // Page-local popovers and turn expansion choices must not leak from one
   // session into the next now that the shared route layout preserves this
@@ -4131,12 +4135,7 @@ export default function SessionDetailView() {
                   state={headerState}
                   label={headerState === 'idle' && headerStatusLabel ? headerStatusLabel : tState(headerState)}
                 />
-                <h1
-                  title={session.title}
-                  className="m-0 min-w-0 truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
-                >
-                  {session.title}
-                </h1>
+                <EditableTitle value={session.title} rename={rename} />
                 {taskPage && currentSessionDetail ? (
                   currentSessionDetail.parentSession ? (
                     <Link

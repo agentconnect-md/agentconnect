@@ -768,6 +768,8 @@ export interface SessionDetailDto {
    *  §6.5): whether THIS caller may continue the session from the console
    *  composer. Absent on a CP that predates the feature (⇒ read-only). */
   canContinue?: boolean | null
+  /** Whether THIS caller may rename the session (`PUT /sessions/:id/title`); absent on an older Control Plane. */
+  canRename?: boolean | null
   /** Whether THIS caller owns this webchat conversation; absent on an older Control Plane. */
   ownsConversation?: boolean | null
   continuationUnavailableReason?:
@@ -2983,6 +2985,21 @@ export async function putSessionVisibility(
     visibility,
     ...(sharedWith ? { sharedWith } : {})
   })
+}
+
+/** The longest manual session title the Control Plane keeps. */
+export const SESSION_TITLE_MAX = 200
+
+export interface SessionTitleResultDto {
+  id: string
+  /** The title the session is shown by now: the rename, or the automatic title after a clear. */
+  title: string | null
+  manual: boolean
+}
+
+// Rename a session (PUT /sessions/:id/title); `''` clears the rename. 403 for who may not send in it, 404 when it is not visible.
+export async function putSessionTitle(sessionId: string, title: string): Promise<SessionTitleResultDto> {
+  return apiPut<SessionTitleResultDto>(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/title`, { title })
 }
 
 export type SessionAccessProvider =
