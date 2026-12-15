@@ -3787,6 +3787,18 @@
         "commitStatus": "commit status",
         "settings": "Settings",
         "recentDeliveries": "Recent deliveries",
+        "hookPaused": "Paused: {reason}",
+        "hookPausedSince": "Paused {ago}",
+        "resumeHook": "Resume",
+        "resumingHook": "Resuming…",
+        "hookPauseReasons": {
+          "sessionStartFailed": "the agent could not start a session",
+          "sandboxMountUnavailable": "the agent's sandbox could not be prepared",
+          "sessionLimitReached": "the organization reached its monthly session limit",
+          "providerAuthRequired": "the agent's model provider needs to be signed in again",
+          "providerQuotaExhausted": "the agent's model provider quota is used up",
+          "outOfCredits": "the organization is out of credits"
+        },
         "webhookInstructions": "Instructions",
         "webhookInstructionsPlaceholder": "What to do with each delivery (leave empty if the sender writes the message)",
         "deleteWebhook": "Delete webhook",

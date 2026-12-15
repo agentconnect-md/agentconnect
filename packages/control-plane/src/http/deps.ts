@@ -501,6 +501,8 @@ export interface HttpDeps {
   /** Compiles hooks into relay rules and keeps the pool converged — hook CRUD
    *  and agent placement changes call through it (fire-and-forget). */
   hooks: HookService
+  /** Resumes a hook the Control Plane paused after its runs kept failing. */
+  hookPause: Pick<import('../hooks/hook-pause.js').HookPauseService, 'resume'>
   /** Keeps each code-host routing scope's host, rules, and host specs converged. */
   hookRouting: import('../hooks/hook-routing.service.js').HookRoutingService
   /** Best-effort latency kick for durable GitHub projection cleanup. */

@@ -111,6 +111,8 @@ function toDto(h: HookRecord, publicRelayUrl?: string): HookDtoT {
     targetChannel: h.targetChannel,
     targetIntegrationId: h.targetIntegrationId,
     lastFiredAt: h.lastFiredAt ? h.lastFiredAt.toISOString() : null,
+    pausedReason: h.pausedReason ?? null,
+    pausedAt: h.pausedAt ? h.pausedAt.toISOString() : null,
     createdBy: h.createdBy && !isSyntheticEmail(h.createdBy.email) ? h.createdBy.userId : null,
     createdAt: h.createdAt.toISOString(),
     lastModifiedBy: h.lastModifiedBy && !isSyntheticEmail(h.lastModifiedBy.email) ? h.lastModifiedBy.userId : null,
@@ -1680,6 +1682,42 @@ export function hookRoutes(deps: HttpDeps) {
         await replicateUpsert(orgOf(req), existing.agentId)
         convergeManagedRepository(existing.kind, orgOf(req), existing.repoId)
         return reply.code(204).send(null)
+      }
+    )
+
+    r.post(
+      '/hooks/:id/resume',
+      {
+        schema: {
+          tags: [Tag.Hooks],
+          summary: 'Resume a paused hook',
+          description:
+            'Clear the automatic pause set after the hook’s runs kept failing for one cause (`pausedReason`), so its deliveries run again. A hook that is not paused is returned unchanged.',
+          operationId: 'resumeHook',
+          params: IdParam,
+          response: { 200: HookDto, 403: ErrorDto, 404: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
+        const existing = await getOrgHook(req, req.params.id)
+        if (!existing) {
+          return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'hook not found' })
+        }
+        const resumed = await deps.hookPause.resume(orgOf(req), existing.id, req.principal?.userId)
+        if (!resumed) return toDto(existing, deps.config.PUBLIC_RELAY_URL)
+        void deps.repos.audit
+          .append({
+            kind: 'hook_change',
+            orgId: orgOf(req),
+            ...(existing.agentId ? { agentId: existing.agentId } : {}),
+            ...(req.principal ? { actorUserId: req.principal.userId } : {}),
+            frameType: 'rc/hook-assign',
+            message: `hook ${existing.id} resumed`,
+            details: { hookId: existing.id, pausedReason: existing.pausedReason ?? null }
+          })
+          .catch(() => {})
+        return toDto(resumed, deps.config.PUBLIC_RELAY_URL)
       }
     )
 

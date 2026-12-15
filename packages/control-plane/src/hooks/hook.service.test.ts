@@ -301,6 +301,17 @@ describe('HookService.compile', () => {
     expect(removes).toEqual([HOOK])
   })
 
+  it('keeps a hook paused after its runs kept failing out of the pool until it is resumed', async () => {
+    const { svc, assigns, removes } = make()
+    const paused = hook({ pausedReason: 'session_start_failed', pausedAt: new Date('2026-07-03T09:00:00Z') })
+
+    expect(await svc.compile(paused)).toBeNull()
+    await svc.broadcast(paused)
+    expect(removes).toEqual([HOOK])
+    await svc.broadcast(hook({ pausedReason: null, pausedAt: null }))
+    expect(assigns).toHaveLength(1)
+  })
+
   it('compiles again once the agent resumes', async () => {
     const { svc, assigns, removes } = make({ pause: false })
 

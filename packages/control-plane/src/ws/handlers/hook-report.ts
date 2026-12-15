@@ -115,6 +115,7 @@ export const handleHookReport: Handler = async (frame, conn, deps) => {
         await deps.azureDevOpsStatusProjection?.afterReport({ ...edge, azureDevOps: host.metadata })
     }
     conn.replyTo(frame, 'ack', { ok: true })
+    if (p.status === 'failed') await deps.hookPause?.afterFailedRun(HookId(p.hookId), p.reason)
   } catch (err) {
     deps.log.error({ err, daemonId: conn.daemonId, hookId: p.hookId }, 'hook/report: completion report failed')
     conn.sendError(frame.id, 'INTERNAL', 'hook completion report failed', true)

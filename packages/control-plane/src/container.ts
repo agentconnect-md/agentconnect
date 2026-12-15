@@ -342,6 +342,7 @@ import { systemTxtLookup, type TxtLookup } from './org-sso/txt-lookup.js'
 import { WaitlistService } from './registry/waitlistService.js'
 import { AgentId, BotId, DaemonId, HookId, OrgId } from './domain/ids.js'
 import { HookService } from './hooks/hook.service.js'
+import { HookPauseService } from './hooks/hook-pause.js'
 import { RelayAuthService } from './registry/relayAuthService.js'
 import { DaemonRegistryService } from './registry/registryService.js'
 import { DaemonReleaseResolver } from './registry/daemonRelease.js'
@@ -1582,6 +1583,17 @@ export function buildContainer(
           ...(config.KEY_SERVER_TOKEN_PATH ? { tokenPath: config.KEY_SERVER_TOKEN_PATH } : {})
         })
       : undefined)
+  // Pauses a hook whose runs keep failing for one cause, and resumes it when that cause clears.
+  const hookPause = new HookPauseService({
+    hooks: repos.hook,
+    agents: repos.agent,
+    memberSets: repos.memberSet,
+    ...(orgStanding ? { standing: orgStanding } : {}),
+    converge: (hook) => hookService.broadcast(hook),
+    clock,
+    // Lazy over `http`, which is built below; only ever called once the graph is running.
+    log: { info: (o, m) => http.log.info(o, m), warn: (o, m) => http.log.warn(o, m) }
+  })
   // Managed computers in the Kubernetes pool (computer-use.md §15.1): pool members hold the claims, this decides what they hold.
   const computerPool = config.COMPUTER_POOL_ENABLED
     ? new ComputerPool({
@@ -3167,6 +3179,7 @@ export function buildContainer(
     agentMutations,
     sessionOwners: connReg,
     hooks: hookService,
+    hookPause,
     hookRouting,
     ...(githubRunReporter ? { kickGithubRunReporter: () => githubRunReporter.kick() } : {}),
     recomputeDuties: (orgId: string) => dutyRecompute.kick(orgId),
@@ -4199,6 +4212,7 @@ export function buildContainer(
     agentBundle: (agent, features) => stagedAgentMoves.bundleFor(agent, features),
     cron: repos.cron,
     hook: repos.hook,
+    hookPause,
     agent: repos.agent,
     organizationKnowledge: repos.organizationKnowledge,
     knowledgeAutoPublish: new KnowledgeAutoPublisher({
@@ -4809,6 +4823,7 @@ export function buildContainer(
       daemonRelease?.start()
       deferredLifecycleOpSweeper.start()
       hookRunReaper.start()
+      hookPause.start()
       oauthReaper.start()
       computerRegistrationReaper.start()
       computerPool?.start()
@@ -4860,6 +4875,7 @@ export function buildContainer(
       releaseBroadcaster?.stop()
       deferredLifecycleOpSweeper.stop()
       hookRunReaper.stop()
+      hookPause.stop()
       oauthReaper.stop()
       computerRegistrationReaper.stop()
       computerPool?.stop()

@@ -266,6 +266,41 @@ describe('hooks REST — CRUD, ingress gating, secret echo, runs, audit', () => 
     expect((await a.app.inject({ method: 'GET', url: `${ORG}/hooks/${randomUUID()}/runs` })).statusCode).toBe(404)
   })
 
+  it('POST /hooks/:id/resume clears a pause and audits it; a hook that is not paused comes back as is', async () => {
+    const agentId = await placedAgent()
+    await seedRelay()
+    const a = app()
+    const { id } = (await a.app.inject({ method: 'POST', url: `${ORG}/hooks`, payload: body(agentId) })).json() as {
+      id: string
+    }
+    await prisma.hookDef.update({
+      where: { id },
+      data: { pausedReason: 'session_start_failed', pausedAt: new Date('2026-07-02T09:00:00Z') }
+    })
+    const paused = (await a.app.inject({ method: 'GET', url: `${ORG}/hooks/${id}` })).json() as {
+      pausedReason: string | null
+      pausedAt: string | null
+    }
+    expect(paused).toMatchObject({ pausedReason: 'session_start_failed', pausedAt: '2026-07-02T09:00:00.000Z' })
+
+    const resumed = await a.app.inject({ method: 'POST', url: `${ORG}/hooks/${id}/resume` })
+    expect(resumed.statusCode).toBe(200)
+    expect(resumed.json()).toMatchObject({ id, pausedReason: null, pausedAt: null, enabled: true })
+    expect(await prisma.hookDef.findUnique({ where: { id } })).toMatchObject({ pausedReason: null, pausedAt: null })
+    // The append is fire-and-forget.
+    await vi.waitFor(async () => {
+      const rows = await prisma.auditEvent.findMany({
+        where: { kind: 'hook_change', details: { path: ['hookId'], equals: id } }
+      })
+      expect(rows.map((row) => row.message)).toContain(`hook ${id} resumed`)
+    })
+
+    const again = await a.app.inject({ method: 'POST', url: `${ORG}/hooks/${id}/resume` })
+    expect(again.statusCode).toBe(200)
+    expect(again.json()).toMatchObject({ id, pausedReason: null })
+    expect((await a.app.inject({ method: 'POST', url: `${ORG}/hooks/${randomUUID()}/resume` })).statusCode).toBe(404)
+  })
+
   describe('github kind (P2)', () => {
     const INSTALLATION = 1234567n
     const REPO_ID = 987654321

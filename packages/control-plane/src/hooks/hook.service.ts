@@ -156,7 +156,8 @@ export class HookService {
    * no valid installation left to attribute events with).
    */
   async compile(hook: HookRecord): Promise<RcHookAssign | null> {
-    if (!hook.enabled || !hook.agentId) return null
+    // A hook paused after its runs kept failing leaves the pool until it is resumed, as a paused agent's do.
+    if (!hook.enabled || !hook.agentId || hook.pausedAt) return null
     const agent = await this.agents.getUnscoped(hook.agentId)
     // A paused agent rejects every fire at the daemon, so a rule left in the pool buys only a
     // dispatch that dies and, for a github hook, a Check that reports nothing anyone can act on.

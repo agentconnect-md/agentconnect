@@ -997,6 +997,7 @@ completed the turn.
 | One relay unavailable                   | Another relay with the replayed rule can accept the request                                          | Same                                                                           |
 | All relays unavailable                  | Caller receives an HTTP failure and must retry                                                       | GitHub delivery reconciliation requests redelivery after recovery              |
 | Assigned daemon offline                 | Delivery records `daemon_offline`                                                                    | One durable automatic retry is scheduled after a short backoff                 |
+| Runs keep failing for one cause         | Paused after 10 such failures in a row, the first at least 24 h old (below)                          | Same                                                                           |
 | Daemon drains or no duty holder accepts | Durable receipt replays first; the relay re-sends a refusal for now for about 8 min, then records it | Same, then one safe retry; prior admission always wins over the lifecycle gate |
 | Dispatch acknowledgement ambiguous      | Records terminal `dispatch_timeout`; no automatic replay                                             | Same, because the daemon may already have admitted the turn                    |
 | Agent stops being served mid-turn       | Turn reports terminal `agent_handover`; no automatic replay                                          | Same; a GitHub hook additionally offers the maintainer Check retry             |
@@ -1077,6 +1078,49 @@ maintainer authorization.
 
 Cron has a different availability boundary: a daemon-local schedule can fire
 without the relay, while a webhook always requires a public ingress process.
+
+### Pausing a hook that cannot start
+
+Some run failures come from outside the delivery, so every later delivery fails
+the same way until someone acts: the agent's session could not start
+(`session_start_failed`), its sandbox could not be prepared
+(`sandbox_mount_unavailable`), the organization reached its monthly session
+limit (`session_limit_reached`), or the agent's model provider must be signed in
+again or has no quota left (`provider_auth_required`,
+`provider_quota_exhausted`). A busy hook would otherwise record a failed run, and
+a review hook a failed Check, for every delivery for as long as nobody looks.
+
+When the daemon reports one of these failures, the Control Plane reads the
+hook's streak: the failed runs with that reason started after the latest closed
+run with any other outcome. A run still open neither counts nor breaks it; a
+success or a failure with another reason ends it. The hook is paused once the
+streak holds at least 10 runs and its first run started at least 24 hours ago.
+Both conditions are needed. A busy repository can produce ten failures within a
+minute of an outage that clears on its own, and a pause that nobody notices
+costs more than another day of failures.
+
+A pause stores `pausedReason` and `pausedAt` on the hook and leaves `enabled`
+alone. The rule leaves the relay pool the way a paused agent's does, so a
+delivery that arrives while the hook is paused is not dispatched and records no
+run, and the redelivery reconciler does not treat it as lost. A general
+webhook's sender gets the 404 an unknown URL gets. A run already admitted
+finishes normally. The console shows the reason on the hook's row with
+Resume for anyone who may edit the agent, and `POST /hooks/{id}/resume` clears
+the pause and returns the rule to the pool. Editing the hook does not resume
+it. A resume, by hand or automatic, is stored as `resumedAt` and starts the
+hook over. Runs started before it never count toward a later pause, so a run
+admitted before the resume that fails afterwards cannot pause the hook again.
+The reconciler does not request deliveries made before it either; within its
+24-hour look-back, those fell inside the pause or the failing streak that led
+to it.
+
+Two causes clear on their own, checked every ten minutes. A
+`session_limit_reached` pause ends when a new UTC month starts. A
+`provider_quota_exhausted` pause on a Cloud placement that began while the
+organization could not start Cloud compute is stored as `out_of_credits`, and
+ends once the organization may start Cloud compute again. Every other pause
+waits for Resume. `daemon_offline` and the other delivery-stage failures never
+count toward a pause; they follow the retry rules above.
 
 ## Security Checklist
 

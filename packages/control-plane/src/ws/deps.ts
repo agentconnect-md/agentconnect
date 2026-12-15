@@ -262,6 +262,8 @@ export interface DaemonWsDeps {
   agentCrons?: Pick<AgentCronService, 'list' | 'save' | 'remove' | 'retireOneShot'>
   /** Closes `HookRun` rows from the correlated `hook/report` completion request. */
   hook: HookRepo
+  /** Pauses a hook after a failed run completes a long enough streak; absent ⇒ hooks never pause. */
+  hookPause?: Pick<import('../hooks/hook-pause.js').HookPauseService, 'afterFailedRun'>
   /** Viewer-free agent reads for the `gitcred/request` placement check — a DATA-PLANE
    *  path (resource-visibility §9): restricted-but-active agents must keep minting. */
   agent: AgentRepo

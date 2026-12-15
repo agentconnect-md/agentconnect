@@ -3787,6 +3787,18 @@
         "commitStatus": "提交状态",
         "settings": "设置",
         "recentDeliveries": "最近投递",
+        "hookPaused": "已暂停：{reason}",
+        "hookPausedSince": "暂停于 {ago}",
+        "resumeHook": "恢复",
+        "resumingHook": "正在恢复…",
+        "hookPauseReasons": {
+          "sessionStartFailed": "Agent 无法启动会话",
+          "sandboxMountUnavailable": "Agent 的沙箱无法准备就绪",
+          "sessionLimitReached": "组织已用完本月的会话额度",
+          "providerAuthRequired": "Agent 的模型服务需要重新登录",
+          "providerQuotaExhausted": "Agent 的模型服务配额已用完",
+          "outOfCredits": "组织的额度已用完"
+        },
         "webhookInstructions": "指令",
         "webhookInstructionsPlaceholder": "每次投递要执行的指令（发送方自带消息时留空）",
         "deleteWebhook": "删除 Webhook",

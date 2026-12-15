@@ -2670,6 +2670,11 @@ model HookDef {
   targetChannel                      String?
   targetIntegrationId                String?           @db.Uuid
   lastFiredAt                        DateTime?         @db.Timestamptz(6) // advisory; bumped on rc/run-report
+  // Set when runs kept failing for one cause no delivery can fix; the rule stays out of the relay pool until resumed.
+  pausedReason                       String?
+  pausedAt                           DateTime?         @db.Timestamptz(6)
+  // The last resume: runs started and deliveries made before it never count toward a pause or a redelivery.
+  resumedAt                          DateTime?         @db.Timestamptz(6)
   // A hook is subordinate to ONE agent (like an Integration, unlike a CronDef):
   // it is only ever listed under that agent, so it carries NO visibility of its
   // own — access is gated by the owning agent's visibility. createdBy is audit.
