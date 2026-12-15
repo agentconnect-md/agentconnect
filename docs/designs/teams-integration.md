@@ -282,6 +282,13 @@ Native streaming works only in 1:1 chats, one stream per chat, at one update a
 second, for at most two minutes. Turns often run longer, so v1 uses post-then-
 edit everywhere; native streaming in 1:1 chats is later work.
 
+An agent can direct-message a person it shares a conversation or team with
+(`sendMessage` with `toUser` alone), for example to answer a channel request
+privately, so the read ports declare `openDirectMessage`. The connection opens
+the bot's 1:1 chat from the person's roster entry, as for the asker's approval
+card (§4.4), so the ID a turn names its sender by addresses the chat. The
+`toUser` channel form stays refused: the gateway posts no mention entities.
+
 ### 4.4 Questions and approvals
 
 Questions and approvals are Adaptive Cards (schema 1.6 or lower), built by the

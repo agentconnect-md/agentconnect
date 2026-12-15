@@ -342,6 +342,8 @@ const READ_PORTS = new Map<string, PlatformReadPorts>([
     {
       platform: 'msteams',
       label: 'Microsoft Teams',
+      // A person's 1:1 chat opens from their roster entry; the gateway posts no mention entities, so no channel mentions.
+      openDirectMessage: true,
       channelHistory: true,
       threadHistory: true,
       authoritativeMembers: true,
