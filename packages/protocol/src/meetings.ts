@@ -37,7 +37,7 @@ export const MEETING_STATES = ['joining', 'waiting', 'in_call', 'ended', 'failed
 export const MeetingState = z.enum(MEETING_STATES)
 export type MeetingState = z.infer<typeof MeetingState>
 
-// `unsupported` is a place that cannot join; `computer_stopped` covers pause, Stop, revoke, removed access and a lapsed grant.
+// `unsupported` is a place that cannot join; `computer_stopped` covers pause, Stop, revoke, removed access and a lapsed grant; `transcription_failed` is a key or endpoint that refuses transcription.
 export const MEETING_FAILURE_REASONS = [
   'refused',
   'denied',
@@ -50,6 +50,7 @@ export const MEETING_FAILURE_REASONS = [
   'computer_stopped',
   'daemon_stopped',
   'no_credential',
+  'transcription_failed',
   'internal'
 ] as const
 export const MeetingFailureReason = z.enum(MEETING_FAILURE_REASONS)
@@ -131,12 +132,54 @@ export type MeetingRefArgs = z.infer<typeof MeetingRefArgs>
 export const COMPUTER_MEETING_START_TOOL = 'meeting_start'
 export const COMPUTER_MEETING_STATE_TOOL = 'meeting_state'
 export const COMPUTER_MEETING_LEAVE_TOOL = 'meeting_leave'
+export const COMPUTER_MEETING_AUDIO_TOOL = 'meeting_audio'
 
-export interface ComputerMeetingTool<Args extends z.ZodType = z.ZodType> {
+/** Audio read after `after`, the last chunk seq the caller received; 0 reads from the start. */
+export const MeetingAudioArgs = z.object({ meetingId: z.uuid(), after: z.number().int().nonnegative() }).strict()
+export type MeetingAudioArgs = z.infer<typeof MeetingAudioArgs>
+
+/** The most chunks one `meeting_audio` reply carries: 30 s of audio. */
+export const MEETING_AUDIO_CHUNKS_MAX = 3
+/** The most caption blocks one `meeting_audio` reply carries; the rest come with the next. */
+export const MEETING_CAPTIONS_MAX = 200
+export const MEETING_CAPTION_SPEAKER_MAX = 128
+export const MEETING_CAPTION_TEXT_MAX = 2000
+
+/** About 10 s of the call as a standalone Ogg Opus file (mono, 16 kHz, ~32 kbit/s); a skipped seq is a gap. */
+export const MeetingAudioChunk = z.object({
+  seq: z.number().int().min(1),
+  startedAt: z.iso.datetime(),
+  durationMs: z.number().int().nonnegative(),
+  mime: z.literal('audio/ogg'),
+  data: z.base64()
+})
+export type MeetingAudioChunk = z.infer<typeof MeetingAudioChunk>
+
+/** One settled caption block: who Meet says spoke, from `at`; used for speaker names only. */
+export const MeetingCaption = z.object({
+  at: z.iso.datetime(),
+  speaker: z.string().max(MEETING_CAPTION_SPEAKER_MAX),
+  text: z.string().max(MEETING_CAPTION_TEXT_MAX)
+})
+export type MeetingCaption = z.infer<typeof MeetingCaption>
+
+/** A `meeting_audio` reply; `final` once the meeting is over and every chunk and caption has been returned. */
+export const MeetingAudio = z.object({
+  meetingId: z.uuid(),
+  chunks: z.array(MeetingAudioChunk).max(MEETING_AUDIO_CHUNKS_MAX),
+  // The caption blocks settled since the previous call, each returned once.
+  captions: z.array(MeetingCaption).max(MEETING_CAPTIONS_MAX),
+  // While captions are observed: blocks that start before this time have all been returned.
+  captionsAfter: z.iso.datetime().optional(),
+  final: z.boolean()
+})
+export type MeetingAudio = z.infer<typeof MeetingAudio>
+
+export interface ComputerMeetingTool<Args extends z.ZodType = z.ZodType, Result extends z.ZodType = z.ZodType> {
   name: string
   description: string
   args: Args
-  result: typeof MeetingStatus
+  result: Result
 }
 
 // `computer-meeting-v1`: tools on the desktop's `/mcp`, listed only to a token whose `mtg` claim names the meeting each call names.
@@ -159,6 +202,13 @@ export const COMPUTER_MEETING_TOOLS = [
     description: 'Leave a meeting and close its browser.',
     args: MeetingRefArgs,
     result: MeetingStatus
+  },
+  {
+    name: COMPUTER_MEETING_AUDIO_TOOL,
+    description:
+      "Read the meeting's audio after a chunk seq (at most 3 chunks of 10 s), with the caption blocks settled since the last read.",
+    args: MeetingAudioArgs,
+    result: MeetingAudio
   }
 ] as const satisfies readonly ComputerMeetingTool[]
 
@@ -166,5 +216,5 @@ const MEETING_TOOLS_BY_NAME = new Map<string, ComputerMeetingTool>(
   COMPUTER_MEETING_TOOLS.map((tool) => [tool.name, tool])
 )
 
-/** The v1 meeting tool of this name, or undefined for any name outside the contract. */
+/** The meeting tool of this name, or undefined for any name outside the contract. */
 export const computerMeetingTool = (name: string): ComputerMeetingTool | undefined => MEETING_TOOLS_BY_NAME.get(name)

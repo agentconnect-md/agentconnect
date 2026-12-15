@@ -111,14 +111,17 @@ export function readDevtoolsUrl(profileDir: string): string | undefined {
   return `ws://127.0.0.1:${port}${path}`
 }
 
-// No sound card on a cloud machine: ALSA's default PCM becomes the null plugin, so Chrome's audio backend opens.
+// No sound card on a cloud machine: without a PulseAudio sink, ALSA's default PCM becomes the null plugin so Chrome's audio opens.
 const ASOUNDRC = 'pcm.!default { type null }\nctl.!default { type hw card 0 }\n'
+
+/** Whether the caller routes the browser's audio to a PulseAudio sink or server of its own. */
+export const pulseGiven = (env: NodeJS.ProcessEnv | undefined): boolean => !!(env?.PULSE_SINK || env?.PULSE_SERVER)
 
 export interface LaunchChromeOptions {
   path: string
   // X display for Linux, e.g. ':99'.
   display?: string
-  // Extra environment, e.g. a PulseAudio sink in phase 2.
+  // Extra environment; a PULSE_SINK or PULSE_SERVER in it sends the call's audio there instead of the null device.
   env?: NodeJS.ProcessEnv
   extraArgs?: readonly string[]
   size?: ScreenSize
@@ -143,7 +146,7 @@ export async function launchChrome(options: LaunchChromeOptions): Promise<Chrome
     rmSync(profileDir, { recursive: true, force: true })
     if (homeDir) rmSync(homeDir, { recursive: true, force: true })
   }
-  if (homeDir) writeFileSync(join(homeDir, '.asoundrc'), ASOUNDRC)
+  if (homeDir && !pulseGiven(options.env)) writeFileSync(join(homeDir, '.asoundrc'), ASOUNDRC)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...(homeDir ? { HOME: homeDir } : {}),

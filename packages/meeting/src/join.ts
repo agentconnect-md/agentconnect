@@ -1,4 +1,5 @@
 // The join: a DOM-polling state machine over one browser per attempt, retried with a fresh profile on a refusal (§2.3, §2.4).
+import { CaptionWatch, type CaptionBatch } from './captions.js'
 import { CdpConnection } from './cdp.js'
 import { findChrome, launchChrome } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
@@ -52,7 +53,7 @@ export interface JoinMeetingOptions {
   chrome?: string
   // An X display to use instead of starting a private Xvfb (Linux).
   display?: string
-  // Extra environment for the browser, e.g. a PulseAudio sink.
+  // Extra environment for the browser: PULSE_SINK and PULSE_SERVER send the call's audio to a sink the caller records.
   env?: NodeJS.ProcessEnv
   // Extra browser switches, e.g. a proxy; the launcher's own switches are dropped.
   chromeArgs?: readonly string[]
@@ -64,6 +65,10 @@ export interface JoinMeetingOptions {
   // The wait after a refusal, times 1 to 1.5.
   retryDelayMs?: number
   onStatus?: (status: JoinStatus) => void
+  // Given, the join turns Meet's captions on in the call and hands over the settled blocks, for speaker names.
+  onCaptions?: (batch: CaptionBatch) => void
+  // Awaited before the first browser starts, e.g. while the caller creates the sink of `env`; a rejection fails the join.
+  beforeLaunch?: () => Promise<void>
   log?: (event: string, fields?: Record<string, unknown>) => void
   // Test seams.
   launcher?: BrowserLauncher
@@ -231,6 +236,11 @@ class JoinRunner implements MeetingJoin {
     const code = parseMeetCode(this.options.code)
     if (!code) return this.finish(failed('invalid_meeting', 'not a Google Meet link'))
     if (!this.name) return this.finish(failed('internal', 'the display name is empty'))
+    const prepared = await this.options.beforeLaunch?.().then(
+      () => undefined,
+      (error: unknown) => failed('internal', error instanceof Error ? error.message : String(error))
+    )
+    if (prepared) return this.finish(prepared)
     const launcher = this.options.launcher ?? chromeLauncher(this.options)
     const attempts = Math.max(1, Math.floor(this.options.attempts ?? JOIN_DEFAULTS.attempts))
     let outcome: Outcome = failed('refused')
@@ -374,16 +384,39 @@ class JoinRunner implements MeetingJoin {
     }
   }
 
-  // In the call: watch for its end, dismiss prompts, drift now and then, and leave on request (§4.3).
+  // In the call: watch for its end, dismiss prompts, drift now and then, read captions, and leave on request (§4.3).
   private async inCall(page: MeetPage, hand: HumanInput): Promise<Outcome> {
-    this.update({ state: 'in_call', joinedAt: this.iso(this.clock.now()), detail: undefined })
+    const joinedAt = this.clock.now()
+    this.update({ state: 'in_call', joinedAt: this.iso(joinedAt), detail: undefined })
     this.log('in-call')
+    const onCaptions = this.options.onCaptions
+    const captions = onCaptions
+      ? new CaptionWatch(page, {
+          clock: this.clock,
+          askAt: joinedAt + uniform(this.rng, 3000, 6000),
+          deliver: onCaptions,
+          log: (event, fields) => this.log(event, fields)
+        })
+      : undefined
+    const hands = {
+      click: (matcher: Matcher) => this.click(matcher),
+      shortcut: async () => {
+        await this.pauseBetween(400, 1000)
+        await hand.type('c')
+      }
+    }
+    // The blocks still on screen are handed over before the page goes.
+    const closing = async (outcome: Outcome): Promise<Outcome> => {
+      await captions?.finish().catch(() => undefined)
+      return outcome
+    }
     let gone = 0
     let nextIdle = this.clock.now() + uniform(this.rng, 8000, 20_000)
     for (;;) {
       await this.clock.sleep(CALL_TICK_MS, this.stopping.signal)
       if (this.leaving) {
         await this.exclusive(async () => {
+          await captions?.finish().catch(() => undefined)
           if (!page.closed && (await this.click(LEAVE))) await this.clock.sleep(2500)
         }).catch(() => undefined)
         return ended('left the call')
@@ -391,11 +424,11 @@ class JoinRunner implements MeetingJoin {
       if (page.closed) return failed('browser_lost', 'the browser closed during the call')
       const outcome = await this.exclusive(async (): Promise<Outcome | undefined> => {
         const snapshot = await page.snapshot()
-        if (!snapshot) return ++gone >= CALL_GONE_TICKS ? ended('the call page stopped answering') : undefined
+        if (!snapshot) return ++gone >= CALL_GONE_TICKS ? closing(ended('the call page stopped answering')) : undefined
         const over = ENDED.exec(snapshot.text)
-        if (over) return ended(over[0])
+        if (over) return closing(ended(over[0]))
         if (!find(snapshot, LEAVE))
-          return ++gone >= CALL_GONE_TICKS ? ended('the call controls disappeared') : undefined
+          return ++gone >= CALL_GONE_TICKS ? closing(ended('the call controls disappeared')) : undefined
         gone = 0
         const overlay = firstShown(snapshot, CALL_OVERLAYS)
         if (overlay) {
@@ -405,6 +438,7 @@ class JoinRunner implements MeetingJoin {
           await hand.drift(snapshot.viewport)
           nextIdle = this.clock.now() + uniform(this.rng, 8000, 20_000)
         }
+        await captions?.tick(snapshot, hands)
         return undefined
       })
       if (outcome) return outcome

@@ -20,9 +20,11 @@ function path(...names: string[]): string {
   return dir
 }
 
+const AUDIO = ['pulseaudio', 'pactl', 'parec', 'opusenc']
+
 describe.skipIf(process.platform === 'win32')('meeting support (meeting-notetaker.md §4.1)', () => {
-  it('joins on Linux with Chrome and Xvfb, and nowhere else', () => {
-    const PATH = path('google-chrome-stable', 'Xvfb')
+  it('joins on Linux with Chrome, Xvfb, PulseAudio and opusenc, and nowhere else', () => {
+    const PATH = path('google-chrome-stable', 'Xvfb', ...AUDIO)
     const launch = meetingLaunch({ skip: () => [], platform: 'linux', env: { PATH } })
     expect(launch).toEqual({ options: { chrome: join(PATH, 'google-chrome-stable'), chromeArgs: [] } })
     expect(meetingLaunch({ skip: () => [], platform: 'darwin', env: { PATH } }).unsupported).toMatch(/Linux only/)
@@ -36,11 +38,16 @@ describe.skipIf(process.platform === 'win32')('meeting support (meeting-notetake
     expect(meetingLaunch({ skip: () => [], platform: 'linux', env: { PATH: path('chromium') } }).unsupported).toMatch(
       /Xvfb/
     )
+    // The heartbeat's `meeting` needs the audio server and the encoder too.
+    expect(
+      meetingLaunch({ skip: () => [], platform: 'linux', env: { PATH: path('chromium', 'Xvfb', 'pactl', 'parec') } })
+        .unsupported
+    ).toBe('pulseaudio, opusenc are not installed on this Computer (packages pulseaudio, pulseaudio-utils, opus-tools)')
   })
 
   it("skips the launcher's wrappers and passes the image's sandbox and egress flags", () => {
     const wrappers = path('google-chrome-stable')
-    const real = path('chromium', 'Xvfb')
+    const real = path('chromium', 'Xvfb', ...AUDIO)
     const env = { PATH: `${wrappers}:${real}`, AGENTCONNECT_COMPUTER_IMAGE: '1', AGENTCONNECT_EGRESS_PORT: '7690' }
     const launch = meetingLaunch({ skip: () => [wrappers], platform: 'linux', env })
     if (launch.unsupported !== undefined) throw new Error(launch.unsupported)

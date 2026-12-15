@@ -176,6 +176,8 @@ const NEXT_STEP: Record<MeetingFailureReason, string> = {
   daemon_stopped:
     "The agent's daemon restarted or stopped, which ends its meetings. If the meeting is still going, join again.",
   no_credential: 'Meetings need an OpenAI key: an organization owner must add one under Infra → Provider keys.',
+  transcription_failed:
+    "The organization's OpenAI key or endpoint refused to transcribe the meeting. An organization owner should check it under Infra → Provider keys.",
   internal: 'Something went wrong on the agent’s side. Suggest joining again.'
 }
 

@@ -38,6 +38,10 @@ else
   elif dpkg --compare-versions "$desktop" lt "$image"; then
     echo "seed-system: this desktop's Google Chrome $desktop is older than the image's $image; run 'sudo apt update && sudo apt upgrade' or reset the desktop"
   fi
+  # A volume seeded before meetings recorded audio lacks the tools for it (meeting-notetaker.md §4.3).
+  if [ ! -x "$system/usr/bin/pulseaudio" ] || [ ! -x "$system/usr/bin/opusenc" ]; then
+    echo "seed-system: this desktop's system has no PulseAudio or opusenc, so it cannot join meetings; run 'sudo apt update && sudo apt install pulseaudio pulseaudio-utils opus-tools' or reset the desktop"
+  fi
 fi
 
 # The home is the user's from its first start; a later start leaves its owner and mode alone.

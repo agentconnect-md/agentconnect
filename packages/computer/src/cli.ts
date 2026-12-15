@@ -22,6 +22,7 @@ import { DevtoolsEndpoints, type DevtoolsEndpoint } from './browser/devtools-end
 import { isGoogleChrome } from './browser/devtools-launch.js'
 import { DevtoolsTier, tierGrant, type TierGrant } from './browser/devtools-tier.js'
 import { chosenBrowser, onImage } from './browser/launcher.js'
+import { MeetingAudio, opusenc, PulseServer, pulseDir, systemTools } from './meeting/audio.js'
 import { MeetingManager } from './meeting/manager.js'
 import { meetingLaunch } from './meeting/support.js'
 import { meetingAware } from './meeting/tools.js'
@@ -699,7 +700,7 @@ function startCpChannel(options: {
   formFill?: boolean
   // The desktops whose browser has a checked DevTools endpoint (§5.8).
   devtools?: () => string[]
-  // `computer-meeting-v1` is served: Linux with Chrome and Xvfb (meeting-notetaker.md §4.1).
+  // `computer-meeting-v1` is served: Linux with Chrome, Xvfb, PulseAudio and opusenc (meeting-notetaker.md §4.1).
   meeting?: boolean
   onPolicy?: (policy: ComputerPolicy) => void
   // Linux: the per-agent desktops, whose status the heartbeat reports and whose leases the CP pushes (§3.9).
@@ -1193,11 +1194,16 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
       : undefined
   // Meetings run on a browser and display of their own, never a desktop, and outlive each MCP request (§4.1).
   const launchMeeting = () => meetingLaunch({ skip: () => desktopBrowserPlan(dir, MAIN_DESKTOP).skip })
+  // One PulseAudio server of the daemon's own on a private socket, started with the first meeting (§4.3).
+  const pulse = new PulseServer({ dir: pulseDir(dir), log })
+  const encode = opusenc(systemTools)
   const meetings = new MeetingManager({
     launch: launchMeeting,
     halted: () => live.computer?.haltReason() ?? authority.refusal(),
     audit: auditSinks(fileAuditSink(join(dir, 'audit.log')), ...(auditReport ? [auditReport.sink] : [])),
-    log
+    log,
+    audio: (meetingId) =>
+      new MeetingAudio(meetingId, { server: pulse, encode, log: (line) => log(`meeting ${meetingId}: ${line}`) })
   })
   const meetingSupport = launchMeeting()
   log(`meetings: ${meetingSupport.unsupported ?? 'this Computer can join'}`)
@@ -1674,6 +1680,7 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
     const meetingsLeft = meetings.close()
     computer.pause('daemon shutting down')
     await meetingsLeft
+    await pulse.close()
     auditReport?.stop()
     screenshotStore?.stop()
     await auditReport?.flush()

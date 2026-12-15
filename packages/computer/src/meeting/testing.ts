@@ -1,6 +1,8 @@
-// Test fakes for the meeting manager: a join the test drives instead of a browser.
-import type { JoinMeetingOptions, JoinStatus, MeetingJoin } from '@agentconnect.md/meeting'
+// Test fakes for the meeting manager: a join the test drives instead of a browser, and audio without PulseAudio.
+import { PassThrough } from 'node:stream'
+import type { CaptionBatch, JoinMeetingOptions, JoinStatus, MeetingJoin } from '@agentconnect.md/meeting'
 import type { AuditRecord } from '../audit.js'
+import { ChunkStore, type AudioRead, type MeetingAudioSession, type RunningProcess } from './audio.js'
 import { MeetingManager, type MeetingLaunch } from './manager.js'
 
 /** A join the test drives: `emit` reports a status, `leave` and `finish` end it. */
@@ -14,6 +16,10 @@ export class FakeJoin implements MeetingJoin {
 
   constructor(readonly options: JoinMeetingOptions) {
     this.ended = new Promise((resolve) => (this.resolve = resolve))
+    // As the module does: a failed beforeLaunch ends the join before any browser.
+    options
+      .beforeLaunch?.()
+      .catch((error: Error) => this.finish({ state: 'failed', reason: 'internal', detail: error.message }))
   }
 
   status(): JoinStatus {
@@ -44,8 +50,86 @@ export class FakeJoin implements MeetingJoin {
   }
 }
 
-export function harness(options: { launch?: MeetingLaunch; halted?: () => string | undefined } = {}) {
+/** A child process the test feeds and ends. */
+export class FakeProcess implements RunningProcess {
+  readonly stdout = new PassThrough()
+  readonly exited: Promise<number | null>
+  killed = 0
+  private resolve!: (code: number | null) => void
+
+  constructor(readonly args: string[] = []) {
+    this.exited = new Promise((resolve) => (this.resolve = resolve))
+  }
+
+  write(data: Buffer): void {
+    this.stdout.emit('data', data)
+  }
+
+  exit(code: number | null): void {
+    this.stdout.end()
+    this.resolve(code)
+  }
+
+  kill(): void {
+    this.killed++
+    this.exit(null)
+  }
+}
+
+/** A meeting's audio that holds what the test adds and records how it is used. */
+export class FakeAudio implements MeetingAudioSession {
+  readonly env = { PULSE_SERVER: 'unix:/run/agentconnect/pulse/native', PULSE_SINK: 'meeting_fake' }
+  readonly ready: Promise<void>
+  readonly store = new ChunkStore()
+  readonly batches: CaptionBatch[] = []
+  captures = 0
+  closes = 0
+  private captions: CaptionBatch['captions'] = []
+
+  constructor(
+    readonly meetingId: string,
+    fail?: Error
+  ) {
+    this.ready = fail ? Promise.reject(fail) : Promise.resolve()
+    this.ready.catch(() => undefined)
+  }
+
+  /** Adds a 10 s chunk of `seq` (reserving any seqs before it as gaps). */
+  chunk(seq: number): void {
+    while (this.store.reserve() < seq);
+    this.store.add({
+      seq,
+      startedAt: Date.UTC(2026, 11, 15, 10) + seq * 10_000,
+      durationMs: 10_000,
+      data: Buffer.from(`ogg-${seq}`)
+    })
+  }
+
+  startCapture(): void {
+    this.captures++
+  }
+
+  addCaptions(batch: CaptionBatch): void {
+    this.batches.push(batch)
+    this.captions.push(...batch.captions)
+  }
+
+  read(after: number): AudioRead {
+    const { chunks, more } = this.store.read(after)
+    const captions = this.captions.splice(0)
+    return { chunks, captions, more }
+  }
+
+  async close(): Promise<void> {
+    this.closes++
+  }
+}
+
+export function harness(
+  options: { launch?: MeetingLaunch; halted?: () => string | undefined; audio?: boolean | Error } = {}
+) {
   const joins: FakeJoin[] = []
+  const audios: FakeAudio[] = []
   const records: AuditRecord[] = []
   const lines: string[] = []
   const launch = options.launch ?? {
@@ -56,11 +140,20 @@ export function harness(options: { launch?: MeetingLaunch; halted?: () => string
     halted: options.halted ?? (() => undefined),
     audit: (record) => records.push(record),
     log: (line) => lines.push(line),
+    ...(options.audio
+      ? {
+          audio: (meetingId: string) => {
+            const audio = new FakeAudio(meetingId, options.audio instanceof Error ? options.audio : undefined)
+            audios.push(audio)
+            return audio
+          }
+        }
+      : {}),
     join: (joinOptions) => {
       const join = new FakeJoin(joinOptions)
       joins.push(join)
       return join
     }
   })
-  return { meetings, joins, records, lines }
+  return { meetings, joins, audios, records, lines }
 }

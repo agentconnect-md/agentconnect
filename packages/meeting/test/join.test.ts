@@ -245,4 +245,36 @@ describe('joinMeeting', () => {
     expect(launcher.closed).toBe(1)
     expect(launcher.disposed).toBe(1)
   })
+
+  it('opens the first browser only after beforeLaunch, and fails as internal when it rejects', async () => {
+    const order: string[] = []
+    const controller = new AbortController()
+    const ready = setup(
+      () => {
+        order.push('open')
+        return { scenes: meetScenes(), start: 'landing' }
+      },
+      {
+        signal: controller.signal,
+        beforeLaunch: async () => {
+          await new Promise((resolve) => setImmediate(resolve))
+          order.push('prepared')
+        },
+        onStatus: (status) => {
+          if (status.state === 'waiting') controller.abort()
+        }
+      }
+    )
+    expect(await ready.join.ended).toMatchObject({ state: 'ended' })
+    expect(order).toEqual(['prepared', 'open'])
+    const broken = setup(() => ({ scenes: meetScenes(), start: 'landing' }), {
+      beforeLaunch: () => Promise.reject(new Error("the meeting's audio sink could not be made"))
+    })
+    expect(await broken.join.ended).toMatchObject({
+      state: 'failed',
+      reason: 'internal',
+      detail: "the meeting's audio sink could not be made"
+    })
+    expect(broken.launcher.pages).toHaveLength(0)
+  })
 })

@@ -33,6 +33,8 @@ export interface MeetPage {
   // Null while the page cannot be read, e.g. mid-navigation.
   snapshot(): Promise<PageSnapshot | null>
   controlAt(x: number, y: number): Promise<ControlHit | null>
+  // Runs a script in a world of the join's own, which the page's scripts cannot see; null when it fails.
+  evaluateIsolated(expression: string): Promise<unknown>
 }
 
 // Shared in-page helpers, as source text: a bundler's rewriting of a serialised function would break it in the page.
@@ -86,6 +88,8 @@ export type CdpTransport = Pick<CdpConnection, 'send' | 'on' | 'onClose' | 'clos
 export class CdpMeetPage implements MeetPage {
   readonly input: InputSink
   private lost = false
+  // The isolated world's execution context, made on first use.
+  private world: number | undefined
 
   constructor(
     private readonly connection: CdpTransport,
@@ -141,16 +145,49 @@ export class CdpMeetPage implements MeetPage {
     return (await this.evaluate(controlAtScript(Math.round(x), Math.round(y)))) as ControlHit | null
   }
 
+  async evaluateIsolated(expression: string): Promise<unknown> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      this.world ??= await this.createWorld()
+      if (this.world === undefined) return null
+      try {
+        return await this.evaluateIn(expression, this.world)
+      } catch {
+        // The world went with a navigation; make another once.
+        this.world = undefined
+      }
+    }
+    return null
+  }
+
+  private async createWorld(): Promise<number | undefined> {
+    try {
+      const send = <T>(method: string, params: Record<string, unknown>) =>
+        this.connection.send<T>(method, params, this.sessionId)
+      const { frameTree } = await send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree', {})
+      const { executionContextId } = await send<{ executionContextId: number }>('Page.createIsolatedWorld', {
+        frameId: frameTree.frame.id,
+        worldName: 'agentconnect-meeting'
+      })
+      return executionContextId
+    } catch {
+      return undefined
+    }
+  }
+
   private async evaluate(expression: string): Promise<unknown> {
     try {
-      const reply = await this.connection.send<EvaluateResult>(
-        'Runtime.evaluate',
-        { expression, returnByValue: true },
-        this.sessionId
-      )
-      return reply.exceptionDetails ? null : (reply.result?.value ?? null)
+      return await this.evaluateIn(expression)
     } catch {
       return null
     }
+  }
+
+  private async evaluateIn(expression: string, contextId?: number): Promise<unknown> {
+    const reply = await this.connection.send<EvaluateResult>(
+      'Runtime.evaluate',
+      { expression, returnByValue: true, ...(contextId !== undefined ? { contextId } : {}) },
+      this.sessionId
+    )
+    return reply.exceptionDetails ? null : (reply.result?.value ?? null)
   }
 }

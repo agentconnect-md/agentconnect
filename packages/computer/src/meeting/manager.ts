@@ -2,11 +2,14 @@
 import { joinMeeting, type JoinMeetingOptions, type JoinStatus, type MeetingJoin } from '@agentconnect.md/meeting'
 import {
   MEETING_DETAIL_MAX,
+  type MeetingAudio,
+  type MeetingAudioArgs,
   type MeetingFailureReason,
   type MeetingStartArgs,
   type MeetingStatus
 } from '@agentconnect.md/protocol/meetings'
 import type { AuditSink, CallContext } from '../audit.js'
+import type { MeetingAudioSession } from './audio.js'
 
 /** No authenticated call for a meeting this long ends it: the 120 s channel token plus slack (§9.1). */
 export const MEETING_GRANT_LAPSE_MS = 150_000
@@ -15,6 +18,8 @@ export const MAX_LIVE_MEETINGS = 4
 // How long a finished meeting's status stays readable, and how many are kept.
 const FINISHED_KEEP_MS = 60 * 60_000
 const FINISHED_MAX = 100
+// Unread audio of a finished meeting is let go after this long; its reader's grant has lapsed by then.
+const FINISHED_AUDIO_KEEP_MS = 10 * 60_000
 
 /** Who started a meeting: its lease holder name and the agent session behind its token. */
 export interface MeetingCaller {
@@ -33,6 +38,8 @@ export interface MeetingManagerDeps {
   halted: () => string | undefined
   audit: AuditSink
   log: (line: string) => void
+  // A meeting's sink, capture and captions; absent, meetings run without audio.
+  audio?: (meetingId: string) => MeetingAudioSession
   // Test seam: the join module.
   join?: (options: JoinMeetingOptions) => MeetingJoin
   lapseMs?: number
@@ -44,7 +51,10 @@ interface Entry {
   caller: MeetingCaller
   startedAt: number
   join?: MeetingJoin
-  // Set once the meeting is over, or when it ended before a browser started.
+  audio?: MeetingAudioSession
+  // Resolves once the meeting is over and its audio closed.
+  settled?: Promise<void>
+  // Set once the meeting is over and its audio closed, or when it ended before a browser started.
   final?: JoinStatus
   // A control's reason, which the final status takes over whatever the join reports.
   stopped?: string
@@ -90,8 +100,20 @@ export class MeetingManager {
         `this Computer already runs ${MAX_LIVE_MEETINGS} meetings`
       )
     this.deps.log(`meeting ${args.meetingId}: joining as ${caller.client}`)
+    const audio = this.deps.audio?.(args.meetingId)
+    entry.audio = audio
     const join = this.join({
       ...launch.options,
+      ...(audio
+        ? {
+            env: { ...launch.options.env, ...audio.env },
+            beforeLaunch: () =>
+              audio.ready.catch((error: Error) => {
+                throw new Error(`the meeting's audio could not be set up: ${error.message}`)
+              }),
+            onCaptions: (batch) => audio.addCaptions(batch)
+          }
+        : {}),
       code: args.code,
       displayName: args.displayName,
       onStatus: (status) => this.onStatus(entry, status, args.chatLine),
@@ -100,7 +122,13 @@ export class MeetingManager {
     entry.join = join
     this.record(entry, 'meeting_join', joinArgs, { state: 'joining' })
     this.touch(args.meetingId)
-    void join.ended.then((status) => this.settle(entry, status))
+    // The sink and capture go on every end path before the meeting reads as over.
+    entry.settled = join.ended.then(async (status) => {
+      await audio
+        ?.close()
+        .catch((error: Error) => this.deps.log(`meeting ${args.meetingId}: audio not closed: ${error.message}`))
+      this.settle(entry, status)
+    })
     return this.statusOf(entry)
   }
 
@@ -123,12 +151,37 @@ export class MeetingManager {
     return this.statusOf(entry)
   }
 
-  /** Leave on the agent's request; resolves once the browser and display are closed. */
+  /** Leave on the agent's request; resolves once the browser, display and audio are closed. */
   async leave(meetingId: string): Promise<MeetingStatus> {
     const entry = this.entries.get(meetingId)
     if (!entry) return unknown(meetingId)
-    if (entry.join && !entry.final) await entry.join.leave()
+    if (entry.join && !entry.final) {
+      await entry.join.leave()
+      await entry.settled
+    }
     return this.statusOf(entry)
+  }
+
+  /** The audio after `after` (at most 3 chunks) and the captions settled since the last read; `final` once all is read. */
+  audio(args: MeetingAudioArgs): MeetingAudio {
+    this.prune()
+    const entry = this.entries.get(args.meetingId)
+    if (!entry) return { meetingId: args.meetingId, chunks: [], captions: [], final: true }
+    this.touch(args.meetingId)
+    const read = entry.audio?.read(args.after)
+    return {
+      meetingId: args.meetingId,
+      chunks: (read?.chunks ?? []).map((chunk) => ({
+        seq: chunk.seq,
+        startedAt: new Date(chunk.startedAt).toISOString(),
+        durationMs: chunk.durationMs,
+        mime: 'audio/ogg' as const,
+        data: chunk.data.toString('base64')
+      })),
+      captions: read?.captions ?? [],
+      ...(read?.captionsAfter ? { captionsAfter: read.captionsAfter } : {}),
+      final: !!entry.final && !read?.more
+    }
   }
 
   /** An authenticated call for this meeting arrived: its grant is still renewed, so the lapse starts over. */
@@ -175,10 +228,12 @@ export class MeetingManager {
     entry.stopped ??= reason
     this.deps.log(`meeting ${entry.meetingId}: leaving, ${reason}`)
     await entry.join?.leave()
+    await entry.settled
   }
 
   private onStatus(entry: Entry, status: JoinStatus, chatLine: string | undefined): void {
     this.deps.log(`meeting ${entry.meetingId}: ${status.state}${status.reason ? ` (${status.reason})` : ''}`)
+    if (status.state === 'in_call') entry.audio?.startCapture()
     if (status.state !== 'in_call' || !chatLine || entry.chatSent || !entry.join) return
     entry.chatSent = true
     entry.join.sendChat(chatLine).catch((error: unknown) => {
@@ -246,6 +301,7 @@ export class MeetingManager {
     finished.forEach((entry, index) => {
       if ((entry.endedAtMs ?? 0) < cutoff || finished.length - index > FINISHED_MAX)
         this.entries.delete(entry.meetingId)
+      else if ((entry.endedAtMs ?? 0) < this.now() - FINISHED_AUDIO_KEEP_MS) entry.audio = undefined
     })
   }
 }
