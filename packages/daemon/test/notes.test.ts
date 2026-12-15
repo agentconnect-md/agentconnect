@@ -388,6 +388,14 @@ describe('a notes run', () => {
     expect(prompt).toContain('"sender":"user-alice"')
   })
 
+  it('titles only new notes, and updates existing ones under the title they have', () => {
+    const reading = { name: 'Design review', dropped: false, messages: [] }
+    expect(notesPrompt(job, reading, 'n0nce')).toContain('titled "Design review"')
+    const update = notesPrompt({ ...job, artifactId: 'art-given' }, reading, 'n0nce')
+    expect(update).toContain('`publishArtifact` (artifactId "art-given"); the notes keep their title')
+    expect(update).not.toContain('titled')
+  })
+
   it('titles a conversation with no readable name by its kind, never its raw key', async () => {
     const conn = { ...fakeConn(() => []), nameArchivedConversation: async () => undefined }
     expect((await readForNotes(conn as never, job)).name).toBe('Group · roup')

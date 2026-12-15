@@ -27,6 +27,7 @@ import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
 import { type ArtifactCrumb, ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
 import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
+import { useArtifactRename } from '@/components/console/artifact/useArtifactRename'
 import { artifactFolderPath, artifactLocation, artifactsPageQuery, clearedArtifactFilters } from '@/lib/artifacts-page'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 
@@ -74,14 +75,15 @@ export default function ArtifactView({
     window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
   }, [])
 
-  // The mobile push bar reads the title from this slot.
+  // The mobile push bar reads the title, and the rename, from this slot.
   const { register: registerCrumb } = useCrumbSlot()
   const title = artifact?.title ?? ''
+  const rename = useArtifactRename(artifact)
   useEffect(() => {
     if (!title) return
-    registerCrumb({ id, title, status: '', statusLabel: '' })
+    registerCrumb({ id, title, status: '', statusLabel: '', ...(rename ? { rename } : {}) })
     return () => registerCrumb(null)
-  }, [registerCrumb, id, title])
+  }, [registerCrumb, id, title, rename])
 
   if (!enabled || (read.error instanceof ApiError && read.error.code === ARTIFACTS_NOT_ENABLED))
     return (
@@ -166,6 +168,7 @@ export default function ArtifactView({
         {...(producer ? { agentId: producer } : {})}
         parts={parts}
         docked={false}
+        rename={rename}
       />
     )
 

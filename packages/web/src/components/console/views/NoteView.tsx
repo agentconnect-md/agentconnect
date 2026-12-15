@@ -10,6 +10,7 @@ import { SessionDock, type DockTab } from '@/components/console/dock/SessionDock
 import ArtifactView from '@/components/console/views/ArtifactView'
 import { ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
 import type { ArtifactViewerParts } from '@/components/console/artifact/ArtifactViewer'
+import { useArtifactRename } from '@/components/console/artifact/useArtifactRename'
 import { PlatformMark } from '@/components/marks'
 import { type ArtifactDto, artifactsContentDomain } from '@/lib/artifact'
 import { useConsoleData } from '@/lib/data-context'
@@ -34,6 +35,7 @@ function NotePage({
   const t = useTranslations('Notes')
   const isMobile = useIsMobile()
   const [view, setView] = useState<'notes' | 'conversation'>('notes')
+  const rename = useArtifactRename(artifact)
   const pane = !source.hidden
   const tabs: DockTab[] = [{ key: 'conversation', label: t('page.view.conversation'), icon: 'messages-square' }]
 
@@ -44,6 +46,7 @@ function NotePage({
       {...(artifact.notesSource ? { agentId: artifact.notesSource.agentId } : {})}
       parts={parts}
       docked={pane}
+      rename={rename}
     />
   )
 
