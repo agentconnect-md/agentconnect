@@ -372,11 +372,12 @@ describe('a confined session clone derived from the primary checkout (git-worksp
       expect(existsSync(join(cwd, absent))).toBe(false)
     }
     // Every ref is the remote's or the session's own, so no log, branch or stash listing reaches the checkout's work.
-    expect(git(cwd, ['for-each-ref', '--format=%(refname)']).split('\n').sort()).toEqual(
+    const refs = git(cwd, ['for-each-ref', '--format=%(refname)']).split('\n')
+    // `origin/HEAD` is left out: whether a single-branch clone records it depends on the Git version.
+    expect(refs.filter((ref) => ref !== 'refs/remotes/origin/HEAD').sort()).toEqual(
       [
         `refs/heads/${git(cwd, ['symbolic-ref', '--short', 'HEAD'])}`,
         'refs/heads/main',
-        'refs/remotes/origin/HEAD',
         'refs/remotes/origin/main',
         'refs/tags/v1',
         'refs/tags/v2'
