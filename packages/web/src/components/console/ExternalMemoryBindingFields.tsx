@@ -120,7 +120,7 @@ export function ExternalMemoryBindingFields({
       <label className="fld">
         <span className="fldlbl">{t('connectionLabel')}</span>
         <select
-          className="dsinput-field"
+          className="inp"
           disabled={disabled || isLoading}
           value={value.connectionId}
           onChange={(event) => onChange({ ...value, connectionId: event.target.value, captureMode: 'manual' })}
@@ -232,7 +232,7 @@ export function ExternalMemoryBindingFields({
           <label className="fld">
             <span className="fldlbl">{t('recall.topResults')}</span>
             <input
-              className="dsinput-field mono"
+              className="inp mn"
               type="number"
               min={1}
               max={20}
@@ -246,7 +246,7 @@ export function ExternalMemoryBindingFields({
           <label className="fld">
             <span className="fldlbl">{t('recall.maxBytes')}</span>
             <input
-              className="dsinput-field mono"
+              className="inp mn"
               type="number"
               min={1}
               max={32768}
@@ -264,7 +264,7 @@ export function ExternalMemoryBindingFields({
                 cold first search; recall fails open, so a generous budget only
                 delays a warm turn when the provider is genuinely slow. */}
             <input
-              className="dsinput-field mono"
+              className="inp mn"
               type="number"
               min={1}
               max={10000}

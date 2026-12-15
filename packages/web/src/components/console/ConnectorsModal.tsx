@@ -482,7 +482,7 @@ function CredentialInput({
       <span className="fldlbl">{field.label}</span>
       {field.inputType === 'textarea' || field.inputType === 'json' ? (
         <textarea
-          className="dsinput-field mono min-h-24 resize-y text-xs leading-relaxed"
+          className="inp mn min-h-24 resize-y text-xs leading-relaxed"
           value={value}
           placeholder={field.placeholder}
           onChange={(e) => onChange(e.target.value)}

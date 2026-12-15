@@ -1740,41 +1740,6 @@
     transform: translateX(11px);
   }
 
-  /* design-system Input */
-  .dsinput {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .dsinput-field {
-    height: 34px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    background: var(--surface-card);
-    padding: 0 11px;
-    font: 400 13px var(--font-sans);
-    color: var(--text-primary);
-    outline: none;
-    width: 100%;
-  }
-  .dsinput-field.mono {
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-  }
-  .dsinput-field::placeholder {
-    color: var(--text-disabled);
-  }
-  .dsinput-field.lg {
-    height: 44px;
-  }
-  .dsinput-field:focus {
-    border-color: var(--border-strong);
-    box-shadow: var(--focus-shadow);
-  }
-  .dsinput-hint {
-    font: 400 11.5px var(--font-sans);
-    color: var(--text-tertiary);
-  }
   .dsbtn.lg {
     height: 44px;
     padding: 0 18px;
