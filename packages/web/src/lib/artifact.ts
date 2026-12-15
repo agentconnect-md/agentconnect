@@ -542,6 +542,11 @@ export const ARTIFACT_KIND_COLOR: Record<ArtifactKind, string> = {
 
 export const ARTIFACT_FOLDER_COLOR = '#d99a0b'
 
+/** A tile's icon color: as given on a light surface, lifted toward white on a dark one so it still reads there. */
+export function artifactKindInk(color: string): string {
+  return `light-dark(${color}, color-mix(in srgb, ${color} 70%, white))`
+}
+
 /** A tile's background: its color mixed lightly into the card surface, so it follows the theme. */
 export function artifactKindTint(color: string): string {
   return `color-mix(in srgb, ${color} 13%, var(--surface-card))`

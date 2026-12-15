@@ -1372,7 +1372,8 @@ keeps its composer:
 - Columns: title, producing agent, owner, last update, size. There is no Type column
   (2026-12-14): the tile before the title shows the kind's icon in the kind's color on a tint of
   it, folders in their own color, and the type filter uses the same colors, so the kind reads at
-  a glance and the title gets the width. The agent shows its mark as in the Sessions list, and
+  a glance and the title gets the width. On the dark theme the icon color is lightened, since
+  the darker kinds would not read on a dark tile. The agent shows its mark as in the Sessions list, and
   each person their avatar as in the Share dialog; an ownerless item names the organization,
   with its icon. There is no Shared column (2026-12-09): who can open an item is the Share
   dialog's to show.

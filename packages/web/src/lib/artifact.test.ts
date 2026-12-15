@@ -4,6 +4,7 @@ import {
   ARTIFACT_KIND_COLOR,
   ARTIFACT_KIND_ICON,
   artifactKind,
+  artifactKindInk,
   artifactKindTint,
   artifactMarkerKey,
   artifactPath,
@@ -20,6 +21,7 @@ describe('artifact kind colors', () => {
   it('colors every kind that has an icon, and tints a color into the card surface', () => {
     expect(Object.keys(ARTIFACT_KIND_COLOR).sort()).toEqual(Object.keys(ARTIFACT_KIND_ICON).sort())
     expect(artifactKindTint('#2f6fed')).toBe('color-mix(in srgb, #2f6fed 13%, var(--surface-card))')
+    expect(artifactKindInk('#2f6fed')).toBe('light-dark(#2f6fed, color-mix(in srgb, #2f6fed 70%, white))')
   })
 })
 

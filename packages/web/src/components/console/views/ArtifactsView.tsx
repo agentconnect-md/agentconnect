@@ -48,6 +48,7 @@ import {
   ARTIFACT_KIND_COLOR,
   ARTIFACT_KIND_ICON,
   ARTIFACTS_NOT_ENABLED,
+  artifactKindInk,
   artifactKindTint,
   artifactPath,
   artifactsContentDomain,
@@ -722,9 +723,9 @@ type OpenFolderCrumbs = {
 }
 
 const FOLDER_NAME =
-  '-ml-1 flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent py-[2px] pr-[2px] pl-1 font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors hover:bg-(--surface-hover) focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
+  '-ml-1 flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent py-[2px] pr-[2px] pl-1 font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors hover:bg-(--surface-hover) focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
 const FOLDER_NAME_ON =
-  '-ml-1 flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm border-0 bg-(--surface-hover) py-[2px] pr-[2px] pl-1 font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
+  '-ml-1 flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-(--surface-hover) py-[2px] pr-[2px] pl-1 font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
 
 /** Above the list everywhere on the page: the folder path, whose open folder's name opens its actions, then New folder. */
 function LocationBar({ places, folder, action }: { places: Places; folder?: OpenFolderCrumbs; action?: ReactNode }) {
@@ -873,7 +874,7 @@ function KindTile({ icon, color, label }: { icon: string; color: string; label: 
       className="flex h-8 w-8 flex-none items-center justify-center rounded-[7px]"
       style={{ background: artifactKindTint(color) }}
     >
-      <Icon name={icon} size={16} color={color} />
+      <Icon name={icon} size={16} color={artifactKindInk(color)} />
     </span>
   )
 }
@@ -1068,7 +1069,7 @@ function ArtifactFilters({
     ...ARTIFACT_KINDS.map((kind) => ({
       v: kind,
       label: t(`types.${kind}`),
-      face: <Icon name={ARTIFACT_KIND_ICON[kind]} size={15} color={ARTIFACT_KIND_COLOR[kind]} />
+      face: <Icon name={ARTIFACT_KIND_ICON[kind]} size={15} color={artifactKindInk(ARTIFACT_KIND_COLOR[kind])} />
     }))
   ]
   const setAgent = (v: string) => onFilters({ ...filters, agentId: v === 'all' ? null : v })

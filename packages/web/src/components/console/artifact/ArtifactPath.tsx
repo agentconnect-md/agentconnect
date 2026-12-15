@@ -44,7 +44,6 @@ export function ArtifactPath({
   root,
   folders,
   current,
-  trailing = false,
   fit,
   className = ''
 }: {
@@ -52,10 +51,8 @@ export function ArtifactPath({
   root: ReactNode
   /** The folders down to the last one shown as a link, top first. */
   folders: readonly ArtifactPathLink[]
-  /** What is open, after the folders. */
+  /** What is open, after the folders: the open folder, or an artifact's title. */
   current?: ReactNode
-  /** Ends the path with a separator, for a title drawn after it. */
-  trailing?: boolean
   fit: ArtifactPathFit
   /** Sizing in the caller's row; a scrolling bar passes `min-w-0`. */
   className?: string
@@ -106,7 +103,6 @@ export function ArtifactPath({
           {current}
         </>
       ) : null}
-      {trailing ? <ArtifactPathSeparator /> : null}
     </nav>
   )
 }

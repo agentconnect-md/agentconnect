@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { artifactKindInk } from '@/lib/artifact'
 import type {
   ArtifactFolderDto,
   OrgArtifactDto,
@@ -331,7 +332,7 @@ describe('ArtifactsView list', () => {
     expect(tile(first!).getAttribute('role')).toBe('img')
     expect(tile(first!).getAttribute('aria-label')).toBe('Page')
     expect(tile(first!).getAttribute('title')).toBe('Page')
-    expect(tile(first!).querySelector('svg')?.getAttribute('stroke')).toBe('#0e8f9c')
+    expect(tile(first!).querySelector('svg')?.getAttribute('stroke')).toBe(artifactKindInk('#0e8f9c'))
     expect(tile(second!).getAttribute('aria-label')).toBe('PDF')
     expect(first!.textContent).toContain('Artifact 1')
     expect(first!.textContent).toContain('Page')
@@ -399,8 +400,8 @@ describe('ArtifactsView list', () => {
     await renderView()
     await click(container.querySelector('[data-filter="type"]'))
     const stroke = (v: string) => document.querySelector(`[data-option="${v}"] svg`)?.getAttribute('stroke')
-    expect(stroke('pdf')).toBe('#dc4b4b')
-    expect(stroke('slides')).toBe('#e0700f')
+    expect(stroke('pdf')).toBe(artifactKindInk('#dc4b4b'))
+    expect(stroke('slides')).toBe(artifactKindInk('#e0700f'))
     expect(stroke('all')).toBe('var(--text-tertiary)')
   })
 
@@ -833,7 +834,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(rowIds()).toEqual([id(1)])
     const tile = container.querySelector(`[data-artifact-folder-row="${F(1)}"] [data-kind-tile]`) as HTMLElement
     expect(tile.getAttribute('aria-label')).toBe('Folder')
-    expect(tile.querySelector('svg')?.getAttribute('stroke')).toBe('#d99a0b')
+    expect(tile.querySelector('svg')?.getAttribute('stroke')).toBe(artifactKindInk('#d99a0b'))
     expect(container.querySelector(`[data-artifact-folder-row="${F(1)}"] a`)?.getAttribute('href')).toBe(
       `/acme/artifacts?place=mine&folder=${F(1)}`
     )

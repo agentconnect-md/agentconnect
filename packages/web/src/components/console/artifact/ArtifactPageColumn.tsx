@@ -59,25 +59,29 @@ export function ArtifactPageColumn({
           {/* The mobile app bar carries the title, as on a session page. */}
           <div className="hidden min-w-0 items-center gap-1 desktop:flex">
             {crumbs.length > 0 ? (
-              // The path gives way well before the title does.
+              // The title is the path's last item, so the crumbs give way well before it does.
               <ArtifactPath
                 root={<ArtifactPathCrumb link={crumbs[0]!} fit="shrink" />}
                 folders={crumbs.slice(1)}
-                trailing
+                current={
+                  <h1
+                    title={title}
+                    className="m-0 min-w-12 flex-[0_1_auto] truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
+                  >
+                    {title}
+                  </h1>
+                }
                 fit="shrink"
-                className="flex-[0_1000_auto]"
+                className="min-w-0"
               />
-            ) : null}
-            <h1
-              title={title}
-              className={
-                crumbs.length > 0
-                  ? 'm-0 min-w-12 flex-[0_1_auto] truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)'
-                  : 'm-0 min-w-0 truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)'
-              }
-            >
-              {title}
-            </h1>
+            ) : (
+              <h1
+                title={title}
+                className="m-0 min-w-0 truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
+              >
+                {title}
+              </h1>
+            )}
           </div>
           {chip}
         </div>
