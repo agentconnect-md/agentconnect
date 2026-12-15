@@ -1,32 +1,46 @@
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path'
-import { parse } from 'smol-toml'
 
-export const CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV = 'CODEX_ACP_PERMISSION_PROFILE_CONFIG'
+/** codex-acp's approval policy and reviewer per permission profile; Codex profiles carry none of their own. */
+export const CODEX_ACP_PERMISSION_PROFILE_APPROVALS_ENV = 'CODEX_ACP_PERMISSION_PROFILE_APPROVALS'
 
-const PROFILE_IDS = {
-  'read-only': 'agentconnect-protected-read-only',
-  agent: 'agentconnect-protected-workspace',
-  'agent-full-access': 'agentconnect-protected-full-access'
+// An adapter that reads this maps its built-in modes itself and hides the profile modes, so a launch never sets it.
+const LAUNCHER_MODE_MAPPING_ENV = 'CODEX_ACP_PERMISSION_PROFILE_CONFIG'
+
+/** Each Codex mode the daemon offers, the daemon profile that stands in for it, and who answers its approvals. */
+const PROFILES = {
+  'read-only': { id: 'agentconnect-protected-read-only', approvalsReviewer: 'user' },
+  'workspace-write': { id: 'agentconnect-protected-workspace-ask', approvalsReviewer: 'user' },
+  agent: { id: 'agentconnect-protected-workspace', approvalsReviewer: 'auto_review' },
+  'agent-full-access': { id: 'agentconnect-protected-full-access', approvalsReviewer: 'user' }
 } as const
 
-export interface CodexPermissionProfileConfig {
-  configOverrides: string[]
-  modeProfiles: Record<keyof typeof PROFILE_IDS, string>
+/** The Codex mode whose approvals the daemon answers itself (approval-gate's "Full access asks no one"). */
+export const CODEX_FULL_ACCESS_MODE = 'agent-full-access'
+
+/** The adapter's `permission-profile:` mode for each Codex mode the daemon offers. */
+export const CODEX_PROFILE_MODES: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(Object.entries(PROFILES).map(([mode, { id }]) => [mode, `permission-profile:${id}`]))
+)
+
+/** One Codex permission profile table, as `CODEX_CONFIG.permissions.<id>` carries it. */
+export interface CodexProfile {
+  extends?: string
+  filesystem?: Record<string, string>
+  network?: Record<string, boolean>
 }
+
+export type CodexProfiles = Record<string, CodexProfile>
+
+const WRITABLE_PROFILES = [PROFILES['workspace-write'].id, PROFILES.agent.id, PROFILES['agent-full-access'].id]
 
 /** Reopen this session's exact admin directories, within the launcher's existing Git grants. */
 export async function codexSessionPermissionProfiles(
-  launchConfig: string,
+  launchProfiles: CodexProfiles,
   gitRoots: readonly string[],
   directories: readonly string[]
-): Promise<Record<string, unknown> | undefined> {
-  const config = JSON.parse(launchConfig) as CodexPermissionProfileConfig
-  const profiles = parse(config.configOverrides.join('\n')).permissions as Record<
-    string,
-    { filesystem?: Record<string, string> }
-  >
-  const writableProfiles = [config.modeProfiles.agent, config.modeProfiles['agent-full-access']]
+): Promise<CodexProfiles | undefined> {
+  const profiles = structuredClone(launchProfiles)
   let changed = false
   for (const directory of new Set(directories)) {
     const dotGit = join(directory, '.git')
@@ -45,7 +59,7 @@ export async function codexSessionPermissionProfiles(
     if (!root) continue
     // Codex can protect a missing file, but a read-only directory must exist before sandbox setup.
     for (const gitDir of [root, target]) await mkdir(join(gitDir, 'hooks'), { recursive: true })
-    for (const id of writableProfiles) {
+    for (const id of WRITABLE_PROFILES) {
       const filesystem = profiles[id]?.filesystem
       if (filesystem?.[root] !== 'write' || filesystem[`${join(root, 'worktrees')}/**`] !== 'write') continue
       filesystem[target] = 'write'
@@ -73,6 +87,15 @@ export interface CodexPermissionProfileOptions {
   disableUnifiedExec?: boolean
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isPermissionKey = (key: string): boolean =>
+  key === 'permissions' ||
+  key.startsWith('permissions.') ||
+  key === 'default_permissions' ||
+  key.startsWith('default_permissions.')
+
 /** Prevent session config from redefining the daemon-owned profiles selected by
  * the adapter. Invalid/non-object input remains the adapter's responsibility. */
 export function codexConfigWithoutPermissionOverrides(raw: string | undefined): string | undefined {
@@ -84,37 +107,21 @@ export function codexConfigWithoutPermissionOverrides(raw: string | undefined): 
   } catch {
     return raw
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return raw
+  if (!isPlainObject(parsed)) return raw
 
-  const config = parsed as Record<string, unknown>
-  let changed = false
-  for (const key of Object.keys(config)) {
-    if (
-      key === 'permissions' ||
-      key.startsWith('permissions.') ||
-      key === 'default_permissions' ||
-      key.startsWith('default_permissions.')
-    ) {
-      delete config[key]
-      changed = true
-    }
-  }
-  return changed ? JSON.stringify(config) : raw
+  const keys = Object.keys(parsed).filter(isPermissionKey)
+  for (const key of keys) delete parsed[key]
+  return keys.length > 0 ? JSON.stringify(parsed) : raw
 }
 
-/** Build the complete inner-tool policy from daemon-owned canonical paths. */
-export function codexPermissionProfileConfig(
-  opts: CodexPermissionProfileOptions
-): CodexPermissionProfileConfig | undefined {
+/** Build every daemon profile from daemon-owned canonical paths. */
+export function codexPermissionProfiles(opts: CodexPermissionProfileOptions): CodexProfiles | undefined {
   const protectedRoots = [...new Set(opts.protectedRoots.map((root) => normalize(root)))]
   const writableGitMetadataRoots = [...new Set((opts.writableGitMetadataRoots ?? []).map((root) => normalize(root)))]
   const sessionGitMetadataRoots = [...new Set((opts.sessionGitMetadataRoots ?? []).map((root) => normalize(root)))]
   const sessionHomeRoot = opts.sessionHomeRoot === undefined ? undefined : normalize(opts.sessionHomeRoot)
   const sharedWriteRoots = [...new Set((opts.sharedWriteRoots ?? []).map((root) => normalize(root)))]
-  // The session's own `.codex` is read-only by default, whatever the caller names: its HOME is writable, and the
-  // ACP parent's state below it must not be. Read-only and not denied, because Codex execs its linux-sandbox helper
-  // from `$CODEX_HOME/tmp/arg0` through its own bwrap, which masks a denied directory — in every profile, including
-  // the read-only one automatic approval review runs under.
+  // The session's own `.codex` is read, not denied, in every profile: Codex execs its linux-sandbox helper from `$CODEX_HOME/tmp/arg0`, which a deny would mask.
   const readOnlyRoots = [
     ...new Set([
       ...(opts.readOnlyRoots ?? []).map((root) => normalize(root)),
@@ -134,25 +141,14 @@ export function codexPermissionProfileConfig(
     throw new Error('Codex permission roots must be absolute paths')
   }
 
-  // A caller that cannot list the session's `.codex` (an executor's HOME, on another machine) denies it whole; Codex
-  // then finds its linux-sandbox helper only through a WRITABLE carve-out, since its bwrap masks a denied directory
-  // and reopens writable descendants alone. The read-only derivative approval review runs under keeps no write, so
-  // only the read-only state directory above serves that review.
+  // A `.codex` denied whole (an executor's HOME this daemon cannot list) keeps only a writable helper carve-out, since bwrap reopens writable descendants alone.
   const deniedCodexHome = sessionHomeRoot === undefined ? undefined : join(sessionHomeRoot, '.codex')
   const helperCarveOut: Array<[string, string]> =
     deniedCodexHome !== undefined && protectedRoots.includes(deniedCodexHome)
       ? [[join(deniedCodexHome, 'tmp', 'arg0'), 'write']]
       : []
-  const readOnlyFilesystem =
-    protectedRoots.length > 0
-      ? [
-          `permissions.${PROFILE_IDS['read-only']}.filesystem=${tomlInlineTable(
-            protectedRoots.map((root): [string, string] => [root, 'deny'])
-          )}`
-        ]
-      : []
   // Session setup adds exact worktree admin grants; hooks/config remain readable but protected.
-  const agentFilesystemEntries: Array<[string, string]> = [
+  const workspaceFilesystem: Array<[string, string]> = [
     ...writableGitMetadataRoots.map((root): [string, string] => [root, 'write']),
     ...writableGitMetadataRoots.flatMap((root): Array<[string, string]> => [
       // Codex strips only a literal `/**` suffix, so Windows' `\**` from join reads as a write glob and aborts its start.
@@ -174,12 +170,15 @@ export function codexPermissionProfileConfig(
     ...protectedRoots.map((root): [string, string] => [root, 'deny']),
     ...helperCarveOut
   ]
-  const agentFilesystem =
-    agentFilesystemEntries.length > 0
-      ? [`permissions.${PROFILE_IDS.agent}.filesystem=${tomlInlineTable(agentFilesystemEntries)}`]
-      : []
+  // Restricted network seccomp rejects AF_UNIX connect(), so the inner network opens only for the daemon's credential channel.
+  const network = opts.allowModelToolUnixSockets ? { network: { enabled: true } } : {}
+  const workspace: CodexProfile = {
+    extends: ':workspace',
+    ...(workspaceFilesystem.length > 0 ? { filesystem: Object.fromEntries(workspaceFilesystem) } : {}),
+    ...network
+  }
   // Codex's restricted Linux sandbox recreates `/dev` after binding a writable `/` (openai/codex#48155); each metadata name it protects is opened at `/`, where it cannot create a mount point.
-  const fullAccessFilesystem = tomlInlineTable([
+  const fullAccessFilesystem = Object.fromEntries([
     [':root', 'write'],
     ['/.git', 'write'],
     ['/.agents', 'write'],
@@ -190,51 +189,61 @@ export function codexPermissionProfileConfig(
     ...protectedRoots.map((root): [string, string] => [root, 'deny']),
     ...helperCarveOut
   ])
-  // On Linux Codex's restricted network seccomp permits AF_UNIX socket()
-  // creation but rejects connect(). Enable the inner network layer only when
-  // the daemon deliberately provides the agent-scoped GitHub credential
-  // channel. When enabled, outer SRT remains the boundary; when disabled by the
-  // operator, the launch is already explicitly unconfined.
-  const credentialChannelNetwork = opts.allowModelToolUnixSockets
-    ? [
-        `permissions.${PROFILE_IDS['read-only']}.network.enabled=true`,
-        `permissions.${PROFILE_IDS.agent}.network.enabled=true`
-      ]
-    : []
 
   return {
-    configOverrides: [
-      `default_permissions="${PROFILE_IDS.agent}"`,
-      `permissions.${PROFILE_IDS['read-only']}.extends=":read-only"`,
-      `permissions.${PROFILE_IDS.agent}.extends=":workspace"`,
-      ...readOnlyFilesystem,
-      ...agentFilesystem,
-      ...credentialChannelNetwork,
-      // Temporary until the bundled Codex includes the openai/codex#34115 fix:
-      // Guardian approval can otherwise hide the canonical unified-exec process.
-      ...(opts.disableUnifiedExec ? ['features.unified_exec=false'] : []),
-      `permissions.${PROFILE_IDS['agent-full-access']}.filesystem=${fullAccessFilesystem}`,
-      `permissions.${PROFILE_IDS['agent-full-access']}.network.enabled=true`,
-      `permissions.${PROFILE_IDS['agent-full-access']}.network.allow_local_binding=true`,
-      `permissions.${PROFILE_IDS['agent-full-access']}.network.dangerously_allow_all_unix_sockets=true`
-    ],
-    modeProfiles: { ...PROFILE_IDS }
+    [PROFILES['read-only'].id]: {
+      extends: ':read-only',
+      ...(protectedRoots.length > 0
+        ? { filesystem: Object.fromEntries(protectedRoots.map((root) => [root, 'deny'])) }
+        : {}),
+      ...network
+    },
+    [PROFILES['workspace-write'].id]: structuredClone(workspace),
+    [PROFILES.agent.id]: workspace,
+    [PROFILES['agent-full-access'].id]: {
+      filesystem: fullAccessFilesystem,
+      network: { enabled: true, allow_local_binding: true, dangerously_allow_all_unix_sockets: true }
+    }
   }
 }
 
+/** Define the daemon profiles in `CODEX_CONFIG` and give each its approvals; the adapter offers them as `permission-profile:` modes. */
 export function applyCodexPermissionProfile(
   env: Record<string, string>,
   opts: CodexPermissionProfileOptions,
   inheritedCodexConfig?: string
 ): void {
-  const profileConfig = codexPermissionProfileConfig(opts)
-  if (!profileConfig) return
+  const profiles = codexPermissionProfiles(opts)
+  if (!profiles) return
 
-  const codexConfig = codexConfigWithoutPermissionOverrides(env.CODEX_CONFIG ?? inheritedCodexConfig)
-  if (codexConfig !== undefined) env.CODEX_CONFIG = codexConfig
-  env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV] = JSON.stringify(profileConfig)
+  const raw = codexConfigWithoutPermissionOverrides(env.CODEX_CONFIG ?? inheritedCodexConfig)
+  const config: unknown = raw?.trim() ? JSON.parse(raw) : {}
+  if (!isPlainObject(config)) throw new Error('CODEX_CONFIG must be a JSON object')
+  config.permissions = profiles
+  config.default_permissions = PROFILES.agent.id
+  // Temporary until the bundled Codex includes the openai/codex#34115 fix: Guardian approval can otherwise hide the canonical unified-exec process.
+  if (opts.disableUnifiedExec) {
+    delete config['features.unified_exec']
+    config.features = { ...(isPlainObject(config.features) ? config.features : {}), unified_exec: false }
+  }
+  env.CODEX_CONFIG = JSON.stringify(config)
+  env[CODEX_ACP_PERMISSION_PROFILE_APPROVALS_ENV] = JSON.stringify(
+    Object.fromEntries(
+      Object.values(PROFILES).map(({ id, approvalsReviewer }) => [
+        id,
+        { approvalPolicy: 'on-request', approvalsReviewer }
+      ])
+    )
+  )
+  // A session the daemon selects no mode for starts in a daemon profile too, never in a built-in mode.
+  env.INITIAL_AGENT_MODE = CODEX_PROFILE_MODES[env.INITIAL_AGENT_MODE ?? ''] ?? CODEX_PROFILE_MODES.agent!
+  delete env[LAUNCHER_MODE_MAPPING_ENV]
 }
 
-function tomlInlineTable(entries: Array<[string, string]>): string {
-  return `{ ${[...new Map(entries)].map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)}`).join(', ')} }`
+/** The daemon profiles a prepared launch env defines, or undefined when it defines none. */
+export function codexLaunchProfiles(env: Readonly<Record<string, string | undefined>>): CodexProfiles | undefined {
+  if (!env[CODEX_ACP_PERMISSION_PROFILE_APPROVALS_ENV] || !env.CODEX_CONFIG) return undefined
+  const config: unknown = JSON.parse(env.CODEX_CONFIG)
+  if (!isPlainObject(config) || !isPlainObject(config.permissions)) return undefined
+  return config.default_permissions === PROFILES.agent.id ? (config.permissions as CodexProfiles) : undefined
 }

@@ -124,10 +124,50 @@ let pendingElicit
 const steeringEnabled = process.env.AC_STEERING === '1'
 const holdPromptForSteer = process.env.AC_STEER_HOLD_PROMPT === '1'
 const heldPrompts = new Map()
+// `AC_SKIPPED_MCP_SERVERS` (a JSON array of names) is reported as `_meta.codex.skippedMcpServers` on session/new and session/load; as in codex-acp, `DISABLE_MCP_CONFIG_FILTERING=true` skips none.
+const skippedMcpServers = () =>
+  process.env.AC_SKIPPED_MCP_SERVERS === undefined
+    ? {}
+    : {
+        _meta: {
+          codex: {
+            skippedMcpServers:
+              process.env.DISABLE_MCP_CONFIG_FILTERING === 'true' ? [] : JSON.parse(process.env.AC_SKIPPED_MCP_SERVERS)
+          }
+        }
+      }
+// `AC_PROMPT_REQUESTS` (a JSON array of `{ method, params }`) asks the client each in turn during a prompt, echoing every answer as `answer:<result>`.
+let promptRequests
+const askNext = (promptId, sessionId, queue) => {
+  const next = queue.shift()
+  if (!next) {
+    promptRequests = undefined
+    send({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } })
+    return
+  }
+  promptRequests = { requestId: ++requestCounter, promptId, sessionId, queue }
+  send({ jsonrpc: '2.0', id: promptRequests.requestId, method: next.method, params: { sessionId, ...next.params } })
+}
 rl.on('line', async (line) => {
   if (!line.trim()) return
   const msg = JSON.parse(line)
   const { id, method, params } = msg
+  if (method === undefined && promptRequests && id === promptRequests.requestId) {
+    const { promptId, sessionId, queue } = promptRequests
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: `answer:${JSON.stringify(msg.result)}` }
+        }
+      }
+    })
+    askNext(promptId, sessionId, queue)
+    return
+  }
   // The client's answer to our elicitation/create: report the flow complete, then end the turn.
   if (method === undefined && pendingElicit && msg.result?.action !== undefined) {
     const { promptId, sessionId } = pendingElicit
@@ -191,7 +231,7 @@ rl.on('line', async (line) => {
     const sessionId = `s${++sessionCounter}`
     sessionModels.set(sessionId, modelList[0])
     sessionPermissionModes.set(sessionId, permissionModeList[0])
-    send({ jsonrpc: '2.0', id, result: { sessionId, configOptions: configOptions(sessionId) } })
+    send({ jsonrpc: '2.0', id, result: { sessionId, configOptions: configOptions(sessionId), ...skippedMcpServers() } })
   } else if (method === 'session/set_config_option') {
     if (params.configId === 'model' && process.env.AC_MODEL_ERROR) {
       send({
@@ -230,7 +270,7 @@ rl.on('line', async (line) => {
         }
       })
     }
-    send({ jsonrpc: '2.0', id, result: { configOptions: configOptions(params.sessionId) } })
+    send({ jsonrpc: '2.0', id, result: { configOptions: configOptions(params.sessionId), ...skippedMcpServers() } })
   } else if (method === 'session/close') {
     send({ jsonrpc: '2.0', id, result: {} })
   } else if (method === 'session/delete') {
@@ -304,6 +344,10 @@ rl.on('line', async (line) => {
     // `AC_PROMPT_UPDATES` (a JSON array) is sent as session updates before the echo.
     for (const update of JSON.parse(process.env.AC_PROMPT_UPDATES ?? '[]'))
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update } })
+    if (process.env.AC_PROMPT_REQUESTS) {
+      askNext(id, params.sessionId, JSON.parse(process.env.AC_PROMPT_REQUESTS))
+      return
+    }
     // send a session/update notification to the client
     send({
       jsonrpc: '2.0',

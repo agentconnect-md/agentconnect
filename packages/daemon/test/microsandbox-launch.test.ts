@@ -24,10 +24,7 @@ import { nativeRuntimeMemorySpecFor } from '../src/memory/runtime/capabilities.j
 import * as credentials from '../src/runtimes/runtime-credentials.js'
 import { openCodeKeyEnv } from '../src/runtimes/opencode-host-keys.js'
 import { fakeOpenCode, openCodeKeyEntry } from './opencode-support.js'
-import {
-  CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV,
-  type CodexPermissionProfileConfig
-} from '../src/acp/codex-permission-profiles.js'
+import { codexLaunchProfiles } from '../src/acp/codex-permission-profiles.js'
 
 const roots: string[] = []
 function fixture(): PrepareMicrosandboxLaunchOptions & { root: string; hostHome: string } {
@@ -458,7 +455,7 @@ describe('prepareMicrosandboxLaunch', () => {
     })
     const vm = prepareMicrosandboxLaunch({ ...shared, trustedSessionDir: sessionDir })
     expect(vm.toolSandbox).toEqual(srt.toolSandbox)
-    expect(vm.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]).toEqual(srt.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV])
+    expect(codexLaunchProfiles(vm.env)).toEqual(codexLaunchProfiles(srt.env))
   })
 
   it('exposes only launch surfaces and preserves configured guest targets and an explicit guest PATH', () => {
@@ -725,11 +722,9 @@ describe('prepareMicrosandboxLaunch', () => {
     expect(
       launch.microsandbox.mounts.some((mount) => mount.source === hostCodex || mount.source === opts.hostHome)
     ).toBe(false)
-    const policy: CodexPermissionProfileConfig = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!)
-    for (const profile of Object.values(policy.modeProfiles)) {
-      const filesystem = policy.configOverrides.find((line) => line.startsWith(`permissions.${profile}.filesystem=`))!
-      expect(filesystem).toContain(`${JSON.stringify(auth)} = "deny"`)
-      expect(filesystem).not.toContain(`${JSON.stringify(join(launch.runtimeHome!, '.codex'))} = "deny"`)
+    for (const profile of Object.values(codexLaunchProfiles(launch.env)!)) {
+      expect(profile.filesystem![auth]).toBe('deny')
+      expect(profile.filesystem![join(launch.runtimeHome!, '.codex')]).not.toBe('deny')
     }
     // The private `.codex` is read-only to the model's tools wherever a profile names it, never denied whole.
     expect(launch.toolSandbox?.readOnlyStateRoots).toEqual([realpathSync(join(launch.runtimeHome!, '.codex'))])
@@ -763,24 +758,20 @@ describe('prepareMicrosandboxLaunch', () => {
         { source: auth, target: '/credential-dir/auth.json', mode: 'writable' }
       ]
     })
-    expect(JSON.parse(launch.env.CODEX_CONFIG!)).toEqual({ model: 'test-model' })
-    const policy: CodexPermissionProfileConfig = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!)
-    for (const profile of Object.values(policy.modeProfiles)) {
-      const filesystem = policy.configOverrides.find((line) => line.startsWith(`permissions.${profile}.filesystem=`))!
-      for (const path of ['/credential-file', '/credential-dir/auth.json']) {
-        expect(filesystem).toContain(`${JSON.stringify(path)} = "deny"`)
-      }
+    const { permissions: _permissions, default_permissions: _default, ...config } = JSON.parse(launch.env.CODEX_CONFIG!)
+    expect(config).toEqual({ model: 'test-model', features: { unified_exec: false } })
+    const profiles = codexLaunchProfiles(launch.env)!
+    expect(profiles.untrusted).toBeUndefined()
+    for (const profile of Object.values(profiles)) {
+      for (const path of ['/credential-file', '/credential-dir/auth.json'])
+        expect(profile.filesystem![path]).toBe('deny')
     }
-    const workspace = policy.configOverrides.find((line) =>
-      line.startsWith(`permissions.${policy.modeProfiles.agent}.filesystem=`)
-    )!
-    for (const path of [launch.runtimeHome!, join(cwd, '.git'), '/shared/cache']) {
-      expect(workspace).toContain(`${JSON.stringify(path)} = "write"`)
-    }
-    for (const part of ['config', 'hooks'])
-      expect(workspace).toContain(`${JSON.stringify(join(cwd, '.git', part))} = "read"`)
-    expect(workspace).not.toContain(JSON.stringify(cache))
-    expect(policy.configOverrides).toContain(`permissions.${policy.modeProfiles.agent}.network.enabled=true`)
+    const workspace = profiles['agentconnect-protected-workspace']!
+    for (const path of [launch.runtimeHome!, join(cwd, '.git'), '/shared/cache'])
+      expect(workspace.filesystem![path]).toBe('write')
+    for (const part of ['config', 'hooks']) expect(workspace.filesystem![join(cwd, '.git', part)]).toBe('read')
+    expect(workspace.filesystem![cache]).toBeUndefined()
+    expect(workspace.network).toEqual({ enabled: true })
   })
 
   it('prepares Claude parent profile settings and native denies without an outer SRT wrapper', () => {

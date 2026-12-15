@@ -7,10 +7,7 @@ import { dirname, join } from 'node:path'
 import { Daemon } from '../src/daemon.js'
 import { agentHostKey, hostKeyDirName, sessionHostKey, sessionKeyDirName } from '../src/acp/host-key.js'
 import { sandboxSettingsDir } from '../src/acp/sandbox.js'
-import {
-  CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV,
-  type CodexPermissionProfileConfig
-} from '../src/acp/codex-permission-profiles.js'
+import { codexLaunchProfiles } from '../src/acp/codex-permission-profiles.js'
 import { CLI_STATE_DIR } from '../src/credential-proxy/cli-env.js'
 import { prepareRuntimeLaunch, privateRuntimeHomeFor } from '../src/launch/prepare.js'
 import { sessionKey } from '../src/store/local-store.js'
@@ -284,11 +281,7 @@ it.skipIf(process.platform === 'win32')(
       expect(env.AZURE_EXTENSION_DIR).toBe(join(env.AZURE_CONFIG_DIR, 'cliextensions'))
       expect(env.AZURE_DEVOPS_EXT_PAT).toBe(env.AC_CODEHOST_CREDENTIAL)
       expect(opts.clearDirs).toContain(env.AZURE_CONFIG_DIR)
-      const policy: CodexPermissionProfileConfig = JSON.parse(env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV])
-      const filesystem = policy.configOverrides.find((line) =>
-        line.startsWith(`permissions.${policy.modeProfiles.agent}.filesystem=`)
-      )!
-      expect(filesystem).toContain(`${JSON.stringify(home)} = "write"`)
+      expect(codexLaunchProfiles(env)!['agentconnect-protected-workspace']!.filesystem![home]).toBe('write')
     } finally {
       await daemon.stop()
       rmSync(root, { recursive: true, force: true })
@@ -745,10 +738,9 @@ it.skipIf(process.platform === 'win32')(
         cwd: '/srv/executor/sessions/leaf/workspace',
         sessionGitDirs: [gitDir]
       })
-      const profile = JSON.parse(host.opts.env.CODEX_ACP_PERMISSION_PROFILE_CONFIG) as { configOverrides: string[] }
-      const table = profile.configOverrides.find((value) => value.includes('protected-workspace.filesystem='))!
-      expect(table).toContain(`"${gitDir}" = "write"`)
-      expect(table).toContain(`"${gitDir}/hooks" = "read"`)
+      const table = codexLaunchProfiles(host.opts.env)!['agentconnect-protected-workspace']!.filesystem!
+      expect(table[gitDir]).toBe('write')
+      expect(table[`${gitDir}/hooks`]).toBe('read')
     } finally {
       await daemon.stop()
       rmSync(root, { recursive: true, force: true })

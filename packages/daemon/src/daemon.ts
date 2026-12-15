@@ -1,9 +1,6 @@
 import { initiatorName, sessionInitiator } from './codehost/initiator.js'
 import { repositoryClaudeRules, type ClaudeRepositoryRules } from './acp/claude-auto-mode.js'
-import {
-  CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV,
-  codexSessionPermissionProfiles
-} from './acp/codex-permission-profiles.js'
+import { codexLaunchProfiles, codexSessionPermissionProfiles } from './acp/codex-permission-profiles.js'
 import { dispatchAhpAppRequest, type AhpAppsScope } from './ahp/apps.js'
 import { AhpProtocolError } from './ahp/connection.js'
 import { initialAhpChat } from './ahp/initial-state.js'
@@ -10915,15 +10912,12 @@ export class Daemon {
       prepared: launch,
       confined: () => this.podSubjectFor(agent, opts.hostKey) !== undefined
     }
+    const codexProfiles = codexLaunchProfiles(launch.env)
     const host = new AcpHost(launchRuntime, {
-      ...(opts.strategy === 'host' && !remoteSession && !this.k8s && launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]
+      ...(opts.strategy === 'host' && !remoteSession && !this.k8s && codexProfiles
         ? {
             codexSessionPermissionProfiles: (directories: readonly string[]) =>
-              codexSessionPermissionProfiles(
-                launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!,
-                launch.gitMetadataWriteRoots,
-                directories
-              )
+              codexSessionPermissionProfiles(codexProfiles, launch.gitMetadataWriteRoots, directories)
           }
         : {}),
       // A dream or research host works on content the repository's maintainers never vouched for, so it gets no repository rules.
