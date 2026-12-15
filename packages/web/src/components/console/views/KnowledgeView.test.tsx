@@ -544,6 +544,46 @@ describe('organization knowledge surface', () => {
     expect(atlas()?.getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('rejects every pending suggestion a row could reject from Reject all, after one confirmation', async () => {
+    mocks.tab = 'tab=suggestions'
+    const second = { ...BASE, id: 'second', title: 'Rollback checklist' }
+    const offline = { ...BASE, id: 'offline', title: 'Offline draft', contentAvailable: false }
+    let pendingRows = [BASE, second, offline]
+    const fetchMock = withRecord((url, init) => {
+      if (url.endsWith('/review')) {
+        pendingRows = pendingRows.filter((row) => !url.includes(`/${row.id}/`))
+        return json({ ...BASE, state: 'rejected' }, init?.method === 'POST' ? 200 : 500)
+      }
+      if (url.includes('/knowledge-suggestions')) return json(pendingRows)
+      if (url.includes('/knowledge?')) return json([KNOWLEDGE])
+      return json([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await renderView()
+    await settleUntil(() => host.textContent?.includes('Offline draft') === true)
+
+    await act(async () => button('Reject all').click())
+    const dialog = () => document.body.querySelector('[role="dialog"]')
+    await settleUntil(() => dialog() !== null)
+    expect(dialog()?.textContent).toContain('All 2 pending suggestions move to Rejected.')
+    expect(dialog()?.textContent).toContain('1 more stays pending: the agent that proposed it is offline.')
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/review'))).toBe(false)
+
+    const confirm = [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Reject all')
+    await act(async () => confirm?.click())
+    await settleUntil(() => dialog() === null)
+
+    const reviews = fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/review'))
+    expect(reviews.map(([input]) => String(input).split('/').at(-2)).sort()).toEqual([BASE.id, 'second'].sort())
+    expect(reviews.map(([, init]) => JSON.parse(String((init as RequestInit).body)))).toEqual([
+      { decision: 'reject' },
+      { decision: 'reject' }
+    ])
+    await settleUntil(() => host.textContent?.includes('Rollback checklist') === false)
+    expect(host.textContent).toContain('Offline draft')
+    expect(hasButton('Reject all')).toBe(false)
+  })
+
   it('hides the review tab and the publish action from members who cannot manage knowledge', async () => {
     mocks.role = 'collaborator'
     const fetchMock = withRecord((url) => json(url.includes('/knowledge?') ? [{ ...KNOWLEDGE, canManage: false }] : []))

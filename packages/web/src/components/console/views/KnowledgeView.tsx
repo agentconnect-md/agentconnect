@@ -13,6 +13,7 @@ import {
   getOrganizationRecord,
   listOrganizationKnowledge,
   listOrganizationSuggestions,
+  reviewOrganizationSuggestion,
   type OrganizationKnowledgeDto
 } from '@/lib/api'
 import { consoleKeys } from '@/lib/swr-keys'
@@ -29,6 +30,7 @@ import {
 import { AgentVisibilityCell } from '@/components/console/VisibilityField'
 import { MemoryConnectionsCard } from '@/components/console/MemoryConnectionsCard'
 import { SuggestionRow } from '@/components/console/SuggestionRow'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon, Toggle } from '@/components/ui'
 
@@ -36,6 +38,19 @@ type SuggestionState = 'pending' | 'accepted' | 'rejected'
 const SUGGESTION_STATES: SuggestionState[] = ['pending', 'accepted', 'rejected']
 const GRID = 'grid-cols-1 desktop:grid-cols-[2.2fr_1.1fr_1.3fr_0.6fr_0.9fr] gap-3'
 const HANDBOOK_GRID = 'grid-cols-[auto_minmax(0,1fr)] desktop:grid-cols-[auto_minmax(0,1fr)_1.3fr_0.9fr] gap-3'
+const REJECT_ALL_CONCURRENCY = 4
+
+/** Rejects each suggestion through the row's own route, a few at a time; answers how many were not rejected. */
+async function rejectEach(ids: string[]): Promise<number> {
+  let failed = 0
+  for (let i = 0; i < ids.length; i += REJECT_ALL_CONCURRENCY) {
+    const results = await Promise.allSettled(
+      ids.slice(i, i + REJECT_ALL_CONCURRENCY).map((id) => reviewOrganizationSuggestion(id, 'reject'))
+    )
+    failed += results.filter((result) => result.status === 'rejected').length
+  }
+  return failed
+}
 
 function EmptyState({
   icon,
@@ -219,6 +234,9 @@ export default function KnowledgeView() {
   const [suggestionState, setSuggestionState] = useState<SuggestionState>('pending')
   const [openSuggestionId, setOpenSuggestionId] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
+  const [confirmRejectAll, setConfirmRejectAll] = useState(false)
+  const [rejectingAll, setRejectingAll] = useState(false)
+  const [rejectAllError, setRejectAllError] = useState<string | null>(null)
 
   const knowledge = useSWR(
     consoleKeys.organizationKnowledge(activeOrg?.id, includeArchived),
@@ -242,6 +260,19 @@ export default function KnowledgeView() {
     router.replace(orgPath(`/knowledge${next === 'suggestions' ? '?tab=suggestions' : ''}`))
   }
   const pendingCount = pending.data?.length ?? 0
+  // Reject all takes what a row's Reject can: a suggestion whose agent is offline stays pending (organization-knowledge.md §2).
+  const listedPending = suggestionState === 'pending' ? (suggestions.data ?? []) : []
+  const rejectable = listedPending.filter((suggestion) => suggestion.contentAvailable)
+  const unreachable = listedPending.length - rejectable.length
+  const rejectAll = async () => {
+    setRejectingAll(true)
+    setRejectAllError(null)
+    const failed = await rejectEach(rejectable.map((suggestion) => suggestion.id))
+    await reviewed()
+    setRejectingAll(false)
+    if (failed) setRejectAllError(t('rejectAll.failed', { count: failed }))
+    else setConfirmRejectAll(false)
+  }
   const knowledgeError = knowledge.error instanceof Error ? knowledge.error.message : null
   const suggestionsError = suggestions.error instanceof Error ? suggestions.error.message : null
   // The record's entries live in the Handbook, never in the Library.
@@ -336,11 +367,26 @@ export default function KnowledgeView() {
                 onChange={setSuggestionState}
                 options={SUGGESTION_STATES.map((value) => ({ value, label: t(`states.${value}`) }))}
               />
-              {!!suggestions.data?.length && (
-                <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-tertiary) desktop:inline">
-                  {t('suggestionCount', { count: suggestions.data.length })}
-                </span>
-              )}
+              <div className="flex items-center gap-3">
+                {!!suggestions.data?.length && (
+                  <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-tertiary) desktop:inline">
+                    {t('suggestionCount', { count: suggestions.data.length })}
+                  </span>
+                )}
+                {rejectable.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => {
+                      setRejectAllError(null)
+                      setConfirmRejectAll(true)
+                    }}
+                  >
+                    <Icon name="x" size={13} />
+                    {t('rejectAll.action')}
+                  </Button>
+                )}
+              </div>
             </div>
             {suggestions.isLoading && !suggestions.data ? (
               <LoadingState size={22} padding={28} />
@@ -368,6 +414,22 @@ export default function KnowledgeView() {
           </div>
         )}
       </section>
+
+      {confirmRejectAll && (
+        <ConfirmationDialog
+          title={t('rejectAll.title')}
+          confirmLabel={t('rejectAll.action')}
+          busy={rejectingAll}
+          busyLabel={t('rejecting')}
+          error={rejectAllError}
+          destructive
+          onClose={() => setConfirmRejectAll(false)}
+          onConfirm={() => void rejectAll()}
+        >
+          <p className="m-0">{t('rejectAll.body', { count: rejectable.length })}</p>
+          {unreachable > 0 && <p className="mt-2 mb-0">{t('rejectAll.unreachable', { count: unreachable })}</p>}
+        </ConfirmationDialog>
+      )}
 
       {editing && (
         <KnowledgeEditor

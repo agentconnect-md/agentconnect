@@ -5307,6 +5307,7 @@
     "emptySuggestions": "{state, select, pending {No pending suggestions} accepted {No accepted suggestions} other {No rejected suggestions}}",
     "emptySuggestionsHint": "Agents and their Dreams suggest knowledge and skills here for review.",
     "suggestionCount": "{count, plural, one {# suggestion} other {# suggestions}}",
+    "navCount": "{count, plural, one {# suggestion waiting for review} other {# suggestions waiting for review}}",
     "proposedBy": "Proposed by {name}",
     "suggestedBy": "Suggested by {name} in a session",
     "openSession": "Open session",
@@ -5320,6 +5321,13 @@
     "unavailableHint": "Can't review while the proposing agent is offline.",
     "reject": "Reject",
     "rejecting": "Rejecting…",
+    "rejectAll": {
+      "action": "Reject all",
+      "title": "Reject all pending suggestions?",
+      "body": "{count, plural, one {The pending suggestion moves} other {All # pending suggestions move}} to Rejected. A rejected suggestion can’t be accepted later.",
+      "unreachable": "{count, plural, one {# more stays pending: the agent that proposed it is offline.} other {# more stay pending: the agents that proposed them are offline.}}",
+      "failed": "{count, plural, one {# suggestion wasn’t rejected. Try again.} other {# suggestions weren’t rejected. Try again.}}"
+    },
     "accept": "Accept",
     "accepting": "Accepting…",
     "acceptedAs": "Accepted as rev {revision}",
