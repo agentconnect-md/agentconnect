@@ -29,17 +29,20 @@ export function EditableTitle({
   value,
   rename,
   as: Tag = 'h1',
-  className = '',
+  className = 'min-w-0',
   titleClassName = HEADER_TITLE,
-  inputClassName = HEADER_INPUT
+  inputClassName = HEADER_INPUT,
+  hint
 }: {
   value: string
   rename?: TitleRename
   as?: ElementType
-  /** The row holding the title and its pencil. */
+  /** The row holding the title and its pencil; it carries the row's minimum width, `min-w-0` unless given. */
   className?: string
   titleClassName?: string
   inputClassName?: string
+  /** The title text's hover text in place of the value itself, such as the name a remark replaces. */
+  hint?: string
 }) {
   const t = useTranslations('Common.editableTitle')
   const [editing, setEditing] = useState(false)
@@ -80,7 +83,7 @@ export function EditableTitle({
 
   if (editing && rename)
     return (
-      <div className={`flex min-w-0 items-center ${className}`} data-editable-title="editing">
+      <div className={`flex items-center ${className}`} data-editable-title="editing">
         <input
           autoFocus
           value={draft}
@@ -119,9 +122,9 @@ export function EditableTitle({
     )
 
   return (
-    <div className={`group/title flex min-w-0 items-center gap-1 ${className}`} data-editable-title="">
+    <div className={`group/title flex items-center gap-1 ${className}`} data-editable-title="">
       <Tag
-        title={value}
+        title={hint ?? value}
         className={`${titleClassName}${rename ? ' cursor-text' : ''}`}
         onClick={rename ? begin : undefined}
       >

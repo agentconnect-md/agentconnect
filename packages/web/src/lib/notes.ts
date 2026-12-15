@@ -39,7 +39,7 @@ function localDay(at: number): string {
 }
 
 /** Pages read newest first, laid out oldest first under day separators, each gap where its span starts. */
-export function sourceTimeline(pages: readonly NotesSourcePageDto[]): SourceDay[] {
+export function sourceTimeline(pages: readonly Pick<NotesSourcePageDto, 'messages' | 'gap'>[]): SourceDay[] {
   const items: SourceItem[] = []
   const seen = new Set<string>()
   const gaps = new Set<string>()

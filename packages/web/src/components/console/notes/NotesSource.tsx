@@ -6,7 +6,16 @@ import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { LoadingState } from '@/components/marks'
-import { ApiError, listNotesSourceMessages, type NotesSourceMessageDto, type NotesSourcePageDto } from '@/lib/api'
+import { EditableTitle, type TitleRename } from '@/components/console/EditableTitle'
+import {
+  ApiError,
+  PERSON_REMARK_NAME_MAX,
+  deletePersonRemark,
+  listNotesSourceMessages,
+  setPersonRemark,
+  type NotesSourceMessageDto,
+  type NotesSourcePageDto
+} from '@/lib/api'
 import { NOTES_SOURCE_PAGE_SIZE, sourceTimeline, type SourceItem } from '@/lib/notes'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
@@ -38,9 +47,37 @@ export function useNotesSource(artifactId: string, enabled: boolean) {
 
 export type NotesSourceRead = ReturnType<typeof useNotesSource>
 
+/** Saves a sender's remark, or clears it for `''`; present for an organization owner only. */
+type SaveRemark = (personId: string, name: string) => Promise<void>
+
+/** A message with its sender's remark set to `name`, or cleared for `''`. */
+function withRemark(m: NotesSourceMessageDto, name: string): NotesSourceMessageDto {
+  const { remark: _cleared, ...rest } = m
+  return name ? { ...rest, remark: name } : rest
+}
+
 export function NotesSource({ read }: { read: NotesSourceRead }) {
   const t = useTranslations('Notes.source')
+  const { activeOrg } = useOrgs()
   const pages = read.data ?? []
+  const first = pages[0]
+  // The Control Plane's rows are the remark's source, so the saved one shows at once without reading the archive again.
+  const saveRemark: SaveRemark | undefined = first?.canEditRemarks
+    ? async (personId, name) => {
+        if (name) await setPersonRemark(first.platform, personId, name, activeOrg?.id)
+        else await deletePersonRemark(first.platform, personId, activeOrg?.id)
+        await read.mutate(
+          (current) =>
+            current?.map((page) => ({
+              ...page,
+              messages: page.messages.map((m) =>
+                m.senderId === personId && m.senderKind !== 'bot' ? withRemark(m, name) : m
+              )
+            })),
+          { revalidate: false }
+        )
+      }
+    : undefined
   const days = sourceTimeline(pages)
   const last = pages.at(-1)
   const more = Boolean(last?.nextCursor && last.nextCursor !== last.cursor)
@@ -111,6 +148,7 @@ export function NotesSource({ read }: { read: NotesSourceRead }) {
                 key={item.type === 'message' ? `m:${item.message.id}` : `g:${item.from}`}
                 item={item}
                 artifactId={read.artifactId}
+                saveRemark={saveRemark}
               />
             ))}
           </div>
@@ -139,7 +177,7 @@ function DaySeparator({ day }: { day: string }) {
   )
 }
 
-function Item({ item, artifactId }: { item: SourceItem; artifactId: string }) {
+function Item({ item, artifactId, saveRemark }: { item: SourceItem; artifactId: string; saveRemark?: SaveRemark }) {
   const t = useTranslations('Notes.source')
   const format = useFormatter()
   if (item.type === 'gap')
@@ -157,32 +195,60 @@ function Item({ item, artifactId }: { item: SourceItem; artifactId: string }) {
         </span>
       </div>
     )
-  return <Message message={item.message} artifactId={artifactId} />
+  return <Message message={item.message} artifactId={artifactId} saveRemark={saveRemark} />
 }
 
 // The kinds an archive names besides text; any other reads as `other`.
 const NAMED_KINDS = ['image', 'file', 'voice'] as const
 
-function Message({ message, artifactId }: { message: NotesSourceMessageDto; artifactId: string }) {
+// The sender line's name and its in-place remark input, sized to the line.
+const SENDER_NAME = 'm-0 min-w-0 truncate font-medium text-(--text-primary)'
+const SENDER_INPUT =
+  '-my-[2px] w-[200px] min-w-0 max-w-full rounded-[5px] border-[1.5px] bg-(--surface-card) px-[4px] py-0 font-sans text-[12px] font-medium leading-normal text-(--text-primary) shadow-(--focus-shadow) outline-none'
+
+function Message({
+  message,
+  artifactId,
+  saveRemark
+}: {
+  message: NotesSourceMessageDto
+  artifactId: string
+  saveRemark?: SaveRemark
+}) {
   const t = useTranslations('Notes.source')
   const format = useFormatter()
   const at = new Date(message.ts)
   // An outside contact the archive has no name for reads as one, with the end of their id to tell two apart.
   const unnamedOutside = message.senderKind === 'outside' && !message.senderName
-  const sender = unnamedOutside
+  const platformName = unnamedOutside
     ? t('outsideUnnamed', { tag: message.senderId.slice(-4) })
     : message.senderName || message.senderId
+  // A remark replaces the name; hovering it shows the platform's name, or the whole id without one.
+  const hint = message.remark ? message.senderName || message.senderId : unnamedOutside ? message.senderId : undefined
+  const rename: TitleRename | undefined =
+    saveRemark && message.senderKind !== 'bot'
+      ? {
+          onSave: (next) => saveRemark(message.senderId, next),
+          maxLength: PERSON_REMARK_NAME_MAX,
+          allowEmpty: true,
+          refusal: (e) =>
+            e instanceof ApiError && (e.status === 403 || e.status === 404) ? t('remark.forbidden') : t('remark.failed')
+        }
+      : undefined
   const kind = NAMED_KINDS.find((k) => k === message.kind) ?? 'other'
   return (
     <div data-notes-message={message.id} className="min-w-0">
       <div className="flex items-center gap-[6px] font-sans text-[12px] leading-normal text-(--text-tertiary)">
-        <span
-          className="truncate font-medium text-(--text-primary)"
-          title={unnamedOutside ? message.senderId : undefined}
-        >
-          {sender}
-        </span>
-        {message.senderKind === 'outside' && !unnamedOutside && (
+        <EditableTitle
+          value={message.remark ?? platformName}
+          rename={rename}
+          as="span"
+          hint={hint}
+          className="-my-1 min-w-0"
+          titleClassName={SENDER_NAME}
+          inputClassName={SENDER_INPUT}
+        />
+        {message.senderKind === 'outside' && (!unnamedOutside || message.remark) && (
           <span className="badge bg-(--surface-active) text-(--text-secondary)">{t('outside')}</span>
         )}
         {message.senderKind === 'bot' && (

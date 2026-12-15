@@ -9421,6 +9421,10 @@
       "loadingEarlier": "加载中…",
       "outside": "外部联系人",
       "outsideUnnamed": "外部联系人 · {tag}",
+      "remark": {
+        "forbidden": "只有组织所有者可以设置备注",
+        "failed": "备注保存失败"
+      },
       "kinds": {
         "image": "图片",
         "file": "文件",
