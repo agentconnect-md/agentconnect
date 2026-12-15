@@ -29,7 +29,8 @@ Microsoft SDK is used.
 | Setup                | A Console wizard that checks the credentials live and downloads the Teams app package for the admin to upload (§5).                                          |
 | Access               | Microsoft sign-in links a person; session access sync checks conversation membership with the bot's credentials (§4.5).                                      |
 
-Files go both ways in a 1:1 chat only (§4.8). Outside this scope: files in
+Files go both ways in a 1:1 chat (§4.8); an image the bot sends shows inline
+in any conversation. Outside this scope: other files in
 channels and group chats, meetings and
 calls ([voice participation](voice-meeting-participation.md)), the Teams Store,
 native streaming, and one bot serving several agents.
@@ -556,7 +557,7 @@ not covered here.
 
 The bot declares `supportsFiles`, so a 1:1 chat with it offers the attach
 button and Teams' shared-files view. Teams carries bot files only in 1:1 chats;
-channel and group-chat files stay later (§9). No Graph or resource-specific
+channel and group-chat files stay later (§9), apart from inline images. No Graph or resource-specific
 permission is involved: both directions use links Teams pre-authorizes.
 
 - **Inbound.** A file a person sends arrives as a
@@ -584,6 +585,18 @@ permission is involved: both directions use links Teams pre-authorizes.
   SharePoint only) and posts a file info card; on decline it drops the file. An
   accept for a file it no longer holds, after a restart or an hour, or an upload
   that fails, posts a short note asking the agent to share it again.
+- **Inline images.** An image the bot sends is not a file to Teams: a PNG or
+  JPEG within Teams' documented bounds (1024×1024 pixels, 1 MB) posts in any
+  conversation as an attachment of its own type whose `contentUrl` is a base64
+  `data:` URI, typed from its bytes, with a caption of up to 4 KB in the same
+  message and a longer one after it. No consent card, Graph permission or
+  OneDrive is involved. An image past the bounds, a GIF (Teams does not render
+  an animated one), a WebP, or any other file takes the consent card in a 1:1
+  chat and is refused elsewhere, with the bounds named so the agent can resize
+  it. A deployment app's row sends through one relay frame (§8.5), so its
+  inline cap is 160 KB, and the daemon refuses any relay call larger than a
+  frame before sending it rather than have the relay close its link. A 413
+  from Teams reads as too large.
 - **Rollout.** Turning on `supportsFiles` changes the package, so every tenant
   re-publishes it once (§5.1); it adds no permission to consent to.
 
@@ -1587,8 +1600,8 @@ review, support checks current tenant authority before releasing a binding.
 ## 9. Later
 
 - **Native streaming** in 1:1 chats (§4.3).
-- **Files outside 1:1 chats**: Graph access for channel and group-chat files
-  (§4.8).
+- **Files outside 1:1 chats** other than inline images: Graph access for
+  channel and group-chat files (§4.8).
 
 ## 10. Validation
 

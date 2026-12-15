@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { RdPlatformReply, WireMsTeamsCall } from '@agentconnect.md/protocol'
+import { REPLY_BUDGET, type RdPlatformReply, type WireMsTeamsCall } from '@agentconnect.md/protocol'
 import {
   MSTEAMS_MAX_RETRY_AFTER_MS,
   MSTEAMS_TOKEN_SCOPE,
@@ -268,6 +268,14 @@ describe('MsTeamsApi through the relay (§8.5)', () => {
         }
       }
     ])
+  })
+
+  it('refuses a call past one relay frame as too large, without sending it', async () => {
+    const { client, sent } = relayed([])
+    const activity = { type: 'message', text: 'x'.repeat(REPLY_BUDGET) }
+    const err = (await client.postActivity(ticketed, activity).catch((e: unknown) => e)) as MsTeamsApiError
+    expect(err).toMatchObject({ kind: 'invalid', status: 413 })
+    expect(sent).toEqual([])
   })
 
   it('refuses a conversation the relay has not ticketed without sending anything', async () => {

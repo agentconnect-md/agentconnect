@@ -1,6 +1,7 @@
 // The Bot Connector REST calls a Teams bot makes (teams-integration.md §2, §4.3, §8.5): straight to Microsoft with the bot's own secret, or through the relay for the deployment app.
 import {
   MSTEAMS_PLATFORM,
+  REPLY_BUDGET,
   WireMsTeamsCallResult,
   type RdPlatformReply,
   type WireMsTeamsCall
@@ -485,7 +486,11 @@ export function relayMsTeamsConnector(port: MsTeamsRelayPort, botId: string): Ms
       const ticket = call.target.ticket
       // A conversation from before the relay ticketed it is reachable again after its next activity (§8.5).
       if (!ticket) throw new MsTeamsApiError('msteams: the relay has not ticketed this conversation yet', 'forbidden')
-      return relayAnswer(await port.request(botId, wireCall(call, ticket)))
+      const wire = wireCall(call, ticket)
+      // A call past one relay frame would close the daemon's relay link, so it is refused before sending, as Teams refuses a large message.
+      if (Buffer.byteLength(JSON.stringify(wire)) > REPLY_BUDGET)
+        throw new MsTeamsApiError('msteams: the message is larger than the relay carries', 'invalid', 413)
+      return relayAnswer(await port.request(botId, wire))
     },
     invalidate: () => {},
     warm: async () => {}
