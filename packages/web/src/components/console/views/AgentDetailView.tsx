@@ -81,6 +81,8 @@ import { AgentToolsCard } from '@/components/console/AgentToolsCard'
 import { AgentSkillsCard } from '@/components/console/AgentSkillsCard'
 import { AgentDecisionsCard } from '@/components/console/AgentDecisionsCard'
 import { AgentComputersCard } from '@/components/console/AgentComputersCard'
+import { AgentMeetingsCard } from '@/components/console/AgentMeetingsCard'
+import { SendMeetingLinkCard } from '@/components/console/SendMeetingLinkCard'
 import { DecisionModelLabel } from '@/components/console/decisions/DecisionModelLabel'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
 import { useCodeHostRowRouting } from '@/components/console/decisions/routing/useCodeHostRowRouting'
@@ -2060,6 +2062,9 @@ function AgentDetail() {
               <AgentCapabilityRequestsCard agentId={da.id} className="" />
             </div>
           )}
+          <div className="empty:hidden desktop:col-span-2">
+            <SendMeetingLinkCard agent={da} />
+          </div>
           <div className="card overflow-hidden max-desktop:rounded-lg">
             <div className="flex min-h-[53px] items-center justify-between border-b border-(--border-subtle) px-4 py-3 desktop:min-h-[55px] desktop:py-[13px]">
               <span className="font-sans text-[14px] font-semibold leading-normal">{t('integrations.title')}</span>
@@ -3509,6 +3514,13 @@ function AgentDetail() {
             agentId={da.id}
             canEdit={!da.name.startsWith(MOCK_PREFIX) && da.canEdit}
             canEditAgent={!da.name.startsWith(MOCK_PREFIX) && da.canEdit}
+          />
+          {/* Renders only with the deployment's meetings flag on (meeting-notetaker.md §8.1). */}
+          <AgentMeetingsCard
+            agentId={da.id}
+            canEdit={!da.name.startsWith(MOCK_PREFIX) && da.canEdit}
+            daemonFeatures={capabilitySource?.caps.features}
+            pool={isPoolPlacementKind(da.placementKind, da.setId, orgSetIds)}
           />
           <div className="card overflow-hidden max-desktop:rounded-lg desktop:max-w-[760px]">
             <div className="border-b border-(--border-subtle) px-4 py-3 font-sans text-[14px] font-semibold leading-normal desktop:py-[13px]">
