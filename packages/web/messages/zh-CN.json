@@ -710,8 +710,7 @@
       "newFile": "新文件",
       "editFile": "编辑 {path}",
       "newFileContent": "新文件内容",
-      "selectFile": "选择文件进行预览。",
-      "history": "历史记录"
+      "selectFile": "选择文件进行预览。"
     },
     "focusMenu": {
       "focus": "聚焦"

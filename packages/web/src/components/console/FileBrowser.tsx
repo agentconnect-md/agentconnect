@@ -548,19 +548,3 @@ export function FileBrowserPreviewSummary({
     </div>
   )
 }
-
-export function FileBrowserHistoryButton({ active, onClick }: { active: boolean; onClick: () => void }) {
-  const t = useTranslations('Sessions.fileBrowser')
-  return (
-    <Button
-      variant="secondary"
-      size="xs"
-      className={active ? 'bg-(--surface-active)' : undefined}
-      ariaPressed={active}
-      onClick={onClick}
-    >
-      <Icon name="rotate-ccw-clock" size={14} />
-      {t('history')}
-    </Button>
-  )
-}
