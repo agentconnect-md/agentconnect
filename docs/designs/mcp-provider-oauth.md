@@ -38,9 +38,7 @@ manual client registration. Keep the existing invariant that upstream credential
 stored only by the CP and used only by relays. Change nothing on the daemon. Survive token
 rotation without disturbing any agent's provider selection.
 
-**Non-goals (P1).** Client ID Metadata Documents — the spec's new preferred registration,
-but deployed authorization servers supporting it are still rare; the selection order in
-`mcp-oauth/registration.ts` has the slot for it. Per-user and per-agent upstream identities
+**Non-goals (P1).** Per-user and per-agent upstream identities
 (one org-level connection, consistent with centralized-tool-management.md §10). Runtime
 step-up on `403 insufficient_scope`. A reverse channel letting the relay report an upstream
 401 to the CP. Non-Streamable-HTTP upstreams. Several authorization servers per provider.
@@ -53,9 +51,11 @@ console “Connect”
   └─ POST /api/v1/orgs/:orgId/mcp-providers/:id/oauth/start      (authenticated, canEdit)
        ├─ probe the upstream → WWW-Authenticate / .well-known protected-resource metadata
        ├─ protected-resource metadata → authorization-server metadata (validated issuer)
-       ├─ client identity: operator-supplied, else RFC 7591 dynamic registration
+       ├─ client identity: operator-supplied, else the client metadata document url,
+       │  else RFC 7591 dynamic registration
        └─ record it + a one-shot state row (sealed PKCE verifier, recorded issuer)
           → returns <PUBLIC_CP_URL>/v1/mcp-providers/oauth/begin?state=…   (popup)
+  └─ GET /v1/mcp-providers/oauth/client-metadata.json   (unauthenticated; fetched by the AS)
   └─ GET /v1/mcp-providers/oauth/begin        (unauthenticated, top-level navigation)
        └─ stamp the browser-binding cookie once → 302 to the authorization endpoint
           (PKCE S256, state, scope, resource)
@@ -122,10 +122,22 @@ The published string is stored in its own column, separate from `McpProvider.url
 
 ## 5. Client registration (`mcp-oauth/registration.ts`)
 
-Operator-supplied credentials win when present — someone who registered an app means it,
-and pre-registration is the only mechanism every authorization server supports. Otherwise
-RFC 7591 dynamic registration, with `application_type: "web"` stated explicitly and
-`refresh_token` in `grant_types`.
+The spec's priority order. Operator-supplied credentials win when present — someone who
+registered an app means it, and pre-registration is the only mechanism every authorization
+server supports.
+
+Next, a Client ID Metadata Document, when the authorization server advertises
+`client_id_metadata_document_supported` and `PUBLIC_CP_URL` is https. The client_id is
+`<PUBLIC_CP_URL>/v1/mcp-providers/oauth/client-metadata.json`, which the CP serves itself:
+`client_name`, `client_uri` (the same origin), the one callback in `redirect_uris`, and the
+same grant types and `token_endpoint_auth_method: "none"` a registration would send.
+Nothing is registered or stored but the URL. The authorization server learns the client's
+name from the domain that serves it, so consent screens can show the client as identified
+rather than self-reported. A stored anonymous registration moves to the document at the
+next connect; an operator's pre-registration is kept.
+
+Otherwise RFC 7591 dynamic registration, with `application_type: "web"` stated explicitly
+and `refresh_token` in `grant_types`.
 
 A client identity belongs to the authorization server that issued it. When
 protected-resource metadata later names a **different** issuer, the stored credentials are

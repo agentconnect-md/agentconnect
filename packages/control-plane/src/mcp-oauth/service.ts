@@ -39,7 +39,14 @@ import type { SecretCipher } from '../secrets/cipher.js'
 import { orgScope } from '../secrets/scope.js'
 import { buildAuthorizeUrl, issuerResponseValid, pkceChallenge, pkcePair } from './authorize.js'
 import { discoverMcpAuthorization, type Dial, type DiscoveryFailure } from './discovery.js'
-import { clientBindingStale, obtainClient, type RegistrationFailure } from './registration.js'
+import {
+  CLIENT_NAME,
+  clientBindingStale,
+  clientMetadataDocument,
+  clientMetadataDocumentUrl,
+  obtainClient,
+  type RegistrationFailure
+} from './registration.js'
 import { clientSecretAuthFor, exchangeCode, type TokenClient } from './token-endpoint.js'
 
 /** Public (gateway-form) paths. Registered with the authorization server and never changed. */
@@ -134,6 +141,16 @@ export class McpProviderOauthService {
     return `${base}${MCP_OAUTH_CALLBACK_PATH}`
   }
 
+  /**
+   * The client metadata document this deployment serves, or undefined when it has no https
+   * public origin to serve one from.
+   */
+  clientMetadataDocument(): Record<string, unknown> | undefined {
+    const base = this.deps.publicCpUrl
+    if (base === undefined || base === '') return undefined
+    return clientMetadataDocument(base, this.callbackUrl)
+  }
+
   /** Where the browser lands when the funnel finishes, carrying its outcome. */
   redirectTarget(returnPath: string, result: McpOauthResultCode): string {
     const base = (this.deps.webAppUrl ?? this.deps.publicCpUrl ?? '').replace(/\/+$/, '')
@@ -154,10 +171,18 @@ export class McpProviderOauthService {
     const { metadata, resource, scopes, promptConsent } = discovered.value
 
     const existing = await this.deps.oauth.get(input.orgId, input.providerId)
+    const metadataDocumentUrl = clientMetadataDocumentUrl(this.deps.publicCpUrl)
+    const metadataDocumentAvailable = metadata.clientIdMetadataDocumentSupported && metadataDocumentUrl !== undefined
     // A client identity belongs to the authorization server that issued it. If the resource
     // now names a different one, the stored credentials are not reusable — re-register.
+    // Only an operator's pre-registration is worth keeping over a metadata document: a
+    // stored metadata-document id is recomputed (it costs nothing and follows the public
+    // origin), and an anonymous registration is replaced once the server takes documents.
     const reusable =
-      existing !== null && input.clientId === undefined && !clientBindingStale(existing.issuer, metadata.issuer)
+      existing !== null &&
+      input.clientId === undefined &&
+      !clientBindingStale(existing.issuer, metadata.issuer) &&
+      (existing.clientSource === 'preregistered' || !metadataDocumentAvailable)
     const stored = reusable ? await this.deps.secrets.get(input.orgId, input.providerId) : null
     const scope = orgScope(input.orgId)
     const preregistered =
@@ -173,7 +198,8 @@ export class McpProviderOauthService {
     const client = await obtainClient(this.deps.dial, {
       metadata,
       redirectUri,
-      clientName: 'AgentConnect',
+      clientName: CLIENT_NAME,
+      ...(metadataDocumentUrl ? { metadataDocumentUrl } : {}),
       ...(preregistered ? { preregistered } : {})
     })
     if (!client.ok) throw new McpOauthDenied(client.failure)

@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { GuardedResult } from '../net/guarded-fetch.js'
 import type { AuthServerMetadata, Dial } from './discovery.js'
-import { clientBindingStale, obtainClient } from './registration.js'
+import { clientBindingStale, clientMetadataDocument, clientMetadataDocumentUrl, obtainClient } from './registration.js'
 
 const ISSUER = 'https://auth.example.test'
 const REDIRECT_URI = 'https://console.example.test/v1/mcp-providers/oauth/callback'
+const DOCUMENT_URL = 'https://console.example.test/v1/mcp-providers/oauth/client-metadata.json'
 
 const AS: AuthServerMetadata = {
   issuer: ISSUER,
@@ -93,5 +94,67 @@ describe('obtainClient', () => {
   ])('reports %#', async (response, failure) => {
     const result = await obtainClient(fakeDial(response), { metadata: AS, redirectUri: REDIRECT_URI })
     expect(result).toEqual({ ok: false, failure })
+  })
+})
+
+describe('client metadata documents', () => {
+  const CIMD_AS: AuthServerMetadata = { ...AS, clientIdMetadataDocumentSupported: true }
+
+  it('uses the document url as the client_id when the server takes documents, without registering', async () => {
+    const dial = fakeDial(created({ client_id: 'dcr-id' }))
+    const result = await obtainClient(dial, {
+      metadata: CIMD_AS,
+      redirectUri: REDIRECT_URI,
+      metadataDocumentUrl: DOCUMENT_URL
+    })
+    expect(result).toEqual({ ok: true, value: { clientId: DOCUMENT_URL, source: 'metadata_document' } })
+    expect(dial.bodies).toHaveLength(0)
+  })
+
+  it('still prefers operator-supplied credentials over a document', async () => {
+    const result = await obtainClient(fakeDial(created({ client_id: 'dcr-id' })), {
+      metadata: CIMD_AS,
+      redirectUri: REDIRECT_URI,
+      metadataDocumentUrl: DOCUMENT_URL,
+      preregistered: { clientId: 'manual-id' }
+    })
+    expect(result).toEqual({ ok: true, value: { clientId: 'manual-id', source: 'preregistered' } })
+  })
+
+  it('registers dynamically when the server does not advertise document support', async () => {
+    const result = await obtainClient(fakeDial(created({ client_id: 'dcr-id' })), {
+      metadata: AS,
+      redirectUri: REDIRECT_URI,
+      metadataDocumentUrl: DOCUMENT_URL
+    })
+    expect(result).toEqual({ ok: true, value: { clientId: 'dcr-id', source: 'dynamic' } })
+  })
+
+  it('registers dynamically when the deployment has no document to offer', async () => {
+    const result = await obtainClient(fakeDial(created({ client_id: 'dcr-id' })), {
+      metadata: CIMD_AS,
+      redirectUri: REDIRECT_URI
+    })
+    expect(result).toEqual({ ok: true, value: { clientId: 'dcr-id', source: 'dynamic' } })
+  })
+
+  it('derives the client_id only from an https public origin', () => {
+    expect(clientMetadataDocumentUrl('https://console.example.test/')).toBe(DOCUMENT_URL)
+    expect(clientMetadataDocumentUrl('http://localhost:3000')).toBeUndefined()
+    expect(clientMetadataDocumentUrl(undefined)).toBeUndefined()
+  })
+
+  it('serves a document whose client_id is its own url and whose client_uri shares its origin', () => {
+    expect(clientMetadataDocument('https://console.example.test', REDIRECT_URI)).toEqual({
+      client_id: DOCUMENT_URL,
+      client_name: 'AgentConnect',
+      client_uri: 'https://console.example.test',
+      redirect_uris: [REDIRECT_URI],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      application_type: 'web',
+      token_endpoint_auth_method: 'none'
+    })
+    expect(clientMetadataDocument('http://localhost:3000', REDIRECT_URI)).toBeUndefined()
   })
 })

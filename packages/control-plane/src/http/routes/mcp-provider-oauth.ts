@@ -113,12 +113,25 @@ export function mcpProviderOauthRoutes(deps: HttpDeps) {
   }
 }
 
-/** The two browser hops. Mounted at BOTH prefixes — see the file header. */
+/**
+ * The two browser hops, and the client metadata document an authorization server fetches.
+ * Mounted at BOTH prefixes — see the file header.
+ */
 export function mcpProviderOauthPublicRoutes(deps: HttpDeps) {
   return async function mcpProviderOauthPublicRoutesPlugin(app: FastifyInstance): Promise<void> {
     const oauth = deps.mcpProviderOauth
     if (!oauth) return
     const r = app.withTypeProvider<ZodTypeProvider>()
+
+    // The client_id of a deployment whose authorization servers take metadata documents
+    // (mcp-oauth/registration.ts). Public by design: it names the client and its callback,
+    // nothing else. 404 when the deployment has no https public origin to be identified by.
+    r.get('/mcp-providers/oauth/client-metadata.json', { schema: { hide: true } }, async (_req, reply) => {
+      const doc = oauth.clientMetadataDocument()
+      if (doc === undefined) return reply.code(404).send()
+      reply.header('cache-control', 'public, max-age=3600')
+      return reply.type('application/json').send(doc)
+    })
 
     r.get(
       '/mcp-providers/oauth/begin',

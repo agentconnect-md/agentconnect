@@ -2,17 +2,20 @@
  * Obtaining an OAuth client identity for one MCP provider
  * (https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration).
  *
- * The spec lists three mechanisms and a priority order. P1 implements two of them:
+ * The spec lists three mechanisms and a priority order, and this follows it:
  *
  *  - PRE-REGISTRATION wins whenever the operator supplied a `client_id`. Someone who
  *    registered an app themselves means it, and it is the only mechanism every
  *    authorization server supports.
- *  - DYNAMIC CLIENT REGISTRATION (RFC 7591) is the automatic fallback when the AS
- *    advertises a `registration_endpoint`. The spec now marks DCR deprecated in favour of
- *    Client ID Metadata Documents, but CIMD support in deployed authorization servers is
- *    still rare, so DCR is what actually connects a server today. The CIMD arm belongs
- *    between these two when it lands; `clientIdMetadataDocumentSupported` is already
- *    carried on the metadata for it.
+ *  - CLIENT ID METADATA DOCUMENTS (draft-ietf-oauth-client-id-metadata-document) come next,
+ *    when the AS advertises `client_id_metadata_document_supported` and this deployment has
+ *    an https public origin to host the document on. The client_id IS the document's URL,
+ *    so nothing is registered and nothing is stored but the URL. An authorization server
+ *    can tie the client's name to the domain that serves it, which an anonymous
+ *    registration cannot offer: consent screens show such a client as identified rather
+ *    than self-reported.
+ *  - DYNAMIC CLIENT REGISTRATION (RFC 7591) is the fallback when the AS advertises a
+ *    `registration_endpoint`. The spec keeps it for backwards compatibility.
  *
  * AUTHORIZATION SERVER BINDING: a client_id is only meaningful to the authorization server
  * that issued it. When a provider's protected-resource metadata later names a different
@@ -26,7 +29,10 @@ import type { AuthServerMetadata, Dial } from './discovery.js'
 import type { GuardedFailure } from '../net/guarded-fetch.js'
 
 /** How a client identity was obtained. Recorded so the console can explain what to fix. */
-export type ClientSource = 'preregistered' | 'dynamic'
+export type ClientSource = 'preregistered' | 'metadata_document' | 'dynamic'
+
+/** Display name on consent screens, for both the metadata document and a registration. */
+export const CLIENT_NAME = 'AgentConnect'
 
 export interface OauthClient {
   clientId: string
@@ -53,6 +59,45 @@ export interface RegistrationRequest {
   preregistered?: { clientId: string; clientSecret?: string }
   /** Shown on the authorization server's consent screen. */
   clientName?: string
+  /**
+   * The URL this deployment serves its client metadata document at
+   * ({@link clientMetadataDocumentUrl}). Absent when the deployment cannot host one.
+   */
+  metadataDocumentUrl?: string
+}
+
+/** Where a deployment serves its client metadata document, relative to the public CP origin. */
+export const MCP_OAUTH_CLIENT_METADATA_PATH = '/v1/mcp-providers/oauth/client-metadata.json'
+
+/**
+ * The client_id URL for this deployment, or undefined when it cannot be one. The spec
+ * requires an https URL with a path; an http origin (local development) falls back to DCR.
+ */
+export function clientMetadataDocumentUrl(publicCpUrl: string | undefined): string | undefined {
+  const base = publicCpUrl?.replace(/\/+$/, '')
+  if (base === undefined || !base.startsWith('https://')) return undefined
+  return `${base}${MCP_OAUTH_CLIENT_METADATA_PATH}`
+}
+
+/**
+ * The document served at {@link clientMetadataDocumentUrl}. `client_id` must equal the URL
+ * the authorization server fetched it from, byte for byte. `client_uri` is the same origin,
+ * so a server that compares the client's home page with the document's domain finds them
+ * equal. The registration fields match what DCR sends, so either path yields the same client.
+ */
+export function clientMetadataDocument(publicCpUrl: string, redirectUri: string): Record<string, unknown> | undefined {
+  const clientId = clientMetadataDocumentUrl(publicCpUrl)
+  if (clientId === undefined) return undefined
+  return {
+    client_id: clientId,
+    client_name: CLIENT_NAME,
+    client_uri: new URL(clientId).origin,
+    redirect_uris: [redirectUri],
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+    application_type: 'web',
+    token_endpoint_auth_method: 'none'
+  }
 }
 
 /**
@@ -80,7 +125,7 @@ async function registerDynamically(dial: Dial, req: RegistrationRequest): Promis
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({
-      client_name: req.clientName ?? 'AgentConnect',
+      client_name: req.clientName ?? CLIENT_NAME,
       redirect_uris: [req.redirectUri],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
@@ -116,6 +161,9 @@ export function obtainClient(dial: Dial, req: RegistrationRequest): Promise<Regi
         source: 'preregistered'
       }
     })
+  }
+  if (req.metadata.clientIdMetadataDocumentSupported && req.metadataDocumentUrl !== undefined) {
+    return Promise.resolve({ ok: true, value: { clientId: req.metadataDocumentUrl, source: 'metadata_document' } })
   }
   return registerDynamically(dial, req)
 }

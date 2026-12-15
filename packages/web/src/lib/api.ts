@@ -7512,7 +7512,7 @@ export interface McpProviderDto {
     status: string
     issuer: string
     scopes: string[]
-    clientSource: string // 'preregistered' | 'dynamic'
+    clientSource: string // 'preregistered' | 'metadata_document' | 'dynamic'
     expiresAt: string | null // ISO-8601 access-token expiry, when the server advertises one
   }
   createdAt: string // ISO-8601

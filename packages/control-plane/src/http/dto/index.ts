@@ -1291,7 +1291,7 @@ export const McpProviderDto = z.object({
       status: z.string(), // 'pending' | 'connected' | 'reauth_required'
       issuer: z.string(),
       scopes: z.array(z.string()),
-      clientSource: z.string(), // 'preregistered' | 'dynamic'
+      clientSource: z.string(), // 'preregistered' | 'metadata_document' | 'dynamic'
       expiresAt: z.string().nullable() // ISO-8601 access-token expiry, when advertised
     })
     .optional(),
