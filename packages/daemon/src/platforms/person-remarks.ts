@@ -47,7 +47,8 @@ const remarkReaders = new WeakMap<object, (personId: string) => string | undefin
 
 /** Make a connection's `getUserProfile` answer with the remark where one is set; once per connection, keeping its identity. */
 export function overlayPersonRemarks(conn: PlatformConnection, remarkOf: RemarkOf): void {
-  if (platformProfiles.has(conn)) return
+  // A connection with no profile read has no name to replace.
+  if (typeof conn.getUserProfile !== 'function' || platformProfiles.has(conn)) return
   const platform = conn.getUserProfile.bind(conn)
   platformProfiles.set(conn, platform)
   remarkReaders.set(conn, (personId) => remarkOf(conn, personId))
