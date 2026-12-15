@@ -64,17 +64,17 @@ decisions sit beside it in the opened row rather than on the list. Acceptance
 carries the token that the fetch mints (§7.3), so `Accept` stays disabled until
 the complete body has rendered; opening a row is not a decision, so a stray
 second click on it only closes the row. Rejecting needs no body: it installs
-nothing, so it is available as soon as the row opens. A reviewed row keeps one
+nothing, so it is available as soon as the row opens, even while the source
+daemon is offline (§7.4). A reviewed row keeps one
 line of outcome: the accepted revision, with the row linking to its entry, or
 the rejection and its reason. Rejected items remain in history.
 
 The pending count also sits on the Knowledge item of the console's navigation,
 for owners, so the queue is seen without opening the page. **Reject all**, on
 the pending list, rejects after one confirmation every suggestion listed when it
-was opened that a row's Reject could reject. Each is the same record a row's
-Reject makes, reviewer and time, and a suggestion whose source daemon cannot
-take the decision stays pending, as it does on its row. A retry after a partial
-failure takes only the suggestions that failed, never one listed since.
+was opened, each the same record a row's Reject makes, reviewer and time. A
+retry after a partial failure takes only the suggestions that failed, never one
+listed since.
 
 Managed organization skills appear in the existing **Skills library** card on
 Tools & Skills, alongside Git-backed sources. A managed tile is labeled as an
@@ -359,6 +359,11 @@ suggestion pending for explicit rejection or a fresh Dream.
 Reject records reviewer, time, and an optional bounded reason, then best-effort
 converges the local candidate. Central terminal state always wins over a stale
 local `proposed` state. Rejection never creates an artifact.
+
+Rejection does not wait for the source daemon. A source daemon that can take
+the decision now is told by `knowledge/suggestion/review`; one that is offline
+learns it from the decisions its next sync is answered with (§7.2). Until then
+it keeps the staged body, as it would while the suggestion was pending.
 
 ## 8. Persistence
 

@@ -226,16 +226,25 @@ describe('organization suggestion review row', () => {
     expect(link?.getAttribute('href')).toBe('/sessions/session-9')
   })
 
-  it('keeps both decisions disabled while the source review surface is unavailable', async () => {
-    const fetchMock = vi.fn()
+  it('keeps Accept off but Reject on while the source review surface is unavailable', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      json({ ...BASE, state: 'rejected', contentAvailable: false })
+    )
     vi.stubGlobal('fetch', fetchMock)
-    await renderRow({ ...BASE, contentAvailable: false })
+    const { onReviewed } = await renderRow({ ...BASE, contentAvailable: false })
 
-    expect(button('Reject').disabled).toBe(true)
     expect(button('Accept').disabled).toBe(true)
+    expect(button('Reject').disabled).toBe(false)
     expect(host.textContent).toContain('Unavailable')
-    expect(host.textContent).toContain("Can't review while the proposing agent is offline.")
+    expect(host.textContent).toContain(
+      'Can’t show or accept this while the proposing agent is offline. You can still reject it.'
+    )
+    // Nothing reads the body: there is nothing to read it from.
     expect(fetchMock).not.toHaveBeenCalled()
+
+    await act(async () => button('Reject').click())
+    await settleUntil(() => onReviewed.mock.calls.length === 1)
+    expect(reviewBody(fetchMock)).toEqual({ decision: 'reject' })
   })
 
   it('reads the body when the row opens and enables Accept once the full text has rendered', async () => {
@@ -544,7 +553,7 @@ describe('organization knowledge surface', () => {
     expect(atlas()?.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('rejects every pending suggestion a row could reject from Reject all, after one confirmation', async () => {
+  it('rejects every pending suggestion from Reject all, an offline agent’s too, after one confirmation', async () => {
     mocks.tab = 'tab=suggestions'
     const second = { ...BASE, id: 'second', title: 'Rollback checklist' }
     const offline = { ...BASE, id: 'offline', title: 'Offline draft', contentAvailable: false }
@@ -565,8 +574,7 @@ describe('organization knowledge surface', () => {
     await act(async () => button('Reject all').click())
     const dialog = () => document.body.querySelector('[role="dialog"]')
     await settleUntil(() => dialog() !== null)
-    expect(dialog()?.textContent).toContain('All 2 pending suggestions move to Rejected.')
-    expect(dialog()?.textContent).toContain('1 more stays pending: the agent that proposed it is offline.')
+    expect(dialog()?.textContent).toContain('All 3 pending suggestions move to Rejected.')
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/review'))).toBe(false)
 
     const confirm = [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Reject all')
@@ -574,13 +582,15 @@ describe('organization knowledge surface', () => {
     await settleUntil(() => dialog() === null)
 
     const reviews = fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/review'))
-    expect(reviews.map(([input]) => String(input).split('/').at(-2)).sort()).toEqual([BASE.id, 'second'].sort())
+    expect(reviews.map(([input]) => String(input).split('/').at(-2)).sort()).toEqual(
+      [BASE.id, 'second', 'offline'].sort()
+    )
     expect(reviews.map(([, init]) => JSON.parse(String((init as RequestInit).body)))).toEqual([
+      { decision: 'reject' },
       { decision: 'reject' },
       { decision: 'reject' }
     ])
-    await settleUntil(() => host.textContent?.includes('Rollback checklist') === false)
-    expect(host.textContent).toContain('Offline draft')
+    await settleUntil(() => host.textContent?.includes('No pending suggestions') === true)
     expect(hasButton('Reject all')).toBe(false)
   })
 
