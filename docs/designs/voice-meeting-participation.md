@@ -7,6 +7,9 @@
 > vendor documentation on the same date and are the part of this document most likely
 > to go stale.
 >
+> **Phase 1 (§6.2) is designed concretely in [meeting-notetaker.md](meeting-notetaker.md)**,
+> which replaces this document's runner seam (§5.5) and caption text for that phase.
+>
 > **Scope:** daemon and protocol, a meeting runner the daemon dials, and one console
 > surface per phase. Google Meet is the first room by product priority (§6.2); every chat
 > platform the daemon owns is assessed too, and Zoom, Microsoft Teams and Slack huddles
