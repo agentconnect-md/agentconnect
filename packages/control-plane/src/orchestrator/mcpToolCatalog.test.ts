@@ -74,25 +74,62 @@ describe('McpToolCatalogService', () => {
     const serverIcon = vi.fn(async () => undefined)
     const { svc, catalogs } = service([ok], new MemoryCatalogs(), serverIcon)
     await svc.refresh(ORG, PROVIDER)
+    await svc.settle()
     expect(serverIcon).toHaveBeenCalledWith(ORG, PROVIDER, icons)
     expect((await catalogs.get(ORG, PROVIDER))?.tools).toEqual([TOOL])
 
     const bad = relay('bad', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ failure: 'unreachable' }))
     const failing = vi.fn(async () => undefined)
-    await service([bad], new MemoryCatalogs(), failing).svc.refresh(ORG, PROVIDER)
+    const badSvc = service([bad], new MemoryCatalogs(), failing).svc
+    await badSvc.refresh(ORG, PROVIDER)
+    await badSvc.settle()
     expect(failing).not.toHaveBeenCalled()
   })
 
-  it('passes no icons when the relay reports none, and keeps the catalog when the icon sync throws', async () => {
-    const ok = relay('ok', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ tools: [TOOL] }))
+  it('answers the refresh without waiting for the icon sync, and settles the sync on demand', async () => {
+    const ok = relay('ok', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ tools: [TOOL], icons: [] }))
+    let release!: () => void
+    const serverIcon = vi.fn(() => new Promise<void>((resolve) => (release = resolve)))
+    const { svc } = service([ok], new MemoryCatalogs(), serverIcon)
+    expect((await svc.refresh(ORG, PROVIDER))?.tools).toEqual([TOOL])
+    await vi.waitFor(() => expect(serverIcon).toHaveBeenCalledWith(ORG, PROVIDER, []))
+    let settled = false
+    const settling = svc.settle().then(() => (settled = true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(settled).toBe(false)
+    release()
+    await settling
+  })
+
+  it('keeps the stored icon when the relay sends no list, and the catalog when the icon sync throws', async () => {
+    const old = relay('old', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ tools: [TOOL] }))
+    const untouched = vi.fn(async () => undefined)
+    const oldSvc = service([old], new MemoryCatalogs(), untouched).svc
+    await oldSvc.refresh(ORG, PROVIDER)
+    await oldSvc.settle()
+    expect(untouched).not.toHaveBeenCalled()
+
+    const ok = relay('ok', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ tools: [TOOL], icons: [] }))
     const serverIcon = vi.fn(async () => {
       throw new Error('store down')
     })
     const { svc, warn } = service([ok], new MemoryCatalogs(), serverIcon)
     const row = await svc.refresh(ORG, PROVIDER)
+    await svc.settle()
     expect(serverIcon).toHaveBeenCalledWith(ORG, PROVIDER, [])
     expect(row?.tools).toEqual([TOOL])
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ providerId: PROVIDER }), 'mcp server icon: sync failed')
+  })
+
+  it('drops the icon before fetching a provider whose address changed, even when that fetch fails', async () => {
+    const bad = relay('bad', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ failure: 'unreachable' }))
+    const serverIcon = vi.fn(async () => undefined)
+    const { svc } = service([bad], new MemoryCatalogs(), serverIcon)
+    svc.schedule(ORG, PROVIDER, { newAddress: true })
+    await svc.settle()
+    expect(serverIcon).toHaveBeenCalledTimes(1)
+    expect(serverIcon).toHaveBeenCalledWith(ORG, PROVIDER, [])
+    expect(bad.request).toHaveBeenCalledTimes(1)
   })
 
   it('asks only a relay that advertises tool policies', async () => {

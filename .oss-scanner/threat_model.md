@@ -135,7 +135,9 @@ a finding must show more than that.
    names the agent it was reserved for, so only a daemon serving that agent can `transfer/get` it; an
    agent's GET is a short-lived bearer URL that may leave the cluster through the model provider.
 10. **Operator-supplied uploads and config**: agent/org icon uploads (`sharp`, `@resvg/resvg-js`),
-    Slack manifests, integration credentials entered in the console or Setup Server.
+    Slack manifests, integration credentials entered in the console or Setup Server. A custom MCP
+    server's own icon is not operator-supplied: the CP fetches a URL the server chose, from any HTTPS
+    origin with no outbound allowlist, and `sharp` reads those bytes (`mcp-tool-permissions.md` §4.1).
 11. **Artifact pages** (`artifacts.md` §5.5, `web/src/proxy.ts`, `web/src/lib/artifact-content/`): an
     HTML artifact is agent-authored and fully untrusted. Its target home is the content domain, a
     registrable domain of its own and so cross-site from the console, at one origin per revision
