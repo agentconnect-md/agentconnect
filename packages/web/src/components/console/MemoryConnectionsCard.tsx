@@ -597,14 +597,14 @@ function FieldRowsEditor({
           {rows.map((row, index) => (
             <div key={index} className="grid grid-cols-1 gap-2 desktop:grid-cols-[1fr_1fr_auto]">
               <input
-                className="dsinput-field mono"
+                className="inp mn min-w-0"
                 placeholder={t('apiKeyPlaceholder')}
                 aria-label={t('fieldName')}
                 value={row.name}
                 onChange={(event) => set(index, { name: event.target.value })}
               />
               <input
-                className="dsinput-field mono"
+                className="inp mn min-w-0"
                 placeholder={t('authorizationPlaceholder')}
                 aria-label={t('fieldHeader')}
                 value={row.header}
@@ -665,7 +665,7 @@ function SecretValueFields({
             {field.required ? ' *' : ''}
           </span>
           <input
-            className="dsinput-field mono"
+            className="inp mn"
             type="password"
             autoComplete="new-password"
             placeholder={transport === 'stdio' ? t('passedToCommand') : t('sentAsHeader', { header: field.header })}
@@ -698,7 +698,7 @@ function SettingsEditor({
       <label className="fld">
         <span className="fldlbl">{t('settingsJson')}</span>
         <textarea
-          className="dsinput-field mono min-h-[120px] resize-y"
+          className="inp mn min-h-[120px] resize-y"
           spellCheck={false}
           value={jsonText}
           onChange={(event) => onJsonText(event.target.value)}
@@ -735,7 +735,7 @@ function SettingsEditor({
           <label key={field.name} className="fld">
             <span className="fldlbl">{field.required ? `${field.label} *` : field.label}</span>
             {field.kind === 'enum' ? (
-              <select className="dsinput-field" value={text} onChange={(event) => set(event.target.value)}>
+              <select className="inp" value={text} onChange={(event) => set(event.target.value)}>
                 <option value="">{t('notSet')}</option>
                 {field.options.map((option) => (
                   <option key={option.key} value={option.key}>
@@ -745,7 +745,7 @@ function SettingsEditor({
               </select>
             ) : (
               <input
-                className={field.kind === 'number' ? 'dsinput-field mono' : 'dsinput-field'}
+                className={field.kind === 'number' ? 'inp mn' : 'inp'}
                 type={field.kind === 'number' ? 'number' : 'text'}
                 step={field.kind === 'number' ? (field.integer ? 1 : 'any') : undefined}
                 value={text}
@@ -883,7 +883,7 @@ function CreateMemoryConnectionModal({
           <label className="fld">
             <span className="fldlbl">{t('plugin')}</span>
             <select
-              className="dsinput-field"
+              className="inp"
               value={installationId}
               onChange={(event) => {
                 setInstallationId(event.target.value)
@@ -905,7 +905,7 @@ function CreateMemoryConnectionModal({
                 <label className="fld">
                   <span className="fldlbl">{t('pluginId')}</span>
                   <input
-                    className="dsinput-field mono"
+                    className="inp mn"
                     placeholder={t('pluginIdPlaceholder')}
                     value={pluginId}
                     onChange={(event) => setPluginId(event.target.value)}
@@ -929,7 +929,7 @@ function CreateMemoryConnectionModal({
                 <label className="fld">
                   <span className="fldlbl">{t('commandName')}</span>
                   <input
-                    className="dsinput-field mono"
+                    className="inp mn"
                     placeholder={t('commandReferencePlaceholder')}
                     value={commandRef}
                     onChange={(event) => setCommandRef(event.target.value)}
@@ -940,7 +940,7 @@ function CreateMemoryConnectionModal({
                 <label className="fld">
                   <span className="fldlbl">{t('pluginUrl')}</span>
                   <input
-                    className="dsinput-field mono"
+                    className="inp mn"
                     type="url"
                     placeholder={t('endpointPlaceholder')}
                     value={endpoint}
@@ -963,7 +963,7 @@ function CreateMemoryConnectionModal({
                   <label className="fld">
                     <span className="fldlbl">{t('manifestDigest')}</span>
                     <input
-                      className="dsinput-field mono"
+                      className="inp mn"
                       placeholder={t('digestPlaceholder')}
                       value={manifestDigest}
                       onChange={(event) => setManifestDigest(event.target.value)}

@@ -180,34 +180,3 @@ export function Toggle({
     </button>
   )
 }
-
-export function Input({
-  label,
-  placeholder,
-  mono = false,
-  type = 'text',
-  size = 'md',
-  defaultValue,
-  hint
-}: {
-  label?: string
-  placeholder?: string
-  mono?: boolean
-  type?: string
-  size?: 'md' | 'lg'
-  defaultValue?: string
-  hint?: string
-}) {
-  return (
-    <label className="dsinput">
-      {label && <span className="fldlbl">{label}</span>}
-      <input
-        className={`dsinput-field${mono ? ' mono' : ''}${size === 'lg' ? ' lg' : ''}`}
-        placeholder={placeholder}
-        type={type}
-        defaultValue={defaultValue}
-      />
-      {hint && <span className="dsinput-hint">{hint}</span>}
-    </label>
-  )
-}

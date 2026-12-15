@@ -70,7 +70,7 @@ export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonR
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !isImeKey(e)) void onDelete()
             }}
-            className="dsinput-field mono h-[42px]"
+            className="inp mn h-[42px]"
           />
         </div>
         {err && (

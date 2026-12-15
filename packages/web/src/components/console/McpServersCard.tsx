@@ -401,14 +401,14 @@ function HeadersEditor({
         {rows.map((r, i) => (
           <div key={i} className="flex items-center gap-2">
             <input
-              className="dsinput-field mono min-w-0 flex-1"
+              className="inp mn min-w-0 flex-1"
               placeholder={t('namePlaceholder')}
               value={r.name}
               onChange={(e) => set(i, { name: e.target.value })}
               aria-label={t('nameAriaLabel')}
             />
             <input
-              className="dsinput-field mono min-w-0 flex-1"
+              className="inp mn min-w-0 flex-1"
               placeholder={valuePlaceholder ?? t('valuePlaceholder')}
               value={r.value}
               onChange={(e) => set(i, { value: e.target.value })}
@@ -1074,7 +1074,7 @@ function ConnectorCredentialInput({
       <span className="fldlbl">{field.label}</span>
       {field.inputType === 'textarea' || field.inputType === 'json' ? (
         <textarea
-          className="dsinput-field mono min-h-24 resize-y text-xs leading-relaxed"
+          className="inp mn min-h-24 resize-y text-xs leading-relaxed"
           value={value}
           placeholder={field.placeholder}
           onChange={(e) => onChange(e.target.value)}
