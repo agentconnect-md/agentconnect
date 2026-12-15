@@ -319,6 +319,21 @@ describe('a meeting’s notes page', () => {
     expect(document.body.querySelector('[data-transcript-segment="1"]')?.textContent).toBe('x')
   })
 
+  it('still offers earlier pages when the newest page holds only silence', async () => {
+    api.listNotesSourceTranscript.mockReset().mockResolvedValueOnce({
+      segments: [{ seq: 3, at: '2026-12-01T10:00:10.000Z', endAt: '2026-12-01T10:00:20.000Z', text: ' ' }],
+      nextCursor: 'earlier',
+      state: 'ended'
+    })
+    await render()
+    const transcript = document.body.querySelector('[data-notes-transcript]')!
+    expect(transcript.textContent).not.toContain('No transcript')
+    const earlier = [...transcript.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Load earlier'
+    )
+    expect(earlier).toBeDefined()
+  })
+
   it('gives the notes the full width when the transcript read answers 404', async () => {
     api.listNotesSourceTranscript.mockReset().mockRejectedValue(new ApiError('not found', 404))
     await render()

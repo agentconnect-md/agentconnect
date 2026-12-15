@@ -59,7 +59,8 @@ export function NotesTranscript({ read }: { read: NotesTranscriptRead }) {
         </Button>
       </div>
     )
-  else if (items.length === 0)
+  // A page of silence alone still offers the earlier pages.
+  else if (items.length === 0 && !more && !loadingEarlier)
     body = <div className="px-6 py-[44px] text-center font-sans text-[13px] text-(--text-tertiary)">{t('empty')}</div>
   else
     body = (
