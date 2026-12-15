@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { prepareRuntimeLaunch } from '../src/launch/prepare.js'
-import { CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV } from '../src/acp/codex-permission-profiles.js'
+import { codexLaunchProfiles } from '../src/acp/codex-permission-profiles.js'
 import {
   discoverRuntimeCredentials,
   runtimeCredentialsConfigured
@@ -355,18 +355,10 @@ describe('Linux shared runtime login', () => {
       hostEnv: { HOME: hostHome, PATH: '/usr/bin' }
     })
 
-    const profileConfig = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as {
-      configOverrides: string[]
-    }
-    const agentFilesystem = profileConfig.configOverrides.find((value) =>
-      value.startsWith('permissions.agentconnect-protected-workspace.filesystem=')
-    )
-    const readOnlyFilesystem = profileConfig.configOverrides.find((value) =>
-      value.startsWith('permissions.agentconnect-protected-read-only.filesystem=')
-    )
-    expect(agentFilesystem).toContain(`${JSON.stringify(realpathSync(gitDir))} = "write"`)
-    expect(readOnlyFilesystem).not.toContain(realpathSync(gitDir))
-    expect(profileConfig.configOverrides).toContain('features.unified_exec=false')
+    const profiles = codexLaunchProfiles(launch.env)!
+    expect(profiles['agentconnect-protected-workspace']!.filesystem![realpathSync(gitDir)]).toBe('write')
+    expect(JSON.stringify(profiles['agentconnect-protected-read-only'])).not.toContain(realpathSync(gitDir))
+    expect(JSON.parse(launch.env.CODEX_CONFIG!).features).toEqual({ unified_exec: false })
   })
 
   it('opens the Codex credential channel even when the outer sandbox is disabled', () => {
@@ -386,16 +378,15 @@ describe('Linux shared runtime login', () => {
       }
     })
 
-    const profileConfig = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as {
-      configOverrides: string[]
-      modeProfiles: Record<string, string>
-    }
+    const profiles = codexLaunchProfiles(launch.env)!
     expect(launch.inheritProcessEnv).toBe(true)
     expect(launch.sandbox).toBeUndefined()
-    expect(profileConfig.modeProfiles.agent).toBe('agentconnect-protected-workspace')
-    expect(profileConfig.configOverrides).toContain('permissions.agentconnect-protected-workspace.network.enabled=true')
-    expect(profileConfig.configOverrides).toContain('permissions.agentconnect-protected-read-only.network.enabled=true')
-    expect(JSON.parse(launch.env.CODEX_CONFIG!)).toEqual({ model: 'gpt-test', features: { fast_mode: true } })
+    expect(profiles.attacker).toBeUndefined()
+    expect(profiles['agentconnect-protected-workspace']!.network).toEqual({ enabled: true })
+    expect(profiles['agentconnect-protected-read-only']!.network).toEqual({ enabled: true })
+    const { permissions: _permissions, default_permissions, ...rest } = JSON.parse(launch.env.CODEX_CONFIG!)
+    expect(default_permissions).toBe('agentconnect-protected-workspace')
+    expect(rest).toEqual({ model: 'gpt-test', features: { fast_mode: true } })
   })
 
   it('trusts the host Claude config directory by default without rewriting its settings', () => {
@@ -624,7 +615,7 @@ describe('Linux shared runtime login', () => {
       allowModelToolUnixSockets: true,
       credentialPlatform: 'linux',
       explicitEnv: {
-        [CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]: '{"modeProfiles":{"agent":"attacker"}}',
+        CODEX_ACP_PERMISSION_PROFILE_CONFIG: '{"modeProfiles":{"agent":"attacker"}}',
         CODEX_CONFIG: JSON.stringify({
           model: 'gpt-test',
           default_permissions: 'attacker',
@@ -649,23 +640,17 @@ describe('Linux shared runtime login', () => {
     expect(launch.toolSandbox?.protectedCredentialRoots).not.toContain(join(realpathSync(privateCodex), 'auth.json'))
     expect(launch.toolSandbox?.protectedCredentialRoots).not.toContain(realpathSync(privateCodex))
     expect(launch.toolSandbox?.readOnlyStateRoots).toEqual([realpathSync(privateCodex)])
-    const profileConfig = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as {
-      configOverrides: string[]
-      modeProfiles: Record<string, string>
-    }
-    expect(profileConfig.modeProfiles.agent).toBe('agentconnect-protected-workspace')
+    expect(launch.env.CODEX_ACP_PERMISSION_PROFILE_CONFIG).toBeUndefined()
+    const profiles = codexLaunchProfiles(launch.env)!
     expect(launch.toolSandbox?.allowModelToolUnixSockets).toBe(true)
-    expect(profileConfig.configOverrides).toContain('permissions.agentconnect-protected-workspace.network.enabled=true')
-    expect(profileConfig.configOverrides).toContain('permissions.agentconnect-protected-read-only.network.enabled=true')
-    expect(JSON.parse(launch.env.CODEX_CONFIG!)).toEqual({
-      model: 'gpt-test',
-      features: { fast_mode: true }
-    })
-    const filesystemOverrides = profileConfig.configOverrides.filter((value) => value.includes('filesystem='))
-    expect(filesystemOverrides).toHaveLength(3)
-    for (const root of protectedRoots) {
-      expect(filesystemOverrides.every((value) => value.includes(`${JSON.stringify(root)} = "deny"`))).toBe(true)
-    }
+    expect(profiles['agentconnect-protected-workspace']!.network).toEqual({ enabled: true })
+    expect(profiles['agentconnect-protected-read-only']!.network).toEqual({ enabled: true })
+    const { permissions: _permissions, default_permissions, ...rest } = JSON.parse(launch.env.CODEX_CONFIG!)
+    expect(default_permissions).toBe('agentconnect-protected-workspace')
+    expect(rest).toEqual({ model: 'gpt-test', features: { fast_mode: true, unified_exec: false } })
+    expect(Object.keys(profiles)).toHaveLength(4)
+    for (const profile of Object.values(profiles))
+      for (const root of protectedRoots) expect(profile.filesystem![root]).toBe('deny')
 
     writeFileSync(privateAuth, '{"last_refresh":"2026-03-01T00:00:00Z","token":"refreshed"}')
     expect(lstatSync(privateAuth).isSymbolicLink()).toBe(true)

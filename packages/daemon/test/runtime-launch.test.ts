@@ -20,7 +20,7 @@ import { effectiveRunInSandbox, prepareRuntimeLaunch, privateRuntimeHomeFor } fr
 import { composeRuntimeLaunch, runtimeSandboxReadRoots } from '../src/launch/compose.js'
 import { agentHostKey, hostKeyDirName, sessionHostKey } from '../src/acp/host-key.js'
 import { sandboxTempDirFor, SANDBOX_TEMP_DIR_ENV } from '../src/acp/sandbox-temp.js'
-import { CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV } from '../src/acp/codex-permission-profiles.js'
+import { codexLaunchProfiles } from '../src/acp/codex-permission-profiles.js'
 import { runtimeMemoryCapabilities } from '../src/memory/runtime/capabilities.js'
 import { MemoryProviderUnavailableError } from '../src/memory/provider.js'
 import { normalizeSandboxMounts } from '../src/runtimes/read-roots.js'
@@ -40,10 +40,22 @@ function fixture(): { scopeDir: string; cwd: string; hostHome: string } {
   return { scopeDir, cwd, hostHome }
 }
 
+/** Every Codex profile's filesystem table, rendered as `permissions.<id>.filesystem={ "path" = "access", … }`. */
+function profileTables(env: Record<string, string>): string[] {
+  return Object.entries(codexLaunchProfiles(env)!).flatMap(([id, profile]) =>
+    profile.filesystem
+      ? [
+          `permissions.${id}.filesystem={ ${Object.entries(profile.filesystem)
+            .map(([path, access]) => `${JSON.stringify(path)} = ${JSON.stringify(access)}`)
+            .join(', ')} }`
+        ]
+      : []
+  )
+}
+
 /** The inner Codex agent profile's filesystem table, which is also its exec sandbox's writable set. */
 function agentFilesystem(env: Record<string, string>): string {
-  const profile = JSON.parse(env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as { configOverrides: string[] }
-  return profile.configOverrides.find((value) =>
+  return profileTables(env).find((value) =>
     value.startsWith('permissions.agentconnect-protected-workspace.filesystem=')
   )!
 }
@@ -475,8 +487,7 @@ describe('prepareRuntimeLaunch', () => {
     expect(coveredBy(policy.filesystem.allowRead, realpathSync(secondaryGit))).toBe(true)
     // Codex's :workspace profile protects `.git`; both the primary's and each secondary's are
     // reopened, and only because they sit inside a writable root.
-    const profile = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as { configOverrides: string[] }
-    const writes = profile.configOverrides.filter((value) => value.includes('filesystem='))
+    const writes = profileTables(launch.env)
     expect(writes.some((value) => value.includes(`"${realpathSync(secondaryGit)}" = "write"`))).toBe(true)
     expect(writes.some((value) => value.includes(`"${realpathSync(join(cwd, '.git'))}" = "write"`))).toBe(true)
   })
@@ -513,8 +524,7 @@ describe('prepareRuntimeLaunch', () => {
     // The outer layer leaves hooks and config writable: daemon-run Git pins them per command.
     expect(policy.filesystem.denyWrite).not.toContain(join(realpathSync(primaryGit), 'hooks'))
     expect(policy.filesystem.denyWrite).not.toContain(join(realpathSync(primaryGit), 'config'))
-    const profile = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as { configOverrides: string[] }
-    const writes = profile.configOverrides.filter((value) => value.includes('filesystem='))
+    const writes = profileTables(launch.env)
     expect(writes.some((value) => value.includes(`"${realpathSync(primaryGit)}" = "write"`))).toBe(true)
   })
 
@@ -723,9 +733,8 @@ describe('prepareRuntimeLaunch', () => {
     expect(launch.toolSandbox!.readOnlyStateRoots).toContain(join(home, '.codex'))
     expect(launch.toolSandbox!.protectedCredentialRoots).toContain(realpathSync(join(hostCodex, 'auth.json')))
     expect(launch.toolSandbox!.protectedCredentialRoots).not.toContain(join(home, '.codex', 'auth.json'))
-    const profile = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as { configOverrides: string[] }
-    const tables = profile.configOverrides.filter((value) => value.includes('.filesystem='))
-    expect(tables).toHaveLength(3)
+    const tables = profileTables(launch.env)
+    expect(tables).toHaveLength(4)
     for (const table of tables) {
       expect(table).toContain(`"${realpathSync(join(hostCodex, 'auth.json'))}" = "deny"`)
       expect(table).not.toContain(`"${join(home, '.codex', 'auth.json')}"`)
@@ -1105,8 +1114,7 @@ describe('prepareRuntimeLaunch', () => {
       hostEnv: { HOME: hostHome, PATH: '/usr/bin' }
     })
 
-    const profile = JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as { configOverrides: string[] }
-    expect(profile.configOverrides.join('\n')).not.toContain(realpathSync(outsideGit))
+    expect(JSON.stringify(codexLaunchProfiles(launch.env))).not.toContain(realpathSync(outsideGit))
   })
 
   // The gate widened to "is Codex", so pin that a launch with nothing to carve back still gets no profile.
@@ -1121,7 +1129,7 @@ describe('prepareRuntimeLaunch', () => {
       hostEnv: { HOME: hostHome, PATH: '/usr/bin' }
     })
 
-    expect(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]).toBeUndefined()
+    expect(codexLaunchProfiles(launch.env)).toBeUndefined()
   })
 
   it('rejects root-level protected paths instead of generating an ineffective policy', () => {
@@ -1338,7 +1346,7 @@ describe('prepareRuntimeLaunch', () => {
     // and Codex's helper below it reopened for write.
     expect(agentFilesystem(launch.env)).toContain(`"${PLACED_HOME}/.codex" = "deny"`)
     expect(agentFilesystem(launch.env)).toContain(`"${PLACED_HOME}/.codex/tmp/arg0" = "write"`)
-    expect(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]).not.toContain(realpathSync(cwd))
+    expect(JSON.stringify(codexLaunchProfiles(launch.env))).not.toContain(realpathSync(cwd))
     expect(launch.gitMetadataWriteRoots).toEqual([])
   })
 
@@ -1360,8 +1368,7 @@ describe('prepareRuntimeLaunch', () => {
       }
     })
 
-    const profiles = (JSON.parse(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]!) as { configOverrides: string[] })
-      .configOverrides
+    const profiles = profileTables(launch.env)
     const readOnly = profiles.find((value) =>
       value.startsWith('permissions.agentconnect-protected-read-only.filesystem=')
     )!
@@ -1430,7 +1437,7 @@ describe('prepareRuntimeLaunch', () => {
     })
 
     expectSessionGitReopened(launch.env, gitDirs)
-    expect(launch.env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]).not.toContain(realpathSync(cwd))
+    expect(JSON.stringify(codexLaunchProfiles(launch.env))).not.toContain(realpathSync(cwd))
     expect(launch.gitMetadataWriteRoots).toEqual(gitDirs)
     expect(launch.inheritProcessEnv).toBe(false)
   })

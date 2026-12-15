@@ -64,6 +64,12 @@ import { STEERING_METHOD, parseSteeringOutcome, steeringRequestParams, steeringS
 import type { SteeringIdleBehavior, SteeringOutcome } from './steering.js'
 import { RuntimeSessionFailure, SESSION_FAILURE_CAPABILITIES, sessionFailureFromMeta } from './session-failure.js'
 import { customInstructionsMeta, customInstructionsSupported } from './session-instructions.js'
+import {
+  CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV,
+  CODEX_PROFILE_MODES,
+  codexLaunchProfiles
+} from './codex-permission-profiles.js'
+import { CodexProfileModes } from './codex-profile-modes.js'
 
 // Full ACP v1 preserves elicitation, usage, and session lifecycle extensions.
 export type {
@@ -120,7 +126,7 @@ export type AcpPermissionPolicyEvent =
   | { kind: 'requested' }
   | {
       kind: 'resolved'
-      source: 'resolver' | 'fallback'
+      source: 'resolver' | 'fallback' | 'full_access'
       fallbackReason?: 'no_resolver' | 'resolver_undefined' | 'resolver_error'
       response: RequestPermissionResponse
     }
@@ -668,6 +674,8 @@ export class AcpHost {
   // undefined until the handshake completes or if the agent reports none. Read via
   // acpAgentInfo().
   private agentInfo?: { name: string; title?: string; version?: string }
+  // Set at start when the launch defines the daemon's Codex permission profiles.
+  private codexModes?: CodexProfileModes
 
   constructor(
     private runtime: RuntimeDef,
@@ -841,6 +849,15 @@ export class AcpHost {
         }
       }
     }
+    const codexProfiles = codexLaunchProfiles(env)
+    // Neither the process nor the runtime env may switch off the skipped-server report or bring back the legacy mode mapping.
+    if (codexProfiles) {
+      delete env.DISABLE_MCP_CONFIG_FILTERING
+      delete env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]
+    }
+    this.codexModes = codexProfiles
+      ? new CodexProfileModes({ modes: CODEX_PROFILE_MODES, ...(this.opts.log ? { log: this.opts.log } : {}) })
+      : undefined
     // The memory-backend env arrives in `opts.env` from memoryProviderFor at spawn; a host built without it keeps the runtime's default memory.
     // appendArgs carries any account-app-isolation flags (e.g. Copilot's
     // --disable-builtin-mcps) that must reach the adapter as CLI args.
@@ -883,8 +900,10 @@ export class AcpHost {
         // Drop historical conversation/tool chunks replayed by session/load, but
         // keep metadata such as restored titles and usage snapshots.
         if (self.loadingSessions.has(ctx.params.sessionId) && !shouldForwardUpdateDuringLoad(ctx.params.update)) return
-        self.noteModeUpdate(ctx.params.sessionId, ctx.params.update)
-        self.opts.onUpdate(ctx.params.sessionId, ctx.params.update)
+        const update = self.codexModes?.publicUpdate(ctx.params.update) ?? ctx.params.update
+        self.codexModes?.observe(ctx.params.sessionId, update)
+        self.noteModeUpdate(ctx.params.sessionId, update)
+        self.opts.onUpdate(ctx.params.sessionId, update)
       })
       .onRequest(methods.client.session.requestPermission, async (ctx) => {
         const observedParams = self.opts.onPermissionEvent ? immutablePermissionSnapshot(ctx.params) : undefined
@@ -900,6 +919,15 @@ export class AcpHost {
           }
         }
         observe({ kind: 'requested' })
+        const fullAccess = self.codexModes?.permission(
+          ctx.params.sessionId,
+          policyParams,
+          self.sessionPermissionMode(ctx.params.sessionId)
+        )
+        if (fullAccess) {
+          observe({ kind: 'resolved', source: 'full_access', response: fullAccess })
+          return fullAccess
+        }
         // Interactive policy first: ask the user via the platform (Slack card, …).
         // Any failure — no resolver, an unsupported surface, a thrown error, or an
         // undefined result — falls through to the auto-allow default so the turn can
@@ -934,6 +962,8 @@ export class AcpHost {
         // Only session-scoped elicitations map to a live turn; request-scoped ones
         // (auth/config phase, no session) have no sessionId — decline those.
         const sessionId = (ctx.params as { sessionId?: string }).sessionId
+        const declined = sessionId ? self.codexModes?.elicitation(sessionId, ctx.params) : undefined
+        if (declined) return declined
         if (!sessionId && self.opts.onAuthElicit) {
           try {
             const res = await self.opts.onAuthElicit(ctx.params)
@@ -1109,16 +1139,19 @@ export class AcpHost {
       [cwd, ...additionalDirectories]
     )
     const activeAdditionalDirectories = this.canUseAdditionalDirectories ? additionalDirectories : []
+    const sessionMcpServers = this.clampSessionMcpServers(mcpServers)
     const res = await this.conn!.agent.request(methods.agent.session.new, {
       cwd,
       ...(activeAdditionalDirectories.length > 0 ? { additionalDirectories: activeAdditionalDirectories } : {}),
-      mcpServers: this.clampSessionMcpServers(mcpServers),
+      mcpServers: sessionMcpServers,
       ...(_meta ? { _meta } : {})
     })
+    this.codexModes?.opened(res.sessionId, sessionMcpServers, res._meta)
     announce?.(res.sessionId)
     this.live.set(res.sessionId, cwd)
     try {
-      const configOptions = await this.applySessionConfig(res.sessionId, res.configOptions)
+      const configOptions = await this.applySessionConfig(res.sessionId, this.fromRuntime(res.configOptions))
+      this.requireProfileMode(res.sessionId, configOptions)
       this.refreshOptionCaches(configOptions)
       this.sessionConfigs.set(res.sessionId, configOptions)
       this.reportedModes.delete(res.sessionId)
@@ -1157,6 +1190,23 @@ export class AcpHost {
     return options
   }
 
+  /** Options as the adapter reported them, with a Codex session's profile modes under the daemon's mode ids. */
+  private fromRuntime<T extends SessionConfigOption[] | null | undefined>(options: T): T {
+    return this.codexModes ? this.codexModes.publicOptions(options) : options
+  }
+
+  /** A launch with the daemon's Codex profiles runs a session only in one of them; an adapter offering none is too old. */
+  private requireProfileMode(sessionId: string, options: SessionConfigOption[] | null | undefined): void {
+    if (!this.codexModes) return
+    const modes = permissionModeOptionsFrom(options)
+    if (!modes?.modes.length)
+      throw new Error('the Codex adapter offers no AgentConnect permission profile; update the runtime')
+    if (!this.codexModes.protects(modes.current))
+      throw new Error(
+        `Codex session ${sessionId} is outside the AgentConnect permission profiles (mode ${modes.current})`
+      )
+  }
+
   /** Re-derive the model / effort / mode / fast selector caches from a reconciled option set. */
   private refreshOptionCaches(configOptions: SessionConfigOption[] | null | undefined): void {
     this.lastModelOptions = modelOptionsFrom(configOptions)
@@ -1193,11 +1243,13 @@ export class AcpHost {
 
   /** Follow a runtime's own mode changes, which the cached options would otherwise miss. */
   private noteModeUpdate(sessionId: string, update: SessionUpdate): void {
+    const before = this.codexModes && this.sessionPermissionMode(sessionId)
     if (update.sessionUpdate === 'current_mode_update') this.reportedModes.set(sessionId, update.currentModeId)
     else if (update.sessionUpdate === 'config_option_update') {
       this.sessionConfigs.set(sessionId, update.configOptions)
       this.reportedModes.delete(sessionId)
     }
+    if (this.codexModes && this.sessionPermissionMode(sessionId) !== before) this.codexModes.modeChanged(sessionId)
   }
 
   /** The permission/approval mode selector for one live session, or the most recently
@@ -1229,17 +1281,19 @@ export class AcpHost {
       this.opts.log?.debug(`acp: set ${category}="${value}" on ${sessionId} not applied — ${plan.skip}`)
       return undefined
     }
+    // A mode change revokes Full access answers before the runtime even hears of it.
+    if (category === 'mode') this.codexModes?.modeChanged(sessionId)
     try {
       const res = await this.conn!.agent.request(methods.agent.session.setConfigOption, {
         sessionId,
         configId: plan.configId,
-        value: plan.value
+        value: category === 'mode' && this.codexModes ? this.codexModes.runtimeMode(plan.value) : plan.value
       })
       if (category === 'model' && modelOptionsFrom(res.configOptions)?.current !== value) {
         throw new Error('The runtime did not confirm the requested model')
       }
       this.opts.log?.info(`acp: session ${sessionId} ${category} set to "${value}"`)
-      return res.configOptions
+      return this.fromRuntime(res.configOptions)
     } catch (err) {
       if (category === 'model') throw new ModelSelectionError(value, err)
       throw err
@@ -1353,6 +1407,7 @@ export class AcpHost {
     this.sessionConfigs.delete(sessionId)
     this.reportedModes.delete(sessionId)
     this.toolContexts.delete(sessionId)
+    this.codexModes?.forget(sessionId)
   }
 
   /** Whether the agent advertised the `loadSession` capability (session/load is usable). */
@@ -1393,21 +1448,24 @@ export class AcpHost {
       const activeAdditionalDirectories = this.canUseAdditionalDirectories ? additionalDirectories : []
       // Native agy accepts an unknown ID at load and only reports the missing history on the next prompt.
       const hasLegacyHistory = await this.importLegacyHistory?.(sessionId)
+      const sessionMcpServers = this.clampSessionMcpServers(mcpServers)
       const res = await this.conn!.agent.request(methods.agent.session.load, {
         sessionId,
         cwd,
         ...(activeAdditionalDirectories.length > 0 ? { additionalDirectories: activeAdditionalDirectories } : {}),
-        mcpServers: this.clampSessionMcpServers(mcpServers),
+        mcpServers: sessionMcpServers,
         ...(_meta ? { _meta } : {})
       }).catch((cause: unknown) => {
         if (hasLegacyHistory)
           throw new AntigravityHistoryError('The saved Antigravity session could not be resumed.', { cause })
         throw cause
       })
+      this.codexModes?.opened(sessionId, sessionMcpServers, res._meta)
       this.live.set(sessionId, cwd)
       // Re-apply config prefs: ACP sessions restore their own last model/effort,
       // which may predate a CP-side agent edit.
-      const configOptions = await this.applySessionConfig(sessionId, res.configOptions)
+      const configOptions = await this.applySessionConfig(sessionId, this.fromRuntime(res.configOptions))
+      this.requireProfileMode(sessionId, configOptions)
       // Refresh the selectors from the reconciled options — a resumed session must
       // report its own model/effort/fast, not stale ones from the last session/new (or
       // null if this process never created one). Mirrors newSession().
@@ -1426,10 +1484,18 @@ export class AcpHost {
 
   /** Drive one prompt; managed Codex usage is a per-prompt delta, and a typed terminal failure rejects. */
   async prompt(sessionId: string, blocks: ContentBlock[]): Promise<{ stopReason: StopReason; usage?: Usage }> {
-    const res = await this.conn!.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks })
-    const failure = sessionFailureFromMeta(res._meta)
-    if (failure) throw failure
-    return { stopReason: res.stopReason, usage: res.usage ?? undefined }
+    const mode = this.sessionPermissionMode(sessionId)
+    if (this.codexModes && !this.codexModes.protects(mode))
+      throw new Error(`Codex session ${sessionId} is outside the AgentConnect permission profiles (mode ${mode})`)
+    const endPrompt = this.codexModes?.beginPrompt(sessionId, mode)
+    try {
+      const res = await this.conn!.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks })
+      const failure = sessionFailureFromMeta(res._meta)
+      if (failure) throw failure
+      return { stopReason: res.stopReason, usage: res.usage ?? undefined }
+    } finally {
+      endPrompt?.()
+    }
   }
 
   async cancel(sessionId: string): Promise<void> {
@@ -1489,6 +1555,7 @@ export class AcpHost {
     this.sessionConfigs.delete(sessionId)
     this.reportedModes.delete(sessionId)
     this.toolContexts.delete(sessionId)
+    this.codexModes?.forget(sessionId)
   }
 
   /** Stop the adapter child: stdin EOF + SIGTERM, then escalate to SIGKILL if it
