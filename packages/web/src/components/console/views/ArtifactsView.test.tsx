@@ -200,7 +200,7 @@ async function openMenu(rowSelector: string) {
   return [...document.body.querySelectorAll('[data-anchored-flyout] [data-action]')]
 }
 const actionKeys = (items: Element[]) => items.map((el) => el.getAttribute('data-action'))
-const currentPlace = () => container.querySelector('[data-filter="place"]')?.textContent
+const currentPlace = () => container.querySelector('[data-artifact-location-bar] [data-crumb="root"]')?.textContent
 const placeOptions = () =>
   [...document.querySelectorAll('[role="listbox"] [data-option]')].map((el) => [
     el.getAttribute('data-option'),
@@ -275,7 +275,17 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
     expect(container.querySelector('[data-artifact-places]')).toBeNull()
     expect(currentPlace()).toBe('Shared with me')
     expect(container.querySelector('[data-artifacts-filters] [data-filter="place"]')).toBeNull()
-    await click(container.querySelector('[data-filter="place"]'))
+    // At the top level the place is the current crumb, and it and the caret both open the place menu.
+    const label = container.querySelector('[data-crumb="root"]')!
+    expect(label.tagName).toBe('BUTTON')
+    expect(label.getAttribute('aria-current')).toBe('page')
+    const caret = container.querySelector('[data-filter="place"]')!
+    expect(caret.getAttribute('aria-label')).toBe('Switch location')
+    expect(caret.getAttribute('title')).toBe('Switch location')
+    await click(label)
+    expect(placeOptions()).toHaveLength(2)
+    await click(document.querySelector('[data-anchored-flyout-backdrop]'))
+    await click(caret)
     expect(placeOptions()).toEqual([
       ['mine', 'My artifacts', 'false'],
       ['shared', 'Shared with me', 'true']
@@ -307,7 +317,22 @@ describe('ArtifactsView list', () => {
       ])
     )
     await renderView()
+    // The kind is the title's colored tile, not a column of its own.
+    expect([...container.querySelectorAll('.row.h span')].map((el) => el.textContent)).toEqual([
+      'Title',
+      'Agent',
+      'Owner',
+      'Updated',
+      'Size',
+      ''
+    ])
     const [first, second] = [...container.querySelectorAll('[data-artifact-row]')]
+    const tile = (el: Element) => el.querySelector('[data-kind-tile]')!
+    expect(tile(first!).getAttribute('role')).toBe('img')
+    expect(tile(first!).getAttribute('aria-label')).toBe('Page')
+    expect(tile(first!).getAttribute('title')).toBe('Page')
+    expect(tile(first!).querySelector('svg')?.getAttribute('stroke')).toBe('#0e8f9c')
+    expect(tile(second!).getAttribute('aria-label')).toBe('PDF')
     expect(first!.textContent).toContain('Artifact 1')
     expect(first!.textContent).toContain('Page')
     expect(first!.textContent).toContain('Atlas')
@@ -367,6 +392,16 @@ describe('ArtifactsView list', () => {
     await click(container.querySelector('[data-filter="agent"]'))
     await click(document.querySelector(`[data-option="${AGENT}"]`))
     expect(nav.replace).toHaveBeenLastCalledWith(`/acme/artifacts?agent=${AGENT}&type=page`, { scroll: false })
+  })
+
+  it('colors each type in the type filter as its tile, leaving All types neutral', async () => {
+    api.listArtifacts.mockResolvedValue(page([row(1)]))
+    await renderView()
+    await click(container.querySelector('[data-filter="type"]'))
+    const stroke = (v: string) => document.querySelector(`[data-option="${v}"] svg`)?.getAttribute('stroke')
+    expect(stroke('pdf')).toBe('#dc4b4b')
+    expect(stroke('slides')).toBe('#e0700f')
+    expect(stroke('all')).toBe('var(--text-tertiary)')
   })
 
   it('narrows the agent menu as the person types', async () => {
@@ -796,6 +831,9 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(api.listArtifacts).toHaveBeenCalledWith({ place: 'mine', folderId: 'root' }, { orgId: 'org-1', limit: 25 })
     expect(folderRows()).toEqual([F(1)])
     expect(rowIds()).toEqual([id(1)])
+    const tile = container.querySelector(`[data-artifact-folder-row="${F(1)}"] [data-kind-tile]`) as HTMLElement
+    expect(tile.getAttribute('aria-label')).toBe('Folder')
+    expect(tile.querySelector('svg')?.getAttribute('stroke')).toBe('#d99a0b')
     expect(container.querySelector(`[data-artifact-folder-row="${F(1)}"] a`)?.getAttribute('href')).toBe(
       `/acme/artifacts?place=mine&folder=${F(1)}`
     )
@@ -819,8 +857,21 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     )
     // Inside a folder the place is a link back to its top level, and New folder stays beside the breadcrumbs.
     expect(container.querySelector('[data-crumb="root"]')?.getAttribute('href')).toBe('/acme/artifacts')
-    expect(currentPlace()).toBeUndefined()
+    expect(currentPlace()).toBe('My artifacts')
     expect(container.querySelector('[data-artifact-location-bar] [data-artifact-new-folder]')).toBeTruthy()
+    // The open folder's name opens its actions; the bar has no separate actions button.
+    const name = container.querySelector('[data-crumb="current"]')!
+    expect(name.getAttribute('aria-current')).toBe('page')
+    expect(name.getAttribute('aria-haspopup')).toBe('menu')
+    expect(container.querySelector('[data-artifact-location-bar] [data-artifact-actions]')).toBeNull()
+    await click(name)
+    expect(actionKeys([...document.body.querySelectorAll('[data-anchored-flyout] [data-action]')])).toEqual([
+      'share',
+      'move',
+      'rename',
+      'delete'
+    ])
+    await click(document.querySelector('[data-anchored-flyout-backdrop]'))
     expect(container.querySelector('[data-artifacts-filters] [data-artifact-new-folder]')).toBeNull()
     expect(folderRows()).toEqual([F(3)])
 
@@ -829,6 +880,54 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(api.listArtifacts).toHaveBeenLastCalledWith({ folderId: F(2), type: 'page' }, { orgId: 'org-1', limit: 25 })
     // A filter narrows the artifacts; folders have no type, so none are listed.
     expect(api.listArtifactFolders).not.toHaveBeenCalled()
+  })
+
+  it('switches place from inside a folder to that place’s top level', async () => {
+    api.getArtifactFolder.mockResolvedValue(folder(2))
+    api.listArtifacts.mockResolvedValue(page([]))
+    await renderView(`place=mine&folder=${F(2)}`)
+    await click(container.querySelector('[data-artifact-location-bar] [data-filter="place"]'))
+    await click(document.querySelector('[data-option="shared"]'))
+    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=shared', { scroll: false })
+  })
+
+  it('folds all but the last folder above the open one into one menu', async () => {
+    api.getArtifactFolder.mockResolvedValue(
+      folder(4, {
+        path: [
+          { id: F(1), name: 'Folder 1' },
+          { id: F(2), name: 'Folder 2' },
+          { id: F(3), name: 'Folder 3' }
+        ]
+      })
+    )
+    api.listArtifacts.mockResolvedValue(page([]))
+    await renderView(`place=mine&folder=${F(4)}`)
+    expect(crumbs()).toEqual(['My artifacts', 'Folder 3', 'Folder 4'])
+    const more = container.querySelector('[data-crumb-more]')!
+    expect(more.getAttribute('aria-label')).toBe('Show 2 more folders')
+    expect(more.getAttribute('aria-haspopup')).toBe('menu')
+    await click(more)
+    expect(
+      [...document.body.querySelectorAll('[data-anchored-flyout] [role="menuitem"]')].map((el) => [
+        el.textContent,
+        el.getAttribute('href')
+      ])
+    ).toEqual([
+      ['Folder 1', `/acme/artifacts?place=mine&folder=${F(1)}`],
+      ['Folder 2', `/acme/artifacts?place=mine&folder=${F(2)}`]
+    ])
+
+    api.getArtifactFolder.mockResolvedValue(
+      folder(3, {
+        path: [
+          { id: F(1), name: 'Folder 1' },
+          { id: F(2), name: 'Folder 2' }
+        ]
+      })
+    )
+    await renderView(`place=mine&folder=${F(3)}`)
+    expect(container.querySelector('[data-crumb-more]')?.getAttribute('aria-label')).toBe('Show 1 more folder')
   })
 
   it('shows a shared folder whose parent the viewer cannot see without folder crumbs above it, under Shared with me', async () => {
@@ -1130,8 +1229,9 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(crumbs()).toEqual(['My artifacts', 'Folder 1', 'Folder 2'])
     expect(folderRows()).toEqual([F(3)])
     expect(container.querySelector('[data-artifact-new-folder]')).toBeTruthy()
-    // The open folder's own actions open in the bottom sheet.
-    await click(container.querySelector('[data-artifact-location-bar] [data-artifact-actions]'))
+    // The open folder's name opens its actions in the bottom sheet.
+    expect(container.querySelector('[data-artifact-location-bar] [data-artifact-actions]')).toBeNull()
+    await click(container.querySelector('[data-artifact-location-bar] [data-folder-actions]'))
     expect(actionKeys([...container.querySelectorAll('[data-artifact-actions-sheet] [data-action]')])).toEqual([
       'share',
       'move',

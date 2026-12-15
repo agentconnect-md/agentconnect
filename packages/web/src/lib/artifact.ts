@@ -528,6 +528,25 @@ export const ARTIFACT_KIND_ICON: Record<ArtifactKind, string> = {
   other: 'file'
 }
 
+/** Each kind's tile color on the Artifacts page and in its type filter (artifacts.md §11.5). */
+export const ARTIFACT_KIND_COLOR: Record<ArtifactKind, string> = {
+  page: '#0e8f9c',
+  document: '#2f6fed',
+  slides: '#e0700f',
+  spreadsheet: '#15a661',
+  image: '#7d46c0',
+  pdf: '#dc4b4b',
+  code: '#525d6b',
+  other: '#6f7b8a'
+}
+
+export const ARTIFACT_FOLDER_COLOR = '#d99a0b'
+
+/** A tile's background: its color mixed lightly into the card surface, so it follows the theme. */
+export function artifactKindTint(color: string): string {
+  return `color-mix(in srgb, ${color} 13%, var(--surface-card))`
+}
+
 /** The last segment of a manifest path, the name a single-file download saves under. */
 export function artifactFileName(path: string): string {
   return path.split('/').pop() || path

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { formatArtifactMarker, parseArtifactMarker as protocolParseArtifactMarker } from '@agentconnect.md/protocol'
 import {
+  ARTIFACT_KIND_COLOR,
+  ARTIFACT_KIND_ICON,
   artifactKind,
+  artifactKindTint,
   artifactMarkerKey,
   artifactPath,
   artifactZipName,
@@ -12,6 +15,13 @@ import {
 } from './artifact'
 
 const ID = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
+
+describe('artifact kind colors', () => {
+  it('colors every kind that has an icon, and tints a color into the card surface', () => {
+    expect(Object.keys(ARTIFACT_KIND_COLOR).sort()).toEqual(Object.keys(ARTIFACT_KIND_ICON).sort())
+    expect(artifactKindTint('#2f6fed')).toBe('color-mix(in srgb, #2f6fed 13%, var(--surface-card))')
+  })
+})
 
 describe('parseArtifactMarker', () => {
   it('reads the marker exactly as the protocol does', () => {

@@ -165,6 +165,12 @@ export function artifactLocation(
   }
 }
 
+/** A folder path's crumbs (artifacts.md §11.3, §11.5): with two or more folders only the last stays a link, the rest fold into one menu. */
+export function collapseFolderPath<T>(folders: readonly T[]): { hidden: T[]; shown: T[] } {
+  if (folders.length <= 1) return { hidden: [], shown: [...folders] }
+  return { hidden: folders.slice(0, -1), shown: folders.slice(-1) }
+}
+
 /** Whether to read the next page by itself: a filtered page can come back short or empty while older rows remain. */
 export function followNextPage(read: {
   rows: number
