@@ -159,7 +159,8 @@ export function SuggestionRow({
 
   const review = async (decision: 'accept' | 'reject') => {
     const snapshotToken = content?.snapshotToken
-    if (busy || !reviewable || (decision === 'accept' && !snapshotToken)) return
+    // Rejecting installs nothing, so it does not wait for the proposing agent; accepting binds to the body read.
+    if (busy || !pending || (decision === 'accept' && (!reviewable || !snapshotToken))) return
     setBusy(decision)
     setError(null)
     try {
@@ -283,12 +284,7 @@ export function SuggestionRow({
               )}
             </div>
             <div className="flex flex-none items-center gap-2">
-              <Button
-                variant="secondary"
-                size="xs"
-                disabled={!!busy || !reviewable}
-                onClick={() => void review('reject')}
-              >
+              <Button variant="secondary" size="xs" disabled={!!busy} onClick={() => void review('reject')}>
                 <Icon name="x" size={13} />
                 {busy === 'reject' ? t('rejecting') : t('reject')}
               </Button>

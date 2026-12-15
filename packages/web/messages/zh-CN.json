@@ -5330,14 +5330,13 @@
     "update": "更新",
     "replacesRevision": "替换版本 {revision}",
     "unavailable": "不可用",
-    "unavailableHint": "提议的 Agent 离线时无法审核。",
+    "unavailableHint": "提议的 Agent 离线时无法查看或接受，但可以拒绝。",
     "reject": "拒绝",
     "rejecting": "正在拒绝…",
     "rejectAll": {
       "action": "全部拒绝",
       "title": "拒绝所有待处理的建议？",
       "body": "{count, plural, other {这 # 条待处理的建议}}会移到“已拒绝”。被拒绝的建议之后不能再接受。",
-      "unreachable": "另有 {count, plural, other {# 条}}因提议的 Agent 离线，会继续待处理。",
       "failed": "{count, plural, other {有 # 条建议}}没能拒绝，再试一次。"
     },
     "accept": "接受",

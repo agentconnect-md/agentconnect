@@ -241,7 +241,7 @@ export default function KnowledgeView() {
   const [openSuggestionId, setOpenSuggestionId] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   // The suggestions listed when Reject all opened: a retry never reaches one listed after it.
-  const [rejectAllScope, setRejectAllScope] = useState<{ ids: string[]; unreachable: number } | null>(null)
+  const [rejectAllScope, setRejectAllScope] = useState<{ ids: string[] } | null>(null)
   const [rejectingAll, setRejectingAll] = useState(false)
   const [rejectAllError, setRejectAllError] = useState<string | null>(null)
 
@@ -267,18 +267,16 @@ export default function KnowledgeView() {
     router.replace(orgPath(`/knowledge${next === 'suggestions' ? '?tab=suggestions' : ''}`))
   }
   const pendingCount = pending.data?.length ?? 0
-  // Reject all takes what a row's Reject can: a suggestion whose agent is offline stays pending (organization-knowledge.md §2).
-  const listedPending = suggestionState === 'pending' ? (suggestions.data ?? []) : []
-  const rejectable = listedPending.filter((suggestion) => suggestion.contentAvailable)
-  const unreachable = listedPending.length - rejectable.length
-  const rejectAll = async (scope: { ids: string[]; unreachable: number }) => {
+  // Every listed pending suggestion, an offline agent's too: a rejection does not wait for it (organization-knowledge.md §7.4).
+  const rejectable = suggestionState === 'pending' ? (suggestions.data ?? []) : []
+  const rejectAll = async (scope: { ids: string[] }) => {
     setRejectingAll(true)
     setRejectAllError(null)
     const failed = await rejectEach(scope.ids)
     await reviewed()
     setRejectingAll(false)
     if (failed.length) {
-      setRejectAllScope({ ...scope, ids: failed })
+      setRejectAllScope({ ids: failed })
       setRejectAllError(t('rejectAll.failed', { count: failed.length }))
     } else setRejectAllScope(null)
   }
@@ -388,7 +386,7 @@ export default function KnowledgeView() {
                     size="xs"
                     onClick={() => {
                       setRejectAllError(null)
-                      setRejectAllScope({ ids: rejectable.map((suggestion) => suggestion.id), unreachable })
+                      setRejectAllScope({ ids: rejectable.map((suggestion) => suggestion.id) })
                     }}
                   >
                     <Icon name="x" size={13} />
@@ -435,10 +433,7 @@ export default function KnowledgeView() {
           onClose={() => setRejectAllScope(null)}
           onConfirm={() => void rejectAll(rejectAllScope)}
         >
-          <p className="m-0">{t('rejectAll.body', { count: rejectAllScope.ids.length })}</p>
-          {rejectAllScope.unreachable > 0 && (
-            <p className="mt-2 mb-0">{t('rejectAll.unreachable', { count: rejectAllScope.unreachable })}</p>
-          )}
+          {t('rejectAll.body', { count: rejectAllScope.ids.length })}
         </ConfirmationDialog>
       )}
 

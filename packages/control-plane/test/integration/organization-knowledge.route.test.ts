@@ -626,26 +626,27 @@ describe('Dream organization suggestion review', () => {
     ])
   })
 
-  it('keeps a rejection pending while the source daemon is offline', async () => {
+  it('rejects while the source daemon is offline, and a later sync carries the decision back', async () => {
     const sourceAgentId = randomUUID()
     await seedAgent(prisma, sourceAgentId, { name: 'offline-dreamer' })
     const candidateId = randomUUID()
-    const owner = app()
-    const [pending] = await owner.deps.repos.organizationKnowledge!.syncSuggestions(DEF_ORG, DAEMON, [
-      {
-        sourceAgentId,
-        dreamId: 'dream-reject-1',
-        candidateId,
-        kind: 'knowledge',
-        operation: 'create',
-        title: 'Unsafe draft',
-        digest: digest('unsafe'),
-        contentBytes: 6,
-        state: 'proposed',
-        sessionIds: ['session-3'],
-        createdAt: '2026-07-31T12:00:00.000Z'
-      }
-    ])
+    const control = new KnowledgeControl()
+    const owner = app({ control })
+    const repo = owner.deps.repos.organizationKnowledge!
+    const proposed = {
+      sourceAgentId,
+      dreamId: 'dream-reject-1',
+      candidateId,
+      kind: 'knowledge' as const,
+      operation: 'create' as const,
+      title: 'Unsafe draft',
+      digest: digest('unsafe'),
+      contentBytes: 6,
+      state: 'proposed' as const,
+      sessionIds: ['session-3'],
+      createdAt: '2026-07-31T12:00:00.000Z'
+    }
+    const [pending] = await repo.syncSuggestions(DEF_ORG, DAEMON, [proposed])
 
     const listed = await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge-suggestions?state=pending` })
     expect(listed.json()).toMatchObject([{ id: pending!.id, contentAvailable: false }])
@@ -660,15 +661,20 @@ describe('Dream organization suggestion review', () => {
       url: `${ORG}/knowledge-suggestions/${pending!.id}/review`,
       payload: { decision: 'reject', reason: 'Conflicts with the approved runbook' }
     })
-    expect(rejected.statusCode).toBe(503)
-    expect(await owner.deps.repos.organizationKnowledge!.getSuggestion(DEF_ORG, pending!.id)).toMatchObject({
-      state: 'pending',
-      reviewedAt: null,
-      reviewedByUserId: null,
-      reviewReason: null,
+    expect(rejected.statusCode).toBe(200)
+    expect(rejected.json()).toMatchObject({ state: 'rejected', reviewReason: 'Conflicts with the approved runbook' })
+    expect(await repo.getSuggestion(DEF_ORG, pending!.id)).toMatchObject({
+      state: 'rejected',
+      reviewReason: 'Conflicts with the approved runbook',
       acceptedArtifactId: null,
       acceptedArtifactRevision: null
     })
+    expect((await repo.getSuggestion(DEF_ORG, pending!.id))?.reviewedAt).not.toBeNull()
+    // Nobody to tell now; the daemon's next inventory still says proposed and is answered with the rejection.
+    expect(control.reviews).toEqual([])
+    expect(await repo.syncSuggestions(DEF_ORG, DAEMON, [proposed])).toMatchObject([
+      { id: pending!.id, state: 'rejected' }
+    ])
 
     const viewerId = await makeUser('suggestion-viewer', 'viewer')
     expect(
@@ -676,7 +682,7 @@ describe('Dream organization suggestion review', () => {
     ).toBe(403)
   })
 
-  it('keeps review read-only when a connected daemon advertises metadata but not staged review', async () => {
+  it('neither reads nor accepts through a daemon without staged review, and rejects without telling it', async () => {
     await seedDaemon(prisma, DAEMON, {
       capabilities: { platforms: [], runtimes: ['claude'], acp: true, features: [ORGANIZATION_KNOWLEDGE_FEATURE] }
     })
@@ -734,15 +740,6 @@ describe('Dream organization suggestion review', () => {
         })
       ).statusCode
     ).toBe(503)
-    expect(
-      (
-        await owner.app.inject({
-          method: 'POST',
-          url: `${ORG}/knowledge-suggestions/${pending!.id}/review`,
-          payload: { decision: 'reject', reason: 'must remain pending during the hold' }
-        })
-      ).statusCode
-    ).toBe(503)
     expect(await owner.deps.repos.organizationKnowledge!.getSuggestion(DEF_ORG, pending!.id)).toMatchObject({
       state: 'pending',
       reviewedAt: null,
@@ -750,6 +747,22 @@ describe('Dream organization suggestion review', () => {
       reviewReason: null,
       acceptedArtifactId: null,
       acceptedArtifactRevision: null
+    })
+
+    // A rejection needs no body, so it is recorded; a daemon that cannot take decisions is not sent one.
+    expect(
+      (
+        await owner.app.inject({
+          method: 'POST',
+          url: `${ORG}/knowledge-suggestions/${pending!.id}/review`,
+          payload: { decision: 'reject', reason: 'old daemon' }
+        })
+      ).statusCode
+    ).toBe(200)
+    expect(await owner.deps.repos.organizationKnowledge!.getSuggestion(DEF_ORG, pending!.id)).toMatchObject({
+      state: 'rejected',
+      reviewReason: 'old daemon',
+      acceptedArtifactId: null
     })
     expect(readCalls).toBe(0)
     expect(await owner.deps.repos.organizationKnowledge!.listKnowledge(DEF_ORG)).toEqual([])
@@ -1232,7 +1245,7 @@ describe('Dream organization suggestion review on a pool member', () => {
     expect(control.reviews).toMatchObject([{ daemonId: DAEMON, request: { sourceAgentId, state: 'rejected' } }])
   })
 
-  it('reports the suggestion unavailable once the holder no longer serves the agent', async () => {
+  it('reports the suggestion unavailable once the holder no longer serves the agent, and rejects it without telling that holder', async () => {
     const sourceAgentId = randomUUID()
     await seedDaemon(prisma, DAEMON, {
       capabilities: {
@@ -1269,13 +1282,23 @@ describe('Dream organization suggestion review on a pool member', () => {
       }
     ])
 
+    const listed = await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge-suggestions?state=pending` })
+    expect(listed.json()).toMatchObject([{ id: pending!.id, contentAvailable: false }])
+    expect(
+      (await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge-suggestions/${pending!.id}/content` })).statusCode
+    ).toBe(503)
+
     const rejected = await owner.app.inject({
       method: 'POST',
       url: `${ORG}/knowledge-suggestions/${pending!.id}/review`,
       payload: { decision: 'reject', reason: 'not useful' }
     })
 
-    expect(rejected.statusCode).toBe(503)
+    expect(rejected.statusCode).toBe(200)
+    expect(await repo.getSuggestion(DEF_ORG, pending!.id)).toMatchObject({
+      state: 'rejected',
+      reviewReason: 'not useful'
+    })
     expect(control.reviews).toEqual([])
   })
 })

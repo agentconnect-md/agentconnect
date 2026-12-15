@@ -5330,14 +5330,13 @@
     "update": "Update",
     "replacesRevision": "Replaces rev {revision}",
     "unavailable": "Unavailable",
-    "unavailableHint": "Can't review while the proposing agent is offline.",
+    "unavailableHint": "Can’t show or accept this while the proposing agent is offline. You can still reject it.",
     "reject": "Reject",
     "rejecting": "Rejecting…",
     "rejectAll": {
       "action": "Reject all",
       "title": "Reject all pending suggestions?",
       "body": "{count, plural, one {The pending suggestion moves} other {All # pending suggestions move}} to Rejected. A rejected suggestion can’t be accepted later.",
-      "unreachable": "{count, plural, one {# more stays pending: the agent that proposed it is offline.} other {# more stay pending: the agents that proposed them are offline.}}",
       "failed": "{count, plural, one {# suggestion wasn’t rejected. Try again.} other {# suggestions weren’t rejected. Try again.}}"
     },
     "accept": "Accept",

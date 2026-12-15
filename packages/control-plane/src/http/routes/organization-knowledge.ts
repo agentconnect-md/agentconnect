@@ -709,18 +709,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         }
 
         if (req.body.decision === 'reject') {
-          if (!suggestion.sourceDaemonId) return unavailable(reply)
-          if (
-            !(await suggestionReviewAvailable(
-              deps,
-              orgOf(req),
-              suggestion.sourceDaemonId,
-              suggestion.sourceAgentId,
-              suggestion.source
-            ))
-          ) {
-            return unavailable(reply)
-          }
+          // A rejection installs nothing, so it does not wait for the source daemon: a later sync carries it there (§7.4).
           const rejected = await repo.rejectSuggestion(orgOf(req), suggestion.id, ctxOf(req).userId, req.body.reason)
           if (rejected.state !== 'rejected') {
             return reply.code(409).send({
@@ -729,24 +718,35 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
               message: 'suggestion was reviewed concurrently; refresh before retrying'
             })
           }
-          void deps.control
-            .organizationSuggestionReview(
+          if (
+            suggestion.sourceDaemonId &&
+            (await suggestionReviewAvailable(
+              deps,
+              orgOf(req),
               suggestion.sourceDaemonId,
-              {
-                sourceAgentId: suggestion.sourceAgentId,
-                dreamId: suggestion.dreamId,
-                candidateId: suggestion.candidateId,
-                ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
-                state: 'rejected'
-              },
-              orgOf(req)
-            )
-            .catch((err) =>
-              app.log.warn(
-                { err, suggestionId: suggestion.id, decision: 'rejected' },
-                'organization suggestion decision convergence deferred'
+              suggestion.sourceAgentId,
+              suggestion.source
+            ))
+          ) {
+            void deps.control
+              .organizationSuggestionReview(
+                suggestion.sourceDaemonId,
+                {
+                  sourceAgentId: suggestion.sourceAgentId,
+                  dreamId: suggestion.dreamId,
+                  candidateId: suggestion.candidateId,
+                  ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
+                  state: 'rejected'
+                },
+                orgOf(req)
               )
-            )
+              .catch((err) =>
+                app.log.warn(
+                  { err, suggestionId: suggestion.id, decision: 'rejected' },
+                  'organization suggestion decision convergence deferred'
+                )
+              )
+          }
           const agent = await deps.repos.agent.get(orgOf(req), AgentId(suggestion.sourceAgentId))
           return suggestionDto(rejected, agent?.displayName ?? agent?.name ?? null, false)
         }
