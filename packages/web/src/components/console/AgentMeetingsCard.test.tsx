@@ -209,7 +209,7 @@ describe('AgentMeetingsCard', () => {
     }
     await render({ daemonFeatures: [] })
     expect(place('daemon').disabled).toBe(true)
-    expect(place('daemon').textContent).toContain('Needs a Linux daemon with Chrome, Xvfb and an audio server.')
+    expect(place('daemon').textContent).toContain('Needs a Linux daemon with Chrome, Xvfb, and an audio server.')
     expect(place('mac').disabled).toBe(true)
     expect(place('mac').textContent).toContain('Joins meetings on Linux only.')
     expect(place('old').disabled).toBe(true)
@@ -291,7 +291,7 @@ describe('AgentMeetingsCard', () => {
     const row = host.querySelector('[data-meetings-notes]')!
     expect(row.getAttribute('data-meetings-notes')).toBe('on')
     const notes = row.querySelector<HTMLButtonElement>('button[role="switch"]')!
-    expect(notes.getAttribute('aria-label')).toBe('Write notes in Notes after each meeting')
+    expect(notes.getAttribute('aria-label')).toBe('Write notes after each meeting')
     expect(notes.getAttribute('aria-checked')).toBe('true')
     await act(async () => notes.click())
     expect(mocks.updateAgent).toHaveBeenCalledWith('a1', {
