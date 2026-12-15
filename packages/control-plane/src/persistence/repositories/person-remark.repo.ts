@@ -1,5 +1,5 @@
 /** PgPersonRemarkRepo — names organization owners set for chat participants, per platform and person id. */
-import type { PrismaClient } from '../../generated/prisma/client.js'
+import { Prisma, type PrismaClient } from '../../generated/prisma/client.js'
 import type { PrismaLike } from '../prisma.js'
 import type { OrgId } from '../../domain/ids.js'
 import type { PersonRemarkRecord, PersonRemarkRepo } from '../ports.js'
@@ -25,6 +25,9 @@ export class PgPersonRemarkRepo implements PersonRemarkRepo {
   ): Promise<'saved' | 'full'> {
     const { orgId, platform, personId, name, updatedBy } = input
     return this.inTransaction(async (tx) => {
+      // One save per organization and platform at a time, so two new remarks cannot both pass the count.
+      const scope = JSON.stringify(['person-remark', orgId, platform])
+      await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0)) IS NULL AS "locked"`)
       const key = { orgId_platform_personId: { orgId, platform, personId } }
       const held = await tx.personRemark.findUnique({ where: key, select: { name: true } })
       if (!held && (await tx.personRemark.count({ where: { orgId, platform } })) >= max) return 'full'

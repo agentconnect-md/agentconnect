@@ -8,6 +8,8 @@ import { makeUser } from '../fixtures/artifacts.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import type { ControlSender } from '../../src/orchestrator/outbound.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
+import { PgPersonRemarkRepo } from '../../src/persistence/index.js'
+import { OrgId } from '../../src/domain/ids.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const DAEMON = 'd2d2d2d2-dddd-4ddd-8ddd-dddddddddddd'
@@ -57,7 +59,7 @@ async function installedSlack(app: HttpApp, spy: SpyControl): Promise<string> {
   return (res.json() as { id: string }).id
 }
 
-describe('person remarks (notes.md §7.3)', () => {
+describe('person remarks (notes.md §7.4)', () => {
   it('lets an owner set, rename and clear a remark, re-delivering the platform’s installs each time', async () => {
     const spy = new SpyControl()
     const app = appAs(spy)
@@ -132,5 +134,14 @@ describe('person remarks (notes.md §7.3)', () => {
       payload: { name: 'A' }
     })
     expect(res.statusCode).toBe(404)
+  })
+
+  it('admits new remarks one at a time, so concurrent saves never pass the cap', async () => {
+    const repo = new PgPersonRemarkRepo(prisma)
+    const save = (personId: string) =>
+      repo.set({ orgId: OrgId(DEFAULT_ORG_ID), platform: 'slack', personId, name: personId, updatedBy: 'u-1' }, 2)
+    const results = await Promise.all(['U-A', 'U-B', 'U-C', 'U-D'].map(save))
+    expect(results.filter((r) => r === 'saved')).toHaveLength(2)
+    expect(await prisma.personRemark.count({ where: { orgId: DEFAULT_ORG_ID, platform: 'slack' } })).toBe(2)
   })
 })

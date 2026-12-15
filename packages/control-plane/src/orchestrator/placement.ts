@@ -40,7 +40,7 @@ import type {
   McpServerSpec,
   MemoryConnectionSpec
 } from '@agentconnect.md/protocol'
-import { SessionRetentionSetting, manifestFor } from '@agentconnect.md/protocol'
+import { PERSON_REMARKS_MAX, SessionRetentionSetting, manifestFor } from '@agentconnect.md/protocol'
 import type {
   AgentRepo,
   AgentRecord,
@@ -344,7 +344,8 @@ export async function personRemarksOf(
   i: Pick<IntegrationRecord, 'orgId' | 'platform'>
 ): Promise<PersonRemark[]> {
   const rows = await source.personRemark.listForPlatform(i.orgId, i.platform)
-  return rows.map((row) => ({ id: row.personId, name: row.name }))
+  // The store admits no more than the envelope carries; the cut only keeps a spec valid should that ever slip.
+  return rows.slice(0, PERSON_REMARKS_MAX).map((row) => ({ id: row.personId, name: row.name }))
 }
 
 /** The envelope's remarks field, left out when there are none, which reads the same. */
