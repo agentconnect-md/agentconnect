@@ -125,6 +125,7 @@ function toRecord(h: HookWithUsers): HookRecord {
     lastFiredAt: h.lastFiredAt,
     pausedReason: h.pausedReason,
     pausedAt: h.pausedAt,
+    resumedAt: h.resumedAt,
     createdBy: h.createdBy
       ? { userId: h.createdBy.id, displayName: h.createdBy.displayName, email: h.createdBy.email }
       : null,
@@ -801,7 +802,7 @@ export class PgHookRepo implements HookRepo {
   }
 
   async pauseOnFailureStreak(hookId: HookId, streak: HookPauseStreak, at: Date): Promise<HookRecord | null> {
-    // The streak is the failed runs with this reason started after the latest closed run with any other outcome.
+    // The streak: failed runs with this reason started after the last resume and the latest closed run with any other outcome.
     const paused = await this.db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       UPDATE "hook_def" h
       SET "pausedReason" = ${streak.reason}, "pausedAt" = ${at}, "lastModifiedAt" = ${at}
@@ -814,6 +815,7 @@ export class PgHookRepo implements HookRepo {
           WHERE f."hookId" = h."id"
             AND f."status" = 'failed'::"CronRunStatus"
             AND f."reason" = ${streak.reason}
+            AND f."startedAt" > COALESCE(h."resumedAt", '-infinity'::timestamptz)
             AND f."startedAt" > COALESCE(
               (SELECT b."startedAt" FROM "hook_run" b
                 WHERE b."hookId" = h."id"
@@ -848,6 +850,7 @@ export class PgHookRepo implements HookRepo {
       data: {
         pausedReason: null,
         pausedAt: null,
+        resumedAt: at,
         lastModifiedAt: at,
         ...(opts.userId ? { lastModifiedByUserId: opts.userId } : {})
       }

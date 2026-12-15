@@ -4362,6 +4362,8 @@ export interface HookRecord {
   /** Why the Control Plane paused this hook after its runs kept failing; set, the rule stays out of the relay pool. */
   pausedReason?: string | null
   pausedAt?: Date | null
+  /** The last resume; runs started and deliveries made before it are not held against the hook. */
+  resumedAt?: Date | null
   createdBy: { userId: string; displayName: string | null; email: string } | null
   createdByUserId: string | null
   createdAt: Date

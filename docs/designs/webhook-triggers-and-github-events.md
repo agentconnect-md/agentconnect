@@ -1107,7 +1107,12 @@ webhook's sender gets the 404 an unknown URL gets. A run already admitted
 finishes normally. The console shows the reason on the hook's row with
 Resume for anyone who may edit the agent, and `POST /hooks/{id}/resume` clears
 the pause and returns the rule to the pool. Editing the hook does not resume
-it.
+it. A resume, by hand or automatic, is stored as `resumedAt` and starts the
+hook over. Runs started before it never count toward a later pause, so a run
+admitted before the resume that fails afterwards cannot pause the hook again.
+The reconciler does not request deliveries made before it either; within its
+24-hour look-back, those fell inside the pause or the failing streak that led
+to it.
 
 Two causes clear on their own, checked every ten minutes. A
 `session_limit_reached` pause ends when a new UTC month starts. A

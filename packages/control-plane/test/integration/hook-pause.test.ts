@@ -53,20 +53,31 @@ function pauser(clock: FakeClock) {
   return { svc, converged }
 }
 
-/** One delivery started at `startedAtMs`, closed through the real `hook/report` handler. */
+type Outcome = { status: 'success' } | { status: 'failed'; reason: string }
+
+/** One delivery started at `startedAtMs`, closed through the real `hook/report` handler unless left open; its key. */
 async function run(
   svc: HookPauseService,
   hook: { agentId: string; hookId: string },
   startedAtMs: number,
-  outcome: { status: 'success' } | { status: 'failed'; reason: string } | { status: 'open' }
-): Promise<void> {
+  outcome: Outcome | { status: 'open' }
+): Promise<string> {
   const deliveryKey = randomUUID()
   await repo().recordDelivery(HookId(hook.hookId), {
     deliveryKey,
     firedAt: new Date(startedAtMs),
     status: 'accepted'
   })
-  if (outcome.status === 'open') return
+  if (outcome.status !== 'open') await close(svc, hook, deliveryKey, outcome)
+  return deliveryKey
+}
+
+async function close(
+  svc: HookPauseService,
+  hook: { agentId: string; hookId: string },
+  deliveryKey: string,
+  outcome: Outcome
+): Promise<void> {
   const frame = {
     v: 1,
     id: randomUUID(),
@@ -75,7 +86,7 @@ async function run(
     payload: { hookId: hook.hookId, agentId: hook.agentId, deliveryKey, ...outcome }
   } as AnyFrame
   const conn = { daemonId: DAEMON, orgId: DEFAULT_ORG_ID, replyTo: vi.fn(), sendError: vi.fn() }
-  const deps = { hook: repo(), clock: new FakeClock(startedAtMs), hookPause: svc } as unknown as DaemonWsDeps
+  const deps = { hook: repo(), clock: new FakeClock(T0), hookPause: svc } as unknown as DaemonWsDeps
   await handleHookReport(frame, conn as unknown as DaemonConnection, deps)
   expect(conn.sendError).not.toHaveBeenCalled()
 }
@@ -143,6 +154,27 @@ describe('hook pause — a streak of runs that cannot start (real Postgres)', ()
     expect((await pausedOf(hook.hookId)).pausedReason).toBeNull()
   })
 
+  it('holds nothing started before Resume against the hook; a new day-long streak after it pauses again', async () => {
+    const hook = await placedHook()
+    const clock = new FakeClock(T0 + 30 * HOUR)
+    const { svc } = pauser(clock)
+    for (let i = 0; i < 10; i++) await run(svc, hook, T0 + i * 3 * HOUR, startFailed)
+    const straggler = await run(svc, hook, T0 + 28 * HOUR, { status: 'open' })
+    expect((await pausedOf(hook.hookId)).pausedReason).toBe('session_start_failed')
+
+    clock.advance(HOUR)
+    await svc.resume(OrgId(DEFAULT_ORG_ID), HookId(hook.hookId))
+    // A run admitted before Resume fails late: the cause may already be fixed, so it does not pause again.
+    await close(svc, hook, straggler, startFailed)
+    expect((await pausedOf(hook.hookId)).pausedReason).toBeNull()
+
+    clock.advance(29 * HOUR)
+    for (let i = 0; i < 9; i++) await run(svc, hook, T0 + (32 + i * 3) * HOUR, startFailed)
+    expect((await pausedOf(hook.hookId)).pausedReason).toBeNull()
+    await run(svc, hook, T0 + 59 * HOUR, startFailed)
+    expect((await pausedOf(hook.hookId)).pausedReason).toBe('session_start_failed')
+  })
+
   it('resumes by hand within its organization only, and lists pauses by reason', async () => {
     const hook = await placedHook()
     const clock = new FakeClock(T0 + 40 * HOUR)
@@ -160,7 +192,12 @@ describe('hook pause — a streak of runs that cannot start (real Postgres)', ()
     ).toBeNull()
 
     const resumed = await svc.resume(OrgId(DEFAULT_ORG_ID), HookId(hook.hookId), undefined)
-    expect(resumed).toMatchObject({ id: hook.hookId, pausedReason: null, pausedAt: null })
+    expect(resumed).toMatchObject({
+      id: hook.hookId,
+      pausedReason: null,
+      pausedAt: null,
+      resumedAt: new Date(T0 + 40 * HOUR)
+    })
     expect(converged.map((h) => h.id)).toEqual([hook.hookId])
     expect(await svc.resume(OrgId(DEFAULT_ORG_ID), HookId(hook.hookId))).toBeNull()
   })

@@ -241,7 +241,10 @@ export class HookRedeliveryReconciler {
           : (byInstallation.get(String(d.installation_id)) ?? []).filter(
               (hook) => !repoHooks.some((own) => own.agentId === hook.agentId && own.family === hook.family)
             )
-      const matched = [...repoHooks, ...installationHooks].filter((hook) => hookMatchesEvent(hook, d.event, d.action))
+      // A resumed hook answers only deliveries made after its resume; earlier ones fell in its pause or the streak before it.
+      const matched = [...repoHooks, ...installationHooks].filter(
+        (hook) => hookMatchesEvent(hook, d.event, d.action) && !(hook.resumedAt && at <= hook.resumedAt.getTime())
+      )
       if (matched.length === 0) return false
       matchingHookIds.set(
         d.guid,
