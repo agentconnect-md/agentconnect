@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { signComputerChannelToken, type ComputerChannelTokenClaims } from '@agentconnect.md/protocol/computer'
-import { COMPUTER_MEETING_TOOLS, MeetingStatus } from '@agentconnect.md/protocol/meetings'
+import { COMPUTER_MEETING_TOOLS, MeetingAudio, MeetingStatus } from '@agentconnect.md/protocol/meetings'
 import { Computer } from '../computer.js'
 import { ChannelAuthority } from '../cp/authority.js'
 import { channelPrincipal, createRelayedMcpHandler } from '../mcp-access.js'
@@ -36,7 +36,7 @@ function desktop() {
     expiresAt: new Date(Date.now() + 300_000).toISOString()
   })
   const computer = new Computer({ driver: new FakeDriver(), config: testConfig({ actionScreenshot: false }) })
-  const meetings = harness()
+  const meetings = harness({ audio: true })
   const handle = createRelayedMcpHandler({
     authenticate: (header) => channelPrincipal(header, authority, () => COMPUTER),
     createMcpServer: meetingAware(
@@ -132,6 +132,27 @@ describe('computer-meeting-v1 tools (meeting-notetaker.md §4.1)', () => {
     expect(records[0]).toMatchObject({ client: `${AGENT}/sess-1`, agentId: AGENT, sessionId: 'sess-1' })
   })
 
+  it('pages the audio of the meeting the token names, as structured content', async () => {
+    const { connect, joins, audios } = desktop()
+    const client = await connect({ mtg: MEETING })
+    await client.callTool({
+      name: 'meeting_start',
+      arguments: { meetingId: MEETING, code: 'abc-defg-hij', displayName: 'Notetaker' }
+    })
+    joins[0]!.emit({ state: 'in_call' })
+    for (const seq of [1, 2, 3, 4]) audios[0]!.chunk(seq)
+    const read = async (after: number) =>
+      MeetingAudio.parse(
+        (await client.callTool({ name: 'meeting_audio', arguments: { meetingId: MEETING, after } })).structuredContent
+      )
+    expect((await read(0)).chunks.map((chunk) => chunk.seq)).toEqual([1, 2, 3])
+    expect(await read(3)).toMatchObject({ chunks: [{ seq: 4, mime: 'audio/ogg' }], final: false })
+    await client.callTool({ name: 'meeting_leave', arguments: { meetingId: MEETING } })
+    expect(await read(4)).toEqual({ meetingId: MEETING, chunks: [], captions: [], final: true })
+    const bad = await client.callTool({ name: 'meeting_audio', arguments: { meetingId: MEETING, after: -1 } })
+    expect(bad.isError).toBe(true)
+  })
+
   it("refuses a call for any meeting but the token's", async () => {
     const { connect, joins } = desktop()
     const client = await connect({ mtg: MEETING })
@@ -146,6 +167,9 @@ describe('computer-meeting-v1 tools (meeting-notetaker.md §4.1)', () => {
     expect(read.isError).toBe(true)
     const left = await client.callTool({ name: 'meeting_leave', arguments: { meetingId: OTHER_MEETING } })
     expect(left.isError).toBe(true)
+    const audio = await client.callTool({ name: 'meeting_audio', arguments: { meetingId: OTHER_MEETING, after: 0 } })
+    expect(audio.isError).toBe(true)
+    expect(text(audio)).toMatchObject({ error: 'computer_unavailable' })
   })
 
   it('refuses a call to a meeting tool from a token that names no meeting', async () => {
@@ -156,6 +180,9 @@ describe('computer-meeting-v1 tools (meeting-notetaker.md §4.1)', () => {
         name: 'meeting_start',
         arguments: { meetingId: MEETING, code: 'abc-defg-hij', displayName: 'Notetaker' }
       })
+    ).rejects.toThrow(/not found/)
+    await expect(
+      client.callTool({ name: 'meeting_audio', arguments: { meetingId: MEETING, after: 0 } })
     ).rejects.toThrow(/not found/)
     expect(joins).toHaveLength(0)
   })

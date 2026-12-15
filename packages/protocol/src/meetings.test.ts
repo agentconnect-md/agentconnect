@@ -4,6 +4,7 @@ import {
   AgentMeetingsSetting,
   AgentMeetingsSpec,
   COMPUTER_MEETING_TOOLS,
+  MeetingAudio,
   MeetingStartArgs,
   MeetingStatus,
   computerMeetingTool,
@@ -101,9 +102,14 @@ describe('the Meetings setting and spec', () => {
 })
 
 describe('computer-meeting-v1', () => {
-  it('names three tools with their argument and result schemas', () => {
-    expect(COMPUTER_MEETING_TOOLS.map((tool) => tool.name)).toEqual(['meeting_start', 'meeting_state', 'meeting_leave'])
-    expect(computerMeetingTool('meeting_audio')).toBeUndefined()
+  it('names four tools with their argument and result schemas', () => {
+    expect(COMPUTER_MEETING_TOOLS.map((tool) => tool.name)).toEqual([
+      'meeting_start',
+      'meeting_state',
+      'meeting_leave',
+      'meeting_audio'
+    ])
+    expect(computerMeetingTool('meeting_record')).toBeUndefined()
     expect(computerMeetingTool('meeting_state')?.args.safeParse({ meetingId: MEETING }).success).toBe(true)
     expect(MeetingStartArgs.safeParse({ meetingId: MEETING, code: 'abc-defg-hij', displayName: 'Agent' }).success).toBe(
       true
@@ -122,6 +128,40 @@ describe('computer-meeting-v1', () => {
     expect(MeetingStatus.safeParse({ meetingId: MEETING, state: 'failed', reason: 'nope', attempts: 1 }).success).toBe(
       false
     )
+  })
+
+  it('reads audio after a seq: at most three Ogg chunks, settled captions, and final', () => {
+    const audio = computerMeetingTool('meeting_audio')!
+    expect(audio.args.safeParse({ meetingId: MEETING, after: 0 }).success).toBe(true)
+    expect(audio.args.safeParse({ meetingId: MEETING, after: -1 }).success).toBe(false)
+    expect(audio.args.safeParse({ meetingId: MEETING, after: 1.5 }).success).toBe(false)
+    expect(audio.args.safeParse({ meetingId: MEETING, after: 0, cursor: 'x' }).success).toBe(false)
+    const chunk = (seq: number) => ({
+      seq,
+      startedAt: '2026-12-15T10:00:00.000Z',
+      durationMs: 10_000,
+      mime: 'audio/ogg',
+      data: Buffer.from('OggS').toString('base64')
+    })
+    const reply = {
+      meetingId: MEETING,
+      chunks: [chunk(1), chunk(2), chunk(4)],
+      captions: [{ at: '2026-12-15T10:00:01.000Z', speaker: 'Ada', text: 'Hello everyone' }],
+      captionsAfter: '2026-12-15T10:00:20.000Z',
+      final: false
+    }
+    expect(MeetingAudio.parse(reply)).toEqual(reply)
+    expect(MeetingAudio.safeParse({ ...reply, chunks: [...reply.chunks, chunk(5)] }).success).toBe(false)
+    expect(MeetingAudio.safeParse({ ...reply, chunks: [chunk(0)] }).success).toBe(false)
+    expect(MeetingAudio.safeParse({ ...reply, chunks: [{ ...chunk(1), mime: 'audio/wav' }] }).success).toBe(false)
+    expect(
+      MeetingAudio.safeParse({ ...reply, captions: [{ ...reply.captions[0], speaker: 'x'.repeat(129) }] }).success
+    ).toBe(false)
+    expect(
+      MeetingStatus.parse({ meetingId: MEETING, state: 'failed', reason: 'transcription_failed', attempts: 1 })
+    ).toMatchObject({
+      reason: 'transcription_failed'
+    })
   })
 
   it('is reported by a Computer heartbeat as an optional capability', () => {

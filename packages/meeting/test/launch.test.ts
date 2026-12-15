@@ -102,7 +102,7 @@ describe.skipIf(!posix)('launchChrome', () => {
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length)
-fs.writeFileSync(process.env.FAKE_CHROME_LOG, JSON.stringify({ args, home: process.env.HOME, display: process.env.DISPLAY, sink: process.env.PULSE_SINK, asound: fs.existsSync(process.env.HOME + '/.asoundrc') }))
+fs.writeFileSync(process.env.FAKE_CHROME_LOG, JSON.stringify({ args, home: process.env.HOME, display: process.env.DISPLAY, sink: process.env.PULSE_SINK, server: process.env.PULSE_SERVER, asound: fs.existsSync(process.env.HOME + '/.asoundrc') }))
 if (process.env.FAKE_CHROME_EXIT) { console.error('cannot open display'); process.exit(1) }
 fs.writeFileSync(profile + '/DevToolsActivePort', '9222\\n/devtools/browser/fake\\n')
 setInterval(() => {}, 1000)
@@ -112,20 +112,21 @@ setInterval(() => {}, 1000)
 
   it('starts on a fresh profile and private HOME, passes the display and env, and cleans up on close', async () => {
     const logs = [join(scratch, 'one.json'), join(scratch, 'two.json')]
+    const pulse = { PULSE_SINK: 'meeting_0000aaaa', PULSE_SERVER: 'unix:/tmp/pulse/native' }
     const started = []
-    for (const log of logs)
+    for (const [i, log] of logs.entries())
       started.push(
         await launchChrome({
           path: fake,
           display: ':77',
-          env: { FAKE_CHROME_LOG: log, PULSE_SINK: 'meeting' },
+          env: { FAKE_CHROME_LOG: log, ...(i === 0 ? pulse : {}) },
           extraArgs: ['--no-sandbox']
         })
       )
     const [one, two] = logs.map((log) => JSON.parse(readFileSync(log, 'utf8')))
     expect(started[0]!.devtoolsUrl).toBe('ws://127.0.0.1:9222/devtools/browser/fake')
     expect(one.display).toBe(':77')
-    expect(one.sink).toBe('meeting')
+    expect([one.sink, one.server]).toEqual([pulse.PULSE_SINK, pulse.PULSE_SERVER])
     expect(one.args).toContain('--no-sandbox')
     const profile = (record: { args: string[] }) =>
       record.args.find((arg) => arg.startsWith('--user-data-dir='))!.slice(16)
@@ -133,7 +134,9 @@ setInterval(() => {}, 1000)
     expect(existsSync(profile(one))).toBe(true)
     if (process.platform === 'linux') {
       expect(one.home).not.toBe(process.env.HOME)
-      expect(one.asound).toBe(true)
+      // A PulseAudio sink takes the call's audio; without one, ALSA's null device does.
+      expect(one.asound).toBe(false)
+      expect(two.asound).toBe(true)
     }
     for (const chrome of started) {
       expect(alive(chrome.pid)).toBe(true)

@@ -14,6 +14,7 @@ export { meetJoinUrl, meetUrl, parseMeetCode } from './meet-code.js'
 export {
   chromeArgs,
   chromeCandidates,
+  pulseGiven,
   findChrome,
   launchChrome,
   type ChromeProcess,
@@ -35,4 +36,15 @@ export {
   type Rng
 } from './input.js'
 export { CdpConnection, CdpError } from './cdp.js'
+export {
+  CAPTION_SETTLE_MS,
+  CAPTIONS_OFF,
+  CAPTIONS_ON,
+  CAPTIONS_SCRIPT,
+  CaptionWatch,
+  captionsTake,
+  readTaken,
+  type Caption,
+  type CaptionBatch
+} from './captions.js'
 export { CdpMeetPage, type Control, type ControlHit, type MeetPage, type PageSnapshot } from './page.js'

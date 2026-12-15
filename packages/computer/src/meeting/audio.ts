@@ -1,0 +1,498 @@
+// A meeting's audio on a Computer (meeting-notetaker.md §4.1, §4.3): a PulseAudio null sink per meeting, recorded into 10 s Ogg Opus chunks in memory.
+import { spawn } from 'node:child_process'
+import { chmodSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Readable } from 'node:stream'
+import type { CaptionBatch } from '@agentconnect.md/meeting'
+import { MEETING_AUDIO_CHUNKS_MAX, MEETING_CAPTIONS_MAX, type MeetingCaption } from '@agentconnect.md/protocol/meetings'
+
+export const SAMPLE_RATE = 16_000
+// s16le mono: two bytes a sample.
+const BYTES_PER_MS = (SAMPLE_RATE * 2) / 1000
+export const CHUNK_MS = 10_000
+// Ten minutes of unread audio; older chunks are dropped and the reader sees a seq gap.
+export const MAX_HELD_CHUNKS = 60
+// A shorter tail than this at the end of a capture is not worth a chunk.
+const MIN_TAIL_MS = 500
+const MAX_CAPTURE_RESTARTS = 3
+const RESTART_DELAY_MS = 1000
+const MAX_HELD_CAPTIONS = 1000
+const SERVER_START_MS = 10_000
+const RUN_TIMEOUT_MS = 15_000
+
+/** The audio tools a meeting needs: the PulseAudio server and client, and the Opus encoder. */
+export const AUDIO_COMMANDS = ['pulseaudio', 'pactl', 'parec', 'opusenc'] as const
+
+/** A long-running child: its output, and a promise of its exit once its output is closed. */
+export interface RunningProcess {
+  readonly stdout: Readable
+  readonly exited: Promise<number | null>
+  kill(): void
+}
+
+/** How audio commands run; tests pass fakes. */
+export interface AudioTools {
+  // Runs a short command to its end, feeding `input`; resolves with its output and rejects on a non-zero exit.
+  run(command: string, args: string[], input?: Buffer): Promise<Buffer>
+  start(command: string, args: string[], env?: NodeJS.ProcessEnv): RunningProcess
+}
+
+export const systemTools: AudioTools = {
+  run: (command, args, input) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+      const out: Buffer[] = []
+      let err = ''
+      const timer = setTimeout(() => child.kill('SIGKILL'), RUN_TIMEOUT_MS)
+      child.stdout.on('data', (data: Buffer) => out.push(data))
+      child.stderr.on('data', (data: Buffer) => (err = (err + data.toString()).slice(-500)))
+      child.once('error', (error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
+      child.once('close', (code, signal) => {
+        clearTimeout(timer)
+        if (code === 0) resolve(Buffer.concat(out))
+        else
+          reject(
+            new Error(`${command} ${args[0] ?? ''} failed (${signal ?? code}): ${err.trim().split('\n').at(-1) ?? ''}`)
+          )
+      })
+      child.stdin.on('error', () => undefined)
+      child.stdin.end(input)
+    }),
+  start: (command, args, env) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ...env } })
+    const exited = new Promise<number | null>((resolve) => {
+      child.once('error', () => resolve(null))
+      child.once('close', (code) => resolve(code))
+    })
+    return { stdout: child.stdout, exited, kill: () => void child.kill('SIGTERM') }
+  }
+}
+
+/** Encodes s16le mono PCM into one standalone Ogg Opus file of about 32 kbit/s, in memory. */
+export const opusenc =
+  (tools: AudioTools) =>
+  (pcm: Buffer): Promise<Buffer> =>
+    tools.run(
+      'opusenc',
+      [
+        '--quiet',
+        '--raw',
+        '--raw-bits',
+        '16',
+        '--raw-rate',
+        String(SAMPLE_RATE),
+        '--raw-chan',
+        '1',
+        '--bitrate',
+        '32',
+        '-',
+        '-'
+      ],
+      pcm
+    )
+
+/** One chunk as held: `startedAt` in epoch ms. */
+export interface AudioChunk {
+  seq: number
+  startedAt: number
+  durationMs: number
+  data: Buffer
+}
+
+/** The chunks not yet acknowledged, oldest first; a seq reserved but never added is a gap the reader sees. */
+export class ChunkStore {
+  private chunks: AudioChunk[] = []
+  private next = 1
+  dropped = 0
+
+  constructor(private readonly max = MAX_HELD_CHUNKS) {}
+
+  reserve(): number {
+    return this.next++
+  }
+
+  /** Holds a chunk; returns how many old ones it pushed out. */
+  add(chunk: AudioChunk): number {
+    this.chunks.push(chunk)
+    this.chunks.sort((a, b) => a.seq - b.seq)
+    const over = Math.max(0, this.chunks.length - this.max)
+    this.chunks.splice(0, over)
+    this.dropped += over
+    return over
+  }
+
+  /** Drops what `after` acknowledges and returns the next `limit` chunks, and whether more are held. */
+  read(after: number, limit = MEETING_AUDIO_CHUNKS_MAX): { chunks: AudioChunk[]; more: boolean } {
+    this.chunks = this.chunks.filter((chunk) => chunk.seq > after)
+    return { chunks: this.chunks.slice(0, limit), more: this.chunks.length > limit }
+  }
+
+  get size(): number {
+    return this.chunks.length
+  }
+}
+
+/** Records a sink's monitor and cuts it into chunks; a capture that dies is restarted a few times, each break a gap. */
+export class Recorder {
+  private pcm: Buffer[] = []
+  private held = 0
+  // Wall time of the first held byte.
+  private anchor: number | undefined
+  private encodes: Promise<void> = Promise.resolve()
+  private proc: RunningProcess | undefined
+  private stopping = false
+  private restarts = 0
+  private restartTimer: NodeJS.Timeout | undefined
+  private overflowLogged = false
+
+  constructor(
+    private readonly options: {
+      start: () => RunningProcess
+      encode: (pcm: Buffer) => Promise<Buffer>
+      store: ChunkStore
+      now: () => number
+      log: (line: string) => void
+      chunkMs?: number
+    }
+  ) {}
+
+  start(): void {
+    if (this.stopping) return
+    const proc = this.options.start()
+    this.proc = proc
+    proc.stdout.on('data', (data: Buffer) => this.take(data))
+    void proc.exited.then((code) => this.exited(proc, code))
+  }
+
+  /** Stops recording, keeps the tail as a last chunk, and resolves once every chunk is encoded. */
+  async stop(): Promise<void> {
+    this.stopping = true
+    clearTimeout(this.restartTimer)
+    const proc = this.proc
+    if (proc) {
+      proc.kill()
+      await proc.exited
+    }
+    await this.encodes
+  }
+
+  private take(data: Buffer): void {
+    this.anchor ??= this.options.now() - data.length / BYTES_PER_MS
+    this.pcm.push(data)
+    this.held += data.length
+    const chunkBytes = (this.options.chunkMs ?? CHUNK_MS) * BYTES_PER_MS
+    while (this.held >= chunkBytes) this.cut(chunkBytes)
+  }
+
+  private cut(bytes: number): void {
+    const all = Buffer.concat(this.pcm)
+    const piece = all.subarray(0, bytes)
+    const rest = all.subarray(bytes)
+    this.pcm = rest.length ? [rest] : []
+    this.held = rest.length
+    const startedAt = Math.round(this.anchor!)
+    this.anchor! += bytes / BYTES_PER_MS
+    const seq = this.options.store.reserve()
+    const durationMs = Math.round(bytes / BYTES_PER_MS)
+    this.encodes = this.encodes.then(() =>
+      this.options.encode(piece).then(
+        (data) => {
+          if (this.options.store.add({ seq, startedAt, durationMs, data }) && !this.overflowLogged) {
+            this.overflowLogged = true
+            this.options.log('audio: over 10 minutes unread, dropping the oldest chunks')
+          }
+        },
+        (error: Error) => this.options.log(`audio: chunk ${seq} not encoded, a gap: ${error.message}`)
+      )
+    )
+  }
+
+  private exited(proc: RunningProcess, code: number | null): void {
+    if (proc !== this.proc) return
+    const tail = this.held - (this.held % 2)
+    if (tail >= MIN_TAIL_MS * BYTES_PER_MS) this.cut(tail)
+    this.pcm = []
+    this.held = 0
+    this.anchor = undefined
+    this.proc = undefined
+    if (this.stopping) return
+    if (this.restarts >= MAX_CAPTURE_RESTARTS) {
+      this.options.log(
+        `audio: capture exited (${code}) ${this.restarts + 1} times; the rest of the meeting is not recorded`
+      )
+      return
+    }
+    this.restarts++
+    // The time it was down is a gap the reader sees.
+    this.options.store.reserve()
+    this.options.log(`audio: capture exited (${code}); restarting`)
+    this.restartTimer = setTimeout(() => this.start(), RESTART_DELAY_MS)
+    this.restartTimer.unref?.()
+  }
+}
+
+/** Where the desktop daemon's PulseAudio server keeps its socket: the data dir, else a short private dir when that path is too long. */
+export function pulseDir(dataDir: string): string {
+  const dir = join(dataDir, 'pulse')
+  return join(dir, 'native').length <= 100 && !/\s/.test(dir)
+    ? dir
+    : join(tmpdir(), `agentconnect-pulse-${process.getuid?.() ?? 'user'}`)
+}
+
+/** A user-mode PulseAudio server of the desktop daemon's own on a private socket, started on first use (§4.3). */
+export class PulseServer {
+  readonly address: string
+  private child: RunningProcess | undefined
+  private ready: Promise<void> | undefined
+
+  constructor(
+    private readonly options: {
+      dir: string
+      tools?: AudioTools
+      log: (line: string) => void
+      startTimeoutMs?: number
+    }
+  ) {
+    this.address = `unix:${join(options.dir, 'native')}`
+  }
+
+  private get tools(): AudioTools {
+    return this.options.tools ?? systemTools
+  }
+
+  /** The server is running and answers; a failed start is tried again on the next call. */
+  ensure(): Promise<void> {
+    this.ready ??= this.start().catch((error: unknown) => {
+      this.ready = undefined
+      throw error
+    })
+    return this.ready
+  }
+
+  /** Loads a null sink at the rate the capture reads; resolves with its module index. */
+  async loadSink(name: string): Promise<number> {
+    await this.ensure()
+    try {
+      const out = await this.pactl(
+        'load-module',
+        'module-null-sink',
+        `sink_name=${name}`,
+        'format=s16le',
+        `rate=${SAMPLE_RATE}`,
+        'channels=1'
+      )
+      const index = Number.parseInt(out.trim(), 10)
+      if (!Number.isInteger(index)) throw new Error(`pactl answered no module index: ${out.trim().slice(0, 80)}`)
+      return index
+    } catch (error) {
+      // The server may have gone; the next meeting checks again.
+      this.ready = undefined
+      throw error
+    }
+  }
+
+  async unload(index: number): Promise<void> {
+    await this.pactl('unload-module', String(index))
+  }
+
+  /** The recorder of a sink's monitor, as s16le mono at the sink's rate. */
+  record(sink: string): RunningProcess {
+    return this.tools.start('parec', [
+      '-s',
+      this.address,
+      '-d',
+      `${sink}.monitor`,
+      '--format=s16le',
+      `--rate=${SAMPLE_RATE}`,
+      '--channels=1',
+      '--raw'
+    ])
+  }
+
+  /** Stops the server, whether this daemon started it or found it running. */
+  async close(): Promise<void> {
+    const started = this.ready
+    this.ready = undefined
+    if (
+      !started ||
+      !(await started.then(
+        () => true,
+        () => false
+      ))
+    )
+      return
+    await this.pactl('exit').catch(() => undefined)
+    if (this.child) {
+      this.child.kill()
+      await this.child.exited
+    }
+  }
+
+  private async start(): Promise<void> {
+    if (await this.answers()) {
+      // A server an earlier run left: its meeting sinks belong to no meeting now.
+      await this.sweep()
+      this.options.log('audio: using the PulseAudio server already running on its socket')
+      return
+    }
+    mkdirSync(this.options.dir, { recursive: true, mode: 0o700 })
+    chmodSync(this.options.dir, 0o700)
+    const socket = this.address.slice('unix:'.length)
+    const child = this.tools.start(
+      'pulseaudio',
+      [
+        '--daemonize=no',
+        '--use-pid-file=no',
+        '--system=no',
+        '--exit-idle-time=-1',
+        '--realtime=no',
+        '--high-priority=no',
+        '-n',
+        '--log-target=stderr',
+        `--load=module-native-protocol-unix socket=${socket} auth-anonymous=1`
+      ],
+      { PULSE_RUNTIME_PATH: this.options.dir, PULSE_STATE_PATH: this.options.dir }
+    )
+    this.child = child
+    let exited = false
+    void child.exited.then((code) => {
+      exited = true
+      if (this.child !== child) return
+      this.child = undefined
+      this.ready = undefined
+      this.options.log(`audio: the PulseAudio server exited (${code})`)
+    })
+    const deadline = Date.now() + (this.options.startTimeoutMs ?? SERVER_START_MS)
+    while (!(await this.answers())) {
+      if (exited) throw new Error('the PulseAudio server exited at start')
+      if (Date.now() > deadline) {
+        child.kill()
+        throw new Error('the PulseAudio server did not answer in time')
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    this.options.log(`audio: started a PulseAudio server on ${socket}`)
+  }
+
+  private async sweep(): Promise<void> {
+    const modules = await this.pactl('list', 'short', 'modules').catch(() => '')
+    for (const line of modules.split('\n')) {
+      const [index, name, args] = line.split('\t')
+      if (name === 'module-null-sink' && /\bsink_name=meeting_/.test(args ?? ''))
+        await this.pactl('unload-module', index!).catch(() => undefined)
+    }
+  }
+
+  private answers(): Promise<boolean> {
+    return this.pactl('info').then(
+      () => true,
+      () => false
+    )
+  }
+
+  private async pactl(...args: string[]): Promise<string> {
+    return (await this.tools.run('pactl', ['-s', this.address, ...args])).toString()
+  }
+}
+
+/** What one `meeting_audio` read returns before encoding: the chunks, the captions, and whether more are held. */
+export interface AudioRead {
+  chunks: AudioChunk[]
+  captions: MeetingCaption[]
+  captionsAfter?: string
+  more: boolean
+}
+
+/** One meeting's audio as the manager sees it. */
+export interface MeetingAudioSession {
+  // The browser's environment: the server and the meeting's sink.
+  readonly env: NodeJS.ProcessEnv
+  // Resolves once the sink exists.
+  readonly ready: Promise<void>
+  startCapture(): void
+  addCaptions(batch: CaptionBatch): void
+  read(after: number): AudioRead
+  // Stops the capture with its last chunk encoded, then removes the sink; safe to call more than once.
+  close(): Promise<void>
+}
+
+/** A meeting's null sink, its recorder and its captions. */
+export class MeetingAudio implements MeetingAudioSession {
+  readonly sink: string
+  readonly env: NodeJS.ProcessEnv
+  readonly ready: Promise<void>
+  private module: number | undefined
+  private recorder: Recorder | undefined
+  private closing: Promise<void> | undefined
+  private captions: MeetingCaption[] = []
+  private settledBefore: string | undefined
+  private readonly store = new ChunkStore()
+
+  constructor(
+    meetingId: string,
+    private readonly options: {
+      server: PulseServer
+      encode: (pcm: Buffer) => Promise<Buffer>
+      log: (line: string) => void
+      now?: () => number
+    }
+  ) {
+    this.sink = `meeting_${meetingId.replace(/-/g, '').slice(0, 12)}`
+    this.env = { PULSE_SERVER: options.server.address, PULSE_SINK: this.sink }
+    this.ready = options.server.loadSink(this.sink).then((index) => {
+      this.module = index
+    })
+    this.ready.catch(() => undefined)
+  }
+
+  startCapture(): void {
+    if (this.recorder || this.closing) return
+    void this.ready.then(
+      () => {
+        if (this.recorder || this.closing) return
+        this.recorder = new Recorder({
+          start: () => this.options.server.record(this.sink),
+          encode: this.options.encode,
+          store: this.store,
+          now: this.options.now ?? Date.now,
+          log: this.options.log
+        })
+        this.recorder.start()
+      },
+      () => undefined
+    )
+  }
+
+  addCaptions(batch: CaptionBatch): void {
+    this.captions.push(...batch.captions)
+    this.captions.splice(0, Math.max(0, this.captions.length - MAX_HELD_CAPTIONS))
+    this.settledBefore = batch.settledBefore
+  }
+
+  read(after: number): AudioRead {
+    const { chunks, more } = this.store.read(after)
+    const captions = this.captions.splice(0, MEETING_CAPTIONS_MAX)
+    const left = this.captions.reduce<string | undefined>(
+      (min, c) => (min === undefined || c.at < min ? c.at : min),
+      undefined
+    )
+    const captionsAfter = left ?? this.settledBefore
+    return { chunks, captions, ...(captionsAfter ? { captionsAfter } : {}), more: more || this.captions.length > 0 }
+  }
+
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      await this.ready.catch(() => undefined)
+      await this.recorder?.stop()
+      if (this.module !== undefined)
+        await this.options.server
+          .unload(this.module)
+          .catch((error: Error) => this.options.log(`audio: sink ${this.sink} not removed: ${error.message}`))
+    })()
+    return this.closing
+  }
+}

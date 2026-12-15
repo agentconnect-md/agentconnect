@@ -67,6 +67,9 @@ export class FakePage implements MeetPage {
   readonly hidden = new Set<string>()
   closed = false
   scene: string | undefined
+  readonly isolatedScripts: string[] = []
+  // What a script in the join's own world returns.
+  isolated: (expression: string) => unknown = () => null
   private enteredAt = 0
   private pointer = { x: 0, y: 0 }
   private down: FakeControl | undefined
@@ -117,6 +120,12 @@ export class FakePage implements MeetPage {
     if (!control) return null
     const { role, text, label } = this.describe(control)
     return { role, text, label }
+  }
+
+  async evaluateIsolated(expression: string): Promise<unknown> {
+    if (this.closed) return null
+    this.isolatedScripts.push(expression)
+    return this.isolated(expression)
   }
 
   keyEvents(): KeyInput[] {

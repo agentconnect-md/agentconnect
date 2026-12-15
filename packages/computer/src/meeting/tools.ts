@@ -2,6 +2,8 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import {
   COMPUTER_MEETING_TOOLS,
+  type MeetingAudio,
+  type MeetingAudioArgs,
   type MeetingRefArgs,
   type MeetingStartArgs,
   type MeetingStatus
@@ -12,11 +14,11 @@ import { COMPUTER_DAEMON_VERSION } from '../version.js'
 import type { MeetingManager } from './manager.js'
 
 const INSTRUCTIONS =
-  'These tools join, read and leave one Google Meet call that this Computer runs in a browser of its own; the meetingId must be the one this grant names.'
+  'These tools join, read, record and leave one Google Meet call that this Computer runs in a browser of its own; the meetingId must be the one this grant names.'
 
-const reply = (status: MeetingStatus) => ({
-  content: [{ type: 'text' as const, text: JSON.stringify(status) }],
-  structuredContent: status
+const reply = (result: MeetingStatus | MeetingAudio) => ({
+  content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+  structuredContent: result
 })
 
 // A MeetingFailureReason the agent's daemon reads as such; `denied` would mean the host denied entry.
@@ -25,7 +27,7 @@ const refused = (message: string) => ({
   content: [{ type: 'text' as const, text: JSON.stringify({ error: 'computer_unavailable', message }) }]
 })
 
-/** The MCP server of a meeting token: the three meeting tools and nothing else. */
+/** The MCP server of a meeting token: the meeting tools and nothing else. */
 export function createMeetingMcpServer(options: {
   meetings: MeetingManager
   // The token's `mtg` claim.
@@ -40,12 +42,14 @@ export function createMeetingMcpServer(options: {
   )
   // A call for another meeting is refused; the manager counts each one for this meeting as a renewed grant.
   const forThisMeeting =
-    <A extends { meetingId: string }>(handler: (args: A) => MeetingStatus | Promise<MeetingStatus>) =>
+    <A extends { meetingId: string }>(
+      handler: (args: A) => MeetingStatus | MeetingAudio | Promise<MeetingStatus | MeetingAudio>
+    ) =>
     async (args: A) => {
       if (args.meetingId !== meetingId) return refused('this grant names another meeting')
       return withCallContext({ ...agent }, async () => reply(await handler(args)))
     }
-  const [start, state, leave] = COMPUTER_MEETING_TOOLS
+  const [start, state, leave, audio] = COMPUTER_MEETING_TOOLS
   server.registerTool(
     start.name,
     {
@@ -72,6 +76,15 @@ export function createMeetingMcpServer(options: {
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
     },
     forThisMeeting((args: MeetingRefArgs) => meetings.leave(args.meetingId))
+  )
+  server.registerTool(
+    audio.name,
+    {
+      description: audio.description,
+      inputSchema: audio.args,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+    },
+    forThisMeeting((args: MeetingAudioArgs) => meetings.audio(args))
   )
   return server
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test of a built computer image: size, health, doctor, a maximized Chrome and a clean stop (computer-use.md §3.8).
+# Smoke test of a built computer image: size, health, doctor, meeting audio, a maximized Chrome and a clean stop (computer-use.md §3.8).
 set -euo pipefail
 
 image="${1:?usage: smoke.sh <image>}"
@@ -76,11 +76,29 @@ grep -q 'token written to' <<< "$logs" || {
   echo "the first start did not write the client token to its file" >&2
   exit 1
 }
-# A meeting's own Chrome and Xvfb are where the join module finds them (meeting-notetaker.md §4.1).
+# A meeting's own Chrome, Xvfb, PulseAudio and opusenc are where the daemon finds them (meeting-notetaker.md §4.1).
 grep -q 'meetings: this Computer can join' <<< "$logs" || {
   echo "the image cannot join a meeting: $(grep 'meetings: ' <<< "$logs")" >&2
   exit 1
 }
+# A meeting's audio path as the daemon runs it (§4.3): a private server, a null sink, its monitor recorded into Ogg Opus.
+audio=$(docker exec "$name" bash -c 'dir=$(mktemp -d) && sock="unix:$dir/native"
+  PULSE_RUNTIME_PATH="$dir" PULSE_STATE_PATH="$dir" pulseaudio --daemonize=no --use-pid-file=no --exit-idle-time=-1 -n \
+    --load="module-native-protocol-unix socket=$dir/native auth-anonymous=1" > /dev/null 2>&1 &
+  for _ in $(seq 1 50); do pactl -s "$sock" info > /dev/null 2>&1 && break; sleep 0.2; done
+  pactl -s "$sock" load-module module-null-sink sink_name=meeting_smoke format=s16le rate=16000 channels=1 > /dev/null \
+    && timeout 2 parec -s "$sock" -d meeting_smoke.monitor --format=s16le --rate=16000 --channels=1 --raw \
+    | opusenc --quiet --raw --raw-bits 16 --raw-rate 16000 --raw-chan 1 --bitrate 32 - - | head -c 4
+  pactl -s "$sock" exit > /dev/null 2>&1; wait; rm -rf "$dir"') || true
+[ "$audio" = OggS ] || {
+  echo "the image cannot record a meeting's audio: ${audio:-no Ogg output}" >&2
+  exit 1
+}
+if docker exec "$name" pgrep -x pulseaudio > /dev/null; then
+  echo "a PulseAudio server runs with no meeting: the desktop session started or spawned one" >&2
+  exit 1
+fi
+echo "meeting audio: null sink recorded into Ogg Opus"
 
 # The desktop has a window manager: without one nothing is maximized, decorated or focused.
 wm=$(docker exec -e DISPLAY=:1 "$name" wmctrl -m 2> /dev/null | sed -n 's/^Name: //p')
