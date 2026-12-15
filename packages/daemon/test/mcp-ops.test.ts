@@ -1469,7 +1469,7 @@ describe('executeTool: sendMessage (channel post)', () => {
     await expect(
       executeTool(dual, 'sendMessage', { action: 'postMessage', toUser: '42', platform: 'telegram', message: 'x' }, d)
     ).rejects.toThrow(
-      'sendMessage: toUser is only supported on Slack or DingTalk or WeCom or Mattermost (not telegram) yet'
+      'sendMessage: toUser is only supported on Slack or DingTalk or WeCom or Microsoft Teams or Mattermost (not telegram) yet'
     )
     expect(gw.postMessage).not.toHaveBeenCalled()
   })
@@ -1489,7 +1489,7 @@ describe('executeTool: sendMessage (channel post)', () => {
         d
       )
     ).rejects.toThrow(
-      'sendMessage: toUser is only supported on Slack or DingTalk or WeCom or Mattermost (not telegram) yet'
+      'sendMessage: toUser is only supported on Slack or DingTalk or WeCom or Microsoft Teams or Mattermost (not telegram) yet'
     )
     expect(gw.postMessage).not.toHaveBeenCalled()
   })
@@ -1523,6 +1523,43 @@ describe('executeTool: sendMessage (channel post)', () => {
       d
     )
     expect(postMentioning).toHaveBeenCalledWith('C1', 'x', ['0123', '0456'], authorIdentity)
+    expect(gw.postMessage).not.toHaveBeenCalled()
+  })
+
+  it('direct-messages the asker from a Teams channel, and refuses a channel mention it cannot render', async () => {
+    const gw = fakeGateway()
+    const d = makeDeps({ gatewayFor: () => gw, recordOutbound: async () => {} })
+    const teams = {
+      ...ctx,
+      platform: 'msteams',
+      integrationId: 'int-teams',
+      channel: '19:general@thread.tacv2',
+      integrations: [...ctx.integrations!, { id: 'int-teams', platform: 'msteams' }]
+    }
+    // The session's own platform opens the DM, so no `platform` is needed; the id is the one the turn names its sender by.
+    await executeTool(
+      teams,
+      'sendMessage',
+      { action: 'postMessage', toUser: '00000000-0000-0000-0000-00000000a11c', message: '17 x 23 = 391' },
+      d
+    )
+    expect(gw.openDirectMessage).toHaveBeenCalledWith('00000000-0000-0000-0000-00000000a11c')
+    expect(gw.postMessage).toHaveBeenCalledWith(
+      'D-00000000-0000-0000-0000-00000000a11c',
+      '17 x 23 = 391',
+      undefined,
+      authorIdentity
+    )
+
+    vi.mocked(gw.postMessage).mockClear()
+    await expect(
+      executeTool(
+        teams,
+        'sendMessage',
+        { action: 'postMessage', toUser: 'a11c', channel: '19:general@thread.tacv2', message: 'x' },
+        d
+      )
+    ).rejects.toThrow('toUser with channel (an @-mention in a channel) is not supported on Microsoft Teams')
     expect(gw.postMessage).not.toHaveBeenCalled()
   })
 

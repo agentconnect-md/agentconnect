@@ -22,6 +22,7 @@ import { DingTalkConnection } from '../src/platforms/dingtalk/connection.js'
 import { FeishuConnection } from '../src/feishu/connection.js'
 import { MattermostConnection } from '../src/platforms/mattermost/connection.js'
 import { WeComConnection } from '../src/platforms/wecom/connection.js'
+import { MsTeamsConnection } from '../src/platforms/msteams/connection.js'
 
 /**
  * The Layer-1 read-port seam (integration-plugin-architecture.md §7.1/§7.4).
@@ -78,9 +79,13 @@ describe('the read-port registry', () => {
     expect(offersDirectMessages('dingtalk')).toBe(has(DingTalkConnection, 'openDirectMessage'))
     expect(offersDirectMessages('wecom')).toBe(has(WeComConnection, 'openDirectMessage'))
     expect(offersDirectMessages('mattermost')).toBe(has(MattermostConnection, 'openDirectMessage'))
+    expect(offersDirectMessages('msteams')).toBe(has(MsTeamsConnection, 'openDirectMessage'))
     expect(readPortsFor('mattermost')?.channelMentions).toBe('gateway')
     // WeCom documents no mention in a bot's proactive message, so the toUser channel form stays refused there.
     expect(readPortsFor('wecom')?.channelMentions).toBeUndefined()
+    // The Teams gateway posts no mention entities, so its toUser channel form stays refused too.
+    expect(has(MsTeamsConnection, 'postMentioning')).toBe(false)
+    expect(readPortsFor('msteams')?.channelMentions).toBeUndefined()
   })
 
   // assistant-mode.md §5.5: membership is decided only where the listing names every member — Slack, and Feishu/Lark by union_id.
@@ -180,6 +185,7 @@ describe('the direct-message port', () => {
     expect(directMessagePlatformFor('dingtalk')).toBe('dingtalk')
     expect(directMessagePlatformFor('wecom')).toBe('wecom')
     expect(directMessagePlatformFor('mattermost')).toBe('mattermost')
+    expect(directMessagePlatformFor('msteams')).toBe('msteams')
     expect(directMessagePlatformFor('telegram')).toBe('slack')
     expect(directMessagePlatformFor('discord')).toBe('slack')
     expect(directMessagePlatformFor('feishu')).toBe('slack')
@@ -187,7 +193,7 @@ describe('the direct-message port', () => {
   })
 
   it('renders the capable platforms for the "not supported here" error', () => {
-    expect(directMessagePlatformList()).toBe('Slack or DingTalk or WeCom or Mattermost')
+    expect(directMessagePlatformList()).toBe('Slack or DingTalk or WeCom or Microsoft Teams or Mattermost')
   })
 })
 
