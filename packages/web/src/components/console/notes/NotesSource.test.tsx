@@ -226,7 +226,7 @@ describe('the source conversation (notes.md §7.3)', () => {
       await render(read({ data: [remarked] }))
       await act(async () => pencilOf('m1')!.click())
       await type('Alice')
-      expect(host.querySelector('input')?.title).toBe('Only organization owners can set remarks')
+      expect(host.querySelector('input')?.title).toBe('Only organization owners can set remarks.')
     })
 
     it('offers no editor to a viewer who is not an organization owner', async () => {

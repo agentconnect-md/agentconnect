@@ -9422,8 +9422,8 @@
       "outside": "Outside contact",
       "outsideUnnamed": "Outside contact · {tag}",
       "remark": {
-        "forbidden": "Only organization owners can set remarks",
-        "failed": "Couldn't save the remark"
+        "forbidden": "Only organization owners can set remarks.",
+        "failed": "Couldn’t save the remark. Try again."
       },
       "kinds": {
         "image": "Image",
