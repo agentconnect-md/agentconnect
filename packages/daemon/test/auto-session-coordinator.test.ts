@@ -17,6 +17,7 @@ import { RESERVED_MCP_SERVER_NAME } from '../src/mcp/resolve-servers.js'
 import { CoordinatorSessions, deliveredMessage, messageForTask } from '../src/auto-session/coordinator-sessions.js'
 import {
   batchCut,
+  coordinatorView,
   CoordinatorTurns,
   reportAboutOf,
   reportJoinsBatch,
@@ -75,6 +76,22 @@ describe('the coordinator prompt and batch', () => {
     expect(batch).not.toContain('</message><message id="msg-x">')
   })
 
+  // §4.3: a bot among the names is marked as another one, so a name like the agent's own never passes for it.
+  it('marks a mentioned bot as another bot, whatever its name', () => {
+    const view = coordinatorView(
+      deliveredMessage({
+        ...slack('1.1', { text: '@Example Bot Copy what is 17 x 23?' }),
+        mentionedBots: ['28:00000000-0000-0000-0000-00000000b07'],
+        mentionNames: [
+          { id: '28:00000000-0000-0000-0000-00000000b07', name: 'Example Bot Copy' },
+          { id: 'user-2', name: 'Example Person' }
+        ]
+      }),
+      'what is 17 x 23?'
+    )
+    expect(view).toMatchObject({ mentionsYou: false, mentions: ['Example Bot Copy (another bot)', 'Example Person'] })
+  })
+
   // §4.1: whom else a message mentions is named on it, by the name its platform shows.
   it('names whom else a message mentions, unable to leave the attribute', () => {
     const batch = renderCoordinatorBatch(
@@ -123,7 +140,11 @@ describe('the coordinator prompt and batch', () => {
 
   it('lists the other agents, or says there are none', () => {
     const base = { agentName: 'bot-a', platform: 'Slack', channelId: 'C1' }
-    expect(coordinatorPrompt({ ...base, peers: [] })).toContain('- No other agent is in this channel.')
+    // Only this organization's agents can be listed, so the line never says no other bot is there.
+    const alone = coordinatorPrompt({ ...base, peers: [] })
+    expect(alone).toContain('- No other agent of this organization is in this channel.')
+    expect(alone).toContain('a message that mentions one of them, even one whose name resembles yours, is not for you.')
+    expect(alone).not.toContain('- No other agent is in this channel.')
     const prompt = coordinatorPrompt({
       ...base,
       selfAddress: '<@UBOT>',
@@ -199,7 +220,7 @@ describe('the coordinator prompt and batch', () => {
     expect(prompt).toContain('which open task a message continues and hand it over, or to open a new task')
     expect(prompt).toContain('The task answers in this conversation, replying to the message you handed it.')
     expect(prompt).toContain('which is posted in this conversation as a reply to the message.')
-    expect(prompt).toContain('- No other agent is in this conversation.')
+    expect(prompt).toContain('- No other agent of this organization is in this conversation.')
     expect(prompt).not.toMatch(/channel|in the message's thread|thread link/i)
     // A channel's prompt is unchanged.
     const channel = coordinatorPrompt({ ...base, platform: 'Slack', channelId: 'C1' })
@@ -1618,7 +1639,7 @@ describe('auto conversations route to the coordinator', () => {
     )
     d.agents.get('bot-b').pause = true
     const paused = context()
-    expect(paused.instructions).toContain('- No other agent is in this channel.')
+    expect(paused.instructions).toContain('- No other agent of this organization is in this channel.')
     // The list is part of the fingerprint, so a coordinator already running is handed the change.
     expect(paused.fingerprint).not.toBe(listed.fingerprint)
     d.agents.get('bot-b').pause = false

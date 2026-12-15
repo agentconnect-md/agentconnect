@@ -292,13 +292,22 @@ export function coordinatorSessionTools(tools: readonly ToolDescriptor[]): ToolD
   ]
 }
 
+// Only this organization's agents are listed, so a platform place never claims to hold no other bot.
+const UNLISTED_BOTS =
+  'Bots and apps from elsewhere may be here without being listed: a message that mentions one of them, ' +
+  'even one whose name resembles yours, is not for you.'
+
 function peersLine(input: CoordinatorPromptInput, place: string): string {
-  if (input.peers.length === 0) return `- No other agent is in this ${place}.`
+  const unlisted = input.webchat ? '' : ` ${UNLISTED_BOTS}`
+  if (input.peers.length === 0)
+    return input.webchat
+      ? `- No other agent is in this ${place}.`
+      : `- No other agent of this organization is in this ${place}.${unlisted}`
   const listed = input.peers.map((peer) => {
     const named = peer.address ? `${peer.name} (${input.platform} user ${peer.address})` : peer.name
     return peer.description ? `${named}: ${peer.description.trim().replace(/\.$/, '')}` : named
   })
-  return `- Other agents in this ${place}: ${listed.join('; ')}. A message addressed to one of them is not for you.`
+  return `- Other agents in this ${place}: ${listed.join('; ')}. A message addressed to one of them is not for you.${unlisted}`
 }
 
 /** The coordinator session's standing instructions. */

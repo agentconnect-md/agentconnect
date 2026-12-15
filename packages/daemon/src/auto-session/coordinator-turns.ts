@@ -108,6 +108,11 @@ export function answerThreadOf(
   return postlessWebchat(msg) ? undefined : replyThreadOf(msg)
 }
 
+/** A name a message mentions, marked when it is a bot: the agent's own mention is never among them, so a bot is another one. */
+function mentionLabel(mention: { id: string; name: string }, bots: readonly string[]): string {
+  return bots.includes(mention.id) ? `${mention.name} (another bot)` : mention.name
+}
+
 /** The message as the coordinator's batch shows it. */
 export function coordinatorView(message: DeliveredMessage, text: string): CoordinatorMessage {
   const { msg } = message
@@ -117,7 +122,9 @@ export function coordinatorView(message: DeliveredMessage, text: string): Coordi
     id: message.id,
     from: msg.sender.id,
     mentionsYou: message.mentionsYou,
-    ...(msg.mentionNames?.length ? { mentions: msg.mentionNames.map((mention) => mention.name) } : {}),
+    ...(msg.mentionNames?.length
+      ? { mentions: msg.mentionNames.map((mention) => mentionLabel(mention, msg.mentionedBots)) }
+      : {}),
     text,
     ...(inThread(msg) ? { thread: coordinatorMessageId(msg.thread!) } : {})
   }
