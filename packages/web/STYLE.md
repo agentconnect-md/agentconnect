@@ -215,6 +215,24 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     container, and one that forgets Escape closes the dialog around it. A native
     `<select>` stays the first choice when plain text rows are enough.
 
+22. **Name every form field, and use the shared field and button styles.**
+    - A text input, textarea or native `<select>` needs a programmatic label.
+      Make its visible `fldlbl` a `<label className="fldlbl" htmlFor={id}>` and
+      give the control that id, from one `useId()` per component with a suffix
+      per field (`${fid}-name`, or `${fid}-${i}` in a list). With no visible
+      label, give the control an `aria-label`.
+    - Do not wrap the whole `.fld` in a `label`: its hint, error and prefix text
+      would join the field's name. Existing `label.fld` wrappers and wrapping
+      field components are fine. A `fldlbl` over a button or radio group stays
+      a `span`; name the group as rules 18 and 19 say.
+    - A bordered form field uses `.inp`, with `.inp mn` for mono text. Search
+      boxes (`.fsearch`), a bare input inside a `div.inp` and the waitlist's
+      `wl-input` are the exceptions.
+    - A button with the `dsbtn` look is `<Button>`. It takes `title` and
+      `data-*`, so do not write the classes by hand.
+    - There is no testing-library: a test checks a field's name through
+      `input.labels` or `getAttribute('aria-label')`.
+
 ## Worked example
 
 ```tsx
