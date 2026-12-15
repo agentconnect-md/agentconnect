@@ -71,6 +71,13 @@ describe('Control Plane report', () => {
     expect(capabilitiesFrom(linuxChecks, undefined, { platform: 'linux', devtools: [] })).not.toHaveProperty('devtools')
   })
 
+  it('reports computer-meeting-v1 only where a meeting can join', () => {
+    const caps = capabilitiesFrom(linuxChecks, undefined, { platform: 'linux', meeting: true })
+    expect(caps.meeting).toBe(true)
+    expect(ComputerCapabilitiesSchema.safeParse(caps).success).toBe(true)
+    expect(capabilitiesFrom(linuxChecks, undefined, { platform: 'linux' })).not.toHaveProperty('meeting')
+  })
+
   it('bounds the doctor report to what the wire accepts', () => {
     const many: Check[] = Array.from({ length: 80 }, (_, i) => ({
       name: `check-${i}`,

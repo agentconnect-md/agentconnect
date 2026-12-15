@@ -108,6 +108,8 @@ export function capabilitiesFrom(
     egress?: boolean
     commandLine?: boolean
     formFill?: boolean
+    // A meeting browser can join on its own display (meeting-notetaker.md §4.1).
+    meeting?: boolean
     // Desktops whose browser has a checked DevTools endpoint (computer-use.md §5.8).
     devtools?: string[]
   } = {}
@@ -141,6 +143,7 @@ export function capabilitiesFrom(
     ...(options.egress ? { egress: true } : {}),
     ...(options.commandLine ? { exec: true, files: true } : {}),
     ...(options.formFill ? { formFill: true } : {}),
+    ...(options.meeting ? { meeting: true } : {}),
     ...(options.devtools?.length ? { devtools: options.devtools.slice(0, COMPUTER_DESKTOPS_MAX + 1) } : {}),
     displays:
       display && display.screenWidth > 0 && display.screenHeight > 0
