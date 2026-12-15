@@ -595,7 +595,7 @@ export interface TurnChromeCursors {
 
 /** A turn's raw stream, fenced generation-local attempt, and published output pointers. */
 export interface ReplyAccumulator {
-  // Coordinator task completion uses the final answer, while the transcript retains all progress.
+  // Coordinator task completion and a schedule's anchor use the final answer, while the transcript retains all progress.
   taskResult?: FinalReplyCollector
   /** Complete raw assistant text, used only as input to opt-in memory distillation. */
   text: string

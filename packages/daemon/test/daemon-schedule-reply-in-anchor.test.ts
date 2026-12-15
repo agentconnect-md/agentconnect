@@ -1,0 +1,77 @@
+// A schedule set to show its reply in its anchor edits that post to the turn's final answer.
+import { describe, expect, it, vi } from 'vitest'
+import { Daemon } from '../src/daemon.js'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
+import { NO_RESPONSE_SENTINEL } from '../src/session/no-response.js'
+
+const AGENT = 'agent-1'
+const INT = 'int-1'
+const CHANNEL = 'D1'
+const ANCHOR = '1700000000.000100'
+
+function world(edit: (...args: unknown[]) => Promise<boolean> = async () => true) {
+  const daemon: any = new Daemon({ sandboxMechanism: null })
+  daemon.agents.set(AGENT, { id: AGENT, name: 'Butler', integrations: [{ id: INT, platform: 'googlechat' }] })
+  const conn = { editPost: vi.fn(edit) }
+  daemon.gcConnByIntegration.set(INT, conn)
+  const warn = vi.spyOn(daemon.log, 'warn').mockImplementation(() => {})
+  return { daemon, conn, warn }
+}
+
+function entry(over: Partial<NormalizedMessage> = {}, folded = 0) {
+  const msg = {
+    msgId: 'cron:c1:t1',
+    traceId: 't1',
+    source: 'cron',
+    platform: 'googlechat',
+    channel: CHANNEL,
+    thread: ANCHOR,
+    transcriptTs: ANCHOR,
+    sender: { id: 'cron:c1', isBot: false },
+    text: 'brief',
+    mentionedBots: [],
+    isDm: true,
+    replyInAnchor: true,
+    ...over
+  } as NormalizedMessage
+  return {
+    agentId: AGENT,
+    msg,
+    integrationId: INT,
+    ...(folded ? { foldedMessages: Array.from({ length: folded }, () => ({ msg })) } : {})
+  }
+}
+
+describe('a schedule whose reply shows in its anchor', () => {
+  it('edits the anchor to the final answer, as the agent', async () => {
+    const w = world()
+    await w.daemon.showReplyInAnchor(entry(), '  **Today**\n- standup  ', false)
+    expect(w.conn.editPost).toHaveBeenCalledWith(CHANNEL, ANCHOR, '**Today**\n- standup', { agentAuthorId: AGENT })
+  })
+
+  it('leaves the anchor alone when the schedule keeps its reply in the thread', async () => {
+    const w = world()
+    await w.daemon.showReplyInAnchor(entry({ replyInAnchor: undefined }), 'answer', false)
+    expect(w.conn.editPost).not.toHaveBeenCalled()
+  })
+
+  it('leaves the anchor alone for an empty, silent or suppressed answer', async () => {
+    const w = world()
+    await w.daemon.showReplyInAnchor(entry(), '   ', false)
+    await w.daemon.showReplyInAnchor(entry(), NO_RESPONSE_SENTINEL, false)
+    await w.daemon.showReplyInAnchor(entry(), 'answer', true)
+    expect(w.conn.editPost).not.toHaveBeenCalled()
+  })
+
+  it('leaves the anchor alone once a person’s message joined the turn', async () => {
+    const w = world()
+    await w.daemon.showReplyInAnchor(entry({}, 1), 'answer', false)
+    expect(w.conn.editPost).not.toHaveBeenCalled()
+  })
+
+  it('warns when the platform refuses the edit', async () => {
+    const w = world(async () => false)
+    await w.daemon.showReplyInAnchor(entry(), 'answer', false)
+    expect(w.warn).toHaveBeenCalledWith(expect.stringContaining('could not show the reply'))
+  })
+})

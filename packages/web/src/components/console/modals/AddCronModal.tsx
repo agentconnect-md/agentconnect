@@ -29,6 +29,7 @@ import { useProfile } from '@/lib/profile'
 import { randomUuid } from '@/lib/random-uuid'
 import { AgentIconView, PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { Segmented } from '@/components/ui/Segmented'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { useLocale, useTranslations } from 'next-intl'
 import { DialogHeader } from '@/components/ui/Dialog'
@@ -153,6 +154,8 @@ export default function AddCronModal({
       : HEADLESS
   )
   const [trigger, setTrigger] = useState(prefill?.trigger ?? cron?.trigger ?? '')
+  // Where a targeted run's reply shows: the anchor's thread, or the anchor post itself.
+  const [replyInAnchor, setReplyInAnchor] = useState(cron?.replyInAnchor ?? false)
   const [sharing, setSharing] = useState<SharingValue>({
     visibility: cron?.visibility ?? 'org',
     sharedWith: cron?.sharedWith ?? []
@@ -260,6 +263,7 @@ export default function AddCronModal({
         // the current state (managed from the crons list / schedule detail page).
         enabled: cron?.enabled ?? true,
         until,
+        replyInAnchor: eff.channel ? replyInAnchor : false,
         // Atomic restricted-create: the visibility rides the create body (the CP
         // honors it only on create). On EDIT it goes through the dedicated /sharing
         // endpoint below, since the content upsert never touches sharing.
@@ -564,6 +568,26 @@ export default function AddCronModal({
             </div>
           )}
         </Field>
+
+        {target.channel && (
+          <div className="fld mt-[14px]">
+            <span className="fldlbl">{t('replyShows')}</span>
+            <Segmented
+              ariaLabel={t('replyShows')}
+              size="sm"
+              value={replyInAnchor}
+              onChange={setReplyInAnchor}
+              options={[
+                { value: false, label: t('replyInThread') },
+                { value: true, label: t('replyInAnchor') }
+              ]}
+              className="self-start"
+            />
+            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+              {replyInAnchor ? t('replyInAnchorHint') : t('replyInThreadHint')}
+            </span>
+          </div>
+        )}
 
         <VisibilityField value={sharing} onChange={setSharing} disabled={!!cron && !cron.canManageSharing} />
 

@@ -41,6 +41,7 @@ export function toCronDef(cron: CronUpsert): CronDef {
     ...(cron.name ? { name: cron.name } : {}),
     enabled: cron.enabled !== false,
     ...(cron.until ? { until: cron.until } : {}),
+    ...(cron.replyInAnchor ? { replyInAnchor: true } : {}),
     origin: 'cp'
   }
 }

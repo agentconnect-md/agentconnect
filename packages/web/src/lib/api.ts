@@ -939,6 +939,7 @@ export interface CronDto {
   trigger: string
   enabled: boolean
   until: string | null // its last run is the last one at or before this; after it the schedule stays, ended. Null ⇒ no end
+  replyInAnchor?: boolean // a targeted run's anchor is edited to show its final reply; absent from an older control plane
   lastRunAt: string | null
   createdBy: string | null // creator's userId (resolved to a name / "You" in the UI); null for CLI/legacy
   createdAt: string // ISO-8601
@@ -964,6 +965,7 @@ export interface UpsertCronInput {
   trigger: string
   enabled: boolean
   until?: string | null // the schedule's end; null clears it, omitted keeps the one it has
+  replyInAnchor?: boolean // show a targeted run's final reply in its anchor; omitted keeps the current setting
   visibility?: ResourceVisibility // initial visibility — honored only on create (a fresh id)
   sharedWith?: string[] // initial share set (create only; intersected with members server-side)
 }

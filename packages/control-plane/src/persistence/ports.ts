@@ -4157,6 +4157,8 @@ export interface UpsertCronInput {
   enabled?: boolean
   /** Its last run is the last one at or before this; absent ⇒ no end, on an edit too. */
   until?: Date
+  /** Show each targeted run's final reply in its anchor; absent ⇒ false on create, unchanged on an edit. */
+  replyInAnchor?: boolean
   /** Creator (WebUI user) — stamped on CREATE only; an edit through the same
    *  upsert never reassigns it. */
   createdByUserId?: string
@@ -4185,6 +4187,8 @@ export interface CronRecord {
   enabled: boolean
   /** Its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end. */
   until: Date | null
+  /** A targeted fire's anchor is edited to show the run's final reply. */
+  replyInAnchor: boolean
   lastRunAt: Date | null
   /** Creator, joined for the console (audit); null for CLI/legacy rows. */
   createdBy: { userId: string; displayName: string | null; email: string } | null

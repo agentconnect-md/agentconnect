@@ -169,6 +169,7 @@ export function cronToUpsert(c: CronRecord): CronUpsert | null {
     ...(c.name ? { name: c.name } : {}),
     enabled: c.enabled,
     ...(c.until ? { until: c.until.toISOString() } : {}),
+    ...(c.replyInAnchor ? { replyInAnchor: true } : {}),
     // Its runs read as the person who last set what it does, else its creator; as no one after an agent's person-less save (assistant-mode.md §5.5).
     ...(!c.readsAsNoPerson && (c.lastModifiedBy?.userId ?? c.createdByUserId)
       ? { askerUserId: c.lastModifiedBy?.userId ?? c.createdByUserId! }

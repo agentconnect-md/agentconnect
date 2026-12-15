@@ -2012,6 +2012,36 @@ describe('SlackConnection.setTitle', () => {
   })
 })
 
+describe('SlackConnection.editPost', () => {
+  it('replaces a post with markdown and keeps the agent as its author', async () => {
+    const calls: any[] = []
+    const conn = new SlackConnection(
+      { ...deps(), sendIntervalMs: 0 } as any,
+      () =>
+        ({
+          message() {},
+          event() {},
+          action() {},
+          shortcut() {},
+          command() {},
+          view() {},
+          client: { chat: { update: async (payload: any) => void calls.push(payload) } },
+          start: async () => {},
+          stop: async () => {}
+        }) as any
+    )
+
+    await expect(conn.editPost('D1', '123.45', '**Today**', { agentAuthorId: 'agent-a' })).resolves.toBe(true)
+
+    expect(calls[0]).toMatchObject({
+      channel: 'D1',
+      ts: '123.45',
+      blocks: [{ type: 'markdown', text: '**Today**' }],
+      metadata: { event_type: 'agentconnect_thread_event', event_payload: { author_agent_id: 'agent-a' } }
+    })
+  })
+})
+
 describe('SlackConnection.updateBlocks', () => {
   const withUpdate = (update: (payload: any) => Promise<unknown>) => ({
     message() {},

@@ -26748,7 +26748,7 @@ export class Daemon {
       workBoundary: new WorkBoundary(),
       chrome: {},
       reply: {
-        ...(callMeta?.coordinatorTaskInput ? { taskResult: new FinalReplyCollector() } : {}),
+        ...(callMeta?.coordinatorTaskInput || entry.msg.replyInAnchor ? { taskResult: new FinalReplyCollector() } : {}),
         text: '',
         attemptText: '',
         attemptAnswerUpdates: [],
@@ -27819,6 +27819,21 @@ export class Daemon {
     }
   }
 
+  /** A schedule set to show its reply in its anchor gets that post edited to the turn's final answer. */
+  private async showReplyInAnchor(entry: QueueEntry, text: string, suppressed: boolean): Promise<void> {
+    const anchor = entry.msg.replyInAnchor ? scheduleAnchorOf(entry.msg, entry.foldedMessages?.length ?? 0) : undefined
+    const body = text.trim()
+    if (!anchor || suppressed || !body || isNoResponseBody(body)) return
+    const integrationId = entry.integrationId ?? this.agents.get(entry.agentId)?.integrations[0]?.id
+    const conn = integrationId === undefined ? undefined : this.gatewayForIntegration(integrationId)
+    const edit = (conn as Partial<Pick<MessageGateway, 'editPost'>> | undefined)?.editPost
+    if (!edit) return
+    const edited = await edit
+      .call(conn, anchor.channel, anchor.ts, body, { agentAuthorId: entry.agentId })
+      .catch(() => false)
+    if (!edited) this.log.warn(`schedule anchor ${anchor.channel}/${anchor.ts}: could not show the reply in it`)
+  }
+
   /** Enqueue the platform's final render actions. A continuation turn ALSO flushes them — its
    *  reply posts to the origin thread under the ordinary output rules (§5.2 dual sinks). */
   private async flushPlatformFinals(
@@ -27897,6 +27912,7 @@ export class Daemon {
     // through the core surface does not inherit its platform's closure, and a platform
     // that cannot amend a sent message simply registers none.
     await this.turnSurfaces.exact(p.plan.platform)?.closeResponse?.(p)
+    await this.showReplyInAnchor(entry, p.reply.taskResult?.finalText() ?? '', p.outputSuppressed !== undefined)
     // Continuation `done` fires only now, behind the platform apply/finalization
     // boundary, so both sinks settle as ONE ordered turn: the console cannot admit
     // a next turn (whose mirror posts immediately) ahead of this reply's flush.

@@ -37,6 +37,15 @@ describe('buildSyntheticMessage', () => {
     expect(msg.headless).toBeUndefined()
   })
 
+  it('marks a targeted fire whose anchor shows its reply, and never a headless one', () => {
+    expect(buildSyntheticMessage('bot-a', cron('daily'), 't', FIRED_AT).msg.replyInAnchor).toBeUndefined()
+    expect(
+      buildSyntheticMessage('bot-a', cron('daily', { replyInAnchor: true }), 't', FIRED_AT).msg.replyInAnchor
+    ).toBe(true)
+    const headless = cron('daily', { target: undefined, replyInAnchor: true })
+    expect(buildSyntheticMessage('bot-a', headless, 't', FIRED_AT).msg.replyInAnchor).toBeUndefined()
+  })
+
   it('leads with the firing clock and keeps the operator’s prompt intact below it', () => {
     const { msg } = buildSyntheticMessage('bot-a', cron('daily', { timezone: 'Asia/Shanghai' }), 't', FIRED_AT)
     expect(msg.text).toBe(
