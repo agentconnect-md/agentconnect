@@ -1,14 +1,32 @@
 // Artifact audience and authority (docs/designs/artifacts.md §6, §7.2, §7.3); pure, the caller reads identities and provider decisions.
-import type { NotesSource } from '@agentconnect.md/protocol'
+import type { NotesArchiveSource } from '@agentconnect.md/protocol'
 import type { SessionExternalAccessSnapshot, SessionVisibility, ViewCtx } from '../persistence/ports.js'
 import { externalScopeIsAllowed } from './policy.js'
 
 /** An artifact's tier: a `schedule` session's live audience cannot be copied at creation, so no artifact carries it. */
 export type ArtifactVisibility = Exclude<SessionVisibility, 'schedule'>
 
-/** A notes artifact's source (notes.md §5): the agent that writes it and the conversation it covers. */
-export interface ArtifactNotesSource extends NotesSource {
-  agentId: string
+/** A notes run's source as its session records it: an archived conversation, or a meeting with the members it admits (meeting-notetaker.md §6). */
+export type SessionNotesSource = NotesArchiveSource | { kind: 'meeting'; meetingId: string; memberUserIds: string[] }
+
+/** A notes artifact's source (notes.md §5): the agent that writes it and the conversation or meeting it covers. */
+export type ArtifactNotesSource =
+  (NotesArchiveSource & { agentId: string }) | { agentId: string; kind: 'meeting'; meetingId: string }
+
+/** The artifact source a notes run of `agentId` writes, without the session's member list. */
+export function artifactNotesSourceOf(agentId: string, source: SessionNotesSource): ArtifactNotesSource {
+  return source.kind === 'meeting'
+    ? { agentId, kind: 'meeting', meetingId: source.meetingId }
+    : { agentId, integrationId: source.integrationId, conversationId: source.conversationId, kind: source.kind }
+}
+
+/** Whether two notes sources name the same agent and conversation or meeting. */
+export function sameNotesSource(a: ArtifactNotesSource, b: ArtifactNotesSource): boolean {
+  if (a.agentId !== b.agentId) return false
+  if (a.kind === 'meeting' || b.kind === 'meeting') {
+    return a.kind === 'meeting' && b.kind === 'meeting' && a.meetingId === b.meetingId
+  }
+  return a.integrationId === b.integrationId && a.conversationId === b.conversationId
 }
 
 /** The audience-bearing fields of an artifact; `private` with no owner is organization owners only. */
@@ -21,6 +39,8 @@ export interface ArtifactAudience {
   editorsAgentId: string | null
   /** Set on notes only; absent or null on every other artifact. */
   notesSource?: ArtifactNotesSource | null
+  /** Meeting notes only: the members who read them beside organization owners, by user id (meeting-notetaker.md §6). */
+  notesMembers?: readonly string[]
 }
 
 /** A signed-in member of `orgId` asking about an artifact, with the inputs that need I/O already read. */
@@ -52,9 +72,19 @@ export const ArtifactAction = {
 
 export type ArtifactAction = (typeof ArtifactAction)[keyof typeof ArtifactAction]
 
+/** Whether the viewer is one of the members a meeting's notes list, who read them and do nothing else (meeting-notetaker.md §6). */
+export function isNotesMember(artifact: Pick<ArtifactAudience, 'notesMembers'>, viewer: ArtifactViewer): boolean {
+  return artifact.notesMembers?.some((userId) => viewer.identitySet.has(`user:${userId}`)) === true
+}
+
 /** Organization members in the audience (§6.3); no role widens `private`, `external` or a live `editors` audience. */
 export function canViewArtifact(artifact: ArtifactAudience, viewer: ArtifactViewer): boolean {
   if (artifact.orgId !== viewer.orgId) return false
+  return audienceIncludes(artifact, viewer) || isNotesMember(artifact, viewer)
+}
+
+/** The audience the artifact was given, without a notes member list, which grants reading alone. */
+function audienceIncludes(artifact: ArtifactAudience, viewer: ArtifactViewer): boolean {
   switch (artifact.visibility) {
     case 'private':
       return artifact.ownerIdentity === null
@@ -83,25 +113,25 @@ export function canActOnArtifact(action: ArtifactAction, artifact: ArtifactAudie
   if (artifact.orgId !== viewer.orgId) return false
   const owner = isArtifactOwner(artifact, viewer.identitySet)
   const orgOwner = viewer.principal.role === 'owner'
+  // A notes member reads and does nothing else, so every other action asks the audience alone.
+  const inAudience = audienceIncludes(artifact, viewer)
   switch (action) {
     case ArtifactAction.View:
-    case ArtifactAction.ShareOrg:
       return canViewArtifact(artifact, viewer)
+    case ArtifactAction.ShareOrg:
+      return inAudience
     case ArtifactAction.SharePublic:
     case ArtifactAction.Rename:
-      return owner || (orgOwner && canViewArtifact(artifact, viewer))
+      return owner || (orgOwner && inAudience)
     case ArtifactAction.ChangeAudience:
-      return (
-        (artifact.visibility === 'private' || artifact.visibility === 'org') &&
-        (owner || (orgOwner && canViewArtifact(artifact, viewer)))
-      )
+      return (artifact.visibility === 'private' || artifact.visibility === 'org') && (owner || (orgOwner && inAudience))
     case ArtifactAction.RevokeShare:
     case ArtifactAction.ResetShare:
     case ArtifactAction.Delete:
       return owner || orgOwner
     case ArtifactAction.Update:
       // Appending gives an organization owner no view of the content (Rule 5), so they may update without one.
-      return orgOwner || canViewArtifact(artifact, viewer)
+      return orgOwner || inAudience
   }
 }
 
@@ -126,20 +156,14 @@ export interface ArtifactReachSession {
   externalScopeId: string | null
   externalResolution: 'pending' | 'settled' | 'invalid' | null
   /** Set when the session is a notes run (notes.md §5). */
-  notesSource?: NotesSource | null
+  notesSource?: SessionNotesSource | null
 }
 
-/** Whether `artifact` is the notes of the notes run `session`: the same agent, integration and conversation. */
+/** Whether `artifact` is the notes of the notes run `session`: the same agent and conversation or meeting. */
 export function isNotesOfRun(artifact: Pick<ArtifactAudience, 'notesSource'>, session: ArtifactReachSession): boolean {
   const notes = artifact.notesSource
   const run = session.notesSource
-  return (
-    !!notes &&
-    !!run &&
-    notes.agentId === session.agentId &&
-    notes.integrationId === run.integrationId &&
-    notes.conversationId === run.conversationId
-  )
+  return !!notes && !!run && sameNotesSource(notes, artifactNotesSourceOf(session.agentId, run))
 }
 
 /** §7.2: an agent sees only what the session's whole audience may see; `sessionOwner` is a private session's owner as a member. */
@@ -201,10 +225,11 @@ export function artifactAudienceFromSession(
   initiator: ArtifactInitiator
 ): ArtifactAudience {
   const base = { orgId: session.orgId, externalProvider: null, externalScopeId: null, editorsAgentId: null }
-  // Notes have no owner and are organization owners' only, recording their source (notes.md §5).
+  // Notes have no owner and are organization owners' only, recording their source (notes.md §5); a meeting's add its members (meeting-notetaker.md §6).
   if (initiator.kind === 'notes' && session.notesSource) {
-    const notesSource = { agentId: session.agentId, ...session.notesSource }
-    return { ...base, visibility: 'private', ownerIdentity: null, notesSource }
+    const notesSource = artifactNotesSourceOf(session.agentId, session.notesSource)
+    const members = session.notesSource.kind === 'meeting' ? { notesMembers: session.notesSource.memberUserIds } : {}
+    return { ...base, visibility: 'private', ownerIdentity: null, notesSource, ...members }
   }
   if (initiator.kind === 'trigger' && initiator.headless) {
     // No conversation to copy: private to the creator, or organization owners only when the creator is unknown.

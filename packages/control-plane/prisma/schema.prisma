@@ -5619,6 +5619,7 @@ model Artifact {
   forkedFromArtifactId  String?               @db.Uuid
   forkedFromRevision    Int?
   // Notes (notes.md §5): the agent, the bot's integration, the conversation and its kind; all null otherwise.
+  // A meeting's notes (meeting-notetaker.md §6): kind `meeting`, no integration, the meetingId as the conversation.
   notesAgentId          String?               @db.Uuid
   notesIntegrationId    String?               @db.Uuid
   notesConversationId   String?
@@ -5640,11 +5641,13 @@ model Artifact {
   createdAt             DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime              @default(now()) @db.Timestamptz(3)
 
-  revisions ArtifactRevision[]
-  shares    ArtifactShare[]
-  access    ArtifactAccess[]
-  folder    ArtifactFolder?    @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  revisions    ArtifactRevision[]
+  shares       ArtifactShare[]
+  access       ArtifactAccess[]
+  notesMembers ArtifactNotesMember[]
+  folder       ArtifactFolder?       @relation(fields: [folderId], references: [id], onDelete: SetNull)
 
+  // Meeting notes have no integration, so the migration adds a partial unique index on (orgId, notesAgentId, notesConversationId) for them.
   @@unique([orgId, notesAgentId, notesIntegrationId, notesConversationId], map: "artifact_notes_source_key")
   @@index([orgId, updatedAt(sort: Desc), id(sort: Desc)])
   @@index([orgId, externalProvider, externalScopeId])
@@ -5654,6 +5657,19 @@ model Artifact {
   @@index([forkedFromArtifactId])
   @@index([folderId])
   @@map("artifact")
+}
+
+// A member who reads a meeting's notes beside organization owners, read only (meeting-notetaker.md §6, D9).
+model ArtifactNotesMember {
+  artifactId String   @db.Uuid
+  userId     String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  artifact Artifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+
+  @@id([artifactId, userId])
+  @@index([userId])
+  @@map("artifact_notes_member")
 }
 
 // A folder of artifacts (artifacts.md §4.1, §15): an owner, a list and general access like an artifact's, and a parent.

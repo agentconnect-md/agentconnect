@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { MAX_WORKSPACE_DOWNLOAD_BYTES } from './workspace.js'
+import { MeetingState } from '../meetings.js'
 
 // A notes page's source conversation (notes.md §7.3): C→D REQ → REP, read through the bot's connection and stored nowhere.
 
@@ -92,3 +93,44 @@ export const NotesSourceMediaSlice = z.union([
   z.object({ refused: NotesSourceMediaRefusal })
 ])
 export type NotesSourceMediaSlice = z.infer<typeof NotesSourceMediaSlice>
+
+// A meeting notes page's transcript (meeting-notetaker.md §6): C→D REQ → REP, only to a daemon advertising MEETING_TRANSCRIPT_READS_FEATURE.
+
+export const NOTES_SOURCE_MEETING_PAGE_MAX = 200
+export const MEETING_TRANSCRIPT_SPEAKER_MAX = 128
+export const MEETING_TRANSCRIPT_TEXT_MAX = 4000
+
+/** C→D REQ: one page of a meeting's stored transcript, newest first. */
+export const NotesSourceMeetingReq = z.object({
+  agentId: z.uuid(),
+  meetingId: z.uuid(),
+  cursor: z.string().min(1).max(2048).optional(),
+  limit: z.number().int().min(1).max(NOTES_SOURCE_MEETING_PAGE_MAX).optional()
+})
+export type NotesSourceMeetingReq = z.infer<typeof NotesSourceMeetingReq>
+
+/** One transcribed chunk: its time span, the caption speaker it overlaps most if any, and the text. */
+export const MeetingTranscriptSegment = z.object({
+  seq: z.number().int().min(1),
+  at: z.iso.datetime(),
+  endAt: z.iso.datetime(),
+  speaker: z.string().max(MEETING_TRANSCRIPT_SPEAKER_MAX).optional(),
+  text: z.string().max(MEETING_TRANSCRIPT_TEXT_MAX)
+})
+export type MeetingTranscriptSegment = z.infer<typeof MeetingTranscriptSegment>
+
+/** D→C REP: a page with the spans not transcribed and the meeting's state, or a refusal (a meeting the daemon does not hold). */
+export const NotesSourceMeetingPage = z.union([
+  z.object({
+    segments: z.array(MeetingTranscriptSegment).max(NOTES_SOURCE_MEETING_PAGE_MAX),
+    nextCursor: z.string().min(1).max(2048).optional(),
+    gaps: z
+      .array(z.object({ from: z.iso.datetime(), to: z.iso.datetime() }))
+      .max(NOTES_SOURCE_MEETING_PAGE_MAX)
+      .optional(),
+    state: MeetingState,
+    title: z.string().min(1).max(512).optional()
+  }),
+  z.object({ refused: z.string().min(1).max(64) })
+])
+export type NotesSourceMeetingPage = z.infer<typeof NotesSourceMeetingPage>

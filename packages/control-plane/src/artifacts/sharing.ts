@@ -43,7 +43,13 @@ function ownSharingOf(record: OwnSharingRecord, ownerIsMember?: boolean): OwnSha
 
 /** The record's sharing with the folders above it, as the role function reads it. */
 export function sharingOf(record: SharedObjectRecord, ownerIsMember?: boolean): ArtifactSharing {
-  return { ...ownSharingOf(record, ownerIsMember), folders: record.folders.map((folder) => ownSharingOf(folder)) }
+  // A meeting's notes members view the notes themselves and nothing above them (meeting-notetaker.md §6).
+  const members = 'notesMembers' in record ? (record as Pick<ArtifactRecord, 'notesMembers'>).notesMembers : undefined
+  return {
+    ...ownSharingOf(record, ownerIsMember),
+    ...(members?.length ? { readers: members.map((userId) => `user:${userId}`) } : {}),
+    folders: record.folders.map((folder) => ownSharingOf(folder))
+  }
 }
 
 /** The folders above the record the viewer can view, nearest first, stopping at the first they cannot (§15: no breadcrumbs past it). */

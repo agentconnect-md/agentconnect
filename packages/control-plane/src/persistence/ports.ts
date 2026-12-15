@@ -73,8 +73,7 @@ import type {
   CapabilityAskers,
   CapabilityDecider,
   CapabilityKind,
-  CapabilityRequestStatus,
-  NotesSource
+  CapabilityRequestStatus
 } from '@agentconnect.md/protocol'
 import type {
   CodeHostReviewLockReason,
@@ -115,7 +114,8 @@ import type {
   ArtifactAudience,
   ArtifactNotesSource,
   ArtifactReachSession,
-  ArtifactViewer
+  ArtifactViewer,
+  SessionNotesSource
 } from '../authorization/artifact-policy.js'
 import type {
   ArtifactAccessEntry,
@@ -1224,8 +1224,8 @@ export interface ArtifactListFilter {
   publiclyShared?: boolean
   /** Only artifacts directly in this folder; null keeps those at their owner's top level (§15). */
   folderId?: string | null
-  /** `false` leaves notes out; an object keeps notes only, of one kind when given (notes.md §7.2). */
-  notes?: false | { kind?: 'group' | 'direct' }
+  /** `false` leaves notes out; an object keeps notes only, of one kind when given, and no meeting's with `meetings: false` (notes.md §7.2). */
+  notes?: false | { kind?: 'group' | 'direct' | 'meeting'; meetings?: boolean }
 }
 
 /** The copied audiences an organization's artifacts name, so a viewer can be resolved for all of them at once. */
@@ -2577,8 +2577,8 @@ export interface EventSessionInput {
    *  already resolved). Absent ⇒ the row is classified `org` with no owner —
    *  the pre-visibility behavior, kept for internal callers and fixtures. */
   classification?: SessionClassification
-  /** A notes run's validated source conversation (notes.md §5); recorded when the row is first inserted, never after. */
-  notesSource?: NotesSource
+  /** A notes run's validated source (notes.md §5, meeting-notetaker.md §6); recorded when the row is first inserted, never after. */
+  notesSource?: SessionNotesSource
   at: Date
 }
 
@@ -2746,8 +2746,8 @@ export interface SessionMetaRecord {
   classifiedPolicyRev: bigint | null
   /** The schedule a `schedule` row takes its audience from (§4.6); null once it is gone, and on every other tier. */
   cronId: string | null
-  /** The source conversation of a notes run (notes.md §5); null or absent for every other session. */
-  notesSource?: NotesSource | null
+  /** The source of a notes run (notes.md §5, meeting-notetaker.md §6); null or absent for every other session. */
+  notesSource?: SessionNotesSource | null
   /** Retention GC (#485): when the owning daemon deleted this session's local
    *  content. Non-null ⇒ the transcript is gone for good and `/messages` has
    *  nothing left to proxy; the metadata here is the whole remaining record. */

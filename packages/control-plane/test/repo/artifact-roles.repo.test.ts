@@ -71,6 +71,8 @@ interface Row {
   entries?: Array<[ArtifactPrincipal, ArtifactRole]>
   /** The seeded folder it is in. */
   folder?: string
+  /** A meeting's notes members, by user id (meeting-notetaker.md §6). */
+  members?: string[]
 }
 
 const rows: Record<string, Row> = {
@@ -91,7 +93,9 @@ const rows: Record<string, Row> = {
   editorsA2: { owner: 'user:vera', entries: [[{ kind: 'agentEditors', agentId: A2 }, 'editor']] },
   listedOrganization: { owner: 'user:vera', access: 'organization', listed: true },
   aliceListed: { owner: 'user:alice', access: 'organization', listed: true },
-  linkForBob: { owner: 'user:vera', access: 'link', entries: [[{ kind: 'identity', identity: 'user:bob' }, 'viewer']] }
+  linkForBob: { owner: 'user:vera', access: 'link', entries: [[{ kind: 'identity', identity: 'user:bob' }, 'viewer']] },
+  meetingForBob: { owner: null, members: ['bob'] },
+  meetingForAliceAndVera: { owner: null, members: ['alice', 'vera'] }
 }
 
 const principalColumns = (principal: ArtifactPrincipal) => {
@@ -141,7 +145,8 @@ async function seed(
         generalAccessRole: row.role ?? 'viewer',
         listed: row.listed ?? false,
         ...(row.scope ? { externalProvider: 'slack', externalScopeId: row.scope, visibility: 'external' } : {}),
-        access: { create: entryRows(row.entries) }
+        access: { create: entryRows(row.entries) },
+        ...(row.members ? { notesMembers: { create: row.members.map((userId) => ({ userId })) } } : {})
       }
     })
   }
@@ -232,7 +237,7 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
     })
     // An organization owner holds what has no owner and they can view (D21), and is in every agent's editors.
     expect(got.olga).toEqual({
-      mine: ['editorsA1', 'ownerlessOrganization', 'restrictedOwnerless'],
+      mine: ['editorsA1', 'meetingForAliceAndVera', 'meetingForBob', 'ownerlessOrganization', 'restrictedOwnerless'],
       shared: ['aliceListed', 'conversationS2', 'editorsA2', 'listedOrganization', 'organization', 'wholeOrgGroup'],
       org: listed
     })

@@ -10,12 +10,13 @@ import type {
   ArtifactRevision
 } from '../../generated/prisma/client.js'
 import { Prisma } from '../../generated/prisma/client.js'
-import type {
-  ArtifactAudience,
-  ArtifactNotesSource,
-  ArtifactReachSession,
-  ArtifactViewer,
-  ArtifactVisibility
+import {
+  artifactNotesSourceOf,
+  type ArtifactAudience,
+  type ArtifactNotesSource,
+  type ArtifactReachSession,
+  type ArtifactViewer,
+  type ArtifactVisibility
 } from '../../authorization/artifact-policy.js'
 import {
   MAX_FOLDER_DEPTH,
@@ -110,6 +111,7 @@ export const CHAIN_ROWS = {
 /** The relations every artifact read includes, so decisions always see the list and the folders above (artifacts.md §4.1). */
 export const WITH_ACCESS = {
   access: { orderBy: { createdAt: 'asc' } },
+  notesMembers: { select: { userId: true }, orderBy: { createdAt: 'asc' } },
   // The artifact's own folder is at depth 0 of its closure, so the chain is depths 0 to MAX_FOLDER_DEPTH - 1.
   folder: { include: { ancestry: { ...CHAIN_ROWS, where: { depth: { lt: MAX_FOLDER_DEPTH } } } } }
 } as const satisfies Prisma.ArtifactInclude
@@ -170,26 +172,46 @@ export function toArtifact(row: ArtifactRow): ArtifactRecord {
     latestRevision: row.latestRevision,
     forkedFromArtifactId: row.forkedFromArtifactId,
     forkedFromRevision: row.forkedFromRevision,
-    notesSource:
-      row.notesAgentId && row.notesIntegrationId && row.notesConversationId && row.notesKind
-        ? {
-            agentId: row.notesAgentId,
-            integrationId: row.notesIntegrationId,
-            conversationId: row.notesConversationId,
-            kind: row.notesKind as ArtifactNotesSource['kind']
-          }
-        : null,
+    notesSource: notesSourceOf(row),
+    ...(row.notesMembers.length > 0 ? { notesMembers: row.notesMembers.map((member) => member.userId) } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   }
 }
 
-/** The columns that name one source's notes (notes.md §5). */
-const notesWhere = (source: ArtifactNotesSource) => ({
-  notesAgentId: source.agentId,
-  notesIntegrationId: source.integrationId,
-  notesConversationId: source.conversationId
-})
+/** A row's notes source: an archived conversation, or a meeting with no integration and its id as the conversation. */
+function notesSourceOf(row: ArtifactRow): ArtifactNotesSource | null {
+  const { notesAgentId: agentId, notesIntegrationId: integrationId, notesConversationId: conversationId } = row
+  if (!agentId || !conversationId) return null
+  if (row.notesKind === 'meeting') return { agentId, kind: 'meeting', meetingId: conversationId }
+  if (!integrationId || (row.notesKind !== 'group' && row.notesKind !== 'direct')) return null
+  return { agentId, integrationId, conversationId, kind: row.notesKind }
+}
+
+/** The columns that name one source's notes (notes.md §5, meeting-notetaker.md §6). */
+const notesWhere = (source: ArtifactNotesSource) =>
+  source.kind === 'meeting'
+    ? {
+        notesAgentId: source.agentId,
+        notesIntegrationId: null,
+        notesConversationId: source.meetingId,
+        notesKind: 'meeting'
+      }
+    : {
+        notesAgentId: source.agentId,
+        notesIntegrationId: source.integrationId,
+        notesConversationId: source.conversationId
+      }
+
+/** The user ids among the viewer's identities, which a meeting's notes member list names. */
+const viewerUserIds = (viewer: ArtifactViewer): string[] =>
+  [...viewer.identitySet].flatMap((identity) => (identity.startsWith('user:') ? [identity.slice('user:'.length)] : []))
+
+/** Meeting notes whose member list names the viewer (meeting-notetaker.md §6); none when the viewer has no user id. */
+function notesMemberArm(viewer: ArtifactViewer): Prisma.ArtifactWhereInput[] {
+  const userIds = viewerUserIds(viewer)
+  return userIds.length > 0 ? [{ notesMembers: { some: { userId: { in: userIds } } } }] : []
+}
 
 function toRevision(row: ArtifactRevision): ArtifactRevisionRecord {
   return {
@@ -331,6 +353,7 @@ export function artifactViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereI
   if (providers.length > 0 && scopes.length > 0) {
     arms.push({ visibility: 'external', externalProvider: { in: providers }, externalScopeId: { in: scopes } })
   }
+  arms.push(...notesMemberArm(viewer))
   return { orgId: viewer.orgId, OR: arms }
 }
 
@@ -407,7 +430,7 @@ export function artifactRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWh
   // Any one source anywhere in the chain gives a role, so a role exists exactly when one arm holds on the item or a folder above.
   return {
     orgId: viewer.orgId,
-    OR: [...ownRoleArms(viewer), { folder: { is: { ancestry: inheritedWhere(viewer, 0) } } }]
+    OR: [...ownRoleArms(viewer), ...notesMemberArm(viewer), { folder: { is: { ancestry: inheritedWhere(viewer, 0) } } }]
   }
 }
 
@@ -521,6 +544,8 @@ export function artifactFilterWhere(filter: ArtifactListFilter): Prisma.Artifact
       latestRevision: { gt: 0 },
       ...(filter.notes.kind ? { notesKind: filter.notes.kind } : {})
     })
+    // With meetings off, meeting notes are not listed (meeting-notetaker.md §8.1); NOT drops nulls, which notes never have.
+    if (filter.notes.meetings === false) where.push({ NOT: { notesKind: 'meeting' } })
   }
   return where
 }
@@ -532,7 +557,7 @@ export function artifactReachWhere(
 ): Prisma.ArtifactWhereInput | null {
   // A notes run reaches its own notes and nothing else (notes.md §5).
   if (session.notesSource)
-    return { orgId: session.orgId, ...notesWhere({ agentId: session.agentId, ...session.notesSource }) }
+    return { orgId: session.orgId, ...notesWhere(artifactNotesSourceOf(session.agentId, session.notesSource)) }
   switch (session.visibility) {
     case 'private':
       return sessionOwner && sessionOwner.orgId === session.orgId ? artifactViewWhere(sessionOwner) : null
@@ -793,7 +818,10 @@ export class PgArtifactRepo implements ArtifactRepo {
           ? {
               ...notesWhere(artifact.notesSource),
               notesKind: artifact.notesSource.kind,
-              folderId: await notesFolderId(tx, artifact.orgId)
+              folderId: await notesFolderId(tx, artifact.orgId),
+              ...(artifact.notesMembers?.length
+                ? { notesMembers: { create: [...new Set(artifact.notesMembers)].map((userId) => ({ userId })) } }
+                : {})
             }
           : {})
       }

@@ -96,6 +96,10 @@ import {
   NotesSourceMessagesReq,
   NOTES_SOURCE_PAGE_DEFAULT,
   NOTES_SOURCE_PAGE_MAX,
+  NOTES_SOURCE_MEETING_PAGE_MAX,
+  MeetingState,
+  MeetingTranscriptSegment,
+  NotesSourceMeetingReq,
   PersonRemarkName
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
@@ -5738,11 +5742,14 @@ export const ArtifactDto = z.object({
   notes: z
     .boolean()
     .describe(
-      'True when the artifact is the notes of an archived conversation (notes.md); the console shows it with no remote image.'
+      'True when the artifact is the notes of an archived conversation or a meeting (notes.md); the console shows it with no remote image.'
     ),
-  /** Notes only: the agent that writes them, the integration whose archive holds the conversation, and its kind. */
+  /** Notes only: the agent that writes them, the integration whose archive holds the conversation and its kind, or a meeting with no integration. */
   notesSource: z
-    .object({ agentId: z.string(), integrationId: z.string(), kind: z.enum(['group', 'direct']) })
+    .discriminatedUnion('kind', [
+      z.object({ agentId: z.string(), integrationId: z.string(), kind: z.enum(['group', 'direct']) }),
+      z.object({ agentId: z.string(), integrationId: z.null(), kind: z.literal('meeting'), meetingId: z.string() })
+    ])
     .nullable(),
   /** Ready revisions, newest first. */
   revisions: z.array(ArtifactRevisionSummaryDto)
@@ -5804,17 +5811,21 @@ export const OrgArtifactPageDto = z.object({
 export const NotesListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
   cursor: z.string().min(1).max(200).optional(),
-  /** Only notes of group conversations, or of direct ones. */
-  kind: z.enum(['group', 'direct']).optional()
+  /** Only notes of group conversations, of direct ones, or of meetings. */
+  kind: z.enum(['group', 'direct', 'meeting']).optional()
 })
 export const NotesEntryDto = z.object({
   artifactId: z.string().uuid(),
   /** The notes' title: the source conversation's name until a person renames them. */
   title: z.string(),
   agentId: z.string().uuid(),
-  integrationId: z.string().uuid(),
+  /** The bot's integration for an archived conversation; null for a meeting. */
+  integrationId: z.string().uuid().nullable(),
+  /** The archived conversation's id, or a meeting's `meetingId`. */
   conversationId: z.string(),
-  kind: z.enum(['group', 'direct']),
+  kind: z.enum(['group', 'direct', 'meeting']),
+  /** Meeting notes only: the meeting, as the agent's daemon records it. */
+  meetingId: z.string().uuid().optional(),
   latestRevision: z.number().int(),
   /** When the latest revision was written. */
   writtenAt: z.string()
@@ -5828,6 +5839,22 @@ export const NotesSourceMediaParams = ArtifactParams.extend({ messageId: z.strin
 export const NotesSourceQuery = z.object({
   limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
   cursor: NotesSourceMessagesReq.shape.cursor
+})
+export const NotesTranscriptQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_MEETING_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
+  cursor: NotesSourceMeetingReq.shape.cursor
+})
+export const NotesTranscriptPageDto = z.object({
+  /** Newest first: each transcribed span with its caption speaker when one overlapped it. */
+  segments: z.array(MeetingTranscriptSegment),
+  /** Pass back as `cursor` for earlier segments; absent on the last page. */
+  nextCursor: z.string().optional(),
+  /** Spans of the meeting that were not transcribed, as ISO times. */
+  gaps: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
+  /** The meeting's state as its daemon holds it. */
+  state: MeetingState,
+  /** The meeting's title, when the daemon has one. */
+  title: z.string().optional()
 })
 export const NotesSourceMessageDto = NotesSourceMessage.extend({
   /** The organization's remark for a human sender, shown in place of `senderName`, which stays the platform's. */
