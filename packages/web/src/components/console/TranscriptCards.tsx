@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { usePendingAction } from '@/components/console/PendingActions'
 import { type ElicitAnswerValue, type ElicitFieldSpec } from '@/lib/data'
-import { Icon } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 import { foldCustomAnswers, planLabel, typedInvalidReason } from '@/components/console/session-work'
 import type { FmtStep } from '@/components/console/transcript-steps'
 import { isImeKey } from '@/lib/ime'
@@ -646,14 +646,14 @@ export function ElicitationCard({ step, onAnswer }: { step: FmtStep; onAnswer?: 
                 )
               })}
               <div className={ELICIT_ACTIONS}>
-                <button
-                  type="button"
-                  className="dsbtn dsbtn-primary xs"
+                <Button
+                  variant="primary"
+                  size="xs"
                   disabled={!onAnswer || rows.some((f) => !!rowInvalidReason(f, companionOf(fields, f), drafts, picks))}
                   onClick={() => onAnswer?.(formAnswer(fields, drafts, picks))}
                 >
                   {t('submitAnswers')}
-                </button>
+                </Button>
                 <button
                   type="button"
                   className={ELICIT_CHIP}
@@ -693,14 +693,14 @@ export function ElicitationCard({ step, onAnswer }: { step: FmtStep; onAnswer?: 
                 </span>
               )}
               <div className={ELICIT_ACTIONS}>
-                <button
-                  type="button"
-                  className="dsbtn dsbtn-primary xs"
+                <Button
+                  variant="primary"
+                  size="xs"
                   disabled={!onAnswer || !!invalid}
                   onClick={() => onAnswer?.(elicit.number ? Number(draft) : draft)}
                 >
                   {t('submit')}
-                </button>
+                </Button>
                 <button
                   type="button"
                   className={ELICIT_CHIP}
@@ -749,14 +749,14 @@ export function ElicitationCard({ step, onAnswer }: { step: FmtStep; onAnswer?: 
               {/* Only a multi-select has anything to submit — a single-choice card answers on the tap. */}
               {multi && (
                 <div className={ELICIT_ACTIONS}>
-                  <button
-                    type="button"
-                    className="dsbtn dsbtn-primary xs"
+                  <Button
+                    variant="primary"
+                    size="xs"
                     disabled={!onAnswer || !complete}
                     onClick={() => onAnswer?.(picked)}
                   >
                     {t('confirm')}
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { Icon } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 import { saveBlob } from '@/lib/shared-file'
 import { useOrgs } from '@/lib/org-context'
 import { msTeamsApi } from './api'
@@ -112,14 +112,9 @@ export function AppPackageActions({
       )}
       <div className="flex flex-col gap-2 desktop:flex-row">
         {current === false && connected && canWrite && (
-          <button
-            type="button"
-            className="dsbtn sm dsbtn-primary flex-none"
-            disabled={updating}
-            onClick={() => void update()}
-          >
+          <Button variant="primary" size="sm" className="flex-none" disabled={updating} onClick={() => void update()}>
             {updating ? t('appPackage.updating') : t('appPackage.update')}
-          </button>
+          </Button>
         )}
         <AppPackageButton
           integrationId={integrationId}

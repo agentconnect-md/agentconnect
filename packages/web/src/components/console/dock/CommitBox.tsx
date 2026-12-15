@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react'
 import { useTranslations } from 'next-intl'
 import { Spinner } from '@/components/marks'
-import { Icon } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 import { gitWriteFailureText, gitWriteRequestFailureText } from '@/components/console/dock/git-write'
 import {
   ApiError,
@@ -247,31 +247,33 @@ export function CommitBox({
         </div>
       ) : null}
       <div className="flex items-center gap-2">
-        <button
-          type="button"
+        <Button
           data-commit-submit=""
-          className="dsbtn dsbtn-primary sm min-w-0 flex-1 disabled:pointer-events-none disabled:opacity-50"
+          variant="primary"
+          size="sm"
+          className="min-w-0 flex-1 disabled:pointer-events-none disabled:opacity-50"
           disabled={busy !== null || nothingStaged || blank}
           title={nothingStaged ? t('nothingStaged') : blank ? t('writeMessageFirst') : t('commitChanges')}
           onClick={() => void commit(false)}
         >
           {busy === 'commit' ? <Spinner size={13} /> : <Icon name="git-commit-horizontal" size={14} />}
           <span className="truncate">{commitLabel}</span>
-        </button>
+        </Button>
         {/* Withheld rather than drawn to fail: the status already says this branch cannot be pushed, and the daemon would answer the press with exactly that. */}
         {pushHint ? null : (
-          <button
-            type="button"
+          <Button
             data-commit-push=""
-            className="dsbtn dsbtn-secondary sm flex-none disabled:pointer-events-none disabled:opacity-50"
+            variant="secondary"
+            size="sm"
+            className="flex-none disabled:pointer-events-none disabled:opacity-50"
             disabled={busy !== null || nothingStaged || blank}
-            aria-label={t('commitAndPush')}
+            ariaLabel={t('commitAndPush')}
             title={t('commitAndPushTitle')}
             onClick={() => void commit(true)}
           >
             {busy === 'push' ? <Spinner size={13} /> : <Icon name="arrow-up-from-line" size={14} />}
             <span>{t('push')}</span>
-          </button>
+          </Button>
         )}
       </div>
       {pushHint ? (

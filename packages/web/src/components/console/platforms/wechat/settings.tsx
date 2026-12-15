@@ -35,9 +35,9 @@ function RowActions({ bot, canWrite }: { bot: BotDto; canWrite: boolean }) {
   const t = useTranslations('Platforms.wechat.settings')
   const { select } = useContext(SettingsContext)
   return canWrite && boundAgentId(bot) ? (
-    <button className="dsbtn sm dsbtn-secondary" onClick={() => select(bot.id)}>
+    <Button variant="secondary" size="sm" onClick={() => select(bot.id)}>
       {t('reconnect')}
-    </button>
+    </Button>
   ) : null
 }
 
