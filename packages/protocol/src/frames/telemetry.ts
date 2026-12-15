@@ -13,12 +13,36 @@ import { RuntimeStrategyEntries, SessionStayedHomeReason } from './executor.js'
  * capability feed; `heartbeat` drives the watchdog.
  */
 
-// The source conversation a notes run writes for (notes.md §5): its bot's integration, the conversation and its kind.
-export const NotesSource = z.object({
+// An archived conversation a notes run writes for (notes.md §5): its bot's integration, the conversation and its kind.
+export const NotesArchiveSource = z.object({
   integrationId: z.string().uuid(),
   conversationId: z.string().min(1).max(512),
   kind: z.enum(['group', 'direct'])
 })
+export type NotesArchiveSource = z.infer<typeof NotesArchiveSource>
+
+/** The person who started a meeting's join (meeting-notetaker.md §5): a console user, or a chat member on one of the agent's bots. */
+export const NotesMeetingRequester = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('console'), userId: z.string().min(1).max(256) }),
+  z.object({
+    kind: z.literal('member'),
+    platform: z.string().min(1).max(64),
+    integrationId: z.string().uuid(),
+    userId: z.string().min(1).max(256)
+  })
+])
+export type NotesMeetingRequester = z.infer<typeof NotesMeetingRequester>
+
+// A meeting a notes run writes for (meeting-notetaker.md §6); sent only to a CP advertising `notes-meeting-v1`.
+export const NotesMeetingSource = z.object({
+  kind: z.literal('meeting'),
+  meetingId: z.uuid(),
+  requester: NotesMeetingRequester.optional()
+})
+export type NotesMeetingSource = z.infer<typeof NotesMeetingSource>
+
+/** The source a notes run writes for: an archived conversation or a meeting. */
+export const NotesSource = z.discriminatedUnion('kind', [NotesArchiveSource, NotesMeetingSource])
 export type NotesSource = z.infer<typeof NotesSource>
 
 export const Heartbeat = z.object({

@@ -271,7 +271,9 @@ import {
   NotesSourceMessagesReq,
   NotesSourceMessagesPage,
   NotesSourceMediaReq,
-  NotesSourceMediaSlice
+  NotesSourceMediaSlice,
+  NotesSourceMeetingReq,
+  NotesSourceMeetingPage
 } from './frames/notes-source.js'
 import { SandboxKeepAliveReq, SandboxKeepAlive } from './frames/sandbox-keepalive.js'
 import {
@@ -753,6 +755,9 @@ export const FRAME_SCHEMAS = {
   // One slice of a source message's media, only to a daemon advertising NOTES_SOURCE_MEDIA_FEATURE.
   'notes/source/media': NotesSourceMediaReq,
   'notes/source/media/slice': NotesSourceMediaSlice,
+  // A meeting notes page's transcript (meeting-notetaker.md §6), only to a daemon advertising MEETING_TRANSCRIPT_READS_FEATURE.
+  'notes/source/meeting': NotesSourceMeetingReq,
+  'notes/source/meeting/page': NotesSourceMeetingPage,
   // ── sandbox keep-alive: an open console page renewing a lease on its agent's pod.
   'sandbox/keepalive': SandboxKeepAliveReq,
   'sandbox/keepalive/result': SandboxKeepAlive,
@@ -1180,6 +1185,8 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('notes/source/messages/page', FRAME_SCHEMAS['notes/source/messages/page']),
   frame('notes/source/media', FRAME_SCHEMAS['notes/source/media']),
   frame('notes/source/media/slice', FRAME_SCHEMAS['notes/source/media/slice']),
+  frame('notes/source/meeting', FRAME_SCHEMAS['notes/source/meeting']),
+  frame('notes/source/meeting/page', FRAME_SCHEMAS['notes/source/meeting/page']),
   frame('sandbox/keepalive', FRAME_SCHEMAS['sandbox/keepalive']),
   frame('sandbox/keepalive/result', FRAME_SCHEMAS['sandbox/keepalive/result']),
   frame('memory/channels', FRAME_SCHEMAS['memory/channels']),

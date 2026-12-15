@@ -7,6 +7,10 @@ export const MEETINGS_FEATURE = 'meetings-v1'
 export const MEETING_JOIN_FEATURE = 'meeting-join-v1'
 /** A Computer's meeting tools on its `/mcp` (§4.1), reachable only with a token that names the meeting. */
 export const COMPUTER_MEETING_FEATURE = 'computer-meeting-v1'
+/** The CP files meeting notes (§6): advertised only while `MEETINGS_ENABLED` is on and artifacts exist; a daemon starts no meeting notes run without it. */
+export const NOTES_MEETING_FEATURE = 'notes-meeting-v1'
+/** A daemon that answers `notes/source/meeting`; the CP proxies a transcript read only to one reporting it. */
+export const MEETING_TRANSCRIPT_READS_FEATURE = 'meeting-transcript-reads-v1'
 
 /** The only host a meeting link may name; the browser opens the URL rebuilt from the code, never the one given. */
 export const MEET_HOST = 'meet.google.com'

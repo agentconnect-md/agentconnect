@@ -9,7 +9,8 @@
  *
  * Runs over the `InMemoryDaemonStub` against real Testcontainers Postgres.
  */
-import { MEETINGS_FEATURE } from '@agentconnect.md/protocol/meetings'
+import { MEETINGS_FEATURE, NOTES_MEETING_FEATURE } from '@agentconnect.md/protocol/meetings'
+import type { ArtifactService } from '../../src/artifacts/service.js'
 import { describe, it, expect, vi } from 'vitest'
 import {
   AGENT_MEMORY_STORE_V1_FEATURE,
@@ -171,6 +172,26 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
     if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
     expect(ok.payload.serverFeatures?.includes(MEETINGS_FEATURE)).toBe(enabled)
   })
+
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true]
+  ])(
+    'advertises notes-meeting-v1 only with the switch on and artifacts (switch %s, artifacts %s)',
+    async (on, store) => {
+      await seedReconcileState()
+      const h = buildWsHarness(prisma)
+      if (on) h.deps.meetingsEnabled = true
+      if (store) h.deps.artifacts = { foldersServed: () => true } as unknown as ArtifactService
+      const { stub } = await authThenAwaitOk(h)
+      stub.inject('register', registerPayload(), { id: REG_ID })
+      const ok = await stub.expectFrame('register/ok')
+      if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
+      expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_FEATURE)).toBe(on && store)
+    }
+  )
 
   it('after auth/ok, register → register/ok with the seeded reconcile snapshot', async () => {
     await seedReconcileState()

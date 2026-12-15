@@ -42,6 +42,7 @@ import {
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
 import {
   isNotesOfRun,
+  artifactNotesSourceOf,
   artifactAudienceFromSession,
   type ArtifactInitiator,
   type ArtifactReachSession,
@@ -1044,7 +1045,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       try {
         // A notes run that names no artifact replaces its source's notes when they exist, so a conversation keeps one document.
         const notes = session.notesSource
-          ? await artifacts.findNotes(orgId, { agentId: agent.id, ...session.notesSource })
+          ? await artifacts.findNotes(orgId, artifactNotesSourceOf(agent.id, session.notesSource))
           : null
         if (req.artifactId === undefined && notes) {
           result = await artifacts.appendRevision(orgId, notes.id, revision, limits)

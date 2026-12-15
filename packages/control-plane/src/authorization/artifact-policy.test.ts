@@ -454,3 +454,68 @@ describe('notes (notes.md §5)', () => {
     expect(isNotesOfRun(notes, run({ notesSource: null }))).toBe(false)
   })
 })
+
+describe('meeting notes (meeting-notetaker.md §6)', () => {
+  const MEETING = '00000000-0000-4000-8000-0000000000aa'
+  const run = (patch: Partial<ArtifactReachSession> = {}): ArtifactOriginSession => ({
+    orgId: ORG,
+    agentId: A1,
+    visibility: 'schedule',
+    ownerIdentity: null,
+    externalProvider: null,
+    externalScopeId: null,
+    externalResolution: null,
+    notesSource: { kind: 'meeting', meetingId: MEETING, memberUserIds: ['alice'] },
+    ...patch
+  })
+
+  it('gives a meeting’s notes no owner, its source without the session’s members, and those members to read them', () => {
+    const derived = artifactAudienceFromSession(run(), { kind: 'notes' })
+    expect(derived).toEqual(
+      audience({
+        visibility: 'private',
+        notesSource: { agentId: A1, kind: 'meeting', meetingId: MEETING },
+        notesMembers: ['alice']
+      })
+    )
+    expect(VIEWERS.filter((viewer) => canViewArtifact(derived, viewers[viewer]))).toEqual(['alice', 'olga'])
+  })
+
+  it('lets a member read and do nothing else', () => {
+    const notes = artifactAudienceFromSession(run(), { kind: 'notes' })
+    const alice = viewers.alice
+    expect(canActOnArtifact(ArtifactAction.View, notes, alice)).toBe(true)
+    for (const action of Object.values(ArtifactAction).filter((a) => a !== ArtifactAction.View)) {
+      expect([action, canActOnArtifact(action, notes, alice)]).toEqual([action, false])
+    }
+    // An organization owner keeps every right they had.
+    expect(canActOnArtifact(ArtifactAction.ShareOrg, notes, viewers.olga)).toBe(true)
+    expect(canActOnArtifact(ArtifactAction.Delete, notes, viewers.olga)).toBe(true)
+  })
+
+  it('lets a meeting’s run reach its own notes, never an archive’s or another meeting’s', () => {
+    const notes = artifactAudienceFromSession(run(), { kind: 'notes' })
+    expect(isNotesOfRun(notes, run())).toBe(true)
+    // Members are the session's, not part of the source.
+    expect(isNotesOfRun(notes, run({ notesSource: { kind: 'meeting', meetingId: MEETING, memberUserIds: [] } }))).toBe(
+      true
+    )
+    const other = '00000000-0000-4000-8000-0000000000bb'
+    expect(
+      agentCanReachArtifact(notes, run({ notesSource: { kind: 'meeting', meetingId: other, memberUserIds: [] } }))
+    ).toBe(false)
+    expect(agentCanReachArtifact(notes, run({ agentId: A2 }))).toBe(false)
+    const archive = { integrationId: MEETING, conversationId: MEETING, kind: 'group' } as const
+    expect(agentCanReachArtifact(notes, run({ notesSource: archive }))).toBe(false)
+    expect(isNotesOfRun(audience({ visibility: 'private', notesSource: { agentId: A1, ...archive } }), run())).toBe(
+      false
+    )
+  })
+
+  it('lets a member’s own private session reach the notes they read', () => {
+    const notes = artifactAudienceFromSession(run(), { kind: 'notes' })
+    const own = run({ visibility: 'private', notesSource: null })
+    expect(agentCanReachArtifact(notes, own, viewers.alice)).toBe(true)
+    expect(agentCanReachArtifact(notes, own, viewers.bob)).toBe(false)
+  })
+})

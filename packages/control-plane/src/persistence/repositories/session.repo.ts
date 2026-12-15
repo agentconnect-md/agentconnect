@@ -13,9 +13,9 @@ import {
   isCoordinatorCoordinate,
   type CodeHostProvider,
   type Platform,
-  type SessionStayedHomeReason,
-  type NotesSource
+  type SessionStayedHomeReason
 } from '@agentconnect.md/protocol'
+import type { SessionNotesSource } from '../../authorization/artifact-policy.js'
 import {
   Prisma,
   type ExternalScope,
@@ -150,7 +150,7 @@ function toRecord(s: SessionMeta): SessionMetaRecord {
     legacyUnresolved: s.legacyUnresolved,
     classifiedPolicyRev: s.classifiedPolicyRev,
     cronId: s.cronId ?? null,
-    notesSource: (s.notesSource as NotesSource | null) ?? null,
+    notesSource: (s.notesSource as SessionNotesSource | null) ?? null,
     contentPurgedAt: s.contentPurgedAt,
     contentPurgedReason: s.contentPurgedReason,
     startedAt: s.startedAt,

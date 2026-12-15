@@ -1,7 +1,11 @@
 // `notes/source/messages` (notes.md §7.3).
 import { describe, expect, it } from 'vitest'
 import {
+  EventSession,
   FRAME_SCHEMAS,
+  MEETING_TRANSCRIPT_READS_FEATURE,
+  NOTES_MEETING_FEATURE,
+  NOTES_SOURCE_MEETING_PAGE_MAX,
   NOTES_SOURCE_MEDIA_FEATURE,
   NOTES_SOURCE_MEDIA_MAX_BYTES,
   NOTES_SOURCE_MEDIA_SLICE_BYTES,
@@ -9,8 +13,15 @@ import {
   NotesSourceMediaReq,
   NotesSourceMediaSlice,
   NotesSourceMessage,
+  NotesSourceMeetingPage,
+  NotesSourceMeetingReq,
+  NotesSource,
   NotesSourceMessagesPage,
-  NotesSourceMessagesReq
+  NotesSourceMessagesReq,
+  buildEnvelope,
+  decodeCpEnvelope,
+  decodeEnvelope,
+  encode
 } from '../index.js'
 
 describe('notes/source/messages frames', () => {
@@ -63,5 +74,88 @@ describe('notes/source/media frames', () => {
     const media = { size: 10, contentType: 'application/octet-stream', name: 'plan.pdf' }
     expect(NotesSourceMessage.safeParse({ ...message, media }).success).toBe(true)
     expect(NotesSourceMessage.safeParse({ ...message, media: { ...media, size: 0 } }).success).toBe(false)
+  })
+})
+
+const AGENT = '00000000-0000-4000-8000-000000000001'
+const MEETING = '00000000-0000-4000-8000-0000000000aa'
+const INTEGRATION = '00000000-0000-4000-8000-0000000000bb'
+
+describe('NotesSource (notes.md §5, meeting-notetaker.md §6)', () => {
+  it('keeps the archive shape and adds the meeting variant with an optional requester', () => {
+    const archive = { kind: 'group', integrationId: INTEGRATION, conversationId: 'chat-example-group' }
+    expect(NotesSource.parse(archive)).toEqual(archive)
+    expect(NotesSource.safeParse({ ...archive, kind: 'direct' }).success).toBe(true)
+    expect(NotesSource.safeParse({ ...archive, kind: 'channel' }).success).toBe(false)
+    expect(NotesSource.safeParse({ kind: 'group', conversationId: 'c' }).success).toBe(false)
+
+    const meeting = { kind: 'meeting', meetingId: MEETING }
+    expect(NotesSource.parse(meeting)).toEqual(meeting)
+    const console = { ...meeting, requester: { kind: 'console', userId: 'user-1' } }
+    expect(NotesSource.parse(console)).toEqual(console)
+    const member = {
+      ...meeting,
+      requester: { kind: 'member', platform: 'slack', integrationId: INTEGRATION, userId: 'U1' }
+    }
+    expect(NotesSource.parse(member)).toEqual(member)
+    expect(NotesSource.safeParse({ kind: 'meeting', meetingId: 'abc-defg-hij' }).success).toBe(false)
+    expect(NotesSource.safeParse({ ...meeting, requester: { kind: 'member', userId: 'U1' } }).success).toBe(false)
+  })
+
+  it('rides on event/session either way', () => {
+    const base = { sessionId: 's-1', agentId: AGENT, phase: 'start', ts: '2026-12-01T00:00:00.000Z' }
+    for (const notesSource of [
+      { kind: 'direct', integrationId: INTEGRATION, conversationId: 'user-alice' },
+      { kind: 'meeting', meetingId: MEETING, requester: { kind: 'console', userId: 'user-1' } }
+    ]) {
+      const parsed = EventSession.safeParse({ ...base, notesSource })
+      expect(parsed.success, JSON.stringify(parsed.error)).toBe(true)
+      if (parsed.success) expect(parsed.data.notesSource).toEqual(notesSource)
+    }
+  })
+})
+
+describe('notes/source/meeting frames', () => {
+  const segment = { seq: 1, at: '2026-12-01T09:00:00.000Z', endAt: '2026-12-01T09:00:10.000Z', text: 'hello' }
+
+  it('pins both features and registers both frames', () => {
+    expect(NOTES_MEETING_FEATURE).toBe('notes-meeting-v1')
+    expect(MEETING_TRANSCRIPT_READS_FEATURE).toBe('meeting-transcript-reads-v1')
+    expect(FRAME_SCHEMAS['notes/source/meeting']).toBe(NotesSourceMeetingReq)
+    expect(FRAME_SCHEMAS['notes/source/meeting/page']).toBe(NotesSourceMeetingPage)
+  })
+
+  it('bounds the request', () => {
+    const req = { agentId: AGENT, meetingId: MEETING }
+    expect(NotesSourceMeetingReq.safeParse(req).success).toBe(true)
+    expect(NotesSourceMeetingReq.safeParse({ ...req, limit: NOTES_SOURCE_MEETING_PAGE_MAX }).success).toBe(true)
+    expect(NotesSourceMeetingReq.safeParse({ ...req, limit: NOTES_SOURCE_MEETING_PAGE_MAX + 1 }).success).toBe(false)
+    expect(NotesSourceMeetingReq.safeParse({ ...req, meetingId: 'abc-defg-hij' }).success).toBe(false)
+  })
+
+  it('answers a page with gaps and state, or a refusal', () => {
+    const page = {
+      segments: [{ ...segment, seq: 2, speaker: 'Alice' }, segment],
+      nextCursor: 'c-2',
+      gaps: [{ from: '2026-12-01T08:59:00.000Z', to: '2026-12-01T09:00:00.000Z' }],
+      state: 'ended',
+      title: 'abc-defg-hij 2026-12-01'
+    }
+    expect(NotesSourceMeetingPage.safeParse(page).success).toBe(true)
+    expect(NotesSourceMeetingPage.safeParse({ ...page, state: 'paused' }).success).toBe(false)
+    expect(NotesSourceMeetingPage.safeParse({ ...page, segments: [{ ...segment, seq: 0 }] }).success).toBe(false)
+    expect(
+      NotesSourceMeetingPage.safeParse({ ...page, segments: [{ ...segment, speaker: 'x'.repeat(129) }] }).success
+    ).toBe(false)
+    expect(NotesSourceMeetingPage.safeParse({ refused: 'not_found' }).success).toBe(true)
+  })
+
+  it('round-trips through the codec in both directions', () => {
+    const req = { agentId: AGENT, meetingId: MEETING, cursor: 'c-1', limit: 50 }
+    const sent = decodeCpEnvelope(encode(buildEnvelope('notes/source/meeting', req, { orgId: 'org-a' })))
+    expect(sent.ok && sent.frame.type === 'notes/source/meeting' && sent.frame.payload).toEqual(req)
+    const page = { segments: [segment], state: 'in_call' }
+    const back = decodeEnvelope(encode(buildEnvelope('notes/source/meeting/page', page, { orgId: 'org-a' })))
+    expect(back.ok && back.frame.type === 'notes/source/meeting/page' && back.frame.payload).toEqual(page)
   })
 })

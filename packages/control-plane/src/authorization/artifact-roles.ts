@@ -44,6 +44,8 @@ export interface OwnSharing {
   entries: readonly ArtifactAccessEntry[]
   /** The Notes folder, kept by the product: it can be viewed and nothing else (notes.md D12). */
   fixed?: boolean
+  /** Identities that view this object and nothing more: a meeting's notes members (meeting-notetaker.md §6); never inherited. */
+  readers?: readonly string[]
 }
 
 /** An artifact's or a folder's sharing with the folders above it, nearest first; empty at its owner's top level (§6.1 rule 9). */
@@ -126,6 +128,9 @@ function roleWithin(
   let role: ArtifactRole | null = includeGeneral ? generalAccessRoleFor(own, viewer) : null
   for (const entry of own.entries) {
     if (principalIncludes(entry.principal, viewer)) role = higherRole(role, entry.role)
+  }
+  if (includeGeneral && own.readers?.some((identity) => viewer.identitySet.has(identity))) {
+    role = higherRole(role, 'viewer')
   }
   // Named grants and folder ownership still inherit; General access is already resolved on this object.
   const [parent, ...rest] = above

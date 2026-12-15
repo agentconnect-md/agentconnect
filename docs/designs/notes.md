@@ -40,7 +40,8 @@ Not goals of this design:
 ## 2. Concepts
 
 - **Source conversation.** A conversation among people that the agent is not in. The first
-  source is an archived WeCom conversation, group or direct.
+  source is an archived WeCom conversation, group or direct; a meeting is the second
+  ([meeting-notetaker.md](meeting-notetaker.md) §6).
 - **Notes.** One running document per source conversation, kept by the agent and stored as an
   artifact.
 - **Notes run.** The turn that writes or rewrites one conversation's notes. No person starts
@@ -194,6 +195,8 @@ Notes use the artifact store with four additions.
 - **A notes run is its own kind of publisher.** An artifact it creates has no owner and is
   managed by organization owners, who are also its whole audience: it is Restricted with no
   owner ([artifacts.md](artifacts.md) §6.6, here by rule and not for want of an identity).
+  A meeting's notes also admit the members who attended, read only
+  ([meeting-notetaker.md](meeting-notetaker.md) §6).
 - **The artifact records its source:** the bot, the conversation's id, its kind (group or
   direct). These are ids. The notes' first title is the conversation's name; it is
   renamed as any artifact's title is (§7.3).

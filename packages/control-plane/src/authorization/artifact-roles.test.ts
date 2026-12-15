@@ -568,3 +568,39 @@ describe('the share dialog’s writes (artifacts.md §6.2, §6.4)', () => {
     expect(isChatIdentity(`slack:T:${'u'.repeat(600)}`)).toBe(false)
   })
 })
+
+describe('a meeting’s notes members (meeting-notetaker.md §6)', () => {
+  const notes = sharing({ ownerIdentity: null, ownerIsMember: false, readers: ['user:bob'] })
+
+  it('gives a listed member the viewer role, beside organization owners', () => {
+    expect(Object.fromEntries(VIEWERS.map((name) => [name, artifactRoleOf(notes, viewers[name])]))).toEqual({
+      alice: null,
+      bob: 'viewer',
+      vera: null,
+      olga: 'owner',
+      mallory: null
+    })
+  })
+
+  it('lets them view and nothing an editor or owner may do, and is not inherited from a folder', () => {
+    const bob = viewers.bob
+    expect(artifactCan(ArtifactPermission.View, notes, bob)).toBe(true)
+    for (const permission of [
+      ArtifactPermission.Update,
+      ArtifactPermission.Rename,
+      ArtifactPermission.Share,
+      ArtifactPermission.Move,
+      ArtifactPermission.Delete,
+      ArtifactPermission.TransferOwnership,
+      ArtifactPermission.ModerateLink
+    ]) {
+      expect([permission, artifactCan(permission, notes, bob)]).toEqual([permission, false])
+    }
+    const inside = sharing({
+      ownerIdentity: null,
+      ownerIsMember: false,
+      folders: [{ ...notes, readers: ['user:bob'] }]
+    })
+    expect(artifactRoleOf(inside, bob)).toBeNull()
+  })
+})
