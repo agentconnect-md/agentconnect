@@ -910,6 +910,7 @@ import {
   realSessionFilesPath,
   type SessionFilesLocation
 } from './workspace/workspace-manager.js'
+import { platformReflinkerFor } from './workspace/session-derive.js'
 import { sessionInitiatedBy } from './workspace/session-branch.js'
 import { ManagedSkillCache } from './skills/managed-skill-cache.js'
 import { GitSkillSourceCache } from './skills/git-skill-source-cache.js'
@@ -8817,6 +8818,8 @@ export class Daemon {
   /** Every workspace scope's plane: a session this holder placed on another machine, else this daemon's own — a VM, a pod, or its disk. */
   private wirePlaneResolver(local?: ExecutionPlane): void {
     if (local) this.localPlane = local
+    // A confined session's clone is derived from the primary checkout where this disk can share extents (git-workspace-model.md §11); it applies to no off-disk scope.
+    this.workspaces.setSessionDerive(platformReflinkerFor)
     // An srt agent's workspace is on the srt plane, which sends a confined session's to its shim; the rest stays on this machine's — a VM's, a pod's, or its disk.
     this.workspaces.setPlaneResolver(
       (scope: PlaneScope) =>

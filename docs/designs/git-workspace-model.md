@@ -308,7 +308,8 @@ disk: a hardlinked object file is the primary's own inode, and a session granted
 write on its clone's `.git` could reach through it — `chmod`, truncate,
 overwrite — to mutate the primary and every other clone sharing that inode,
 which is exactly the cross-session channel this section removes. A copy or a
-filesystem reflink is an acceptable local acceleration; alternates (`--shared`)
+filesystem reflink is an acceptable local acceleration, and a self-hosted daemon
+uses one ("Deriving the clone locally" below); alternates (`--shared`)
 are never used, because a prune in the source breaks every clone that borrows
 from it.
 
@@ -353,6 +354,103 @@ Reference roots keep their default branches and fail independently; a
 working-directory failure is returned only after the other started preparations
 settle. Daemon-managed Git uses two checkout workers to reduce file materialization
 time on shared filesystems.
+
+### Deriving the clone locally
+
+On a self-hosted daemon the primary root's session clone is not fetched whole from
+the remote when the disk can share file extents. It is assembled on the host from
+the agent's primary checkout and is, when it is published, the repository the clone
+above would have been: the same config, refs, index and files.
+
+| Part of the clone | Where it comes from                                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| objects           | reflinked from the primary checkout's loose objects and packs                                                            |
+| refs              | fetched from the remote into the new clone: the branch and the tags a clone of it follows                                |
+| config, hooks     | a fresh `git init`, then exactly what `clone --filter=blob:none --branch <b> --single-branch` writes                     |
+| working tree      | reflinked from the primary checkout's files at the paths the tree names, kept only where a file hashes to its tree entry |
+
+It is a whitelist copy into a fresh repository, so nothing else of the checkout is
+ever read: no local branch or tag, no stash, no reflog, no hook, no config, no
+untracked file. Each session creation runs, in order:
+
+1. Under a per-checkout lock, fetch the remote branch into the primary checkout's
+   remote-tracking ref, with `gc.autoDetach` off so the fetch returns only after any
+   gc it set off, then reflink the checkout's object files into a fresh repository
+   in a staging directory beside the session leaves. The fetch moves that one ref:
+   the checkout's HEAD, branches, tags and working tree are not touched, and it is
+   still never pulled.
+2. Write the clone's config, point its tracking ref at the fetched tip, and walk
+   the branch's commits with lazy fetching off. This is the check after the copy:
+   if something else rewrote the checkout's object store mid-copy, the walk fails.
+3. Fetch the branch from the remote into the new clone, filtered, tags followed, and
+   delete any tag outside the fetched history. The remote, not the checkout, decides
+   where the session starts and which tags it has; with the history already present
+   this transfers next to nothing.
+4. Create the local branch, read the tip's tree into the index, reflink the primary
+   checkout's files at the tracked paths, and refresh the index. The refresh hashes
+   every file: one that differs from its tree entry stays marked modified and the
+   checkout below rewrites it, so an uncommitted edit in the primary cannot survive,
+   and an untracked file is never copied.
+5. Move the staging directory to the session's staged clone path. From here the
+   ordinary flow continues unchanged: review fetch, submodule discovery, the
+   generated branch, and `reset --hard`, which now writes only the files that
+   differ.
+
+The staging directory sits in `sessions/` beside the session leaves, where no
+session's runtime holds a grant, so all host-side Git in steps 1–4 runs on
+directories only the daemon writes. Everything after the move runs where a remote
+clone's checkout runs today.
+
+The copy is a forced reflink: `FICLONE` on Linux, which fails where the filesystem
+cannot share, and `clonefile` on macOS, offered only between directories on one
+APFS volume. It never degrades to a byte copy. A derived clone shares no inode with
+anything, so the hardlink objection above does not apply, and it borrows nothing,
+so neither does the alternates one.
+
+Objects the checkout holds that the remote branch does not reach — an unpushed
+commit, a stash — are copied with the files that contain them and stay in the
+clone's object store unreferenced. No ref, log or working-tree file of the clone
+leads to them; they are bytes a `git gc` in the clone drops. This is the one way a
+derived clone's `.git` differs from a remote clone's in what it holds beyond the
+remote's history. It also holds whole blobs for that history, where a remote clone
+holds them only for the checked-out tree; it is still configured as a partial clone
+of its origin, so later fetches are filtered and missing blobs are fetched on demand
+as before.
+
+**Where it applies.** Whether a disk can share extents is a fact of the host, so the
+daemon decides it once per pair of filesystems (the checkout's and `sessions/`) for
+its lifetime, says so once in its log, and only reads the answer per session: a
+filesystem type that never shares (ext4, tmpfs) is refused outright, and otherwise
+one small file is cloned as a probe. Derivation applies when all of these hold, and
+a session is otherwise cloned from the remote exactly as described above, with no
+attempt made:
+
+- the daemon is self-hosted, and both the primary checkout and the session
+  directory are on its own disk (never on the pool, where each session has its own
+  pod and volume);
+- the session is on the confined tier with `isolation: 'session'`;
+- the root is the primary one (a secondary root's clone always comes from the
+  remote);
+- the two directories can share extents;
+- the primary checkout has an object store of its own: not shallow, not borrowing
+  through alternates, SHA-1.
+
+**Failure.** Once a derivation has started, a failure fails the session, as a
+failed clone does; it is not retried as a remote clone. A fetch that cannot reach
+the remote, a copy that runs out of space or inodes, a copy that does not hold the
+branch, and a checkout that fails are all conditions someone has to see, and the
+error names the underlying cause. The staging directory is removed first, so the
+next attempt starts clean. A probe that fails with anything other than the
+filesystem's refusal (a full disk) is an error too, and is asked again next time
+instead of being remembered as "cannot share".
+
+The clone records which path made it in `.git/agentconnect-session-source.json`
+(`source: 'derived' | 'remote'`, with `fallback` naming the condition above that
+did not hold), and the preparation's timing line has a `derive` step.
+
+Measured on APFS with a 120 MB working tree of incompressible files (a 240 MB
+checkout): a remote clone adds 240 MB to the volume per session; a derived session
+adds under 3 MB, the first one included.
 
 ### What changes for a confined session
 
