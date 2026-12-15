@@ -25,8 +25,8 @@ import {
 } from '@/lib/artifacts-page'
 import { ARTIFACT_SHARE_LEGACY } from '@/lib/artifact-share'
 
-/** The refusal a dialog shows for a failed management call. */
-function useRefusal(): (error: unknown) => string {
+/** The refusal a dialog or an in-place rename shows for a failed management call. */
+export function useArtifactRefusal(): (error: unknown) => string {
   const t = useTranslations('Artifacts.manage.errors')
   return (error) => {
     if (!(error instanceof ApiError)) return t('failed')
@@ -85,7 +85,7 @@ export function RenameArtifactDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Artifacts.manage')
-  const refusal = useRefusal()
+  const refusal = useArtifactRefusal()
   const [title, setTitle] = useState(artifact.title)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -156,7 +156,7 @@ export function DeleteArtifactDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Artifacts.manage')
-  const refusal = useRefusal()
+  const refusal = useArtifactRefusal()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const confirm = async () => {
@@ -205,7 +205,7 @@ export function RevokePublicShareDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Artifacts.manage')
-  const refusal = useRefusal()
+  const refusal = useArtifactRefusal()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const confirm = async () => {
@@ -258,7 +258,7 @@ export function ResetPublicShareDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Artifacts.manage')
-  const refusal = useRefusal()
+  const refusal = useArtifactRefusal()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const confirm = async () => {
@@ -302,7 +302,7 @@ export function RevokePublicFolderDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Artifacts.manage')
-  const refusal = useRefusal()
+  const refusal = useArtifactRefusal()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const confirm = async () => {
@@ -352,7 +352,7 @@ export function ResetPublicFolderDialog({
   onClose: () => void
 }) {
   const t = useTranslations('Artifacts.manage')
-  const refusal = useRefusal()
+  const refusal = useArtifactRefusal()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const confirm = async () => {

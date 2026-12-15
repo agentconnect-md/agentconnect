@@ -5788,7 +5788,7 @@ export const NotesListQuery = z.object({
 })
 export const NotesEntryDto = z.object({
   artifactId: z.string().uuid(),
-  /** The source conversation's name, as the agent titled the notes. */
+  /** The notes' title: the source conversation's name until a person renames them. */
   title: z.string(),
   agentId: z.string().uuid(),
   integrationId: z.string().uuid(),

@@ -169,9 +169,11 @@ Plane refuses anything else. The run fetches the current document when there is 
 the whole document again and publishes it; the artifact keeps every earlier revision. Since
 the document never starts over, the run keeps it short and current: open action items stay,
 done ones go, and older material is condensed into a few lines.
-A run that finds nothing worth changing publishes nothing. Its title is the conversation's
-name, which the daemon asks the connection for: a group's own name, else its people by name
-with bots left out; with nothing readable, the kind and the key's last four characters.
+A run that finds nothing worth changing publishes nothing. New notes are titled with the
+conversation's name, which the daemon asks the connection for: a group's own name, else its
+people by name with bots left out; with nothing readable, the kind and the key's last four
+characters. A later revision keeps the title the notes have, so a person's rename (§7.3)
+stands, and a group renamed on its platform keeps the notes' earlier title.
 
 ### 4.5 The session it leaves
 
@@ -193,8 +195,8 @@ Notes use the artifact store with four additions.
   managed by organization owners, who are also its whole audience: it is Restricted with no
   owner ([artifacts.md](artifacts.md) §6.6, here by rule and not for want of an identity).
 - **The artifact records its source:** the bot, the conversation's id, its kind (group or
-  direct). These are ids. The conversation's name is the artifact's
-  title, as any artifact has one.
+  direct). These are ids. The notes' first title is the conversation's name; it is
+  renamed as any artifact's title is (§7.3).
 - **Only that conversation's notes run may add a revision,** and it may always do so: the
   same agent, the same source. Any other session, the producing agent's included, is
   refused. A person shares notes as any artifact but does not edit them: the Control Plane
@@ -246,7 +248,7 @@ form already carries the setting (§6) that says notes will be written.
 
 ### 7.2 The list
 
-One row is one set of notes the viewer can see: the conversation's name, whether it is a
+One row is one set of notes the viewer can see: the notes' title, whether it is a
 group or a DM and on which platform, the agent that wrote them, and when the notes were last
 updated. There is one row per conversation and agent: two agents whose bots read one archive
 each keep their own notes of a conversation, so the agent is what tells their rows apart. It
@@ -256,8 +258,10 @@ the Artifacts list shows its own.
 ### 7.3 The notes page
 
 The page is laid out like a session's. One header bar carries, on the left, the notes' title,
-which is the conversation's name, and a chip with the platform's mark and the kind the list
-shows (DM or Group); on the right, the agent that writes the notes, opening the same agent
+the conversation's name until someone renames it, and a chip with the platform's mark and the
+kind the list shows (DM or Group). Whoever may rename the artifact renames the notes in place,
+as on any artifact page ([artifacts.md](artifacts.md) §11.3); an organization owner always may.
+On the right sits the agent that writes the notes, opening the same agent
 card as a session's header, then the revision menu, Share and Download, borderless as the
 session header's buttons are. It shows no audience and no update time, which the Share
 dialog and the revision menu carry. It offers neither Edit nor Fork

@@ -20,6 +20,8 @@
 // session A to session B (or to an agent/daemon detail) paints A's title and badge on
 // B for a commit.
 
+import type { TitleRename } from '@/components/console/EditableTitle'
+
 /** What a detail view publishes to the shell while mounted. */
 export interface CrumbSlot {
   /** Route id this slot describes — the shell ignores it anywhere else. */
@@ -27,6 +29,8 @@ export interface CrumbSlot {
   title: string
   status: string
   statusLabel: string
+  /** The viewer's in-place rename of the title, when they may rename it. */
+  rename?: TitleRename
 }
 
 export function detailCrumb(
