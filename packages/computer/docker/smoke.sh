@@ -76,6 +76,11 @@ grep -q 'token written to' <<< "$logs" || {
   echo "the first start did not write the client token to its file" >&2
   exit 1
 }
+# A meeting's own Chrome and Xvfb are where the join module finds them (meeting-notetaker.md §4.1).
+grep -q 'meetings: this Computer can join' <<< "$logs" || {
+  echo "the image cannot join a meeting: $(grep 'meetings: ' <<< "$logs")" >&2
+  exit 1
+}
 
 # The desktop has a window manager: without one nothing is maximized, decorated or focused.
 wm=$(docker exec -e DISPLAY=:1 "$name" wmctrl -m 2> /dev/null | sed -n 's/^Name: //p')

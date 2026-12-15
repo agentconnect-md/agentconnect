@@ -23,6 +23,8 @@ export interface McpPrincipal {
   commandLineGrant?: { shell: ComputerShellMode; files: ComputerFilesMode }
   // The browser tier the token allows (§5.8): its `br` claim; for a local client token, an unregistered daemon's.
   browserGrant?: boolean
+  // A meeting token's `mtg` claim: it reaches that meeting's tools and nothing else (meeting-notetaker.md §4.1).
+  meeting?: string
 }
 
 const bearer = (authorization: string | undefined): string | undefined =>
@@ -39,10 +41,15 @@ export function channelPrincipal(
   if (!token?.startsWith(`${COMPUTER_CHANNEL_TOKEN_PREFIX}.`) || !id) return undefined
   const claims = authority.verify(token, 'mcp', id)
   if (!claims?.ses || !claims.agt) return undefined
-  return {
+  const base = {
     client: computerLeaseHolderName({ agentId: claims.agt, sessionId: claims.ses }),
     viewOnly: claims.mode === 'view',
-    agent: { agentId: claims.agt, sessionId: claims.ses },
+    agent: { agentId: claims.agt, sessionId: claims.ses }
+  }
+  // A meeting token carries no tier, whatever claims it holds.
+  if (claims.mtg) return { ...base, meeting: claims.mtg }
+  return {
+    ...base,
     ...(claims.sh || claims.fs ? { commandLineGrant: { shell: claims.sh ?? 'off', files: claims.fs ?? 'off' } } : {}),
     ...(claims.br === true ? { browserGrant: true } : {})
   }

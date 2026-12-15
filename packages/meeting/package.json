@@ -31,6 +31,9 @@
   },
   "sideEffects": false,
   "types": "dist/index.d.ts",
+  "dependencies": {
+    "@agentconnect.md/protocol": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "tsx": "^4.23.15",
