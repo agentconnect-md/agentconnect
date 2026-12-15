@@ -1,30 +1,4 @@
-/**
- * Obtaining an OAuth client identity for one MCP provider
- * (https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration).
- *
- * The spec lists three mechanisms and a priority order, and this follows it:
- *
- *  - PRE-REGISTRATION wins whenever the operator supplied a `client_id`. Someone who
- *    registered an app themselves means it, and it is the only mechanism every
- *    authorization server supports.
- *  - CLIENT ID METADATA DOCUMENTS (draft-ietf-oauth-client-id-metadata-document) come next,
- *    when the AS advertises `client_id_metadata_document_supported` and this deployment has
- *    an https public origin to host the document on. The client_id IS the document's URL,
- *    so nothing is registered and nothing is stored but the URL. An authorization server
- *    can tie the client's name to the domain that serves it, which an anonymous
- *    registration cannot offer: consent screens show such a client as identified rather
- *    than self-reported.
- *  - DYNAMIC CLIENT REGISTRATION (RFC 7591) is the fallback when the AS advertises a
- *    `registration_endpoint`. The spec keeps it for backwards compatibility.
- *
- * AUTHORIZATION SERVER BINDING: a client_id is only meaningful to the authorization server
- * that issued it. When a provider's protected-resource metadata later names a different
- * issuer, the stored credentials MUST NOT be reused — `clientBindingStale` is that check,
- * and its answer is "re-register", never "try it and see".
- *
- * SECURITY: a registration response may carry a `client_secret`. It is returned to the
- * caller for sealing and is never logged.
- */
+/** An MCP provider's OAuth client, in the spec's order: pre-registration, metadata document, then DCR. */
 import type { AuthServerMetadata, Dial } from './discovery.js'
 import type { GuardedFailure } from '../net/guarded-fetch.js'
 
@@ -59,32 +33,21 @@ export interface RegistrationRequest {
   preregistered?: { clientId: string; clientSecret?: string }
   /** Shown on the authorization server's consent screen. */
   clientName?: string
-  /**
-   * The URL this deployment serves its client metadata document at
-   * ({@link clientMetadataDocumentUrl}). Absent when the deployment cannot host one.
-   */
+  /** This deployment's {@link clientMetadataDocumentUrl}; absent when it cannot host one. */
   metadataDocumentUrl?: string
 }
 
 /** Where a deployment serves its client metadata document, relative to the public CP origin. */
 export const MCP_OAUTH_CLIENT_METADATA_PATH = '/v1/mcp-providers/oauth/client-metadata.json'
 
-/**
- * The client_id URL for this deployment, or undefined when it cannot be one. The spec
- * requires an https URL with a path; an http origin (local development) falls back to DCR.
- */
+/** The client_id URL for this deployment; the spec requires https, so an http origin falls back to DCR. */
 export function clientMetadataDocumentUrl(publicCpUrl: string | undefined): string | undefined {
   const base = publicCpUrl?.replace(/\/+$/, '')
   if (base === undefined || !base.startsWith('https://')) return undefined
   return `${base}${MCP_OAUTH_CLIENT_METADATA_PATH}`
 }
 
-/**
- * The document served at {@link clientMetadataDocumentUrl}. `client_id` must equal the URL
- * the authorization server fetched it from, byte for byte. `client_uri` is the same origin,
- * so a server that compares the client's home page with the document's domain finds them
- * equal. The registration fields match what DCR sends, so either path yields the same client.
- */
+/** The metadata document; `client_uri` shares its origin so servers that compare the two domains find them equal. */
 export function clientMetadataDocument(publicCpUrl: string, redirectUri: string): Record<string, unknown> | undefined {
   const clientId = clientMetadataDocumentUrl(publicCpUrl)
   if (clientId === undefined) return undefined
@@ -145,6 +108,7 @@ async function registerDynamically(dial: Dial, req: RegistrationRequest): Promis
   const doc = json as Record<string, unknown>
   const clientId = typeof doc.client_id === 'string' && doc.client_id.length > 0 ? doc.client_id : undefined
   if (clientId === undefined) return { ok: false, failure: 'registration_rejected' }
+  // SECURITY: a client_secret is returned to the caller for sealing and never logged.
   const secret = typeof doc.client_secret === 'string' && doc.client_secret.length > 0 ? doc.client_secret : undefined
   return { ok: true, value: { clientId, ...(secret ? { clientSecret: secret } : {}), source: 'dynamic' } }
 }

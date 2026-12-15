@@ -141,10 +141,7 @@ export class McpProviderOauthService {
     return `${base}${MCP_OAUTH_CALLBACK_PATH}`
   }
 
-  /**
-   * The client metadata document this deployment serves, or undefined when it has no https
-   * public origin to serve one from.
-   */
+  /** The client metadata document this deployment serves, or undefined without an https public origin. */
   clientMetadataDocument(): Record<string, unknown> | undefined {
     const base = this.deps.publicCpUrl
     if (base === undefined || base === '') return undefined
@@ -173,11 +170,7 @@ export class McpProviderOauthService {
     const existing = await this.deps.oauth.get(input.orgId, input.providerId)
     const metadataDocumentUrl = clientMetadataDocumentUrl(this.deps.publicCpUrl)
     const metadataDocumentAvailable = metadata.clientIdMetadataDocumentSupported && metadataDocumentUrl !== undefined
-    // A client identity belongs to the authorization server that issued it. If the resource
-    // now names a different one, the stored credentials are not reusable — re-register.
-    // Only an operator's pre-registration is worth keeping over a metadata document: a
-    // stored metadata-document id is recomputed (it costs nothing and follows the public
-    // origin), and an anonymous registration is replaced once the server takes documents.
+    // Reuse a stored client only under the same issuer; a metadata document beats all but pre-registration.
     const reusable =
       existing !== null &&
       input.clientId === undefined &&
