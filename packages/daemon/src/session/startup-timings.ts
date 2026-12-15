@@ -7,6 +7,7 @@ export type StartupStep =
   | 'credential'
   | 'cache-plan'
   | 'clone'
+  | 'derive'
   | 'git-config'
   | 'bundle-refs'
   | 'fsck'

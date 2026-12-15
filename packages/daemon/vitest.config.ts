@@ -77,7 +77,9 @@ export const WINDOWS_EXCLUDED = [
   'test/daemon-session-sweeps-pool.test.ts',
   'test/daemon-loop-guard-pool.test.ts',
   // Imports relay source, whose dependencies sit outside the Windows job's daemon/cli install closure.
-  'test/ahp/client-example.test.ts'
+  'test/ahp/client-example.test.ts',
+  // Deriving a session clone by reflink exists on Linux and macOS only; a Windows daemon always clones from the remote.
+  'test/workspace-session-derive.test.ts'
 ]
 
 // Seconds on the Windows runner, the mean of three runs. These 24 files are 78% of the suite's time, which is

@@ -11,7 +11,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
-import { rename } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -50,6 +50,7 @@ import {
   canonicalWorkspaceGitUrl,
   cloneGitEnv,
   gitFor,
+  mergeGitConfigEnv,
   preWarmGitCred,
   syncWorkspaceRef,
   workspaceGitEnvBase,
@@ -66,6 +67,19 @@ import {
 } from './git-injection.js'
 import { GitTransportError, LocalGitRunner, type GitCloneOutput, type GitRunner } from './git-runner.js'
 import { cloneFromBundle, type BundleFallbackReason, type BundledCloneReport } from './bundled-clone.js'
+import {
+  assertDerivableGitDir,
+  DERIVE_SCRATCH_PREFIX,
+  KeyedSerializer,
+  reflinkObjectStore,
+  reflinkTrackedFiles,
+  sessionCloneSourceIn,
+  sessionCloneSourceText,
+  SessionDeriveUnavailable,
+  type Reflinker,
+  type ReflinkerFor,
+  type SessionDeriveFallback
+} from './session-derive.js'
 import type { SourceCacheShape } from '../source-cache/keys.js'
 import type { SourceCacheWorkspaceReader, WorkspaceCachePlan } from '../source-cache/read-plan.js'
 import type { SourceCacheWriteRequest, SourceCacheWriter } from '../source-cache/write-back.js'
@@ -309,6 +323,18 @@ const PULL_TIMEOUT_MS = 4500
 /** How long a finished pull of a checkout serves the next session that would pull it again. */
 const PULL_REUSE_MS = 30_000
 const REVIEW_FETCH_TIMEOUT_MS = 60_000
+/** A derivation's fetches bring the primary checkout up to date and confirm the copy; past this the session fails as a clone that timed out would. */
+const DERIVE_FETCH_TIMEOUT_MS = 60_000
+/** A derivation's staging directory untouched for this long was left by a dead process. */
+const DERIVE_LEFTOVER_STALE_MS = 60 * 60_000
+/** Command-scope config that keeps the gc a fetch sets off in the foreground, so the fetch returns only once the repository is still. */
+const FOREGROUND_GC_ENV = {
+  GIT_CONFIG_COUNT: '2',
+  GIT_CONFIG_KEY_0: 'gc.autoDetach',
+  GIT_CONFIG_VALUE_0: 'false',
+  GIT_CONFIG_KEY_1: 'maintenance.autoDetach',
+  GIT_CONFIG_VALUE_1: 'false'
+}
 const LS_REMOTE_TIMEOUT_MS = 10_000
 const MATERIALIZATION_FILE = 'workspace-materialization.json'
 /** A `.gitmodules` past this is not a submodule declaration anyone wrote; refuse to read it. */
@@ -345,6 +371,11 @@ export class WorkspaceManager {
   private readonly readyRoots = new Map<string, SecondaryWorkspaceRoot[]>()
   /** Each session's selected repositories (decision 19) beside the selected roots readied for it, keyed by session. */
   private readonly sessionSelections = new Map<string, SessionSelection>()
+  /** One fetch-and-copy of a primary checkout at a time, so a derivation never copies objects while another's fetch or its gc is writing them. */
+  private readonly deriveSources = new KeyedSerializer()
+  private sessionDerive: ReflinkerFor | undefined
+  /** What the reflink probe answered for each pair of filesystems, for this daemon's life. */
+  private readonly reflinkProbes = new Map<string, Promise<Reflinker | SessionDeriveUnavailable>>()
   private planeResolver: PlaneResolver | undefined
   private sourceCacheReader: SourceCacheWorkspaceReader | undefined
   private sourceCacheWriter: Pick<SourceCacheWriter, 'consider'> | undefined
@@ -363,6 +394,12 @@ export class WorkspaceManager {
   /** Where each scope's workspace is placed; every question below asks it, and no resolver or no plane means this daemon's own host and disk. */
   setPlaneResolver(resolver: PlaneResolver | undefined): void {
     this.planeResolver = resolver
+  }
+
+  /** How a confined session's clone is derived from the primary checkout on this disk (§11); unset means every session clone comes from the remote. */
+  setSessionDerive(reflinkerFor: ReflinkerFor | undefined): void {
+    this.sessionDerive = reflinkerFor
+    this.reflinkProbes.clear()
   }
 
   /** The pool member's Source Cache reader (source-cache.md §7); unset means every clone is exactly today's. */
@@ -2877,13 +2914,34 @@ export class WorkspaceManager {
       await fs.rmTree(cwd)
       await fs.mkdir(dirname(cwd), 0o700)
       const staged = `${cwd}.clone-${randomUUID()}`
+      // Only the primary's clone, and only where both it and the session are on this disk, has a checkout to derive from.
+      const derivable = !secondary && this.sessionDerive !== undefined && this.onThisDisk(agent, request.sessionKey)
+      let fallback: SessionDeriveFallback | undefined
       try {
         // Asked from the clone's parent, so the remote is reached from the machine, and over the credential route, the clone uses.
         if (secondary) {
           taken = { ...root, branch: await this.resolveRemoteDefaultBranch(agent.id, secondary, dirname(cwd)) }
         }
-        const writeBack = await this.cloneSessionRootAt(agent, taken, staged)
-        await this.prepareSessionCloneCheckout(agent.id, taken, staged, request, false, discover)
+        // Staged beside the session leaves, where no session's runtime can write, and moved in only when whole; a derivation that started and failed fails the session, as a clone does.
+        if (derivable) {
+          fallback = await timeStartupStep('derive', () =>
+            this.deriveSessionRootAt(agent, root, staged, dirname(canonicalSessionDir))
+          )
+        }
+        const derived = derivable && fallback === undefined
+        const writeBack = derived ? () => undefined : await this.cloneSessionRootAt(agent, taken, staged)
+        await this.prepareSessionCloneCheckout(agent.id, taken, staged, request, false, discover, derived)
+        if (derivable) {
+          await fs.writeFile(
+            sessionCloneSourceIn(staged),
+            sessionCloneSourceText({
+              version: 1,
+              source: derived ? 'derived' : 'remote',
+              ...(fallback !== undefined ? { fallback } : {})
+            }),
+            { mode: 0o600 }
+          )
+        }
         if (secondary) {
           await fs.writeFile(
             sessionRootAttestationIn(staged),
@@ -2967,7 +3025,8 @@ export class WorkspaceManager {
     cwd: string,
     request: PrepareSessionWorkspaceRequest,
     attached: boolean,
-    discover?: (read: () => Promise<Set<string>>) => Promise<void>
+    discover?: (read: () => Promise<Set<string>>) => Promise<void>,
+    derived = false
   ): Promise<void> {
     const id = this.sessionWorktreeId(request.sessionKey)
     // Into the clone, never the primary: the refs, and the exact-HEAD proof, are this session's alone.
@@ -2983,7 +3042,7 @@ export class WorkspaceManager {
       )
     )
     if (!attached) {
-      await this.checkoutSessionBranch(agentId, root, cwd, target, request.initiatedBy)
+      await this.checkoutSessionBranch(agentId, root, cwd, target, request.initiatedBy, derived)
     } else if (review) {
       // Tracked files alone follow the revision, as on the worktree tier: the session keeps its untracked and ignored intermediates across deliveries.
       await this.runnerFor(agentId, cwd)
@@ -3019,6 +3078,188 @@ export class WorkspaceManager {
       }
     }
     return repos
+  }
+
+  /** Whether the agent's primary checkout and this session's directory are both on this daemon's own disk. */
+  private onThisDisk(agent: Agent, sessionKey: string): boolean {
+    return (
+      !this.offDisk({ agentId: agent.id }) &&
+      !this.offDisk({ agentId: agent.id, sessionKey }) &&
+      this.sandboxMountFor(agent.id) === undefined &&
+      this.sandboxMountFor(agent.id, { sessionKey }) === undefined
+    )
+  }
+
+  // Derive the session's clone of the primary root from the primary checkout by reflink (§11 "Deriving the clone locally") and leave it at `staged` as a fresh `--no-checkout` clone would be, its tree already seeded. Returns why it does not apply here; once it has started, a failure throws.
+  private async deriveSessionRootAt(
+    agent: Agent,
+    root: WorkspaceRoot,
+    staged: string,
+    scratchParent: string
+  ): Promise<SessionDeriveFallback | undefined> {
+    const agentId = agent.id
+    const sourceGit = join(root.path, '.git')
+    const local = (cwd: string) => this.runnerFor(agentId, cwd).withEnv(workspaceGitLocalEnv())
+    let reflink: Reflinker
+    try {
+      await assertDerivableGitDir(sourceGit)
+      // A fresh repository is SHA-1; a checkout in another object format has no objects it can hold.
+      if ((await local(root.path).raw(['rev-parse', '--show-object-format'])).trim() !== 'sha1') {
+        throw new SessionDeriveUnavailable('primary-unsuitable', 'primary checkout is not a SHA-1 repository')
+      }
+      reflink = await this.reflinkerBetween(sourceGit, scratchParent)
+    } catch (err) {
+      if (!(err instanceof SessionDeriveUnavailable)) throw err
+      // The standing state of a host, not an event: said once per session at debug, and recorded in the clone.
+      workspaceLog.debug(
+        `workspace: session clone for agent "${agentId}" is cloned from the remote, not derived (${err.reason}: ${err.message})`
+      )
+      return err.reason
+    }
+    const scratch = join(scratchParent, `${DERIVE_SCRATCH_PREFIX}${randomUUID()}`)
+    try {
+      await this.sweepDeriveLeftovers(scratchParent)
+      const tracking = `refs/remotes/origin/${root.branch}`
+      await local(root.path).raw(['check-ref-format', '--branch', root.branch])
+      await mkdir(scratch, { mode: 0o700 })
+      const git = local(scratch)
+      await git.raw(['init', '--quiet'])
+      const { seed, objects } = await this.deriveSources.run(sourceGit, async () => {
+        // The fetch returns only after any gc it set off, so nothing of this daemon's repacks under the copy.
+        await this.fetchForDerive(agentId, root, root.path, tracking, false)
+        const tip = await this.revParse(agentId, root.path, tracking)
+        return { seed: tip, objects: await reflinkObjectStore(sourceGit, join(scratch, '.git'), reflink) }
+      })
+      for (const [key, value] of [
+        // What `clone --filter` writes: a partial clone is a version-1 repository whose origin is a promisor.
+        ['core.repositoryformatversion', '1'],
+        ['remote.origin.url', root.cloneUrl],
+        ['remote.origin.fetch', `+refs/heads/${root.branch}:${tracking}`],
+        ['remote.origin.promisor', 'true'],
+        ['remote.origin.partialclonefilter', SESSION_CLONE_FILTER],
+        [`branch.${root.branch}.remote`, 'origin'],
+        [`branch.${root.branch}.merge`, `refs/heads/${root.branch}`]
+      ] as const) {
+        await git.raw(['config', key, value])
+      }
+      try {
+        // The check after the copy: every commit of the branch is here, read with lazy fetching off. Something else changing the checkout's objects mid-copy is what fails it.
+        await git.raw(['update-ref', tracking, seed])
+        await git.raw(['rev-list', '--quiet', tracking])
+      } catch (err) {
+        throw new Error('the objects copied from the primary checkout do not hold its remote branch', { cause: err })
+      }
+      // The remote, not the checkout, says where the session starts and which tags it has; with the history already here this transfers next to nothing.
+      await this.fetchForDerive(agentId, root, scratch, tracking, true)
+      const tip = await this.revParse(agentId, scratch, tracking)
+      // A clone follows a tag only into the history it fetched; the copy may also hold a history the remote has since rewritten.
+      const tags = async (...filter: string[]) =>
+        (await git.raw(['tag', '--list', ...filter])).split('\n').filter((name) => name !== '')
+      const reached = new Set(await tags('--merged', tracking))
+      const strays = (await tags()).filter((name) => !reached.has(name))
+      for (let start = 0; start < strays.length; start += 200) {
+        await git.raw(['tag', '-d', '--', ...strays.slice(start, start + 200)])
+      }
+      await git.raw(['update-ref', `refs/heads/${root.branch}`, tip])
+      await git.raw(['symbolic-ref', 'HEAD', `refs/heads/${root.branch}`])
+      // `clone` records the remote's default branch when it is the one cloned; the checkout's own record of that is the only local witness.
+      const remoteHead = await local(root.path)
+        .raw(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])
+        .then(
+          (ref) => ref.trim(),
+          () => ''
+        )
+      if (remoteHead === tracking) await git.raw(['symbolic-ref', 'refs/remotes/origin/HEAD', tracking])
+      if (root.githubApp) await writeRepoHelperConfig(this.runnerFor(agentId, scratch), root.managed)
+      await git.raw(['read-tree', tip])
+      const tracked = (await git.raw(['ls-files', '-z'])).split('\0').filter((path) => path !== '')
+      // The checkout's files stand in for the tree's only where they hash to it: the refresh decides per file, and the checkout's reset rewrites the rest.
+      const files = await reflinkTrackedFiles(root.path, scratch, tracked, reflink)
+      await git.raw(['update-index', '-q', '--refresh']).catch(() => undefined)
+      await rename(scratch, staged)
+      workspaceLog.info(
+        `workspace: session clone for agent "${agentId}" derived from its primary checkout by reflink (${objects} object files, ${files} of ${tracked.length} tracked files)`
+      )
+      return undefined
+    } catch (err) {
+      await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
+      throw new Error(`deriving it from the primary checkout failed: ${formatErr(err)}`, { cause: err })
+    }
+  }
+
+  // Whether this disk can share extents is a fact of the daemon's host, not of a session: asked once per pair of filesystems for the daemon's life, said once in the log, and only read after that. An error that is not an answer (a full disk) is not kept.
+  private async reflinkerBetween(sourceGitDir: string, targetDir: string): Promise<Reflinker> {
+    const [source, target] = await Promise.all([stat(sourceGitDir), stat(targetDir)])
+    const key = `${source.dev}\u0000${target.dev}`
+    let probed = this.reflinkProbes.get(key)
+    if (!probed) {
+      probed = this.sessionDerive!(sourceGitDir, targetDir).then(
+        (reflink) => {
+          workspaceLog.info(`workspace: confined session clones under ${targetDir} are derived by reflink`)
+          return reflink
+        },
+        (err: unknown) => {
+          if (!(err instanceof SessionDeriveUnavailable)) {
+            this.reflinkProbes.delete(key)
+            throw err
+          }
+          workspaceLog.info(
+            `workspace: confined session clones under ${targetDir} are cloned from the remote (${err.message})`
+          )
+          return err
+        }
+      )
+      this.reflinkProbes.set(key, probed)
+    }
+    const answer = await probed
+    if (answer instanceof SessionDeriveUnavailable) throw answer
+    return answer
+  }
+
+  /** Fetch the root's branch from its authorized remote into `tracking` of the repository at `cwd`: the primary checkout with any gc it sets off run to the end, or — `sessionClone` — a session's partial clone, filtered and with tags followed. */
+  private async fetchForDerive(
+    agentId: string,
+    root: WorkspaceRoot,
+    cwd: string,
+    tracking: string,
+    sessionClone: boolean
+  ): Promise<void> {
+    if (root.githubApp) await preWarmGitCred(agentId, 'pull', additionalRepositoryOf(root))
+    const target = workspaceGitRemoteTarget(root.cloneUrl, root.githubApp ? agentId : undefined, root.managed, {
+      blobless: sessionClone
+    })
+    const env = sessionClone
+      ? { ...target.env, GIT_NO_LAZY_FETCH: '0' }
+      : { ...target.env, ...mergeGitConfigEnv(target.env, FOREGROUND_GC_ENV) }
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), DERIVE_FETCH_TIMEOUT_MS)
+    try {
+      await this.runnerFor(agentId, cwd, abort.signal)
+        .withEnv(env)
+        .raw([
+          'fetch',
+          '--no-recurse-submodules',
+          ...(sessionClone ? ['--no-auto-maintenance', `--filter=${SESSION_CLONE_FILTER}`] : ['--no-tags']),
+          target.remote,
+          `+refs/heads/${root.branch}:${tracking}`
+        ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** Remove derivation staging directories a dead process left beside the session leaves. */
+  private async sweepDeriveLeftovers(parent: string): Promise<void> {
+    const entries = await readdir(parent, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith(DERIVE_SCRATCH_PREFIX)) continue
+      const path = join(parent, entry.name)
+      const age = await stat(path).then(
+        (found) => Date.now() - found.mtimeMs,
+        () => 0
+      )
+      if (age > DERIVE_LEFTOVER_STALE_MS) await rm(path, { recursive: true, force: true }).catch(() => undefined)
+    }
   }
 
   // A blobless partial clone of one root for a session (§11) — whole history, file contents on demand — straight from the remote through the daemon's credential path like a primary's first clone: never a hardlink of the primary (a session with write on its own `.git` could reach the shared inodes), never `--shared`; a remote that refuses the filter answers with a full clone, and a clone that fails fails the session.
@@ -3072,7 +3313,8 @@ export class WorkspaceManager {
     root: WorkspaceRoot,
     cwd: string,
     target: string,
-    initiatedBy?: string
+    initiatedBy?: string,
+    derived = false
   ): Promise<void> {
     // Three admitted subcommands rather than `checkout -b`, which the sandbox refuses by design: create the branch, point HEAD at it, then materialize the tree HEAD now names.
     const git = this.runnerFor(agentId, cwd).withEnv(this.sessionCloneGitEnv(agentId, root, cwd))
@@ -3085,7 +3327,11 @@ export class WorkspaceManager {
       await git.raw(['symbolic-ref', 'HEAD', `refs/heads/${branch}`])
     })
     // The materialization is what may lazily fetch, so it runs under the clone env like the review reset below.
-    await timeStartupStep('checkout', () => git.raw(['reset', '--hard']))
+    await timeStartupStep('checkout', async () => {
+      // A derived clone's files were indexed on the host; where the runtime's Git sees other stat data (a VM's mount), `status` re-records it first, or the reset would rewrite every file and unshare it.
+      if (derived) await git.readBounded(['status', '--porcelain', '--untracked-files=no'], 1024).catch(() => undefined)
+      await git.raw(['reset', '--hard'])
+    })
   }
 
   clusterWorkspaceCwd(agent: Agent, runtimeRoot: string | undefined, request?: ClusterSessionScope): string {
