@@ -45,6 +45,7 @@ import {
   clientMetadataDocument,
   clientMetadataDocumentUrl,
   obtainClient,
+  type ClientMetadataDocument,
   type RegistrationFailure
 } from './registration.js'
 import { clientSecretAuthFor, exchangeCode, type TokenClient } from './token-endpoint.js'
@@ -142,10 +143,9 @@ export class McpProviderOauthService {
   }
 
   /** The client metadata document this deployment serves, or undefined without an https public origin. */
-  clientMetadataDocument(): Record<string, unknown> | undefined {
-    const base = this.deps.publicCpUrl
-    if (base === undefined || base === '') return undefined
-    return clientMetadataDocument(base, this.callbackUrl)
+  clientMetadataDocument(): ClientMetadataDocument | undefined {
+    const clientId = clientMetadataDocumentUrl(this.deps.publicCpUrl)
+    return clientId === undefined ? undefined : clientMetadataDocument(clientId, this.callbackUrl)
   }
 
   /** Where the browser lands when the funnel finishes, carrying its outcome. */
@@ -169,13 +169,17 @@ export class McpProviderOauthService {
 
     const existing = await this.deps.oauth.get(input.orgId, input.providerId)
     const metadataDocumentUrl = clientMetadataDocumentUrl(this.deps.publicCpUrl)
-    const metadataDocumentAvailable = metadata.clientIdMetadataDocumentSupported && metadataDocumentUrl !== undefined
-    // Reuse a stored client only under the same issuer; a metadata document beats all but pre-registration.
+    // The metadata document outranks any stored client except an operator's pre-registration.
+    const useDocument =
+      metadata.clientIdMetadataDocumentSupported &&
+      metadataDocumentUrl !== undefined &&
+      existing?.clientSource !== 'preregistered'
+    // A client identity belongs to the authorization server that issued it, so a changed issuer re-registers.
     const reusable =
       existing !== null &&
       input.clientId === undefined &&
       !clientBindingStale(existing.issuer, metadata.issuer) &&
-      (existing.clientSource === 'preregistered' || !metadataDocumentAvailable)
+      !useDocument
     const stored = reusable ? await this.deps.secrets.get(input.orgId, input.providerId) : null
     const scope = orgScope(input.orgId)
     const preregistered =

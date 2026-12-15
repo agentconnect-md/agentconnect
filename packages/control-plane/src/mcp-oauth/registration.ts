@@ -47,10 +47,20 @@ export function clientMetadataDocumentUrl(publicCpUrl: string | undefined): stri
   return `${base}${MCP_OAUTH_CLIENT_METADATA_PATH}`
 }
 
-/** The metadata document; `client_uri` shares its origin so servers that compare the two domains find them equal. */
-export function clientMetadataDocument(publicCpUrl: string, redirectUri: string): Record<string, unknown> | undefined {
-  const clientId = clientMetadataDocumentUrl(publicCpUrl)
-  if (clientId === undefined) return undefined
+/** The fields an authorization server reads from the document; the registration fields match what DCR sends. */
+export interface ClientMetadataDocument {
+  client_id: string
+  client_name: string
+  client_uri: string
+  redirect_uris: string[]
+  grant_types: string[]
+  response_types: string[]
+  application_type: 'web'
+  token_endpoint_auth_method: 'none'
+}
+
+/** The document served at `clientId`; `client_uri` shares its origin so domain checks pass. */
+export function clientMetadataDocument(clientId: string, redirectUri: string): ClientMetadataDocument {
   return {
     client_id: clientId,
     client_name: CLIENT_NAME,

@@ -145,7 +145,7 @@ describe('client metadata documents', () => {
   })
 
   it('serves a document whose client_id is its own url and whose client_uri shares its origin', () => {
-    expect(clientMetadataDocument('https://console.example.test', REDIRECT_URI)).toEqual({
+    expect(clientMetadataDocument(DOCUMENT_URL, REDIRECT_URI)).toEqual({
       client_id: DOCUMENT_URL,
       client_name: 'AgentConnect',
       client_uri: 'https://console.example.test',
@@ -155,6 +155,5 @@ describe('client metadata documents', () => {
       application_type: 'web',
       token_endpoint_auth_method: 'none'
     })
-    expect(clientMetadataDocument('http://localhost:3000', REDIRECT_URI)).toBeUndefined()
   })
 })
