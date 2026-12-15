@@ -20,6 +20,7 @@ import { FOLLOW_UP_TOOL, PROPOSE_TOOL, RECORD_CHECK_TOOL } from './ops/assistant
 import { coordinatorTools } from '../auto-session/coordinator-prompt.js'
 import { LIST_TASKS_TOOL, READ_TASK_TOOL, STOP_TASK_TOOL, UPDATE_TASK_TOOL } from './ops/assistant-subsessions.js'
 import { CAPABILITY_REQUEST_TOOLS } from './ops/capability-requests.js'
+import { MEETING_TOOLS } from './ops/meetings.js'
 import { AGENT_CRON_TOOLS } from './ops/agent-crons.js'
 import { ARTIFACT_DELETE_TOOLS, ARTIFACT_SHARE_TOOLS, ARTIFACT_TOOLS } from './ops/artifacts.js'
 import { CODE_HOST_RESEARCH_TOOLS } from './ops/code-host-research.js'
@@ -1119,6 +1120,7 @@ export const ALL_TOOL_NAMES = [
       STOP_TASK_TOOL,
       UPDATE_TASK_TOOL,
       ...CAPABILITY_REQUEST_TOOLS,
+      ...MEETING_TOOLS,
       ...AGENT_CRON_TOOLS,
       ...ARTIFACT_TOOLS,
       ...ARTIFACT_SHARE_TOOLS,

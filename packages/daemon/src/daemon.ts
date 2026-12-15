@@ -189,6 +189,7 @@ import {
   type AgentCronReq,
   type AgentCronResult,
   CAPABILITY_REQUESTS_FEATURE,
+  MEETINGS_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
   CAPABILITY_REQUESTS_V3_FEATURE,
   CAPABILITY_REQUESTS_V4_FEATURE,
@@ -1494,6 +1495,11 @@ import {
 } from './platforms/capability-card.js'
 import type { CapabilityCardRow } from './store/capability-cards.js'
 import { capabilityRequestToolsFor } from './mcp/ops/capability-requests.js'
+import { meetingToolsFor } from './mcp/ops/meetings.js'
+import { Meetings } from './meetings/service.js'
+import { MeetingSessionTools } from './meetings/tools.js'
+import { connectComputerMcp } from './computer/data-plane.js'
+import type { MeetingRecord } from './store/meetings.js'
 import { agentCronToolsFor } from './mcp/ops/agent-crons.js'
 import type { ApprovalCardFacet } from './platforms/approval-card.js'
 import { discordElicitCards } from './platforms/discord/elicit-card.js'
@@ -2823,6 +2829,53 @@ export class Daemon {
     },
     log: { debug: (message) => this.log.debug(message), warn: (message) => this.log.warn(message) }
   })
+  /** Meetings (meeting-notetaker.md §5): the record, the Computer join each one runs, and their lifetime. */
+  private readonly meetings = new Meetings({
+    records: () => this.store.meetings,
+    ownerId: () => (this.store.isShared ? this.cfg.daemonId : undefined),
+    served: () => this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true,
+    spec: (agentId) => this.agents.get(agentId)?.meetings,
+    agentName: (agentId) => {
+      const agent = this.agents.get(agentId)
+      return agent?.displayName?.trim() || agent?.name || 'the agent'
+    },
+    // D3: no deployment gateway serves transcription, so it is the organization's `openai` connection (decisions.md).
+    hasCredential: async (agentId) => {
+      if (!this.cpClient) return false
+      const { credentials } = await this.cpClient.requestProviderCredentials({ agentId, provider: 'openai' })
+      return credentials !== null
+    },
+    computer: {
+      wake: (target, computerId) => this.computerTools.wake(target, computerId),
+      connect: async (target) => {
+        const conn = await connectComputerMcp({
+          grants: { computerChannelGrant: (payload, orgId) => this.computerCp().computerChannelGrant(payload, orgId) },
+          target
+        })
+        return {
+          call: (name, args, timeoutMs) =>
+            conn.client.callTool({ name, arguments: args }, { timeout: timeoutMs, maxTotalTimeout: timeoutMs }),
+          close: () => conn.close()
+        }
+      }
+    },
+    notify: (record, text) => this.dispatchMeetingNotice(record, text),
+    now: () => this.clock.now(),
+    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
+  })
+  private readonly meetingTools = new MeetingSessionTools({
+    meetings: this.meetings,
+    askers: (ctx) => this.readAskersFor(ctx),
+    ownsOrg: (agentId, asker) => this.askerOwnsOrg(agentId, asker),
+    nameOf: (ctx, asker) => this.askerName(ctx, asker),
+    session: async (ctx) => {
+      const key = this.sessionKeyOf(ctx)
+      return { key, id: await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now()) }
+    },
+    orgFor: (agentId) => this.orgForAgent(agentId)
+  })
+  /** Whom a failed meeting's notice speaks for, by its message id: the meeting's requester. */
+  private readonly meetingNoticeOpeners = new Map<string, TurnAskers>()
   /** Fill cards waiting for their person (computer-form-fill-and-vault.md §6): memory only, never persisted. */
   private readonly fillCardWaits = new PendingFillCards()
   /** Where each shown Fill card settles: the turn stream it was shown on. */
@@ -5704,6 +5757,8 @@ export class Daemon {
           agentCronToolsFor({ list: this.agentCronsServed(), change: true }, ctx).length > 0,
         call: async (ctx, req) => await this.agentCronCall(ctx, req)
       },
+      // Meetings (meeting-notetaker.md §5): listed and re-checked per call.
+      meetings: this.meetingTools,
       capabilityRequests: {
         offered: (ctx) => this.capabilityOffered(ctx),
         request: async (ctx, ask, reason) =>
@@ -7188,6 +7243,10 @@ export class Daemon {
   /** Phase 30 — durable inbox replay, the startup retention pass and dream crash recovery. */
   private async replayDurableWork(): Promise<void> {
     await this.replayInbox()
+    // Meetings this daemon held when it stopped ended with it (meeting-notetaker.md §5).
+    await this.meetings
+      .recover()
+      .catch((err) => this.log.warn(`meetings: startup settlement failed: ${formatErr(err)}`))
     // After the inbox replay, whose receipts tell recovery which verdicts were already admitted.
     await this.decisionGate.recover()
     await this.decisionRouter.recover()
@@ -7448,6 +7507,10 @@ export class Daemon {
       this.drainingAgents.add(id)
       await this.interruptAgentTurns(id, 'stop')
       this.agents.delete(id)
+      // A meeting never moves with its agent (meeting-notetaker.md §5).
+      void this.meetings
+        .agentGone(id)
+        .catch((err) => this.log.warn(`meetings: ending ${id}'s meetings failed: ${formatErr(err)}`))
       this.chatActors.forgetAgent(id)
       this.emailMembers.forgetAgent(id)
       // A stage-out leaves the roster for exactly the reason a later refusal must explain, so the
@@ -7505,6 +7568,11 @@ export class Daemon {
         for (const integration of a.integrations) await this.store.setIntegrationRemoved(a.id, integration.id, false)
       }
       this.agents.set(a.id, a as LoadedAgent)
+      // A dropped Meetings setting ends live meetings; a set one warms the credential its tools need (meeting-notetaker.md §8.1).
+      if (JSON.stringify(previous?.meetings ?? null) !== JSON.stringify(a.meetings ?? null))
+        void this.meetings
+          .specChanged(a.id, previous?.meetings, a.meetings)
+          .catch((err) => this.log.warn(`meetings: settling ${a.id}'s meetings failed: ${formatErr(err)}`))
       // A switch-on reaches its onboarding at once rather than on the next sweep (assistant-mode.md §5.15).
       if (a.assistantOnboarding && !previous?.assistantOnboarding) void this.research.sweep([a.id])
       for (const integration of removed) await this.interruptAgentTurns(a.id, 'stop', 'terminal', integration.id)
@@ -7599,6 +7667,7 @@ export class Daemon {
       for (const integration of a.integrations) await this.store.setIntegrationRemoved(a.id, integration.id, false)
       await this.applyMemoryHomeBinding(undefined, a as LoadedAgent)
       this.agents.set(a.id, a as LoadedAgent)
+      if (a.meetings) void this.meetings.credential(a.id)
       // Rows may have been retained while this daemon did not own the agent. Adding it
       // already paused is still an explicit operator stop, so terminally discard that
       // old backlog now rather than letting a later unpause+restart resurrect it.
@@ -13193,6 +13262,8 @@ export class Daemon {
         thread
       })
     ]
+    // Meetings (meeting-notetaker.md §5): toward a CP that serves them, for an agent with the setting and a credential; execution re-checks.
+    tools = [...tools, ...meetingToolsFor(this.meetings.offered(agent.id), { thread })]
     // The agent's own crons toward a CP that serves them, changed only at the settings level (§4.13); execution re-checks.
     tools = [
       ...tools,
@@ -14707,6 +14778,77 @@ export class Daemon {
     })
   }
 
+  /** A failed meeting's notice (meeting-notetaker.md §3) as a durable system turn of the session that started it; false when it cannot take it now. */
+  private async dispatchMeetingNotice(record: MeetingRecord, text: string): Promise<boolean> {
+    if (this.draining) return false
+    const session = await this.store.getSession(record.sessionKey)
+    // The session went with retention: there is nothing left to tell.
+    if (!session || session.agentId !== record.agentId) return true
+    const originKind = originKindOf(session.platform) ?? 'chat'
+    const integrationId =
+      originKind === 'chat'
+        ? this.integrationIdForSessionTransport(record.agentId, session.platform, session.transportScope)
+        : undefined
+    if (originKind === 'chat' && (!integrationId || !this.connForIntegration(integrationId))) return false
+    const deliveryId = `meeting:${record.meetingId}:${record.reason ?? 'failed'}`
+    const msg: NormalizedMessage = {
+      msgId: deliveryId,
+      traceId: deliveryId,
+      transcriptTs: monotonicTs(),
+      source: 'system',
+      platform: session.platform,
+      ...sessionWakeFields(session),
+      ...(session.transportScope ? { transportScope: session.transportScope } : {}),
+      sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
+      text,
+      ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
+      mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
+      trigger: 'auto'
+    }
+    this.meetingNoticeOpeners.set(deliveryId, { people: [record.requester], nobody: false })
+    if (this.meetingNoticeOpeners.size > 512) {
+      const oldest = this.meetingNoticeOpeners.keys().next().value
+      if (oldest !== undefined) this.meetingNoticeOpeners.delete(oldest)
+    }
+    const externalOrigin = this.externalAudienceForSessionRecord(session)
+    const callMeta: CallMeta = {
+      callFrom: record.agentId,
+      hopCount: 0,
+      deliveryId,
+      conversationContinuation: true,
+      ...(externalOrigin ? { externalOrigin } : {})
+    }
+    const admitted = await new Promise<{ accepted: boolean; reason?: string }>((resolve) => {
+      void this.dispatch(
+        record.agentId,
+        msg,
+        integrationId,
+        this.webchatTransport.webchatWakeContext(session.platform, session.channel),
+        callMeta,
+        { requireDurable: true, deliveryId, onAdmission: (result) => resolve(result) }
+      ).then(
+        () => resolve({ accepted: false, reason: 'durability' }),
+        (err) => {
+          this.log.warn(`meetings: ${record.meetingId} notice dispatch failed: ${formatErr(err)}`)
+          resolve({ accepted: false, reason: 'error' })
+        }
+      )
+    })
+    return admitted.accepted || admitted.reason === 'duplicate'
+  }
+
+  /** A display name for a meeting's requester: from the live turn's own message, else the platform's profile. */
+  private async askerName(ctx: SessionContext, asker: ReadAsker): Promise<string | undefined> {
+    const live = this.activeGateEntries.get(this.sessionKeyOf(ctx))
+    const messages = live ? [live.msg, ...(live.foldedMessages ?? []).map((m) => m.msg)] : []
+    const own = messages.find((m) => m.source === 'user' && m.sender.id === asker.userId && m.sender.name?.trim())
+    if (own?.sender.name) return own.sender.name.trim()
+    if (asker.kind !== 'member') return undefined
+    const conn = this.connForIntegration(asker.integrationId)
+    const facet = this.turnSurfaces.exact(asker.platform)?.capabilityCards
+    return conn && facet ? await facet.nameOf(conn, asker.userId) : undefined
+  }
+
   /** The people a settled request's reminder speaks for, when it started this live turn (§4.7.3). */
   private capabilityWakeOpener(key: string): TurnAskers | undefined {
     return this.activeGateEntries.get(key)?.msg.capabilityWake?.askers
@@ -15049,6 +15191,9 @@ export class Daemon {
     // A join's result continues the request of the person who answered Join, so its turn reads as them.
     const wake = this.joinWakeOpeners.get(this.activeGateEntries.get(key)?.msg.msgId ?? '')
     if (wake) return wake
+    // A failed meeting's notice continues the request of the person who asked for the meeting.
+    const meetingNotice = this.meetingNoticeOpeners.get(this.activeGateEntries.get(key)?.msg.msgId ?? '')
+    if (meetingNotice) return meetingNotice
     // A settled capability request's reminder speaks for the people its origin's turn did (capability-requests.md §4.7.3).
     const capabilityWake = this.capabilityWakeOpener(key)
     if (capabilityWake) return capabilityWake
@@ -34541,6 +34686,10 @@ export class Daemon {
       void this.webchatMcpRevocations.drainWebchatMcpRevocations()
     }
     await this.dreamRunner().reclaimDreams(agentIds)
+    // A lapsed member's meetings ended with it (meeting-notetaker.md §5).
+    await this.meetings
+      .reclaim(agentIds)
+      .catch((err) => this.log.warn(`meetings: reclaiming meetings failed: ${formatErr(err)}`))
     // The former holder may never have seen dreaming turned off.
     for (const id of agentIds) if (!dreamingPolicyOf(this.agents.get(id))?.enabled) this.retireDreamStaging(id)
   }
@@ -36971,6 +37120,8 @@ export class Daemon {
     }
     // Every turn has left; drop the bounded replay windows they were streaming through.
     this.webchatTransport.dispose()
+    // Leave live meetings while the CP and relays are still reachable (meeting-notetaker.md §5).
+    await this.meetings.stop().catch((err) => this.log.warn(`meetings: stop failed: ${formatErr(err)}`))
     // Revoke live remote MCP grants while the CP transport is still up — after
     // cpClient.stop() the revoke frames have no transport. A failure here is
     // already queued durably in the grant ledger (and any rows this pass could

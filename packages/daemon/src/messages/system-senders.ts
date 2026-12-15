@@ -4,7 +4,8 @@ export const SYSTEM_SENDER_NAME = 'AgentConnect'
 export const SYSTEM_SENDERS = {
   capabilityRequest: 'capability-request',
   followUp: 'follow-up',
-  lookBack: 'look-back'
+  lookBack: 'look-back',
+  meeting: 'meeting'
 } as const
 
 const IDS: ReadonlySet<string> = new Set(Object.values(SYSTEM_SENDERS))
