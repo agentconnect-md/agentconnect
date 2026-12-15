@@ -19,7 +19,7 @@
 // module's own `slackApi` bindings, and `ProfileView` reaches it through the
 // registry instead of importing a Slack-named component.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { fmtDate, type SlackConfigDto } from '@/lib/api'
@@ -38,6 +38,7 @@ const EMPTY: SlackConfigDto = {
 }
 
 export function SlackConfigCard() {
+  const fid = useId()
   const t = useTranslations('Profile.slack')
   // Gate the org-scoped fetch on the active org: on a hard refresh `orgBase()` throws
   // "no active organization" until OrgProvider resolves it, so a bare mount-fetch would
@@ -185,8 +186,11 @@ export function SlackConfigCard() {
                 </div>
                 <div className="grid grid-cols-1 gap-[10px] min-[440px]:grid-cols-2">
                   <div className="fld">
-                    <span className="fldlbl">{t('configToken')}</span>
+                    <label className="fldlbl" htmlFor={`${fid}-config-token`}>
+                      {t('configToken')}
+                    </label>
                     <input
+                      id={`${fid}-config-token`}
                       className="inp mn"
                       placeholder={t('accessPlaceholder')}
                       value={access}
@@ -194,10 +198,11 @@ export function SlackConfigCard() {
                     />
                   </div>
                   <div className="fld">
-                    <span className="fldlbl">
+                    <label className="fldlbl" htmlFor={`${fid}-refresh-token`}>
                       {t('refreshToken')} <span className="font-normal text-(--text-tertiary)">({t('optional')})</span>
-                    </span>
+                    </label>
                     <input
+                      id={`${fid}-refresh-token`}
                       className="inp mn"
                       placeholder={t('refreshPlaceholder')}
                       value={refresh}
