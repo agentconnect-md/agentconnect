@@ -20,7 +20,6 @@ import {
   threadKeyNeedsDmClassification
 } from '../../platforms/thread-keys.js'
 import {
-  directMessagePlatformFor,
   directMessagePlatformList,
   offersDirectMessages,
   platformLabel,
@@ -750,12 +749,8 @@ export async function deliverSendMessage(
   const requestedChannel = channel ?? toUsers?.[0]
   if (requestedChannel !== undefined && wakeRejection === null) {
     const directMessage = toUsers !== undefined && channel === undefined
-    // A DM has to land on a platform that can OPEN one, which is rarely the session's
-    // own: the caller may be answering in Telegram and DM-ing a colleague elsewhere.
-    // The default is therefore the DM-capable platform (Layer-1 `openDirectMessage`),
-    // preferring this session's when it qualifies — the generalization of the literal
-    // `'slack'` that used to sit here.
-    const wantPlatform = namedPlatform ?? (directMessage ? directMessagePlatformFor(ctx.platform) : ctx.platform)
+    // A user id belongs to the platform it came from, so a DM never moves to another platform the caller did not name.
+    const wantPlatform = namedPlatform ?? ctx.platform
     // A platform whose mention is not body text would show the `<@id>` raw and notify nobody; refused before anything is read.
     const mentionStyle = channelMentionsFor(wantPlatform)
     if (toUsers !== undefined && channel !== undefined && offersDirectMessages(wantPlatform) && !mentionStyle) {

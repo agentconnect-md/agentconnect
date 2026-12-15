@@ -1768,10 +1768,8 @@ describe('executeTool: sendMessage (channel post)', () => {
     expect(gw.postMessage).not.toHaveBeenCalled()
   })
 
-  it('defaults a DM to the port-capable platform even from a session on another one', async () => {
-    // A Telegram-triggered session that also owns a Slack bot DMs through SLACK
-    // when the caller names no platform: the DM form defaults to the platform
-    // that can open one, not to the session's own.
+  it('keeps a DM on the session platform unless the caller names another, so an id never reaches a platform it is not from', async () => {
+    // A Telegram session that also owns a Slack bot: its sender's id is a Telegram id, never a Slack user.
     const gw = fakeGateway()
     const { deps: d } = deps(gw)
     const fromTelegram = {
@@ -1783,34 +1781,24 @@ describe('executeTool: sendMessage (channel post)', () => {
         { id: 'int-1', platform: 'slack' }
       ]
     }
+    await expect(
+      executeTool(fromTelegram, 'sendMessage', { action: 'postMessage', toUser: '42', message: 'x' }, d)
+    ).rejects.toThrow(
+      'sendMessage: toUser is only supported on Slack or DingTalk or WeCom or Microsoft Teams or Mattermost (not telegram) yet'
+    )
+    expect(gw.openDirectMessage).not.toHaveBeenCalled()
+    expect(gw.postMessage).not.toHaveBeenCalled()
+    // Naming the platform is how a DM reaches a colleague there, by their id on that platform.
     const res = (await executeTool(
       fromTelegram,
       'sendMessage',
-      { action: 'postMessage', toUser: 'U9', message: 'ping' },
+      { action: 'postMessage', toUser: 'U9', platform: 'slack', message: 'ping' },
       d
     )) as {
       post: Record<string, unknown>
     }
     expect(gw.openDirectMessage).toHaveBeenCalledWith('U9')
     expect(res.post).toMatchObject({ platform: 'slack', integrationId: 'int-1', channel: 'D-U9' })
-  })
-
-  it('reports the missing integration first when the agent has no port-capable bot at all', async () => {
-    // Ordering is load-bearing and unchanged: the DM default resolves to Slack,
-    // gateway resolution runs BEFORE the port gate, so a Telegram-only agent gets
-    // "no slack integration" rather than "not supported on Slack".
-    const gw = fakeGateway()
-    const { deps: d } = deps(gw)
-    const telegramOnly = {
-      ...ctx,
-      platform: 'telegram',
-      integrationId: 'int-tg',
-      integrations: [{ id: 'int-tg', platform: 'telegram' }]
-    }
-    await expect(
-      executeTool(telegramOnly, 'sendMessage', { action: 'postMessage', toUser: '42', message: 'x' }, d)
-    ).rejects.toThrow('this agent has no slack integration')
-    expect(gw.postMessage).not.toHaveBeenCalled()
   })
 
   it('reports a selected integration whose live connection cannot open a DM', async () => {

@@ -225,8 +225,9 @@ function actionGuides(ctx: SessionContext, reach: TaskReach): Record<SendMessage
           '`message` is required and limited to 1000 characters with files. Use the returned threadTarget for follow-up posts; do not retry an uncertain upload.',
         'Legacy `attachment` forwards a retained received image by name. Do not combine it with `attachments`. ' +
           'Use shareFile for a workspace file in the current conversation, or postMessage with attachments for an explicit destination.',
-        '`platform` defaults to the current conversation’s platform (a DM defaults to a platform that can open ' +
-          'one); `integrationId` picks a bot when several apply. `channel` may be an id or an unambiguous name.',
+        '`platform` defaults to the current conversation’s platform, a DM included: to message someone on another ' +
+          'platform, name it and use their id there. `integrationId` picks a bot when several apply. `channel` may be ' +
+          'an id or an unambiguous name.',
         'A post reaches only where the people asking you could post themselves; on Slack the person asking confirms ' +
           'before the bot joins a channel it is not in. A post into a conversation shared with another ' +
           'organization comes back as a draft awaiting an internal member’s approval: say so and do not send it again.',
