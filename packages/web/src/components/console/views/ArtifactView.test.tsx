@@ -12,7 +12,8 @@ const api = vi.hoisted(() => ({
   getArtifact: vi.fn(),
   getArtifactRevision: vi.fn(),
   getArtifactFolder: vi.fn(),
-  listArtifactShares: vi.fn()
+  listArtifactShares: vi.fn(),
+  updateArtifact: vi.fn()
 }))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
 const pg = vi.hoisted(() => ({ open: vi.fn(), setInput: vi.fn() }))
@@ -22,7 +23,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   getArtifact: api.getArtifact,
   getArtifactRevision: api.getArtifactRevision,
   getArtifactFolder: api.getArtifactFolder,
-  listArtifactShares: api.listArtifactShares
+  listArtifactShares: api.listArtifactShares,
+  updateArtifact: api.updateArtifact
 }))
 vi.mock('@/lib/artifact-download', () => ({
   memberFileUrl: (_id: string, revision: number) => ({ revision }),
@@ -283,6 +285,29 @@ describe('ArtifactView', () => {
   describe('the header, laid out like a session’s (artifacts.md §11.3)', () => {
     const header = () => container.querySelector('[data-artifact-header]')!
     const detail = (key: string) => container.querySelector(`[data-artifact-detail="${key}"]`)
+
+    it('renames the artifact in place for whoever may rename it', async () => {
+      api.updateArtifact.mockReset().mockResolvedValue({ ...ARTIFACT, title: 'Launch notes' })
+      await renderView('')
+      await act(async () => header().querySelector<HTMLButtonElement>('button[aria-label="Rename"]')!.click())
+      const input = header().querySelector('input')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Launch notes')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      await settle()
+      expect(api.updateArtifact).toHaveBeenCalledWith(ID, { title: 'Launch notes' })
+      expect(header().querySelector('h1')!.textContent).toBe('Launch notes')
+    })
+
+    it('offers no rename to a viewer who may not rename it', async () => {
+      api.getArtifact.mockResolvedValue({ ...ARTIFACT, permissions: { ...ARTIFACT.permissions, rename: false } })
+      await renderView('')
+      expect(header().querySelector('button[aria-label="Rename"]')).toBeNull()
+    })
 
     it('runs the divider from the nav’s edge to the page’s, with no dock and no room for a Panels toggle', async () => {
       await renderView('')

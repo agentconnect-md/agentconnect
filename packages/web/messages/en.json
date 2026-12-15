@@ -440,6 +440,10 @@
     },
     "filterMenu": {
       "noMatches": "No matches"
+    },
+    "editableTitle": {
+      "rename": "Rename",
+      "failed": "Couldn’t save the new name. Try again."
     }
   },
   "Profile": {

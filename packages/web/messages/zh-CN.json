@@ -440,6 +440,10 @@
     },
     "filterMenu": {
       "noMatches": "无匹配项"
+    },
+    "editableTitle": {
+      "rename": "重命名",
+      "failed": "新名称没能保存，请重试。"
     }
   },
   "Profile": {

@@ -1302,7 +1302,11 @@ keeps its composer:
 ### 11.3 The viewer
 
 - Header: back to the list, title, revision menu, Share, Download, Full screen.
-- More menu: rename, delete, for those allowed.
+- Rename in place, for those allowed: a pencil beside the title (shown on hover where there is
+  a pointer, always on a phone) turns the title into an input, as does a click on the title.
+  Enter or leaving the input saves, Escape cancels, and an empty title is not saved. On the
+  phone the app bar's title renames the same way.
+- More menu: delete, for those allowed.
 - Info line: the producing agent, who can open it, the update time. Who can open it is the
   general access tier in the Share dialog's words, or a wider one a folder above gives (§6.1
   rule 9), never the old `audience` field. No live link is named beside it: a live link always

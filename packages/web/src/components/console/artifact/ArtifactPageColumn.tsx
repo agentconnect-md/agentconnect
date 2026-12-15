@@ -4,6 +4,7 @@
 import { Fragment, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
+import { EditableTitle, type TitleRename } from '@/components/console/EditableTitle'
 import { HeaderPeople } from '@/components/console/HeaderPeople'
 import { AgentIconView } from '@/components/marks'
 import { Icon } from '@/components/ui'
@@ -39,7 +40,8 @@ export function ArtifactPageColumn({
   chip,
   agentId,
   parts,
-  docked
+  docked,
+  rename
 }: {
   title: string
   /** The place and folders the artifact is in, top first (artifacts.md §11.3). */
@@ -51,6 +53,8 @@ export function ArtifactPageColumn({
   parts: ArtifactViewerParts
   /** Whether the page draws the dock beside the column. */
   docked: boolean
+  /** The viewer's in-place rename, when they may rename it. */
+  rename?: TitleRename | undefined
 }) {
   const t = useTranslations('Artifacts.folders')
   const { agents } = useConsoleData()
@@ -86,12 +90,7 @@ export function ArtifactPageColumn({
                 ))}
               </nav>
             ) : null}
-            <h1
-              title={title}
-              className="m-0 min-w-0 truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
-            >
-              {title}
-            </h1>
+            <EditableTitle value={title} rename={rename} />
           </div>
           {chip}
         </div>

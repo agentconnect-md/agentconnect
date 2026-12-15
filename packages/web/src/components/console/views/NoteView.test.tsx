@@ -9,7 +9,8 @@ import type { ArtifactDto } from '@/lib/artifact'
 const api = vi.hoisted(() => ({
   getArtifact: vi.fn(),
   getArtifactRevision: vi.fn(),
-  listNotesSourceMessages: vi.fn()
+  listNotesSourceMessages: vi.fn(),
+  updateArtifact: vi.fn()
 }))
 const screen = vi.hoisted(() => ({ mobile: false }))
 
@@ -17,7 +18,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getArtifact: api.getArtifact,
   getArtifactRevision: api.getArtifactRevision,
-  listNotesSourceMessages: api.listNotesSourceMessages
+  listNotesSourceMessages: api.listNotesSourceMessages,
+  updateArtifact: api.updateArtifact
 }))
 vi.mock('@/lib/artifact-download', () => ({
   memberFileUrl: () => ({}),
@@ -168,6 +170,29 @@ describe('the notes page', () => {
     expect(header.textContent).not.toMatch(/Private|Updated|Fork|Open session|Share|Download/)
     expect(header.querySelector('button[aria-label="Share"]')).not.toBeNull()
     expect(header.querySelector('button[aria-label="Download"]')).not.toBeNull()
+  })
+
+  it('renames the notes in place, as any artifact is renamed', async () => {
+    api.updateArtifact.mockReset().mockResolvedValue({ ...NOTES, title: 'Design review' })
+    await render()
+    const header = container.querySelector('[data-artifact-header]')!
+    await act(async () => header.querySelector<HTMLButtonElement>('button[aria-label="Rename"]')!.click())
+    const input = header.querySelector('input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Design review')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(api.updateArtifact).toHaveBeenCalledWith(ID, { title: 'Design review' })
+    expect(header.querySelector('h1')?.textContent).toBe('Design review')
+  })
+
+  it('offers no rename to a viewer the notes were shared with', async () => {
+    api.getArtifact.mockResolvedValue({ ...NOTES, permissions: { ...NOTES.permissions, rename: false } })
+    await render()
+    expect(container.querySelector('[data-artifact-header] button[aria-label="Rename"]')).toBeNull()
   })
 
   it('offers Open session when the Control Plane answers edit, and never Fork', async () => {
