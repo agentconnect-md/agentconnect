@@ -153,6 +153,8 @@ model McpToolCatalog {
   tools         Json     // CatalogTool[]
   fetchedAt     DateTime @db.Timestamptz(6)
   failure       String?  // closed reason code; never a host or a secret
+  iconSrc       String?  // §4.1: the server icon source last stored
+  iconUpdatedAt DateTime? @db.Timestamptz(6)
   provider McpProvider @relation(fields: [mcpProviderId], references: [id], onDelete: Cascade)
   @@map("mcp_tool_catalog")
 }
@@ -167,12 +169,13 @@ upstream secrets used only by relays.
 
 - The CP sends a control request, `rc/mcp-catalog { providerId }`, to a relay connected to
   its process that advertises `mcp-tool-policy-v1`.
-- The relay answers with `rc/mcp-catalog/ok { tools } | { failure }`. It uses the binding
+- The relay answers with `rc/mcp-catalog/ok { tools, icons? } | { failure }`. It uses the binding
   it already holds and its authoritative §5.3 egress, so an upstream the operator allowed on
   the relay is reachable here too.
 - For a `custom` provider the relay acts as a minimal Streamable HTTP MCP client.
-  - It sends `initialize`, `notifications/initialized`, then `tools/list` following
-    `nextCursor`, and ends the session with `DELETE`.
+  - It sends `initialize` at protocol `2025-11-25`, `notifications/initialized`, then
+    `tools/list` following `nextCursor`, and ends the session with `DELETE`.
+  - It returns the `https:` entries of the server's `serverInfo.icons` as `icons` (§4.1).
   - It accepts `application/json` and `text/event-stream` responses.
   - Limits: 10 pages, 1,000 tools, 1 MiB in total, and a 10-second budget.
 - For an `open_connector` provider it lists the service's actions as its adapter already
@@ -185,6 +188,26 @@ panel opens on a snapshot older than 24 hours.
   `relay_unavailable`, when the CP process has no capable relay.
 - This is a control operation outside the call path. It waits for a relay like any other
   control request.
+
+### 4.1 Server icon
+
+A custom server's tile shows the icon the server advertises for itself in
+`serverInfo.icons` (MCP 2025-11-25). After a successful fetch, and only when the deployment
+has an icon store (`icon-uploads.md`), the CP:
+
+1. Picks one icon: an `https:` PNG, JPEG or WebP (never SVG), light or untagged before dark,
+   the smallest of at least 64 px, else the largest below it, else one with no size.
+2. Skips the rest when that source is already stored.
+3. Fetches it once with the guarded fetch: no credentials, no outbound allowlist, no
+   redirects, at most 512 KiB.
+4. Validates it as an icon upload is validated (magic bytes, at most 512 × 512) and stores
+   it under `icon/mcp-providers/<providerId>`, recording `iconSrc` and `iconUpdatedAt`.
+
+The provider DTO carries `iconUrl`, the store's public URL versioned by `iconUpdatedAt`, so
+the console never loads a third-party URL. An icon may come from any HTTPS origin: the
+spec's same-origin advice limits third-party tracking, and here only the CP fetches it,
+once and without credentials. A server that stops advertising an icon has it removed; a
+failed fetch keeps the previous one; deleting the provider deletes the object.
 
 **Without a catalog.** When no snapshot exists yet, the console accepts tool names typed by
 hand as overrides, and the decision table consists of those overrides alone.

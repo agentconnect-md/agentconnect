@@ -26,6 +26,7 @@ import { canView, canEdit, canManageSharing, type ViewCtx } from '../../authoriz
 import { resolveShareSet } from '../sharing.js'
 import { blockedUpstreamUrl, currentMcpGrant, grantKeyHash, type GrantView } from '../../orchestrator/mcpProvider.js'
 import { makeMcpPush } from '../mcp-push.js'
+import { mcpProviderIconKey } from '../../icons/icon-store.js'
 import { resolveUpstreamHeaders } from '../../orchestrator/mcpUpstreamHeaders.js'
 import { serializeByProvider, serializeByProviderNames } from '../provider-chain.js'
 
@@ -100,11 +101,13 @@ function toDto(
   p: McpProviderRecord,
   ctx: ViewCtx,
   headers: McpHeader[],
-  oauth?: McpProviderOauthRecord | null,
-  connectorStatus?: ConnectorConnectionStatus
+  {
+    oauth,
+    connectorStatus,
+    iconUrl
+  }: { oauth?: McpProviderOauthRecord | null; connectorStatus?: ConnectorConnectionStatus; iconUrl?: string } = {}
 ): McpProviderDtoT {
-  // For open_connector providers the service slug rides as a non-secret binding
-  // header — surface it so the console can render the provider's icon.
+  // An open_connector's service slug rides as a non-secret binding header; the console keys its icon on it.
   const service =
     p.kind === 'open_connector' ? headers.find((h) => h.name === CONNECTOR_SERVICE_HEADER)?.value : undefined
   return {
@@ -114,6 +117,7 @@ function toDto(
     transport: p.transport,
     url: p.url,
     ...(service ? { service } : {}),
+    ...(iconUrl ? { iconUrl } : {}),
     ...(connectorStatus ? { connectorStatus } : {}),
     visibility: p.visibility,
     sharedWith: p.sharedWith,
@@ -157,6 +161,14 @@ export function mcpProviderRoutes(deps: HttpDeps) {
     const { pushAssign, pushUnassign } = makeMcpPush(deps)
     // A relay can list the tools once it holds the binding; the outcome is recorded, never awaited here.
     const refreshCatalog = (orgId: OrgId, providerId: string) => deps.mcpToolCatalog?.schedule(orgId, providerId)
+    // The stored server icon's URL, versioned so a new icon busts caches (mcp-tool-permissions.md §4.1).
+    const iconUrlOf = async (p: McpProviderRecord): Promise<string | undefined> => {
+      if (!deps.iconStore) return undefined
+      const catalog = await deps.repos.mcpToolCatalog.get(p.orgId, p.id)
+      return catalog?.iconSrc && catalog.iconUpdatedAt
+        ? deps.iconStore.publicUrl(mcpProviderIconKey(p.id), catalog.iconUpdatedAt.getTime())
+        : undefined
+    }
 
     // Every LIVE publication resolves the injected credential the same way. Reading the static
     // header set would publish an oauth2 provider's binding with no Authorization at all —
@@ -189,19 +201,18 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         return Promise.all(
           rows.map(async (p) => {
             const headers = (await deps.repos.mcpProviderSecret.get(p.orgId, p.id)) ?? []
-            return toDto(
-              p,
-              ctx,
-              headers,
-              p.auth === 'oauth2' ? await deps.repos.mcpProviderOauth.get(p.orgId, p.id) : null,
-              p.kind === 'open_connector'
-                ? connectorConnectionStatus(
-                    connections ?? null,
-                    headers.find((h) => h.name === CONNECTOR_SERVICE_HEADER)?.value,
-                    headers.find((h) => h.name === CONNECTOR_ALIAS_HEADER)?.value
-                  )
-                : undefined
-            )
+            return toDto(p, ctx, headers, {
+              oauth: p.auth === 'oauth2' ? await deps.repos.mcpProviderOauth.get(p.orgId, p.id) : null,
+              connectorStatus:
+                p.kind === 'open_connector'
+                  ? connectorConnectionStatus(
+                      connections ?? null,
+                      headers.find((h) => h.name === CONNECTOR_SERVICE_HEADER)?.value,
+                      headers.find((h) => h.name === CONNECTOR_ALIAS_HEADER)?.value
+                    )
+                  : undefined,
+              iconUrl: await iconUrlOf(p)
+            })
           })
         )
       }
@@ -229,19 +240,18 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         }
         const headers = (await deps.repos.mcpProviderSecret.get(p.orgId, p.id)) ?? []
         const connections = p.kind === 'open_connector' ? await deps.connectors?.connections().catch(() => null) : null
-        return toDto(
-          p,
-          ctxOf(req),
-          headers,
-          p.auth === 'oauth2' ? await deps.repos.mcpProviderOauth.get(p.orgId, p.id) : null,
-          p.kind === 'open_connector'
-            ? connectorConnectionStatus(
-                connections ?? null,
-                headers.find((h) => h.name === CONNECTOR_SERVICE_HEADER)?.value,
-                headers.find((h) => h.name === CONNECTOR_ALIAS_HEADER)?.value
-              )
-            : undefined
-        )
+        return toDto(p, ctxOf(req), headers, {
+          oauth: p.auth === 'oauth2' ? await deps.repos.mcpProviderOauth.get(p.orgId, p.id) : null,
+          connectorStatus:
+            p.kind === 'open_connector'
+              ? connectorConnectionStatus(
+                  connections ?? null,
+                  headers.find((h) => h.name === CONNECTOR_SERVICE_HEADER)?.value,
+                  headers.find((h) => h.name === CONNECTOR_ALIAS_HEADER)?.value
+                )
+              : undefined,
+          iconUrl: await iconUrlOf(p)
+        })
       }
     )
 
@@ -386,7 +396,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         })
         if (req.body.headers !== undefined) await headersSaved(orgOf(req), provider, ctxOf(req).userId)
         if (req.body.url !== undefined || req.body.headers !== undefined) refreshCatalog(orgOf(req), provider.id)
-        return toDto(provider, ctxOf(req), headers)
+        return toDto(provider, ctxOf(req), headers, { iconUrl: await iconUrlOf(provider) })
       }
     )
 
@@ -418,7 +428,8 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           pushAssign,
           (providerId, grantKeyHash) => deps.relayControl.mcpUnassign({ providerId, grantKeyHash })
         )
-        return reply.code(200).send({ ...toDto(provider, ctxOf(req), headers), grantKey })
+        const dto = toDto(provider, ctxOf(req), headers, { iconUrl: await iconUrlOf(provider) })
+        return reply.code(200).send({ ...dto, grantKey })
       }
     )
 
@@ -463,7 +474,12 @@ export function mcpProviderRoutes(deps: HttpDeps) {
             req.principal?.userId
           )
         )
-        return toDto(provider, ctxOf(req), (await deps.repos.mcpProviderSecret.get(provider.orgId, provider.id)) ?? [])
+        return toDto(
+          provider,
+          ctxOf(req),
+          (await deps.repos.mcpProviderSecret.get(provider.orgId, provider.id)) ?? [],
+          { iconUrl: await iconUrlOf(provider) }
+        )
       }
     )
 
@@ -502,6 +518,10 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           if (agents.some((a) => a.mcpServers.includes(existing.name))) return 'referenced' as const
           await pushUnassign(existing, orgOf(req)) // unbind relays + affected daemons (before the row is gone)
           await deps.repos.mcpProvider.delete(orgOf(req), existing.id) // FK cascade drops secret + grants
+          // The stored icon is not in the cascade; deleting an absent key succeeds, and a failure only orphans it.
+          await deps.iconStore?.delete(mcpProviderIconKey(existing.id)).catch((err: unknown) => {
+            req.log.warn({ err, providerId: existing.id }, 'mcp server icon: delete failed')
+          })
           return 'deleted' as const
         })
         if (outcome === 'referenced') {

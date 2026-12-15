@@ -18,7 +18,16 @@ class MemoryCatalogs implements McpToolCatalogRepo {
     return this.rows.get(providerId) ?? null
   }
   async put(_orgId: OrgId, providerId: string, snapshot: Omit<McpToolCatalogRecord, 'mcpProviderId'>) {
-    this.rows.set(providerId, { mcpProviderId: providerId, ...snapshot })
+    const prev = this.rows.get(providerId)
+    this.rows.set(providerId, {
+      mcpProviderId: providerId,
+      ...snapshot,
+      ...(prev?.iconSrc ? { iconSrc: prev.iconSrc, iconUpdatedAt: prev.iconUpdatedAt ?? null } : {})
+    })
+  }
+  async setIcon(_orgId: OrgId, providerId: string, icon: { src: string; updatedAt: Date } | null) {
+    const prev = this.rows.get(providerId) ?? { mcpProviderId: providerId, tools: [], fetchedAt: null, failure: null }
+    this.rows.set(providerId, { ...prev, iconSrc: icon?.src ?? null, iconUpdatedAt: icon?.updatedAt ?? null })
   }
   async recordFailure(_orgId: OrgId, providerId: string, failure: string) {
     const prev = this.rows.get(providerId)
@@ -42,18 +51,50 @@ function relay(
   }
 }
 
-function service(relays: RelayChannel[], catalogs = new MemoryCatalogs()) {
+function service(
+  relays: RelayChannel[],
+  catalogs = new MemoryCatalogs(),
+  serverIcon?: ConstructorParameters<typeof McpToolCatalogService>[0]['serverIcon']
+) {
   const warn = vi.fn()
   const svc = new McpToolCatalogService({
     relays: { all: () => relays },
     catalogs,
     clock: { now: () => NOW },
-    log: { warn }
+    log: { warn },
+    ...(serverIcon ? { serverIcon } : {})
   })
   return { svc, catalogs, warn }
 }
 
 describe('McpToolCatalogService', () => {
+  it('hands the server icons to the icon sync after the tools are stored, and only on success', async () => {
+    const icons = [{ src: 'https://mcp.example.test/icon.png' }]
+    const ok = relay('ok', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ tools: [TOOL], icons }))
+    const serverIcon = vi.fn(async () => undefined)
+    const { svc, catalogs } = service([ok], new MemoryCatalogs(), serverIcon)
+    await svc.refresh(ORG, PROVIDER)
+    expect(serverIcon).toHaveBeenCalledWith(ORG, PROVIDER, icons)
+    expect((await catalogs.get(ORG, PROVIDER))?.tools).toEqual([TOOL])
+
+    const bad = relay('bad', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ failure: 'unreachable' }))
+    const failing = vi.fn(async () => undefined)
+    await service([bad], new MemoryCatalogs(), failing).svc.refresh(ORG, PROVIDER)
+    expect(failing).not.toHaveBeenCalled()
+  })
+
+  it('passes no icons when the relay reports none, and keeps the catalog when the icon sync throws', async () => {
+    const ok = relay('ok', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ tools: [TOOL] }))
+    const serverIcon = vi.fn(async () => {
+      throw new Error('store down')
+    })
+    const { svc, warn } = service([ok], new MemoryCatalogs(), serverIcon)
+    const row = await svc.refresh(ORG, PROVIDER)
+    expect(serverIcon).toHaveBeenCalledWith(ORG, PROVIDER, [])
+    expect(row?.tools).toEqual([TOOL])
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ providerId: PROVIDER }), 'mcp server icon: sync failed')
+  })
+
   it('asks only a relay that advertises tool policies', async () => {
     const old = relay('old', [])
     const capable = relay('capable', [MCP_TOOL_POLICY_V1_FEATURE], async () => ({ tools: [TOOL] }))

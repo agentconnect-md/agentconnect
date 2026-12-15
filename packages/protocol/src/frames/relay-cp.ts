@@ -1559,8 +1559,27 @@ export const McpCatalogFailure = z.enum([
 ])
 export type McpCatalogFailure = z.infer<typeof McpCatalogFailure>
 
+/** The most icons a catalog reply carries from the server's `serverInfo.icons`. */
+export const MCP_SERVER_ICON_MAX = 8
+/** The longest icon `src` a catalog reply carries; the relay forwards `https:` URLs only. */
+export const MCP_SERVER_ICON_SRC_MAX = 2048
+
+/** One icon the server advertises for itself in `serverInfo.icons` (MCP 2025-11-25 `Icon`). */
+export const McpServerIcon = z.object({
+  src: z.string().min(1).max(MCP_SERVER_ICON_SRC_MAX),
+  mimeType: z.string().max(100).optional(),
+  sizes: z.array(z.string().max(32)).max(16).optional(),
+  theme: z.enum(['light', 'dark']).optional()
+})
+export type McpServerIcon = z.infer<typeof McpServerIcon>
+
 export const RcMcpCatalogOk = z
-  .object({ tools: z.array(McpCatalogTool).max(MCP_TOOL_LIST_MAX).optional(), failure: McpCatalogFailure.optional() })
+  .object({
+    tools: z.array(McpCatalogTool).max(MCP_TOOL_LIST_MAX).optional(),
+    failure: McpCatalogFailure.optional(),
+    /** The server's own icons from `initialize`; absent when it advertises none or the relay predates them. */
+    icons: z.array(McpServerIcon).max(MCP_SERVER_ICON_MAX).optional()
+  })
   .refine((ok) => (ok.tools === undefined) !== (ok.failure === undefined), {
     message: 'exactly one of tools or failure'
   })

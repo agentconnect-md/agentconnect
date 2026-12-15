@@ -88,10 +88,7 @@ export function SkillMark() {
   )
 }
 
-/**
- * The MCP mark well: an open_connector provider's catalog icon when we have one
- * (falls back to the generic plug on a missing/broken image), else the plug glyph.
- */
+/** The MCP mark well: the server's own or catalog icon, else (or when it fails to load) the plug glyph. */
 export function ProviderMark({ iconUrl }: { iconUrl?: string }) {
   const [broken, setBroken] = useState(false)
   return (

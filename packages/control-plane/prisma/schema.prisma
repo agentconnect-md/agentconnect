@@ -4528,6 +4528,9 @@ model McpToolCatalog {
   tools         Json      @db.JsonB // McpCatalogTool[]
   fetchedAt     DateTime? @db.Timestamptz(6) // null until a fetch succeeds
   failure       String? // closed reason code; never a host or a secret
+  // The stored server icon's source and when it was stored (mcp-tool-permissions.md §4.1).
+  iconSrc       String?
+  iconUpdatedAt DateTime? @db.Timestamptz(6)
 
   provider McpProvider @relation(fields: [mcpProviderId], references: [id], onDelete: Cascade)
 

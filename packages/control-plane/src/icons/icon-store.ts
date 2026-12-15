@@ -78,6 +78,8 @@ export interface IconStore {
 export const agentIconKey = (agentId: string) => `icon/agents/${agentId}`
 export const orgIconKey = (orgId: string) => `icon/orgs/${orgId}`
 export const profilePictureKey = (userId: string) => `icon/profiles/${userId}`
+/** A custom MCP provider's own icon, copied from its `serverInfo.icons` (mcp-tool-permissions.md §4.1). */
+export const mcpProviderIconKey = (providerId: string) => `icon/mcp-providers/${providerId}`
 
 /** The profile photo visible in the console: a user-uploaded image wins over the
  * OIDC provider's `picture` claim, while the latter remains the fallback after a
