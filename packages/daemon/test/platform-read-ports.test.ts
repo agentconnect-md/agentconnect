@@ -3,7 +3,6 @@ import {
   allAttachmentReadTools,
   attachmentReadToolsFor,
   declaresPort,
-  directMessagePlatformFor,
   directMessagePlatformList,
   isAttachmentReadTool,
   membersAuthoritative,
@@ -177,21 +176,6 @@ describe('the read-port registry', () => {
 })
 
 describe('the direct-message port', () => {
-  it('defaults a toUser send to the DM-capable platform, whatever the session is', () => {
-    // Exactly the `directMessage ? 'slack' : ctx.platform` literal it replaces:
-    // Slack is the only platform declaring the port, so every session resolves
-    // to it — including sessions on platforms that cannot DM at all.
-    expect(directMessagePlatformFor('slack')).toBe('slack')
-    expect(directMessagePlatformFor('dingtalk')).toBe('dingtalk')
-    expect(directMessagePlatformFor('wecom')).toBe('wecom')
-    expect(directMessagePlatformFor('mattermost')).toBe('mattermost')
-    expect(directMessagePlatformFor('msteams')).toBe('msteams')
-    expect(directMessagePlatformFor('telegram')).toBe('slack')
-    expect(directMessagePlatformFor('discord')).toBe('slack')
-    expect(directMessagePlatformFor('feishu')).toBe('slack')
-    expect(directMessagePlatformFor('webchat')).toBe('slack')
-  })
-
   it('renders the capable platforms for the "not supported here" error', () => {
     expect(directMessagePlatformList()).toBe('Slack or DingTalk or WeCom or Microsoft Teams or Mattermost')
   })

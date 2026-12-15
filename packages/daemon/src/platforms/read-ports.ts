@@ -403,25 +403,6 @@ export function offersDirectMessages(platform: string): boolean {
   return READ_PORTS.get(platform)?.openDirectMessage === true
 }
 
-/**
- * The platform a `toUser` send targets when the caller names none.
- *
- * Prefers the session's own platform when it can open a DM, else the first
- * platform that can. With Slack the only DM-capable platform this is exactly the
- * `directMessage ? 'slack' : ctx.platform` literal it replaces — including for a
- * session on a platform that cannot DM, which still resolves to the DM-capable
- * one and then fails on the caller's own "no Slack integration" error.
- *
- * A session platform that declares nothing and no DM-capable platform at all
- * falls back to the session's platform: the caller's ordinary
- * "not supported on X" error is the right report, not a silent redirect.
- */
-export function directMessagePlatformFor(sessionPlatform: string): string {
-  if (offersDirectMessages(sessionPlatform)) return sessionPlatform
-  for (const decl of READ_PORTS.values()) if (decl.openDirectMessage) return decl.platform
-  return sessionPlatform
-}
-
 /** How `platform` mentions people in a channel post; undefined ⇒ it cannot, so the `toUser` channel form is refused there. */
 export function channelMentionsFor(platform: string): 'body' | 'gateway' | undefined {
   return READ_PORTS.get(platform)?.channelMentions
