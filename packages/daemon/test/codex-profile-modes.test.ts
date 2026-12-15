@@ -279,6 +279,26 @@ describe('AcpHost with the daemon Codex profiles (against a fake ACP agent)', ()
     }
   })
 
+  it.each(['process', 'runtime'])(
+    'keeps a legacy mode mapping in the %s env from hiding the profiles',
+    async (from) => {
+      const legacy = { name: 'CODEX_ACP_PERMISSION_PROFILE_CONFIG', value: '{"configOverrides":["x=1"]}' }
+      if (from === 'process') vi.stubEnv(legacy.name, legacy.value)
+      const host = new AcpHost(
+        { command: process.execPath, args: [fakeAgent], env: from === 'runtime' ? [legacy] : [] },
+        { onUpdate: () => {}, env: profileEnv(ADAPTER_MODES) }
+      )
+      try {
+        await host.start()
+        const sessionId = await host.newSession('/repo')
+        expect(host.sessionPermissionMode(sessionId)).toBe('agent')
+      } finally {
+        await host.stop()
+        vi.unstubAllEnvs()
+      }
+    }
+  )
+
   it('refuses a session the adapter starts in a built-in mode', async () => {
     const host = new AcpHost(
       { command: process.execPath, args: [fakeAgent], env: [] },

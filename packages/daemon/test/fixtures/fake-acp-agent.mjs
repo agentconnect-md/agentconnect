@@ -22,10 +22,12 @@ const modelList = (process.env.AC_MODELS ?? '')
   .map((s) => s.trim())
   .filter(Boolean)
 const sessionModels = new Map()
+// As in codex-acp, the legacy `CODEX_ACP_PERMISSION_PROFILE_CONFIG` mode mapping hides the `permission-profile:` modes.
 const permissionModeList = (process.env.AC_PERMISSION_MODES ?? '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean)
+  .filter((mode) => !(process.env.CODEX_ACP_PERMISSION_PROFILE_CONFIG && mode.startsWith('permission-profile:')))
 const sessionPermissionModes = new Map()
 const additionalDirectoriesEnabled = process.env.AC_ADDITIONAL_DIRECTORIES === '1'
 const deleteSessionEnabled = process.env.AC_DELETE_SESSION === '1'

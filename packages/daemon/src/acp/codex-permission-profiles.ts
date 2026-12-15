@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from 'node:path'
 export const CODEX_ACP_PERMISSION_PROFILE_APPROVALS_ENV = 'CODEX_ACP_PERMISSION_PROFILE_APPROVALS'
 
 // An adapter that reads this maps its built-in modes itself and hides the profile modes, so a launch never sets it.
-const LAUNCHER_MODE_MAPPING_ENV = 'CODEX_ACP_PERMISSION_PROFILE_CONFIG'
+export const CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV = 'CODEX_ACP_PERMISSION_PROFILE_CONFIG'
 
 /** Each Codex mode the daemon offers, the daemon profile that stands in for it, and who answers its approvals. */
 const PROFILES = {
@@ -237,7 +237,7 @@ export function applyCodexPermissionProfile(
   )
   // A session the daemon selects no mode for starts in a daemon profile too, never in a built-in mode.
   env.INITIAL_AGENT_MODE = CODEX_PROFILE_MODES[env.INITIAL_AGENT_MODE ?? ''] ?? CODEX_PROFILE_MODES.agent!
-  delete env[LAUNCHER_MODE_MAPPING_ENV]
+  delete env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]
 }
 
 /** The daemon profiles a prepared launch env defines, or undefined when it defines none. */

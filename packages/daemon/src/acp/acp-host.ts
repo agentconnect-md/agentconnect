@@ -64,7 +64,11 @@ import { STEERING_METHOD, parseSteeringOutcome, steeringRequestParams, steeringS
 import type { SteeringIdleBehavior, SteeringOutcome } from './steering.js'
 import { RuntimeSessionFailure, SESSION_FAILURE_CAPABILITIES, sessionFailureFromMeta } from './session-failure.js'
 import { customInstructionsMeta, customInstructionsSupported } from './session-instructions.js'
-import { CODEX_PROFILE_MODES, codexLaunchProfiles } from './codex-permission-profiles.js'
+import {
+  CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV,
+  CODEX_PROFILE_MODES,
+  codexLaunchProfiles
+} from './codex-permission-profiles.js'
 import { CodexProfileModes } from './codex-profile-modes.js'
 
 // Full ACP v1 preserves elicitation, usage, and session lifecycle extensions.
@@ -846,8 +850,11 @@ export class AcpHost {
       }
     }
     const codexProfiles = codexLaunchProfiles(env)
-    // Full access trusts the adapter's skipped-server report, which it makes only while it skips config-declared names.
-    if (codexProfiles) delete env.DISABLE_MCP_CONFIG_FILTERING
+    // Neither the process nor the runtime env may switch off the skipped-server report or bring back the legacy mode mapping.
+    if (codexProfiles) {
+      delete env.DISABLE_MCP_CONFIG_FILTERING
+      delete env[CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV]
+    }
     this.codexModes = codexProfiles
       ? new CodexProfileModes({ modes: CODEX_PROFILE_MODES, ...(this.opts.log ? { log: this.opts.log } : {}) })
       : undefined
