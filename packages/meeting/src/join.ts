@@ -1,0 +1,480 @@
+// The join: a DOM-polling state machine over one browser per attempt, retried with a fresh profile on a refusal (§2.3, §2.4).
+import { CdpConnection } from './cdp.js'
+import { findChrome, launchChrome } from './chrome.js'
+import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
+import { meetJoinUrl, parseMeetCode } from './meet-code.js'
+import {
+  CALL_OVERLAYS,
+  CAMERA_OFF,
+  CHAT,
+  CHAT_FIELD,
+  ENDED,
+  GUEST,
+  JOIN,
+  LEAVE,
+  MIC_OFF,
+  NAME_FIELD,
+  OVERLAYS,
+  REFUSED,
+  WAITING,
+  deniedReason,
+  find,
+  firstShown,
+  matches,
+  type Matcher
+} from './meet-ui.js'
+import { CdpMeetPage, type MeetPage } from './page.js'
+import { DETAIL_MAX, isFinal, type JoinStatus, type MeetingFailureReason } from './status.js'
+import { startXvfb, type XvfbHandle } from './xvfb.js'
+
+/** One browser for one attempt, with a fresh profile. */
+export interface BrowserSession {
+  page: MeetPage
+  close(): Promise<void>
+}
+
+/** Opens a browser per attempt; `dispose` releases what outlives attempts, such as the display. */
+export interface BrowserLauncher {
+  open(attempt: number): Promise<BrowserSession>
+  dispose(): Promise<void>
+}
+
+/** A launch that cannot work here: no Chrome or no Xvfb. */
+export class UnsupportedError extends Error {
+  override name = 'UnsupportedError'
+}
+
+export interface JoinMeetingOptions {
+  // A Meet code or `https://meet.google.com/<code>` link; the browser opens only the URL rebuilt from the code.
+  code: string
+  displayName: string
+  // The browser; found by findChrome when absent.
+  chrome?: string
+  // An X display to use instead of starting a private Xvfb (Linux).
+  display?: string
+  // Extra environment for the browser, e.g. a PulseAudio sink.
+  env?: NodeJS.ProcessEnv
+  // Extra browser switches, e.g. a proxy; the launcher's own switches are dropped.
+  chromeArgs?: readonly string[]
+  // Aborting leaves the meeting, as leave() does.
+  signal?: AbortSignal
+  admitTimeoutMs?: number
+  loadTimeoutMs?: number
+  attempts?: number
+  // The wait after a refusal, times 1 to 1.5.
+  retryDelayMs?: number
+  onStatus?: (status: JoinStatus) => void
+  log?: (event: string, fields?: Record<string, unknown>) => void
+  // Test seams.
+  launcher?: BrowserLauncher
+  rng?: Rng
+  clock?: Clock
+}
+
+/** A running join. */
+export interface MeetingJoin {
+  status(): JoinStatus
+  // Posts one line in the meeting chat; rejects unless in the call.
+  sendChat(text: string): Promise<void>
+  // Leaves the call (or abandons the join), closes the browser and stops the display; resolves with the final status.
+  leave(): Promise<JoinStatus>
+  // Resolves with the final status once everything is closed; never rejects.
+  readonly ended: Promise<JoinStatus>
+}
+
+export const JOIN_DEFAULTS = {
+  admitTimeoutMs: 10 * 60_000,
+  loadTimeoutMs: 90_000,
+  attempts: 3,
+  retryDelayMs: 60_000
+} as const
+
+const TICK_MS = 1000
+const CALL_TICK_MS = 2000
+// The Leave button gone this many in-call ticks in a row means the call is over.
+const CALL_GONE_TICKS = 8
+const DEVICE_TRIES = 4
+const CLICK_TRIES = 5
+
+interface Final {
+  kind: 'final'
+  state: 'ended' | 'failed'
+  reason?: MeetingFailureReason
+  detail?: string
+}
+type Outcome = { kind: 'refused'; detail: string } | Final
+
+const failed = (reason: MeetingFailureReason, detail?: string): Final => ({
+  kind: 'final',
+  state: 'failed',
+  reason,
+  ...(detail ? { detail } : {})
+})
+const ended = (detail?: string): Final => ({ kind: 'final', state: 'ended', ...(detail ? { detail } : {}) })
+
+/** Starts joining a Google Meet as a signed-out guest; returns at once with a handle to the running join. */
+export function joinMeeting(options: JoinMeetingOptions): MeetingJoin {
+  return new JoinRunner(options)
+}
+
+/** The browser launcher of a real join: Chrome on a fresh profile, on a private Xvfb on Linux unless a display is given. */
+export function chromeLauncher(
+  options: Pick<JoinMeetingOptions, 'chrome' | 'display' | 'env' | 'chromeArgs'>
+): BrowserLauncher {
+  let xvfb: XvfbHandle | undefined
+  return {
+    async open() {
+      const path = options.chrome ?? findChrome()
+      if (!path) throw new UnsupportedError('no Chrome, Chromium or Edge is installed')
+      let display = options.display
+      if (!display && process.platform === 'linux') {
+        if (!xvfb || xvfb.exited) {
+          try {
+            xvfb = await startXvfb()
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new UnsupportedError('Xvfb is not installed')
+            throw error
+          }
+        }
+        display = xvfb.display
+      }
+      const chrome = await launchChrome({ path, display, env: options.env, extraArgs: options.chromeArgs }).catch(
+        (error: NodeJS.ErrnoException) => {
+          throw error.code === 'ENOENT' || error.code === 'EACCES' ? new UnsupportedError(`cannot run ${path}`) : error
+        }
+      )
+      try {
+        const connection = await CdpConnection.connect(chrome.devtoolsUrl)
+        chrome.onExit(() => connection.close())
+        const page = await CdpMeetPage.attach(connection)
+        return {
+          page,
+          close: async () => {
+            await connection.send('Browser.close').catch(() => undefined)
+            connection.close()
+            await chrome.close()
+          }
+        }
+      } catch (error) {
+        await chrome.close()
+        throw error
+      }
+    },
+    async dispose() {
+      await xvfb?.stop()
+      xvfb = undefined
+    }
+  }
+}
+
+class JoinRunner implements MeetingJoin {
+  readonly ended: Promise<JoinStatus>
+  private current: JoinStatus = { state: 'joining', attempts: 0 }
+  private readonly stopping = new AbortController()
+  private readonly clock: Clock
+  private readonly rng: Rng
+  private readonly name: string
+  private page: MeetPage | undefined
+  private hand: HumanInput | undefined
+  private queue: Promise<unknown> = Promise.resolve()
+
+  constructor(private readonly options: JoinMeetingOptions) {
+    this.clock = options.clock ?? systemClock
+    this.rng = options.rng ?? Math.random
+    this.name = options.displayName.replace(/\s+/g, ' ').trim().slice(0, 64)
+    if (options.signal?.aborted) this.stopping.abort()
+    else options.signal?.addEventListener('abort', () => this.stopping.abort(), { once: true })
+    // Started on the next tick, so no status reaches onStatus before joinMeeting has returned the handle.
+    this.ended = Promise.resolve().then(() => this.run())
+  }
+
+  status(): JoinStatus {
+    return { ...this.current }
+  }
+
+  async leave(): Promise<JoinStatus> {
+    this.stopping.abort()
+    return this.ended
+  }
+
+  async sendChat(text: string): Promise<void> {
+    const line = text.replace(/\s+/g, ' ').trim().slice(0, 500)
+    if (!line) throw new Error('the chat line is empty')
+    await this.exclusive(async () => {
+      const page = this.page
+      const hand = this.hand
+      if (this.current.state !== 'in_call' || !page || !hand || this.leaving) throw new Error('not in the call')
+      let snapshot = await page.snapshot()
+      if (!snapshot || !find(snapshot, CHAT_FIELD)) {
+        if (!snapshot || !find(snapshot, CHAT)) throw new Error('the meeting chat is not available')
+        await this.pauseBetween(500, 1200)
+        if (!(await this.click(CHAT))) throw new Error('the meeting chat could not be opened')
+        for (let i = 0; i < 5 && !(snapshot && find(snapshot, CHAT_FIELD)); i++) {
+          await this.clock.sleep(TICK_MS)
+          snapshot = await page.snapshot()
+        }
+      }
+      if (!snapshot || !find(snapshot, CHAT_FIELD)) throw new Error('the meeting chat does not take messages')
+      if (!(await this.click(CHAT_FIELD))) throw new Error('the meeting chat could not be focused')
+      await hand.type(line)
+      await this.pauseBetween(200, 500)
+      await hand.pressKey('Enter')
+      this.log('chat-sent', { length: line.length })
+    })
+  }
+
+  private get leaving(): boolean {
+    return this.stopping.signal.aborted
+  }
+
+  private async run(): Promise<JoinStatus> {
+    const code = parseMeetCode(this.options.code)
+    if (!code) return this.finish(failed('invalid_meeting', 'not a Google Meet link'))
+    if (!this.name) return this.finish(failed('internal', 'the display name is empty'))
+    const launcher = this.options.launcher ?? chromeLauncher(this.options)
+    const attempts = Math.max(1, Math.floor(this.options.attempts ?? JOIN_DEFAULTS.attempts))
+    let outcome: Outcome = failed('refused')
+    try {
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (this.leaving) {
+          outcome = ended('left before joining')
+          break
+        }
+        this.update({ state: 'joining', attempts: attempt, detail: undefined, knockedAt: undefined })
+        outcome = await this.attempt(launcher, attempt, code)
+        if (outcome.kind === 'final') break
+        this.log('refused', { attempt, text: outcome.detail })
+        if (attempt === attempts) {
+          outcome = failed('refused', `refused ${attempts} times: ${outcome.detail}`)
+          break
+        }
+        const delay = (this.options.retryDelayMs ?? JOIN_DEFAULTS.retryDelayMs) * uniform(this.rng, 1, 1.5)
+        this.update({ detail: `refused; trying again in ${Math.round(delay / 1000)} s with a fresh browser` })
+        await this.clock.sleep(delay, this.stopping.signal)
+      }
+    } catch (error) {
+      outcome =
+        error instanceof UnsupportedError
+          ? failed('unsupported', error.message)
+          : failed('browser_lost', error instanceof Error ? error.message : String(error))
+    } finally {
+      await launcher.dispose().catch(() => undefined)
+    }
+    return this.finish(outcome)
+  }
+
+  private async attempt(launcher: BrowserLauncher, attempt: number, code: string): Promise<Outcome> {
+    const session = await launcher.open(attempt)
+    try {
+      this.page = session.page
+      this.hand = new HumanInput(session.page.input, { rng: this.rng, clock: this.clock })
+      await this.hand.place()
+      const opened = await session.page.navigate(meetJoinUrl(code)).then(
+        () => undefined,
+        (error: Error) => failed('internal', error.message)
+      )
+      if (opened) return opened
+      this.log('opened', { attempt })
+      return await this.joinLoop(session.page, this.hand)
+    } finally {
+      await this.exclusive(async () => {
+        this.page = undefined
+        this.hand = undefined
+      })
+      await session.close().catch(() => undefined)
+    }
+  }
+
+  // Once a second, handle whatever is showing by priority, with no fixed coordinates or order (§2.4).
+  private async joinLoop(page: MeetPage, hand: HumanInput): Promise<Outcome> {
+    const loadTimeout = this.options.loadTimeoutMs ?? JOIN_DEFAULTS.loadTimeoutMs
+    let deadline = this.clock.now() + loadTimeout
+    let named = false
+    let asked = false
+    let waiting = false
+    let nextIdle = 0
+    const deviceTries = new Map<Matcher, number>()
+    for (;;) {
+      await this.clock.sleep(TICK_MS, this.stopping.signal)
+      if (this.leaving) return ended(waiting ? 'left the waiting room' : 'left before joining')
+      if (page.closed) return failed('browser_lost', 'the browser closed')
+      const now = this.clock.now()
+      const snapshot = await page.snapshot()
+      if (!snapshot) {
+        if (now > deadline) return failed('internal', 'the meeting page did not load')
+        continue
+      }
+      const refused = REFUSED.exec(snapshot.text)
+      if (refused) return { kind: 'refused', detail: refused[0] }
+      const denied = deniedReason(snapshot.text)
+      if (denied) return failed(denied.reason, denied.detail)
+      const waitingText = WAITING.test(snapshot.text)
+      if (!waitingText && find(snapshot, LEAVE)) return this.inCall(page, hand)
+      if (waitingText) {
+        if (!waiting) {
+          waiting = true
+          deadline = now + (this.options.admitTimeoutMs ?? JOIN_DEFAULTS.admitTimeoutMs)
+          nextIdle = now + uniform(this.rng, 6000, 14_000)
+          this.update({ state: 'waiting', knockedAt: this.iso(now) })
+        }
+        if (now > deadline) return failed('admit_timeout', 'no one admitted the agent in time')
+        if (now >= nextIdle) {
+          await hand.drift(snapshot.viewport)
+          nextIdle = this.clock.now() + uniform(this.rng, 6000, 14_000)
+        }
+        continue
+      }
+      if (now > deadline)
+        return failed('internal', asked ? 'no waiting room after asking to join' : 'the join page offered no way in')
+      const overlay = firstShown(snapshot, OVERLAYS)
+      if (overlay) {
+        await this.pauseBetween(800, 2200)
+        if (await this.click(overlay)) this.log('dismissed', { overlay: overlay.name.source })
+        continue
+      }
+      if (find(snapshot, GUEST)) {
+        await this.pauseBetween(800, 2200)
+        if (await this.click(GUEST)) this.log('continue-as-guest')
+        continue
+      }
+      const field = find(snapshot, NAME_FIELD)
+      if (field && !named) {
+        await this.pauseBetween(400, 1000)
+        if (await this.click(NAME_FIELD)) {
+          if (field.value) await hand.clearField()
+          await hand.type(this.name)
+          await this.clock.sleep(500)
+          const typed = await page.snapshot()
+          named = (typed && find(typed, NAME_FIELD)?.value) === this.name
+          this.log('named', { ok: named })
+          if (!named) await hand.clearField()
+        }
+        continue
+      }
+      if (asked) continue
+      const device = [MIC_OFF, CAMERA_OFF].find(
+        (matcher) => find(snapshot, matcher) && (deviceTries.get(matcher) ?? 0) < DEVICE_TRIES
+      )
+      if (device) {
+        deviceTries.set(device, (deviceTries.get(device) ?? 0) + 1)
+        await this.pauseBetween(400, 1000)
+        if (await this.click(device)) this.log('device-off', { device: device === MIC_OFF ? 'microphone' : 'camera' })
+        continue
+      }
+      const join = find(snapshot, JOIN)
+      if (join && (named || !field)) {
+        await this.pauseBetween(300, 900)
+        if (await this.click(JOIN)) {
+          asked = true
+          deadline = this.clock.now() + loadTimeout
+          this.log('join-clicked', { label: join.text || join.label })
+          await this.clock.sleep(2500)
+        }
+      }
+    }
+  }
+
+  // In the call: watch for its end, dismiss prompts, drift now and then, and leave on request (§4.3).
+  private async inCall(page: MeetPage, hand: HumanInput): Promise<Outcome> {
+    this.update({ state: 'in_call', joinedAt: this.iso(this.clock.now()), detail: undefined })
+    this.log('in-call')
+    let gone = 0
+    let nextIdle = this.clock.now() + uniform(this.rng, 8000, 20_000)
+    for (;;) {
+      await this.clock.sleep(CALL_TICK_MS, this.stopping.signal)
+      if (this.leaving) {
+        await this.exclusive(async () => {
+          if (!page.closed && (await this.click(LEAVE))) await this.clock.sleep(2500)
+        }).catch(() => undefined)
+        return ended('left the call')
+      }
+      if (page.closed) return failed('browser_lost', 'the browser closed during the call')
+      const outcome = await this.exclusive(async (): Promise<Outcome | undefined> => {
+        const snapshot = await page.snapshot()
+        if (!snapshot) return ++gone >= CALL_GONE_TICKS ? ended('the call page stopped answering') : undefined
+        const over = ENDED.exec(snapshot.text)
+        if (over) return ended(over[0])
+        if (!find(snapshot, LEAVE))
+          return ++gone >= CALL_GONE_TICKS ? ended('the call controls disappeared') : undefined
+        gone = 0
+        const overlay = firstShown(snapshot, CALL_OVERLAYS)
+        if (overlay) {
+          await this.pauseBetween(800, 2200)
+          if (await this.click(overlay)) this.log('dismissed', { overlay: overlay.name.source })
+        } else if (this.clock.now() >= nextIdle) {
+          await hand.drift(snapshot.viewport)
+          nextIdle = this.clock.now() + uniform(this.rng, 8000, 20_000)
+        }
+        return undefined
+      })
+      if (outcome) return outcome
+    }
+  }
+
+  /** Moves to a control and presses only if that control is under the pointer when the hand arrives. */
+  private async click(matcher: Matcher): Promise<boolean> {
+    const page = this.page
+    const hand = this.hand
+    if (!page || !hand) return false
+    for (let i = 0; i < CLICK_TRIES; i++) {
+      const snapshot = await page.snapshot()
+      const control = snapshot && find(snapshot, matcher)
+      if (!control) return false
+      const at = await hand.moveInto(control.rect)
+      const hit = await page.controlAt(at.x, at.y)
+      if (hit && matches(matcher, hit)) {
+        await hand.press()
+        return true
+      }
+    }
+    return false
+  }
+
+  private pauseBetween(lo: number, hi: number): Promise<void> {
+    return this.clock.sleep(uniform(this.rng, lo, hi))
+  }
+
+  // Runs page work one piece at a time, so a chat line never interleaves with the watcher's input.
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work, work)
+    this.queue = result.catch(() => undefined)
+    return result
+  }
+
+  private finish(outcome: Outcome): JoinStatus {
+    const final = outcome.kind === 'final' ? outcome : failed('refused', outcome.detail)
+    this.update({
+      state: final.state,
+      reason: final.reason,
+      detail: final.detail,
+      endedAt: this.iso(this.clock.now())
+    })
+    this.log(final.state, { reason: final.reason, detail: final.detail })
+    return this.status()
+  }
+
+  private update(patch: Partial<JoinStatus>): void {
+    if (isFinal(this.current.state)) return
+    const next: JoinStatus = { ...this.current, ...patch }
+    for (const key of Object.keys(next) as (keyof JoinStatus)[]) if (next[key] === undefined) delete next[key]
+    if (next.detail) next.detail = next.detail.slice(0, DETAIL_MAX)
+    this.current = next
+    try {
+      this.options.onStatus?.(this.status())
+    } catch {
+      // A listener's failure is its own.
+    }
+  }
+
+  private log(event: string, fields: Record<string, unknown> = {}): void {
+    try {
+      this.options.log?.(event, fields)
+    } catch {
+      // Logging never breaks the join.
+    }
+  }
+
+  private iso(ms: number): string {
+    return new Date(ms).toISOString()
+  }
+}

@@ -62,10 +62,10 @@ jobs:
             echo "windows=$(other '^(packages/(web|control-plane|relay|setup|memory-plugin-mem0|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
             # The VM stages the built daemon shim, so its dependency and build inputs must run this leg too.
             echo "microsandbox=$(other '^(packages/(web|control-plane|relay|setup|memory-plugin-mem0|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
-            # No workspace deps, so only its own files and the root install, Node, tsconfig and reporter config reach it.
-            echo "computer=$(any '^(packages/computer/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.nvmrc$|tsconfig\.base\.json$|scripts/vitest-github-reporters\.ts$|\.github/workflows/test\.yaml$)')"
-            # The image bundles protocol and connection from source and installs from the root manifests.
-            echo "computerImage=$(any '^(packages/(computer|protocol|connection)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.pnpmfile\.mjs$|patches/|scripts/|\.dockerignore$|docker-bake\.hcl$|tsconfig\.base\.json$|\.github/workflows/test\.yaml$)')"
+            # Its own files, the join module it bundles from source, and the root install, Node, tsconfig and reporter config.
+            echo "computer=$(any '^(packages/(computer|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.nvmrc$|tsconfig\.base\.json$|scripts/vitest-github-reporters\.ts$|\.github/workflows/test\.yaml$)')"
+            # The image bundles protocol, connection and meeting from source and installs from the root manifests.
+            echo "computerImage=$(any '^(packages/(computer|protocol|connection|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.pnpmfile\.mjs$|patches/|scripts/|\.dockerignore$|docker-bake\.hcl$|tsconfig\.base\.json$|\.github/workflows/test\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   # The static gate: lint, format, typecheck and the workspace build, in one job because they wanted
@@ -193,6 +193,7 @@ jobs:
             'web=@agentconnect.md/web' \
             'k8s-client=@agentconnect.md/k8s-client' \
             'object-store=@agentconnect.md/object-store' \
+            'meeting=@agentconnect.md/meeting' \
             'email-worker=@agentconnect.md/email-worker' \
             'computer=@agentconnect.md/computer'
       - name: Publish unit test summary

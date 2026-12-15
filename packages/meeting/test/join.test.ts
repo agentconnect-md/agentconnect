@@ -1,0 +1,248 @@
+import { describe, expect, it } from 'vitest'
+import { joinMeeting, UnsupportedError, type JoinMeetingOptions } from '../src/join.js'
+import type { JoinStatus } from '../src/status.js'
+import { box, FakeClock, FakeLauncher, seededRng, type Scenes } from './fakes.js'
+
+const NAME = 'Ada Notetaker'
+
+// The guest path of a signed-out join: continue as guest, name, microphone and camera off, knock, wait, admitted, ended.
+function meetScenes(overrides: Scenes = {}): Scenes {
+  return {
+    landing: {
+      text: 'Getting ready... Sign in to join',
+      controls: [{ text: 'Continue as guest', rect: box(), press: 'form' }]
+    },
+    form: {
+      text: "What's your name? Ready to join?",
+      controls: [
+        { role: 'textbox', label: 'Your name', rect: box() },
+        { id: 'mic', label: 'Turn off microphone', text: 'mic', rect: box(), press: (page) => page.hidden.add('mic') },
+        { id: 'cam', label: 'Turn off camera', text: 'videocam', rect: box(), press: (page) => page.hidden.add('cam') },
+        { text: 'Ask to join', rect: box(), press: 'waiting' }
+      ]
+    },
+    waiting: {
+      text: 'Asking to be let in... You will join the call when someone lets you in',
+      controls: [{ text: 'Cancel', rect: box() }],
+      after: { ms: 30_000, next: 'call' }
+    },
+    call: {
+      text: 'Meeting details',
+      controls: [
+        { label: 'Leave call', text: 'call_end', rect: box() },
+        { label: 'Chat with everyone', text: 'chat', rect: box(), press: (page) => page.hidden.delete('chat-field') }
+      ],
+      after: { ms: 120_000, next: 'removed' }
+    },
+    removed: {
+      text: "You've been removed from the meeting",
+      controls: [{ text: 'Return to home screen', rect: box() }]
+    },
+    ...overrides
+  }
+}
+
+function setup(
+  plan: (n: number) => { scenes: Scenes; start: string } | Error,
+  options: Partial<JoinMeetingOptions> = {}
+) {
+  const clock = new FakeClock()
+  const launcher = new FakeLauncher(clock, plan)
+  const statuses: JoinStatus[] = []
+  const join = joinMeeting({
+    code: 'https://meet.google.com/abc-defg-hij',
+    displayName: NAME,
+    launcher,
+    clock,
+    rng: seededRng(7),
+    onStatus: (status) => statuses.push(status),
+    ...options
+  })
+  return { clock, launcher, statuses, join }
+}
+
+const states = (statuses: JoinStatus[]): string[] =>
+  statuses.map((status) => status.state).filter((state, i, all) => state !== all[i - 1])
+
+const REFUSED_SCENES: Scenes = { refused: { text: "You can't join this video call", controls: [] } }
+
+describe('joinMeeting', () => {
+  it('joins as a guest: name, devices off, knock, waiting room, admitted, then ended when removed', async () => {
+    const { join, launcher, statuses } = setup(() => ({ scenes: meetScenes(), start: 'landing' }))
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'ended', attempts: 1, detail: "You've been removed" })
+    expect(final.reason).toBeUndefined()
+    expect(states(statuses)).toEqual(['joining', 'waiting', 'in_call', 'ended'])
+    expect(Date.parse(final.knockedAt!)).toBeLessThan(Date.parse(final.joinedAt!))
+    expect(Date.parse(final.joinedAt!)).toBeLessThan(Date.parse(final.endedAt!))
+    const page = launcher.pages[0]!
+    expect(page.navigated).toEqual(['https://meet.google.com/abc-defg-hij?hl=en'])
+    expect(page.values.get('Your name')).toBe(NAME)
+    expect(page.pressed).toEqual(['Continue as guest', 'Your name', 'mic', 'videocam', 'Ask to join'])
+    // Shift is held around each capital of the typed name.
+    const keys = page.keyEvents().filter((event) => event.type !== 'keyUp')
+    expect(keys.filter((event) => event.key === 'Shift')).toHaveLength(2)
+    expect(launcher.closed).toBe(1)
+    expect(launcher.disposed).toBe(1)
+  })
+
+  it('dismisses an overlay before touching the controls under it', async () => {
+    const scenes = meetScenes()
+    scenes.form!.controls = [
+      { id: 'dialog', text: 'Got it', rect: box(), press: (page) => page.hidden.add('dialog') },
+      ...scenes.form!.controls!
+    ]
+    const { join, launcher } = setup(() => ({ scenes, start: 'form' }))
+    await join.ended
+    expect(launcher.pages[0]!.pressed[0]).toBe('Got it')
+  })
+
+  it('retries a refusal at load with a fresh browser a minute or so later, then joins', async () => {
+    const { join, launcher, statuses } = setup((n) =>
+      n === 1 ? { scenes: REFUSED_SCENES, start: 'refused' } : { scenes: meetScenes(), start: 'landing' }
+    )
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'ended', attempts: 2 })
+    expect(launcher.pages).toHaveLength(2)
+    expect(launcher.pages[0]!.closed).toBe(true)
+    const gap = launcher.openedAt[1]! - launcher.openedAt[0]!
+    expect(gap).toBeGreaterThanOrEqual(60_000)
+    expect(gap).toBeLessThan(90_000 + 10_000)
+    expect(statuses.some((status) => status.detail?.startsWith('refused; trying again'))).toBe(true)
+  })
+
+  it('fails as refused after three refusals', async () => {
+    const { join, launcher } = setup(() => ({ scenes: REFUSED_SCENES, start: 'refused' }), { retryDelayMs: 1000 })
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'failed', reason: 'refused', attempts: 3 })
+    expect(final.detail).toContain("You can't join this video call")
+    expect(launcher.pages).toHaveLength(3)
+    expect(launcher.closed).toBe(3)
+  })
+
+  it('retries a refusal after the knock', async () => {
+    const { join } = setup((n) =>
+      n === 1
+        ? { scenes: meetScenes({ waiting: REFUSED_SCENES.refused! }), start: 'form' }
+        : { scenes: meetScenes(), start: 'form' }
+    )
+    expect(await join.ended).toMatchObject({ state: 'ended', attempts: 2 })
+  })
+
+  it('fails as denied when the host denies the knock', async () => {
+    const scenes = meetScenes()
+    scenes.waiting!.after = { ms: 20_000, next: 'denied' }
+    scenes.denied = { text: 'Someone in the call denied your request to join', controls: [] }
+    const { join } = setup(() => ({ scenes, start: 'form' }))
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'denied', attempts: 1 })
+  })
+
+  it('fails as admit_timeout when no one admits it in time', async () => {
+    const scenes = meetScenes()
+    delete scenes.waiting!.after
+    const { join } = setup(() => ({ scenes, start: 'form' }), { admitTimeoutMs: 120_000 })
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'failed', reason: 'admit_timeout' })
+    const waited = Date.parse(final.endedAt!) - Date.parse(final.knockedAt!)
+    expect(waited).toBeGreaterThan(120_000)
+    expect(waited).toBeLessThan(150_000)
+  })
+
+  it('fails as invalid_meeting when Meet says the code is wrong', async () => {
+    const { join } = setup(() => ({
+      scenes: { bad: { text: 'Check your meeting code. Make sure you entered the correct meeting code in the URL' } },
+      start: 'bad'
+    }))
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'invalid_meeting' })
+  })
+
+  it('never opens a browser for something that is not a Meet link', async () => {
+    const { join, launcher } = setup(() => ({ scenes: meetScenes(), start: 'landing' }), {
+      code: 'https://evil.example.test/abc-defg-hij'
+    })
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'invalid_meeting', attempts: 0 })
+    expect(launcher.pages).toHaveLength(0)
+  })
+
+  it('fails as unsupported when no browser can be launched here', async () => {
+    const { join } = setup(() => new UnsupportedError('no Chrome, Chromium or Edge is installed'))
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'unsupported' })
+  })
+
+  it('fails when the join page never offers a way in', async () => {
+    const { join } = setup(() => ({ scenes: { blank: { text: 'Loading' } }, start: 'blank' }), {
+      loadTimeoutMs: 10_000
+    })
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'internal' })
+  })
+
+  it('fails as browser_lost when the browser goes away in the call', async () => {
+    const scenes = meetScenes()
+    delete scenes.call!.after
+    const ref: { launcher?: FakeLauncher } = {}
+    const { join, launcher } = setup(() => ({ scenes, start: 'form' }), {
+      onStatus: (status) => {
+        if (status.state === 'in_call') ref.launcher!.pages[0]!.closed = true
+      }
+    })
+    ref.launcher = launcher
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'browser_lost' })
+  })
+
+  it('ends when the call controls disappear without a known message', async () => {
+    const scenes = meetScenes({ removed: { text: 'Something else', controls: [] } })
+    const { join } = setup(() => ({ scenes, start: 'form' }))
+    expect(await join.ended).toMatchObject({ state: 'ended', detail: 'the call controls disappeared' })
+  })
+
+  it('posts a chat line in the call, then leaves through Leave call', async () => {
+    const scenes = meetScenes()
+    delete scenes.call!.after
+    scenes.call!.controls!.push({
+      id: 'chat-field',
+      role: 'textbox',
+      label: 'Send a message',
+      rect: box(),
+      hidden: true
+    })
+    let chat: Promise<void> | undefined
+    const ref: { join?: ReturnType<typeof joinMeeting> } = {}
+    const { join, launcher } = setup(() => ({ scenes, start: 'form' }), {
+      onStatus: (status) => {
+        if (status.state === 'in_call' && !chat)
+          chat = ref.join!.sendChat("I'm Ada's notetaker agent, transcribing this meeting").then(() => {
+            void ref.join!.leave()
+          })
+      }
+    })
+    ref.join = join
+    const final = await join.ended
+    await chat
+    expect(final).toMatchObject({ state: 'ended', detail: 'left the call' })
+    const page = launcher.pages[0]!
+    expect(page.values.get('chat-field')).toBe("I'm Ada's notetaker agent, transcribing this meeting")
+    expect(page.keyEvents().some((event) => event.key === 'Enter' && event.type === 'keyDown')).toBe(true)
+    expect(page.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'call_end'])
+  })
+
+  it('rejects a chat line before the call', async () => {
+    const { join } = setup(() => ({ scenes: meetScenes(), start: 'landing' }))
+    await expect(join.sendChat('hello')).rejects.toThrow('not in the call')
+    await join.leave()
+  })
+
+  it('leaves the waiting room on abort', async () => {
+    const scenes = meetScenes()
+    delete scenes.waiting!.after
+    const controller = new AbortController()
+    const { join, launcher } = setup(() => ({ scenes, start: 'form' }), {
+      signal: controller.signal,
+      onStatus: (status) => {
+        if (status.state === 'waiting') controller.abort()
+      }
+    })
+    expect(await join.ended).toMatchObject({ state: 'ended', detail: 'left the waiting room' })
+    expect(launcher.closed).toBe(1)
+    expect(launcher.disposed).toBe(1)
+  })
+})

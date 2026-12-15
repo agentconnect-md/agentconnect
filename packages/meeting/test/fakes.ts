@@ -1,0 +1,226 @@
+// A virtual clock, a seeded RNG and a fake Meet page that replays scripted DOM scenes.
+import type { BrowserLauncher, BrowserSession } from '../src/join.js'
+import type { Clock, InputSink, KeyInput, MouseInput, Rect } from '../src/input.js'
+import type { Control, ControlHit, MeetPage, PageSnapshot } from '../src/page.js'
+
+export const EPOCH = Date.UTC(2026, 0, 5, 9, 0, 0)
+
+/** Time that passes only when someone sleeps; each sleep yields so concurrent work interleaves. */
+export class FakeClock implements Clock {
+  current = EPOCH
+  now(): number {
+    return this.current
+  }
+  async sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    if (!signal?.aborted) this.current += Math.max(0, ms)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
+/** mulberry32. */
+export function seededRng(seed = 42): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+export interface FakeControl {
+  id?: string
+  role?: Control['role']
+  text?: string
+  label?: string
+  rect: Rect
+  disabled?: boolean
+  // Hidden until a press shows it; needs an id.
+  hidden?: boolean
+  // A scene to go to, or a change to make, when the control is clicked.
+  press?: string | ((page: FakePage) => void)
+}
+
+export interface FakeScene {
+  text?: string
+  controls?: FakeControl[]
+  // Moves on by itself after this long in the scene.
+  after?: { ms: number; next: string }
+}
+
+export type Scenes = Record<string, FakeScene>
+
+type Recorded =
+  { kind: 'mouse'; event: MouseInput } | { kind: 'key'; event: KeyInput } | { kind: 'insert'; text: string }
+
+let nextY = 100
+/** A box for a control; each call gets its own row so controls never overlap. */
+export const box = (): Rect => ({ x: 400, y: (nextY = nextY > 900 ? 100 : nextY + 60), width: 160, height: 40 })
+
+export class FakePage implements MeetPage {
+  readonly input: InputSink
+  readonly navigated: string[] = []
+  readonly recorded: Recorded[] = []
+  readonly pressed: string[] = []
+  readonly values = new Map<string, string>()
+  readonly hidden = new Set<string>()
+  closed = false
+  scene: string | undefined
+  private enteredAt = 0
+  private pointer = { x: 0, y: 0 }
+  private down: FakeControl | undefined
+  private focused: string | undefined
+  private selectAll = false
+
+  constructor(
+    private readonly scenes: Scenes,
+    private readonly start: string,
+    private readonly clock: FakeClock
+  ) {
+    for (const scene of Object.values(scenes))
+      for (const control of scene.controls ?? []) if (control.hidden && control.id) this.hidden.add(control.id)
+    this.input = {
+      mouse: async (event) => this.mouse(event),
+      key: async (event) => this.key(event),
+      insertText: async (text) => {
+        this.recorded.push({ kind: 'insert', text })
+        this.type(text)
+      }
+    }
+  }
+
+  go(scene: string): void {
+    if (!this.scenes[scene]) throw new Error(`no scene ${scene}`)
+    this.scene = scene
+    this.enteredAt = this.clock.now()
+  }
+
+  async navigate(url: string): Promise<void> {
+    this.navigated.push(url)
+    this.go(this.start)
+  }
+
+  async snapshot(): Promise<PageSnapshot | null> {
+    if (this.closed) return null
+    this.advance()
+    const scene = this.scene ? this.scenes[this.scene]! : {}
+    return {
+      text: scene.text ?? '',
+      controls: this.visible().map((control) => this.describe(control)),
+      viewport: { width: 1920, height: 960 }
+    }
+  }
+
+  async controlAt(x: number, y: number): Promise<ControlHit | null> {
+    const control = this.at(x, y)
+    if (!control) return null
+    const { role, text, label } = this.describe(control)
+    return { role, text, label }
+  }
+
+  keyEvents(): KeyInput[] {
+    return this.recorded.flatMap((entry) => (entry.kind === 'key' ? [entry.event] : []))
+  }
+
+  private advance(): void {
+    for (;;) {
+      const after = this.scene ? this.scenes[this.scene]!.after : undefined
+      if (!after || this.clock.now() - this.enteredAt < after.ms) return
+      const enteredAt = this.enteredAt + after.ms
+      this.go(after.next)
+      this.enteredAt = enteredAt
+    }
+  }
+
+  private visible(): FakeControl[] {
+    const scene = this.scene ? this.scenes[this.scene]! : {}
+    return (scene.controls ?? []).filter((control) => !control.id || !this.hidden.has(control.id))
+  }
+
+  private describe(control: FakeControl): Control {
+    const role = control.role ?? 'button'
+    return {
+      role,
+      text: control.text ?? '',
+      label: control.label ?? '',
+      rect: control.rect,
+      disabled: control.disabled ?? false,
+      ...(role === 'textbox' ? { value: this.values.get(this.storageKey(control)) ?? '' } : {})
+    }
+  }
+
+  private storageKey(control: FakeControl): string {
+    return control.id ?? control.label ?? control.text ?? ''
+  }
+
+  private at(x: number, y: number): FakeControl | undefined {
+    return this.visible()
+      .reverse()
+      .find(({ rect }) => x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height)
+  }
+
+  private mouse(event: MouseInput): void {
+    if (this.closed) throw new Error('page closed')
+    this.recorded.push({ kind: 'mouse', event })
+    this.pointer = { x: event.x, y: event.y }
+    if (event.type === 'mousePressed') this.down = this.at(event.x, event.y)
+    if (event.type !== 'mouseReleased') return
+    const control = this.at(this.pointer.x, this.pointer.y)
+    if (!control || control !== this.down) return
+    this.pressed.push(control.text || control.label || '')
+    if ((control.role ?? 'button') === 'textbox') this.focused = this.storageKey(control)
+    if (typeof control.press === 'string') this.go(control.press)
+    else control.press?.(this)
+  }
+
+  private key(event: KeyInput): void {
+    if (this.closed) throw new Error('page closed')
+    this.recorded.push({ kind: 'key', event })
+    if (event.type === 'keyUp') return
+    if (event.key === 'a' && event.modifiers & 6) this.selectAll = true
+    else if (event.key === 'Backspace' && this.focused) {
+      const value = this.values.get(this.focused) ?? ''
+      this.values.set(this.focused, this.selectAll ? '' : value.slice(0, -1))
+      this.selectAll = false
+    } else if (event.text && event.key !== 'Enter') this.type(event.text)
+  }
+
+  private type(text: string): void {
+    if (!this.focused) return
+    this.values.set(this.focused, (this.selectAll ? '' : (this.values.get(this.focused) ?? '')) + text)
+    this.selectAll = false
+  }
+}
+
+/** A launcher whose every attempt opens a fake page from the scenes of that attempt. */
+export class FakeLauncher implements BrowserLauncher {
+  readonly pages: FakePage[] = []
+  readonly openedAt: number[] = []
+  closed = 0
+  disposed = 0
+
+  constructor(
+    private readonly clock: FakeClock,
+    private readonly attempt: (n: number) => { scenes: Scenes; start: string } | Error
+  ) {}
+
+  async open(n: number): Promise<BrowserSession> {
+    const plan = this.attempt(n)
+    if (plan instanceof Error) throw plan
+    const page = new FakePage(plan.scenes, plan.start, this.clock)
+    this.pages.push(page)
+    this.openedAt.push(this.clock.now())
+    return {
+      page,
+      close: async () => {
+        page.closed = true
+        this.closed++
+      }
+    }
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed++
+  }
+}

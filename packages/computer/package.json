@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@agentconnect.md/connection": "workspace:*",
+    "@agentconnect.md/meeting": "workspace:*",
     "@agentconnect.md/protocol": "workspace:*",
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/node": "2.1.2",

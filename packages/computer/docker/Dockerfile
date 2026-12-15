@@ -13,12 +13,14 @@ COPY patches/ patches/
 COPY scripts/ scripts/
 COPY packages/protocol/package.json packages/protocol/
 COPY packages/connection/package.json packages/connection/
+COPY packages/meeting/package.json packages/meeting/
 COPY packages/computer/package.json packages/computer/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   pnpm install --frozen-lockfile --ignore-scripts --filter "@agentconnect.md/computer..."
 COPY tsconfig.base.json ./
 COPY packages/protocol/ packages/protocol/
 COPY packages/connection/ packages/connection/
+COPY packages/meeting/ packages/meeting/
 COPY packages/computer/ packages/computer/
 RUN pnpm --filter @agentconnect.md/computer bundle
 # The pinned Chrome DevTools MCP of the browser tier (§5.8), from the workspace lockfile: one package that bundles its dependencies.

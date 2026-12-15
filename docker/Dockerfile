@@ -57,6 +57,7 @@ COPY packages/memory-plugin-mem0/package.json packages/memory-plugin-mem0/
 COPY packages/web/package.json packages/web/
 COPY packages/k8s-client/package.json packages/k8s-client/
 COPY packages/object-store/package.json packages/object-store/
+COPY packages/meeting/package.json packages/meeting/
 
 # ───────────────────────── control-plane: prisma ────────────────────────────
 # Generate on the runner's own platform: Prisma's wasm schema parser misreads valid schemas under QEMU arm64.
