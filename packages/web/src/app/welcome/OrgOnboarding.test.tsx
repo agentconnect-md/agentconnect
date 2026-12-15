@@ -106,6 +106,13 @@ describe('org onboarding — who belongs here', () => {
     expect(mocks.replace).not.toHaveBeenCalled()
     expect(host.textContent).toContain('Step 1 of 2')
     expect(host.textContent).toContain('Create your organization')
+    expect(
+      [...host.querySelectorAll<HTMLInputElement>('.fld input')].map((input) =>
+        [...host.querySelectorAll('label')]
+          .filter((label) => input.id && label.htmlFor === input.id)
+          .map((label) => label.textContent)
+      )
+    ).toEqual([['Organization slug'], ['Display name']])
 
     await type(slugInput(), 'acme')
     await act(async () => createButton().click())

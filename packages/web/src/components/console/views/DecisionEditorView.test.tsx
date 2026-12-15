@@ -250,6 +250,10 @@ describe('DecisionEditorView', () => {
     const currentMessage = () =>
       document.body.querySelector<HTMLTextAreaElement>('textarea[placeholder="The message being evaluated"]')?.value
     expect(currentMessage()).toBe(example.sample.current)
+    const currentField = document.body.querySelector<HTMLTextAreaElement>(
+      'textarea[placeholder="The message being evaluated"]'
+    )!
+    expect([...currentField.labels].map((label) => label.textContent)).toEqual(['Current message'])
     // Load example restores this example's own sample, not the generic Choice one.
     await type('textarea[placeholder="The message being evaluated"]', 0, 'edited')
     await click(byText('Load example'))

@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only inside ModalProvider's tree (the client boundary).
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -43,6 +43,7 @@ const FEISHU_REGISTRATION_FAILURES: Record<string, FeishuRegistrationKey> = {
  * same app-level settings.
  */
 export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHost }) {
+  const fid = useId()
   const t = useTranslations('Platforms.feishu')
   // §5 `regions` vocabulary: the host owns the pick (its switcher lives on the
   // picker tile); legacy/unset reads as the international Lark cloud.
@@ -282,6 +283,7 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                   <div className="flex flex-col gap-2 desktop:flex-row">
                     <div className="fld flex-1">
                       <input
+                        aria-label={t('deeplink.botNamePlaceholder')}
                         className="inp mn"
                         placeholder={t('deeplink.botNamePlaceholder')}
                         value={appName}
@@ -349,8 +351,11 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                 </div>
                 <div className="grid grid-cols-1 gap-[10px] pl-[30px] min-[440px]:grid-cols-2">
                   <div className="fld">
-                    <span className="fldlbl">{t('manual.appId')}</span>
+                    <label className="fldlbl" htmlFor={`${fid}-app-id`}>
+                      {t('manual.appId')}
+                    </label>
                     <input
+                      id={`${fid}-app-id`}
                       className={`inp mn ${showErrors && !appIdOk ? 'border-(--status-error)' : ''}`}
                       placeholder={t('manual.appIdPlaceholder')}
                       value={appId}
@@ -358,8 +363,11 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                     />
                   </div>
                   <div className="fld">
-                    <span className="fldlbl">{t('manual.appSecret')}</span>
+                    <label className="fldlbl" htmlFor={`${fid}-app-secret`}>
+                      {t('manual.appSecret')}
+                    </label>
                     <input
+                      id={`${fid}-app-secret`}
                       className={`inp mn ${showErrors && !secretOk ? 'border-(--status-error)' : ''}`}
                       placeholder={t('manual.appSecretPlaceholder')}
                       value={appSecret}
@@ -379,8 +387,11 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                     </div>
                     <div className="grid grid-cols-1 gap-[10px] pl-[30px] min-[440px]:grid-cols-2">
                       <div className="fld">
-                        <span className="fldlbl">{t('manual.verificationToken')}</span>
+                        <label className="fldlbl" htmlFor={`${fid}-verification-token`}>
+                          {t('manual.verificationToken')}
+                        </label>
                         <input
+                          id={`${fid}-verification-token`}
                           className={`inp mn ${showErrors && !verificationOk ? 'border-(--status-error)' : ''}`}
                           placeholder={t('manual.fromEventSubscriptions')}
                           value={verificationToken}
@@ -388,11 +399,12 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                         />
                       </div>
                       <div className="fld">
-                        <span className="fldlbl">
+                        <label className="fldlbl" htmlFor={`${fid}-encrypt-key`}>
                           {t('manual.encryptKey')}{' '}
                           <span className="font-normal text-(--text-tertiary)">{t('manual.optional')}</span>
-                        </span>
+                        </label>
                         <input
+                          id={`${fid}-encrypt-key`}
                           className="inp mn"
                           placeholder={t('manual.fromEventSubscriptions')}
                           value={encryptKey}
@@ -403,8 +415,11 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                     {callbackUrl && (
                       <div className="mt-[10px] pl-[30px]">
                         <div className="fld">
-                          <span className="fldlbl">{t('manual.requestUrl')}</span>
+                          <label className="fldlbl" htmlFor={`${fid}-request-url`}>
+                            {t('manual.requestUrl')}
+                          </label>
                           <input
+                            id={`${fid}-request-url`}
                             className="inp mn"
                             readOnly
                             value={callbackUrl}

@@ -15,7 +15,7 @@
 // Lives OUTSIDE the (app) route group, so it renders bare (no console shell). The
 // email is always the verified OIDC identity — never free-typed (§8).
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { FaSlack, FaTelegram, FaDiscord } from 'react-icons/fa'
@@ -86,6 +86,7 @@ const isCompleteIntake = (d: Partial<WaitlistIntake> | null): d is WaitlistIntak
   )
 
 export default function Waitlist() {
+  const fid = useId()
   const router = useRouter()
   const t = useTranslations('Auth.waitlist')
   const [phase, setPhase] = useState<Phase>('loading')
@@ -274,8 +275,11 @@ export default function Waitlist() {
                 <div className="mt-7 flex flex-col gap-4">
                   <div className="flex gap-[14px]">
                     <div className="flex-1">
-                      <label className="wl-lbl">{t('intake.name')}</label>
+                      <label className="wl-lbl" htmlFor={`${fid}-name`}>
+                        {t('intake.name')}
+                      </label>
                       <input
+                        id={`${fid}-name`}
                         className="wl-input"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
@@ -283,8 +287,11 @@ export default function Waitlist() {
                       />
                     </div>
                     <div className="flex-1">
-                      <label className="wl-lbl">{t('intake.company')}</label>
+                      <label className="wl-lbl" htmlFor={`${fid}-company`}>
+                        {t('intake.company')}
+                      </label>
                       <input
+                        id={`${fid}-company`}
                         className="wl-input"
                         value={company}
                         onChange={(e) => setCompany(e.target.value)}
@@ -318,8 +325,15 @@ export default function Waitlist() {
 
                   <div className="flex gap-[14px]">
                     <div className="flex-1">
-                      <label className="wl-lbl">{t('intake.teamSize')}</label>
-                      <select className="wl-select" value={teamSize} onChange={(e) => setTeamSize(e.target.value)}>
+                      <label className="wl-lbl" htmlFor={`${fid}-team-size`}>
+                        {t('intake.teamSize')}
+                      </label>
+                      <select
+                        id={`${fid}-team-size`}
+                        className="wl-select"
+                        value={teamSize}
+                        onChange={(e) => setTeamSize(e.target.value)}
+                      >
                         <option value="" disabled>
                           {t('intake.select')}
                         </option>
@@ -334,10 +348,11 @@ export default function Waitlist() {
                   </div>
 
                   <div>
-                    <label className="wl-lbl">
+                    <label className="wl-lbl" htmlFor={`${fid}-use-case`}>
                       {t('intake.useCase')} <span className="wl-req">{t('intake.optional')}</span>
                     </label>
                     <textarea
+                      id={`${fid}-use-case`}
                       className="wl-area"
                       value={useCase}
                       onChange={(e) => setUseCase(e.target.value)}

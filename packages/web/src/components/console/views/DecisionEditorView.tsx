@@ -3,7 +3,7 @@
 // The reusable question and standalone preview; consumers own their conditions.
 
 import { Segmented } from '@/components/ui/Segmented'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -151,6 +151,7 @@ export default function DecisionEditorView() {
 }
 
 function DecisionEditor() {
+  const fid = useId()
   const t = useTranslations('Decisions')
   const placementT = useTranslations('Agents.dialog.daemonSelect')
   const { orgPath, myRole } = useOrgs()
@@ -1007,8 +1008,11 @@ function DecisionEditor() {
                 </button>
               </div>
               <div className="fld">
-                <span className="fldlbl">{t('try.current')}</span>
+                <label className="fldlbl" htmlFor={`${fid}-current`}>
+                  {t('try.current')}
+                </label>
                 <textarea
+                  id={`${fid}-current`}
                   value={current}
                   rows={2}
                   onChange={(event) => setCurrent(event.target.value)}
