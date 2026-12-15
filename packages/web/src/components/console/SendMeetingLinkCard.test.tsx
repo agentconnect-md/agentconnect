@@ -82,7 +82,7 @@ describe('SendMeetingLinkCard', () => {
     await render(agent(READY))
     await type('https://zoom.example.test/j/123')
     await submit()
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Only Google Meet links work')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Only Google Meet links are supported')
     expect(mocks.openPlayground).not.toHaveBeenCalled()
     expect(mocks.push).not.toHaveBeenCalled()
   })
