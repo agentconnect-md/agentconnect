@@ -3,7 +3,7 @@
 **Status:** Draft, not implemented. Product decisions approved 2026-12-15 (§1). This is the
 concrete design for phase 1 of [voice-meeting-participation.md](voice-meeting-participation.md)
 (§6.2 there: Google Meet, listen only), rewritten after two rounds of joining real meetings
-(§2). Where the two differ, this document decides phase 1 (D7).
+(§2). Where the two differ, this document decides phase 1 (D7, D8).
 
 **Issue:** [#2361](https://github.com/agentconnect-md/agentconnect/issues/2361) ("be able to
 talk or group meet in voice with agent").
