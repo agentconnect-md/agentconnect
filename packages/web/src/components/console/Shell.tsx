@@ -1070,7 +1070,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                         value={pushTitle}
                         rename={pushSlot.rename}
                         as="span"
-                        className="flex-1"
+                        className="min-w-0 flex-1"
                         titleClassName={MOBILE_TITLE}
                         inputClassName={MOBILE_TITLE_INPUT}
                       />
