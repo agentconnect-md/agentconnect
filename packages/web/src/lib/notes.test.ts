@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { NotesSourceMessageDto } from '@/lib/api'
-import { notesFiltersQuery, readNotesFilters, sourceTimeline } from './notes'
+import type { NotesSourceMessageDto, NotesTranscriptSegmentDto } from '@/lib/api'
+import { notesFiltersQuery, readNotesFilters, sourceTimeline, transcriptTimeline } from './notes'
 
 const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min)
 const msg = (id: string, ts: Date, extra: Partial<NotesSourceMessageDto> = {}): NotesSourceMessageDto => ({
@@ -17,6 +17,11 @@ describe('filters', () => {
   it('reads the kind and drops anything else', () => {
     expect(readNotesFilters(new URLSearchParams('kind=group&sort=new'))).toEqual({ kind: 'group' })
     expect(readNotesFilters(new URLSearchParams('kind=meeting'))).toEqual({ kind: null })
+  })
+
+  it('reads the meeting kind only with meetings on', () => {
+    expect(readNotesFilters(new URLSearchParams('kind=meeting'), true)).toEqual({ kind: 'meeting' })
+    expect(notesFiltersQuery({ kind: 'meeting' })).toBe('kind=meeting')
   })
 
   it('writes only what is set', () => {
@@ -56,5 +61,37 @@ describe('the source timeline', () => {
   it('drops a message repeated across pages', () => {
     const one = msg('same', at(2026, 12, 1))
     expect(sourceTimeline([{ messages: [one] }, { messages: [one] }])[0]?.items).toHaveLength(1)
+  })
+})
+
+describe('the transcript timeline', () => {
+  const seg = (seq: number, ts: Date, speaker?: string, text = `s${seq}`): NotesTranscriptSegmentDto => ({
+    seq,
+    at: ts.toISOString(),
+    endAt: new Date(ts.getTime() + 10_000).toISOString(),
+    ...(speaker ? { speaker } : {}),
+    text
+  })
+  const shape = (pages: Parameters<typeof transcriptTimeline>[0]) =>
+    transcriptTimeline(pages).map((i) =>
+      i.type === 'gap' ? 'gap' : `${i.speaker ?? '?'}:${i.segments.map((s) => s.seq).join(',')}`
+    )
+
+  it('lays newest-first pages out oldest first, one speaker’s run as one turn', () => {
+    const pages = [
+      { segments: [seg(4, at(2026, 12, 1, 10, 1), 'Bo'), seg(3, at(2026, 12, 1, 10, 0), 'Ada')], nextCursor: 'n' },
+      { segments: [seg(2, new Date(at(2026, 12, 1, 9, 59).getTime() + 50_000), 'Ada'), seg(1, at(2026, 12, 1, 9, 59))] }
+    ]
+    expect(shape(pages)).toEqual(['?:1', 'Ada:2,3', 'Bo:4'])
+  })
+
+  it('starts a new turn after a minute, marks each gap once where it starts, and drops repeats and silence', () => {
+    const gap = { from: at(2026, 12, 1, 10, 5).toISOString(), to: at(2026, 12, 1, 10, 7).toISOString() }
+    const pages = [
+      { segments: [seg(9, at(2026, 12, 1, 10, 7), 'Ada'), seg(8, at(2026, 12, 1, 10, 6), 'Ada', '  ')], gaps: [gap] },
+      { segments: [seg(2, at(2026, 12, 1, 10, 2), 'Ada'), seg(1, at(2026, 12, 1, 10, 0), 'Ada')], gaps: [gap] },
+      { segments: [seg(1, at(2026, 12, 1, 10, 0), 'Ada')] }
+    ]
+    expect(shape(pages)).toEqual(['Ada:1', 'Ada:2', 'gap', 'Ada:9'])
   })
 })

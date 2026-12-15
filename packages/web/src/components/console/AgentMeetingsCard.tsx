@@ -1,6 +1,6 @@
 'use client'
 
-// The agent's Meetings tool (meeting-notetaker.md §1 D1, §8): its switch, the one-time notice, where it joins from and its name there.
+// The agent's Meetings tool (meeting-notetaker.md §1 D1, §8): its switch, the one-time notice, where it joins from, its name there and its notes.
 import { useId, useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -294,6 +294,20 @@ function MeetingsSettings({
         >
           {parsedName === null ? t('displayName.invalid') : t('displayName.hint', { name: agentName })}
         </span>
+      </div>
+      <div className="flex items-start gap-3" data-meetings-notes={current.notes ? 'on' : 'off'}>
+        <div className="min-w-0 flex-1">
+          <div className="font-sans text-[13px] font-semibold leading-normal">{t('notes.label')}</div>
+          <div className="mt-[2px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
+            {t('notes.hint', { name: agentName })}
+          </div>
+        </div>
+        <Toggle
+          checked={current.notes}
+          disabled={!canEdit}
+          ariaLabel={t('notes.label')}
+          onChange={(notes) => void onSave({ ...current, notes })}
+        />
       </div>
     </div>
   )

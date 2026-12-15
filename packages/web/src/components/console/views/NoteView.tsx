@@ -1,11 +1,12 @@
 'use client'
 
-// A notes page (`/notes/[id]`, notes.md §7.3), laid out like a session: one header bar, the notes, and the source conversation in the dock.
+// A notes page (`/notes/[id]`, notes.md §7.3), laid out like a session: one header bar, the notes, and the source conversation or meeting transcript in the dock.
 import { Segmented } from '@/components/ui/Segmented'
 import { useState } from 'react'
-import { useParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
+import { Icon } from '@/components/ui'
 import { NotesSource, useNotesSource } from '@/components/console/notes/NotesSource'
+import { NotesTranscript, useNotesTranscript } from '@/components/console/notes/NotesTranscript'
 import { SessionDock, type DockTab } from '@/components/console/dock/SessionDock'
 import ArtifactView from '@/components/console/views/ArtifactView'
 import { ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
@@ -14,30 +15,31 @@ import { useArtifactRename } from '@/components/console/artifact/useArtifactRena
 import { PlatformMark } from '@/components/marks'
 import { type ArtifactDto, artifactsContentDomain } from '@/lib/artifact'
 import { useConsoleData } from '@/lib/data-context'
+import { featureFlagEnabled } from '@/lib/feature-flags'
 import { useIsMobile } from '@/lib/use-is-mobile'
 
 export default function NoteView() {
-  const { id } = useParams<{ id: string }>()
-  // The Control Plane answers whoever can view the notes in the organization; a 404 hides the dock.
-  const source = useNotesSource(id, artifactsContentDomain() !== undefined)
-  return <ArtifactView frame={(artifact, parts) => <NotePage artifact={artifact} parts={parts} source={source} />} />
+  return <ArtifactView frame={(artifact, parts) => <NotePage artifact={artifact} parts={parts} />} />
 }
 
-function NotePage({
-  artifact,
-  parts,
-  source
-}: {
-  artifact: ArtifactDto
-  parts: ArtifactViewerParts
-  source: ReturnType<typeof useNotesSource>
-}) {
+function NotePage({ artifact, parts }: { artifact: ArtifactDto; parts: ArtifactViewerParts }) {
   const t = useTranslations('Notes')
   const isMobile = useIsMobile()
-  const [view, setView] = useState<'notes' | 'conversation'>('notes')
+  const [view, setView] = useState<'notes' | 'source'>('notes')
   const rename = useArtifactRename(artifact)
-  const pane = !source.hidden
-  const tabs: DockTab[] = [{ key: 'conversation', label: t('page.view.conversation'), icon: 'messages-square' }]
+  // The Control Plane answers whoever can view the notes in the organization; a 404 hides the dock.
+  const readable = artifactsContentDomain() !== undefined
+  const meeting = artifact.notesSource?.kind === 'meeting'
+  const source = useNotesSource(artifact.id, readable && !meeting)
+  const transcript = useNotesTranscript(artifact.id, readable && meeting && featureFlagEnabled('meetings'))
+  const pane = meeting ? !transcript.hidden : !source.hidden
+  const sourceKey = meeting ? 'transcript' : 'conversation'
+  const tabs: DockTab[] = [
+    meeting
+      ? { key: 'transcript', label: t('page.view.transcript'), icon: 'captions' }
+      : { key: 'conversation', label: t('page.view.conversation'), icon: 'messages-square' }
+  ]
+  const sourcePane = meeting ? <NotesTranscript read={transcript} /> : <NotesSource read={source} />
 
   const notes = (
     <ArtifactPageColumn
@@ -59,15 +61,14 @@ function NotePage({
             ariaLabel={t('page.view.label')}
             value={view}
             onChange={setView}
-            options={(['notes', 'conversation'] as const).map((value) => ({
-              value,
-              label: t(`page.view.${value}`),
-              data: { 'data-notes-view': value }
-            }))}
+            options={(['notes', 'source'] as const).map((value) => {
+              const key = value === 'notes' ? 'notes' : sourceKey
+              return { value, label: t(`page.view.${key}`), data: { 'data-notes-view': key } }
+            })}
             className="m-3 self-start"
           />
         )}
-        {pane && view === 'conversation' ? <NotesSource read={source} /> : notes}
+        {pane && view === 'source' ? sourcePane : notes}
       </div>
     )
 
@@ -75,8 +76,13 @@ function NotePage({
     <div className="relative flex h-full min-h-0 items-stretch" data-notes-page="">
       {notes}
       {pane ? (
-        <SessionDock tabs={tabs} activeKey="conversation" onTabChange={() => undefined} label={t('source.title')}>
-          <NotesSource read={source} />
+        <SessionDock
+          tabs={tabs}
+          activeKey={sourceKey}
+          onTabChange={() => undefined}
+          label={meeting ? t('transcript.title') : t('source.title')}
+        >
+          {sourcePane}
         </SessionDock>
       ) : null}
     </div>
@@ -88,10 +94,12 @@ function NotesKindChip({ artifact }: { artifact: ArtifactDto }) {
   const { integrations } = useConsoleData()
   const source = artifact.notesSource
   if (!source) return null
-  const platform = integrations.find((i) => i.id === source.integrationId)?.platform
+  const platform = source.integrationId ? integrations.find((i) => i.id === source.integrationId)?.platform : undefined
   return (
     <span data-notes-kind={source.kind} className={HEADER_CHIP}>
-      {platform ? (
+      {source.kind === 'meeting' ? (
+        <Icon name="video" size={14} className="flex-none" />
+      ) : platform ? (
         <span className="imark h-[14px] w-[14px] flex-none rounded-xs">
           <PlatformMark platform={platform} />
         </span>

@@ -62,6 +62,9 @@ export const consoleKeys = {
   /** One page of a notes' source conversation, newest first. */
   notesSource: (orgId: string | null | undefined, artifactId: string, cursor: string) =>
     consoleKey(orgId, 'notes-source', artifactId, cursor),
+  /** One page of a meeting's transcript, newest first. */
+  notesTranscript: (orgId: string | null | undefined, artifactId: string, cursor: string) =>
+    consoleKey(orgId, 'notes-transcript', artifactId, cursor),
   /** One page of the organization's active public shares, for its owners. */
   orgArtifactShares: (orgId: string | null | undefined, cursor: string) =>
     consoleKey(orgId, 'org-artifact-shares', cursor),

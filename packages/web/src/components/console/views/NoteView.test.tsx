@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   getArtifact: vi.fn(),
   getArtifactRevision: vi.fn(),
   listNotesSourceMessages: vi.fn(),
+  listNotesSourceTranscript: vi.fn(),
   updateArtifact: vi.fn()
 }))
 const screen = vi.hoisted(() => ({ mobile: false }))
@@ -19,6 +20,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   getArtifact: api.getArtifact,
   getArtifactRevision: api.getArtifactRevision,
   listNotesSourceMessages: api.listNotesSourceMessages,
+  listNotesSourceTranscript: api.listNotesSourceTranscript,
   updateArtifact: api.updateArtifact
 }))
 vi.mock('@/lib/artifact-download', () => ({
@@ -149,6 +151,7 @@ beforeEach(() => {
     nextCursor: null,
     gap: null
   })
+  api.listNotesSourceTranscript.mockReset()
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -240,5 +243,109 @@ describe('the notes page', () => {
     const toConversation = container.querySelector<HTMLButtonElement>('[data-notes-view="conversation"]')!
     await act(async () => toConversation.click())
     expect(container.querySelector('[data-notes-source]')?.textContent).toContain('hello')
+  })
+})
+
+describe('a meeting’s notes page', () => {
+  const MEETING = '5e2a8c1d-6b7f-4a3e-9c2d-1f0e9d8c7b6a'
+  const MEETING_NOTES: ArtifactDto = {
+    ...NOTES,
+    title: 'abc-defg-hij · Dec 1',
+    notesSource: { agentId: AGENT, integrationId: null, kind: 'meeting', meetingId: MEETING }
+  }
+  const READ_ONLY: ArtifactDto['permissions'] = {
+    rename: false,
+    changeAudience: false,
+    sharePublic: false,
+    revokeShares: false,
+    share: false,
+    transferOwnership: false,
+    setEditorsCanShare: false,
+    delete: false,
+    moderateLinks: false,
+    move: false
+  }
+
+  beforeEach(() => {
+    window.__AC_ENV = { ARTIFACTS_CONTENT_DOMAIN: 'example-usercontent.net', FEATURE_FLAGS: 'meetings' }
+    api.getArtifact.mockResolvedValue(MEETING_NOTES)
+    api.listNotesSourceTranscript.mockResolvedValue({
+      segments: [
+        { seq: 3, at: '2026-12-01T10:00:10.000Z', endAt: '2026-12-01T10:00:20.000Z', text: 'next steps' },
+        {
+          seq: 2,
+          at: '2026-12-01T09:59:00.000Z',
+          endAt: '2026-12-01T09:59:10.000Z',
+          speaker: 'Ada',
+          text: 'welcome all'
+        }
+      ],
+      gaps: [{ from: '2026-12-01T09:59:10.000Z', to: '2026-12-01T10:00:10.000Z' }],
+      nextCursor: 'earlier',
+      state: 'ended'
+    })
+  })
+
+  it('heads the page with a Meeting chip and shows the transcript in the dock, not the archive', async () => {
+    await render()
+    expect(container.querySelector('[data-notes-kind="meeting"]')?.textContent).toContain('Meeting')
+    expect(api.listNotesSourceMessages).not.toHaveBeenCalled()
+    expect(api.listNotesSourceTranscript).toHaveBeenCalledWith(ID, expect.objectContaining({ orgId: 'org-1' }))
+    const transcript = document.body.querySelector('[data-notes-transcript]')!
+    const turns = [...transcript.querySelectorAll('[data-notes-turn]')].map((turn) => turn.textContent)
+    expect(turns[0]).toContain('Ada')
+    expect(turns[0]).toContain('welcome all')
+    expect(turns[1]).toContain('Unknown speaker')
+    expect(turns[1]).toContain('next steps')
+    expect(transcript.querySelector('[data-notes-transcript-gap]')?.textContent).toContain('Not transcribed')
+    expect(document.body.querySelector('[role="tab"]')?.textContent).toContain('Transcript')
+  })
+
+  it('reads an earlier page on request', async () => {
+    await render()
+    api.listNotesSourceTranscript.mockResolvedValueOnce({
+      segments: [{ seq: 1, at: '2026-12-01T09:58:00.000Z', endAt: '2026-12-01T09:58:10.000Z', text: 'x' }],
+      state: 'ended'
+    })
+    const earlier = [...document.body.querySelectorAll<HTMLButtonElement>('[data-notes-transcript] button')].find(
+      (b) => b.textContent === 'Load earlier'
+    )!
+    await act(async () => earlier.click())
+    for (let i = 0; i < 4; i++)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    expect(api.listNotesSourceTranscript).toHaveBeenLastCalledWith(ID, expect.objectContaining({ cursor: 'earlier' }))
+    expect(document.body.querySelector('[data-transcript-segment="1"]')?.textContent).toBe('x')
+  })
+
+  it('gives the notes the full width when the transcript read answers 404', async () => {
+    api.listNotesSourceTranscript.mockReset().mockRejectedValue(new ApiError('not found', 404))
+    await render()
+    expect(container.querySelector('[data-artifact-header]')).not.toBeNull()
+    expect(document.body.querySelector('[data-notes-transcript]')).toBeNull()
+  })
+
+  it('reads no transcript with the meetings flag off', async () => {
+    window.__AC_ENV = { ARTIFACTS_CONTENT_DOMAIN: 'example-usercontent.net' }
+    await render()
+    expect(api.listNotesSourceTranscript).not.toHaveBeenCalled()
+    expect(api.listNotesSourceMessages).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-notes-transcript]')).toBeNull()
+  })
+
+  it('offers a member who attended no rename', async () => {
+    api.getArtifact.mockResolvedValue({ ...MEETING_NOTES, permissions: READ_ONLY })
+    await render()
+    expect(container.querySelector('[data-artifact-header] button[aria-label="Rename"]')).toBeNull()
+  })
+
+  it('switches between the notes and the transcript on a phone', async () => {
+    screen.mobile = true
+    await render()
+    const toTranscript = container.querySelector<HTMLButtonElement>('[data-notes-view="transcript"]')!
+    expect(toTranscript.textContent).toBe('Transcript')
+    await act(async () => toTranscript.click())
+    expect(container.querySelector('[data-notes-transcript]')?.textContent).toContain('welcome all')
   })
 })
