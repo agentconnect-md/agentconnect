@@ -33,11 +33,16 @@ export const NotesMeetingRequester = z.discriminatedUnion('kind', [
 ])
 export type NotesMeetingRequester = z.infer<typeof NotesMeetingRequester>
 
+/** The most invite addresses one meeting source carries. */
+export const NOTES_MEETING_ATTENDEES_MAX = 200
+
 // A meeting a notes run writes for (meeting-notetaker.md §6); sent only to a CP advertising `notes-meeting-v1`.
 export const NotesMeetingSource = z.object({
   kind: z.literal('meeting'),
   meetingId: z.uuid(),
-  requester: NotesMeetingRequester.optional()
+  requester: NotesMeetingRequester.optional(),
+  // The invite's organizer and attendee addresses, lower-cased; sent only to a CP advertising `notes-meeting-attendees-v1`.
+  attendees: z.array(z.string().min(1).max(320)).max(NOTES_MEETING_ATTENDEES_MAX).optional()
 })
 export type NotesMeetingSource = z.infer<typeof NotesMeetingSource>
 

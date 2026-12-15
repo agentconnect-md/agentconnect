@@ -1,6 +1,9 @@
 import {
   EMAIL_ADDRESS_PATTERN,
   EMAIL_ATTACHMENTS_MAX,
+  EMAIL_CALENDAR_METHOD_MAX,
+  EMAIL_CALENDAR_METHOD_PATTERN,
+  EMAIL_CALENDAR_TEXT_MAX,
   EMAIL_MESSAGE_ID_MAX,
   EMAIL_PLATFORM,
   EMAIL_RECIPIENTS_MAX,
@@ -382,6 +385,8 @@ export interface EmailInboundMessage {
   /** The text part, or an HTML-only body already converted to text. */
   text?: string
   attachments?: readonly { name?: string; type?: string; size?: number }[]
+  /** The first calendar part's text and `method` parameter. */
+  calendar?: { method?: string; text?: string }
   /** The message was cut before it was parsed (§7). */
   truncated?: boolean
 }
@@ -435,6 +440,15 @@ function recipients(
 // A bare `type/subtype`; anything else is named as opaque bytes.
 const MEDIA_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/
 
+// The calendar part as the wire carries it: an empty or oversize text is none, an unreadable method is left out.
+function calendarPart(part: EmailInboundMessage['calendar']): WireEmailAdapterExt['calendar'] {
+  const text = typeof part?.text === 'string' ? part.text : ''
+  if (!text || text.length > EMAIL_CALENDAR_TEXT_MAX) return undefined
+  const method = typeof part?.method === 'string' ? part.method.trim().toUpperCase() : ''
+  const known = method.length <= EMAIL_CALENDAR_METHOD_MAX && EMAIL_CALENDAR_METHOD_PATTERN.test(method)
+  return { ...(known ? { method } : {}), text }
+}
+
 // A message ID as the colon-free native segment of the `platform:channel:native` msgId grammar.
 function nativeId(messageId: string): string {
   return messageId.replace(/[%:]/g, encodeURIComponent)
@@ -476,6 +490,8 @@ export function normalizeEmailMessage(
     }
   })
   const body = cutEmailBody(typeof payload.text === 'string' ? payload.text : '', payload.truncated === true)
+  // A cut message's calendar part may itself be cut, and a part is carried whole or not at all.
+  const calendar = payload.truncated === true ? undefined : calendarPart(payload.calendar)
   const ext: WireEmailAdapterExt = {
     from,
     to,
@@ -487,7 +503,8 @@ export function normalizeEmailMessage(
     ...(inReplyTo ? { inReplyTo } : {}),
     references,
     ...(body.truncated ? { truncated: true } : {}),
-    attachments
+    attachments,
+    ...(calendar ? { calendar } : {})
   }
   const thread = emailFallbackThreadKey(ext)
   const conversation = emailConversation(ext, context.agentAddress, thread)

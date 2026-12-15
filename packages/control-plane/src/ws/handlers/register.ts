@@ -90,7 +90,11 @@ import {
   DAEMON_LIFECYCLE_BEGIN_FEATURE
 } from '@agentconnect.md/protocol'
 import { COMPUTER_BROWSER_FEATURE } from '@agentconnect.md/protocol/computer-browser'
-import { MEETINGS_FEATURE, NOTES_MEETING_FEATURE } from '@agentconnect.md/protocol/meetings'
+import {
+  MEETINGS_FEATURE,
+  NOTES_MEETING_ATTENDEES_FEATURE,
+  NOTES_MEETING_FEATURE
+} from '@agentconnect.md/protocol/meetings'
 import { AgentId, DaemonId } from '../../domain/ids.js'
 import type { Handler } from './index.js'
 import { clearAwaitingApprovals } from '../approval-waits.js'
@@ -300,7 +304,9 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       // meeting-notetaker.md §8.1: this CP ships agents' Meetings and grants meeting tokens; a daemon offers no meeting tool without it.
       ...(deps.meetingsEnabled === true ? [MEETINGS_FEATURE] : []),
       // …and files meeting notes in Notes (§6), which need the artifact store.
-      ...(deps.meetingsEnabled === true && deps.artifacts ? [NOTES_MEETING_FEATURE] : []),
+      ...(deps.meetingsEnabled === true && deps.artifacts
+        ? [NOTES_MEETING_FEATURE, NOTES_MEETING_ATTENDEES_FEATURE]
+        : []),
       // capability-requests.md: this CP takes `capability/*` and sends `session/capability-settled`.
       ...(deps.capabilityRequests ? [CAPABILITY_REQUESTS_FEATURE] : []),
       // …and its repository, connection and MCP-header secret kinds, with `agent/mcp-rebound`.

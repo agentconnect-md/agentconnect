@@ -2423,6 +2423,46 @@ describe('RelayIngressManager thread affinity (report + pull-on-miss)', () => {
       expect(await strict('slack:C123:4')).toEqual({ disposition: 'rejected', reason: 'muted' })
     })
 
+    it('sends the sidecar’s fallback to each daemon that lacks its feature, the duty holder a refusal names included', async () => {
+      const full = mention()
+      const fallback = { feature: 'example-feature-v1', payload: { ...full, text: 'without the new member' } }
+      const sent: Array<[string, string]> = []
+      const answer = (id: string, ack: Partial<RdAck>) =>
+        vi.fn(async (m: RdMsgIm): Promise<RdAck> => {
+          sent.push([id, m.payload.text])
+          return { msgId: m.msgId, accepted: true, routeAdmission: 'admitted', ...ack }
+        })
+      const older = answer('older', {})
+      const internals = internalsOf(
+        new RelayIngressManager(deps({ getDaemon: () => daemonWith(older, (c) => c !== fallback.feature) }))
+      )
+      internals.router.upsert(channelOwned())
+      expect(await internals.ingressHost.forwardStrict(BOT_ID, full, { fallback })).toEqual({ disposition: 'admitted' })
+      expect(sent).toEqual([['older', 'without the new member']])
+
+      sent.length = 0
+      const refusing = answer('refusing', {
+        accepted: false,
+        reason: RD_ACK_NOT_HOLDER,
+        holderDaemonId: OTHER_DAEMON_ID
+      })
+      const holder = answer('holder', {})
+      const moved = internalsOf(
+        new RelayIngressManager(
+          deps({
+            getDaemon: (id) =>
+              id === OTHER_DAEMON_ID ? daemonWith(holder) : daemonWith(refusing, (c) => c !== fallback.feature)
+          })
+        )
+      )
+      moved.router.upsert(channelOwned())
+      expect(await moved.ingressHost.forwardStrict(BOT_ID, full, { fallback })).toEqual({ disposition: 'admitted' })
+      expect(sent).toEqual([
+        ['refusing', 'without the new member'],
+        ['holder', full.text]
+      ])
+    })
+
     it('answers retry when the target daemon is not connected to this relay', async () => {
       const internals = internalsOf(new RelayIngressManager(deps({ getDaemon: () => undefined })))
       internals.router.upsert(channelOwned())

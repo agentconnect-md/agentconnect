@@ -1,6 +1,7 @@
-// The relay's MIME reader (email-integration.md §5.4, §7): one raw message to the shape the pure normalizer takes, keeping header order and no attachment bytes.
-import PostalMime, { addressParser, decodeWords } from 'postal-mime'
+// The relay's MIME reader (email-integration.md §5.4, §7): one raw message to the shape the pure normalizer takes, keeping header order and of attachments only a calendar part's text.
+import PostalMime, { addressParser, decodeWords, type Attachment } from 'postal-mime'
 import type { EmailHeader, EmailInboundMessage, EmailParsedMailbox } from '@agentconnect.md/message'
+import { EMAIL_CALENDAR_TEXT_MAX } from '@agentconnect.md/protocol'
 
 // Elements whose content is never text the sender wrote for a reader.
 const HIDDEN = new Set(['head', 'script', 'style', 'title', 'template'])
@@ -128,6 +129,17 @@ function mailboxes(headers: readonly EmailHeader[], name: string): EmailParsedMa
     }))
 }
 
+const CALENDAR_TYPES = new Set(['text/calendar', 'application/ics'])
+
+// The first calendar part, inline or attached, as its text; one over the wire's limit in UTF-8 bytes is dropped whole, never cut.
+function calendarPart(attachments: readonly Attachment[]): EmailInboundMessage['calendar'] {
+  const part = attachments.find(({ mimeType }) => CALENDAR_TYPES.has(mimeType.toLowerCase()))
+  if (!part) return undefined
+  const bytes = typeof part.content === 'string' ? Buffer.from(part.content) : new Uint8Array(part.content)
+  if (bytes.byteLength > EMAIL_CALENDAR_TEXT_MAX) return undefined
+  return { ...(part.method ? { method: part.method } : {}), text: new TextDecoder().decode(bytes) }
+}
+
 /** Parse one raw message as far as it goes; `truncated` marks one the ingress Worker cut (§7). Rejects for a message the parser refuses. */
 export async function readEmailMime(raw: Uint8Array, truncated = false): Promise<EmailInboundMessage> {
   const parsed = await PostalMime.parse(raw)
@@ -137,6 +149,7 @@ export async function readEmailMime(raw: Uint8Array, truncated = false): Promise
     value: key === 'subject' ? decodeWords(value) : value
   }))
   const text = parsed.text ?? (parsed.html === undefined ? undefined : emailHtmlToText(parsed.html))
+  const calendar = calendarPart(parsed.attachments)
   return {
     headers,
     from: mailboxes(headers, 'from'),
@@ -149,6 +162,7 @@ export async function readEmailMime(raw: Uint8Array, truncated = false): Promise
       type: mimeType,
       size: typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength
     })),
+    ...(calendar ? { calendar } : {}),
     ...(truncated ? { truncated: true } : {})
   }
 }

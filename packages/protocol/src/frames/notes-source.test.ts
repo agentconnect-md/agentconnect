@@ -4,6 +4,8 @@ import {
   EventSession,
   FRAME_SCHEMAS,
   MEETING_TRANSCRIPT_READS_FEATURE,
+  NOTES_MEETING_ATTENDEES_FEATURE,
+  NOTES_MEETING_ATTENDEES_MAX,
   NOTES_MEETING_FEATURE,
   NOTES_SOURCE_MEETING_PAGE_MAX,
   NOTES_SOURCE_MEDIA_FEATURE,
@@ -100,6 +102,19 @@ describe('NotesSource (notes.md §5, meeting-notetaker.md §6)', () => {
     expect(NotesSource.parse(member)).toEqual(member)
     expect(NotesSource.safeParse({ kind: 'meeting', meetingId: 'abc-defg-hij' }).success).toBe(false)
     expect(NotesSource.safeParse({ ...meeting, requester: { kind: 'member', userId: 'U1' } }).success).toBe(false)
+  })
+
+  it('carries at most 200 invite addresses of at most 320 characters', () => {
+    expect(NOTES_MEETING_ATTENDEES_FEATURE).toBe('notes-meeting-attendees-v1')
+    const meeting = { kind: 'meeting', meetingId: MEETING, attendees: ['alice@corp.example.test'] }
+    expect(NotesSource.parse(meeting)).toEqual(meeting)
+    const many = Array.from({ length: NOTES_MEETING_ATTENDEES_MAX }, (_, index) => `p${index}@corp.example.test`)
+    expect(NotesSource.safeParse({ ...meeting, attendees: many }).success).toBe(true)
+    expect(NotesSource.safeParse({ ...meeting, attendees: [...many, 'one@corp.example.test'] }).success).toBe(false)
+    const long = `${'a'.repeat(320 - '@corp.example.test'.length)}@corp.example.test`
+    expect(NotesSource.safeParse({ ...meeting, attendees: [long] }).success).toBe(true)
+    expect(NotesSource.safeParse({ ...meeting, attendees: [`a${long}`] }).success).toBe(false)
+    expect(NotesSource.safeParse({ ...meeting, attendees: [''] }).success).toBe(false)
   })
 
   it('rides on event/session either way', () => {

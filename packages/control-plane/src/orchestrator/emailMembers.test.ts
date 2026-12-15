@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentRecord, BotRecord, IntegrationRecord, OrgMemberRecord } from '../persistence/ports.js'
 import { OrgId } from '../domain/ids.js'
-import { resolveEmailMembers, type EmailMembersDeps } from './emailMembers.js'
+import { resolveEmailAttendees, resolveEmailMembers, type EmailMembersDeps } from './emailMembers.js'
 
 const AGENT_ID = '11111111-1111-4111-8111-111111111111'
 const BOT_ID = '22222222-2222-4222-8222-222222222222'
@@ -137,5 +137,30 @@ describe('resolveEmailMembers (email-integration.md §4 step 3)', () => {
     await expect(resolveEmailMembers(ask(['stranger@other.example.test']), d, ORG)).rejects.toThrow('db unavailable')
     d.users.activeMember.mockRejectedValueOnce(new Error('db unavailable'))
     await expect(resolveEmailMembers(ask(['stranger@other.example.test']), d, ORG)).rejects.toThrow('db unavailable')
+  })
+})
+
+describe('resolveEmailAttendees (meeting-notetaker.md §6)', () => {
+  it('names the one member each address names, once, and nobody for a shared, unknown or malformed address', async () => {
+    const d = deps(
+      {},
+      {
+        'alice@corp.example.test': member('user-alice'),
+        'bob@corp.example.test': member('user-bob'),
+        'shared@corp.example.test': [member('user-carol'), member('user-dave')]
+      }
+    )
+    const attendees = [
+      'Alice@Corp.Example.Test',
+      'alice@corp.example.test',
+      'bob@corp.example.test',
+      'shared@corp.example.test',
+      'stranger@other.example.test',
+      'Alice Example'
+    ]
+    expect(await resolveEmailAttendees(ORG, attendees, d.users)).toEqual(['user-alice', 'user-bob'])
+    // Each address is asked once, and a malformed one never.
+    expect(d.users.verifiedEmailHolders).toHaveBeenCalledTimes(4)
+    expect(await resolveEmailAttendees('org-b', attendees, d.users)).toEqual([])
   })
 })
