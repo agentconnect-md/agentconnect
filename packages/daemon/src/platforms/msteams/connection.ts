@@ -8,6 +8,7 @@ import {
   type WireMsTeamsMembersAdded
 } from '@agentconnect.md/protocol'
 import type { Agent } from '../../agents/agent-schema.js'
+import { rasterHeader, sniffSharedImage } from '../../images/sniff.js'
 import type { Logger } from '../../log.js'
 import type { UploadAnchor, UploadOutcome } from '../../mcp/ops/context.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
@@ -26,7 +27,7 @@ import type {
 import type { ConversationMemory } from '../conversation-memory.js'
 import { platformIntegrationConfig } from '../integration-config.js'
 import type { ObservedChat } from '../observed-channels.js'
-import { PlatformSendQueue } from '../send-queue.js'
+import { isSendQueueTimeout, PlatformSendQueue } from '../send-queue.js'
 import type { WriteBudget } from '../write-budget.js'
 import {
   MSTEAMS_GRAPH_SCOPE,
@@ -81,6 +82,13 @@ export const MSTEAMS_CONSENT_PENDING_NOTE =
   'Teams asked the person to allow the file; it is saved to their OneDrive and appears in the chat once they do.'
 export const MSTEAMS_OFFER_LOST_NOTE = 'This file is no longer available. Ask me to share it again.'
 export const MSTEAMS_UPLOAD_FAILED_NOTE = 'The file could not be saved to your OneDrive. Ask me to share it again.'
+/** Teams' documented bounds for an image a bot posts inline, which it renders in any conversation (§4.8). */
+export const MSTEAMS_INLINE_IMAGE_MAX_BYTES = 1024 * 1024
+export const MSTEAMS_INLINE_IMAGE_MAX_EDGE = 1024
+/** A deployment app's row sends through one relay frame, which must also hold the base64 image and its caption. */
+export const MSTEAMS_RELAY_INLINE_IMAGE_MAX_BYTES = 160 * 1024
+/** A caption up to this many bytes rides the image's message; a longer one follows it as text. */
+export const MSTEAMS_INLINE_CAPTION_MAX_BYTES = 4 * 1024
 
 /** The attachment type of an Adaptive Card (§4.4). */
 export const MSTEAMS_ADAPTIVE_CARD_TYPE = 'application/vnd.microsoft.card.adaptive'
@@ -358,6 +366,8 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
   private readonly fetchImpl: typeof fetch
   /** Files offered with a consent card and not yet answered, by the ID the card carries; lost on a restart. */
   private readonly offered = new Map<string, { channel: string; bytes: Buffer; at: number }>()
+  /** The largest image posted inline: Teams' bound, or what one relay frame carries on a deployment app's row. */
+  private readonly inlineImageMaxBytes: number
 
   constructor(private readonly deps: MsTeamsDeps) {
     const { group } = deps
@@ -384,6 +394,7 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
     this.api = relay
       ? new MsTeamsApi(relayMsTeamsConnector(relay.port, relay.botId), options)
       : new MsTeamsApi(config as MsTeamsCredentials, options)
+    this.inlineImageMaxBytes = relay ? MSTEAMS_RELAY_INLINE_IMAGE_MAX_BYTES : MSTEAMS_INLINE_IMAGE_MAX_BYTES
     // A Graph token carries the consent of the tenant it is minted in: the conversations' tenant.
     this.graph = new MsTeamsGraph(
       new MsTeamsGraphReader(
@@ -948,7 +959,7 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
     )
   }
 
-  /** Offer a file in a 1:1 chat with a consent card (§4.8); it is uploaded to the person's OneDrive once they accept. */
+  /** Post an image inline in any conversation, else offer the file in a 1:1 chat with a consent card (§4.8); it is uploaded to the person's OneDrive once they accept. */
   async uploadFile(
     channel: string,
     file: { bytes: Buffer; name: string; mimeType: string },
@@ -956,13 +967,24 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
     anchor?: UploadAnchor
   ): Promise<UploadOutcome> {
     const known = this.conversations.get(channel)
-    const target = known ? this.targetFor(channel) : undefined
+    const target = known ? this.targetFor(channel, anchor?.thread) : undefined
     if (!known || !target) return { ok: false, reason: 'not_found', detail: 'the bot has not seen this conversation' }
-    if (known.kind !== 'personal')
-      return { ok: false, reason: 'forbidden', detail: 'Teams lets a bot send a file only in a 1:1 chat' }
     if (anchor?.replyTo !== undefined)
-      return { ok: false, reason: 'platform_error', detail: 'a Teams 1:1 chat has no replies to place a file in' }
+      return { ok: false, reason: 'platform_error', detail: 'Teams places a file by its thread, not as a reply' }
     if (!file.bytes.length) return { ok: false, reason: 'platform_error', detail: 'the file is empty' }
+    const image = inlineImageOf(file.bytes, this.inlineImageMaxBytes)
+    if (image && image !== 'too_large')
+      return await this.postInlineImage(target, { bytes: file.bytes, name: file.name, mimeType: image }, comment)
+    if (known.kind !== 'personal') {
+      const bounds = `a PNG or JPEG of at most ${MSTEAMS_INLINE_IMAGE_MAX_EDGE}×${MSTEAMS_INLINE_IMAGE_MAX_EDGE} pixels and ${this.inlineImageMaxBytes / 1024} KB`
+      return image === 'too_large'
+        ? { ok: false, reason: 'too_large', detail: `outside a 1:1 chat Teams shows an image only as ${bounds}` }
+        : {
+            ok: false,
+            reason: 'forbidden',
+            detail: `Teams lets a bot send a file only in a 1:1 chat, and elsewhere shows an image only as ${bounds}`
+          }
+    }
     if (file.bytes.length > MSTEAMS_OFFERED_FILE_MAX_BYTES) return { ok: false, reason: 'too_large' }
     const uploadId = randomUUID()
     this.offered.set(uploadId, { channel, bytes: file.bytes, at: this.now() })
@@ -975,12 +997,31 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
       return { ok: true, messageId, warning: MSTEAMS_CONSENT_PENDING_NOTE }
     } catch (err) {
       this.offered.delete(uploadId)
-      const kind = err instanceof MsTeamsApiError ? err.kind : undefined
-      if (kind === 'ambiguous') return { ok: false, reason: 'indeterminate' }
-      if (kind === 'forbidden' || kind === 'not_installed' || kind === 'writes_blocked')
-        return { ok: false, reason: 'forbidden', detail: (err as Error).message }
-      return { ok: false, reason: 'platform_error', detail: (err as Error).message }
+      return uploadRefusalOf(err)
     }
+  }
+
+  // The image as a data URI attachment, with a short caption in the same message; a longer one follows it as text.
+  private async postInlineImage(
+    target: MsTeamsTarget,
+    image: { bytes: Buffer; name: string; mimeType: string },
+    comment?: string
+  ): Promise<UploadOutcome> {
+    const text = comment?.trim()
+    const caption = text && Buffer.byteLength(text) <= MSTEAMS_INLINE_CAPTION_MAX_BYTES ? text : undefined
+    let messageId: string
+    try {
+      messageId = await this.write(target, () => this.api.postActivity(target, inlineImageActivityOf(image, caption)))
+    } catch (err) {
+      return uploadRefusalOf(err)
+    }
+    if (!text || caption) return { ok: true, messageId }
+    try {
+      await this.postText(target, text)
+    } catch (err) {
+      return { ok: true, messageId, warning: `the caption was not posted (${(err as Error).message})` }
+    }
+    return { ok: true, messageId }
   }
 
   /** A person's answer to an offered file: upload it on accept and post its file card; a decline or a lost offer is told in the chat. */
@@ -1180,6 +1221,45 @@ function channelOf(conversationId: string): string {
 // A posted card's cache key: its conversation and its activity ID, the pair Teams keeps unique.
 function cardKey(channel: string, activityId: string): string {
   return `${channel}\u001f${activityId}`
+}
+
+// The type an image posts inline as, `too_large` past Teams' bounds, or undefined for a file Teams does not show inline.
+function inlineImageOf(bytes: Buffer, maxBytes: number): 'image/png' | 'image/jpeg' | 'too_large' | undefined {
+  const mime = sniffSharedImage(bytes)
+  if (mime !== 'image/png' && mime !== 'image/jpeg') return undefined
+  const header = rasterHeader(bytes, mime)
+  if (!header.ok) return undefined
+  const edge = MSTEAMS_INLINE_IMAGE_MAX_EDGE
+  return bytes.length <= maxBytes && header.width <= edge && header.height <= edge ? mime : 'too_large'
+}
+
+// An inline image: Teams renders an image-typed attachment whose data URI matches its bytes.
+function inlineImageActivityOf(
+  image: { bytes: Buffer; name: string; mimeType: string },
+  caption?: string
+): Record<string, unknown> {
+  return {
+    type: 'message',
+    ...(caption ? { textFormat: MSTEAMS_TEXT_FORMAT, text: caption } : {}),
+    attachments: [
+      {
+        contentType: image.mimeType,
+        contentUrl: `data:${image.mimeType};base64,${image.bytes.toString('base64')}`,
+        name: image.name
+      }
+    ]
+  }
+}
+
+// Why a file post failed, as the share tools report it; an abandoned write may still land, and a 413 is Teams refusing the size.
+function uploadRefusalOf(err: unknown): UploadOutcome {
+  const kind = err instanceof MsTeamsApiError ? err.kind : undefined
+  const detail = (err as Error).message
+  if (kind === 'ambiguous' || isSendQueueTimeout(err)) return { ok: false, reason: 'indeterminate' }
+  if (kind === 'forbidden' || kind === 'not_installed' || kind === 'writes_blocked')
+    return { ok: false, reason: 'forbidden', detail }
+  if (err instanceof MsTeamsApiError && err.status === 413) return { ok: false, reason: 'too_large', detail }
+  return { ok: false, reason: 'platform_error', detail }
 }
 
 // The consent card Teams shows as Allow / Decline; both contexts carry back only the daemon's ID for the file.

@@ -4,7 +4,12 @@ import { IntegrationMsTeamsConfig, type RdPlatformReply, type WireMsTeamsCall } 
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import type { ConversationMemory } from '../src/platforms/conversation-memory.js'
 import { MsTeamsApiError, msTeamsTokenEndpoint, type MsTeamsRelayPort } from '../src/platforms/msteams/api.js'
-import { MsTeamsConnection, msTeamsConnKey } from '../src/platforms/msteams/connection.js'
+import {
+  MSTEAMS_RELAY_INLINE_IMAGE_MAX_BYTES,
+  MsTeamsConnection,
+  msTeamsConnKey
+} from '../src/platforms/msteams/connection.js'
+import { pngOfSize } from './png-support.js'
 
 const ZERO = '00000000-0000-0000-0000-000000000000'
 const BOT_ID = '33333333-3333-4333-8333-333333333333'
@@ -136,6 +141,25 @@ describe('a relay-egress Teams connection', () => {
     expect(err.kind).toBe('forbidden')
     expect(sent).toEqual([])
     expect(fetched).toEqual([])
+  })
+
+  it('posts an image inline only within what one relay frame carries', async () => {
+    const { port, sent } = relay(() => ({ outcome: 'ok', payload: { status: 201, body: { id: 'act-1' } } }))
+    const conn = connection(port)
+    conn.noteMessage(channelPost('t1.channel.mac'))
+    const fits = {
+      bytes: pngOfSize(1024, 1024, MSTEAMS_RELAY_INLINE_IMAGE_MAX_BYTES),
+      name: 'a.png',
+      mimeType: 'image/png'
+    }
+    expect(await conn.uploadFile(CHANNEL, fits, 'c'.repeat(4096), { thread: '1700000000000' })).toEqual({
+      ok: true,
+      messageId: 'act-1'
+    })
+    expect(sent[0]).toMatchObject({ op: 'post-activity', conversationId: `${CHANNEL};messageid=1700000000000` })
+    const over = { ...fits, bytes: pngOfSize(800, 600, MSTEAMS_RELAY_INLINE_IMAGE_MAX_BYTES + 1) }
+    expect(await conn.uploadFile(CHANNEL, over)).toMatchObject({ ok: false, reason: 'too_large' })
+    expect(sent).toHaveLength(1)
   })
 
   it('fails closed without a relay', async () => {

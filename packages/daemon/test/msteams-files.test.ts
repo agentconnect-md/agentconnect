@@ -6,11 +6,14 @@ import {
   MSTEAMS_CONSENT_PENDING_NOTE,
   MSTEAMS_FILE_CONSENT_TYPE,
   MSTEAMS_FILE_INFO_TYPE,
+  MSTEAMS_INLINE_CAPTION_MAX_BYTES,
+  MSTEAMS_INLINE_IMAGE_MAX_BYTES,
   MSTEAMS_OFFER_LOST_NOTE,
   MsTeamsConnection,
   msTeamsConnKey
 } from '../src/platforms/msteams/connection.js'
 import { downloadMsTeamsFile, msTeamsFileUrl, uploadMsTeamsFile } from '../src/platforms/msteams/files.js'
+import { pngOfSize } from './png-support.js'
 
 const ZERO = '00000000-0000-0000-0000-000000000000'
 const SERVICE_URL = `https://smba.trafficmanager.net/amer/${ZERO}/`
@@ -21,7 +24,7 @@ const UPLOAD_URL = 'https://example-my.sharepoint.com/personal/user/_api/v2.0/dr
 
 type Call = { url: string; method: string; body?: unknown; headers?: Record<string, string> }
 
-function connection() {
+function connection(answer?: () => Response) {
   const calls: Call[] = []
   const fetchImpl = (async (url: unknown, init?: RequestInit) => {
     const href = String(url)
@@ -32,7 +35,7 @@ function connection() {
       return new Response('{}', { status: 201 })
     }
     calls.push({ url: href, method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
-    return Response.json({ id: `17000000000${calls.length}` })
+    return answer?.() ?? Response.json({ id: `17000000000${calls.length}` })
   }) as typeof fetch
   const config = { appId: ZERO, tenantId: ZERO, clientSecret: 'client-secret-example' }
   const conn = new MsTeamsConnection({
@@ -43,15 +46,17 @@ function connection() {
   return { conn, calls }
 }
 
-function seen(conn: MsTeamsConnection, channel: string, isDm: boolean): void {
+function seen(conn: MsTeamsConnection, channel: string, isDm: boolean, conversationId = channel): void {
   conn.noteMessage({
     platform: 'msteams',
     channel,
     isDm,
     sender: { id: '29:sender', isBot: false },
-    adapterExt: { msteams: { serviceUrl: SERVICE_URL, conversationId: channel } }
+    adapterExt: { msteams: { serviceUrl: SERVICE_URL, conversationId } }
   } as unknown as NormalizedMessage)
 }
+
+const IMAGE = { bytes: pngOfSize(800, 600), name: 'chart.png', mimeType: 'image/png' }
 
 const FILE = { bytes: Buffer.from('hello file'), name: 'report.txt', mimeType: 'text/plain' }
 
@@ -164,5 +169,88 @@ describe('Teams 1:1 files', () => {
     await conn.settleFileConsent({ ...consentOf(id), conversationId: 'a:another-chat' })
     await conn.settleFileConsent(consentOf(id, 'decline'))
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe('Teams inline images', () => {
+  const CHANNEL = '19:example-design@thread.tacv2'
+
+  function inlineOf(call: Call | undefined) {
+    return call?.body as { text?: string; attachments: { contentType: string; contentUrl: string; name: string }[] }
+  }
+
+  it('posts a PNG inline in a group chat with its caption in the same message', async () => {
+    const { conn, calls } = connection()
+    seen(conn, GROUP, false)
+    expect(await conn.uploadFile(GROUP, IMAGE, 'Weekly chart')).toEqual({ ok: true, messageId: '170000000001' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.url).toBe(msTeamsActivitiesUrl(SERVICE_URL, GROUP))
+    expect(inlineOf(calls[0])).toMatchObject({
+      text: 'Weekly chart',
+      attachments: [
+        {
+          contentType: 'image/png',
+          contentUrl: `data:image/png;base64,${IMAGE.bytes.toString('base64')}`,
+          name: 'chart.png'
+        }
+      ]
+    })
+  })
+
+  it('types the data URI from the bytes and posts into a channel thread', async () => {
+    const { conn, calls } = connection()
+    seen(conn, CHANNEL, false, `${CHANNEL};messageid=1700000000000`)
+    const outcome = await conn.uploadFile(CHANNEL, { ...IMAGE, mimeType: 'image/webp' }, undefined, {
+      thread: '1700000000000'
+    })
+    expect(outcome).toMatchObject({ ok: true })
+    expect(calls[0]!.url).toBe(msTeamsActivitiesUrl(SERVICE_URL, `${CHANNEL};messageid=1700000000000`))
+    expect(inlineOf(calls[0]).text).toBeUndefined()
+    expect(inlineOf(calls[0]).attachments[0]!.contentUrl.startsWith('data:image/png;base64,')).toBe(true)
+  })
+
+  it('posts an image inline in a 1:1 chat instead of offering it', async () => {
+    const { conn, calls } = connection()
+    seen(conn, PERSONAL, true)
+    expect(await conn.uploadFile(PERSONAL, IMAGE)).toEqual({ ok: true, messageId: '170000000001' })
+    expect(inlineOf(calls[0]).attachments[0]!.contentType).toBe('image/png')
+  })
+
+  it('offers an image past Teams’ bounds in a 1:1 chat and refuses it elsewhere', async () => {
+    const { conn, calls } = connection()
+    seen(conn, PERSONAL, true)
+    seen(conn, GROUP, false)
+    const wide = { ...IMAGE, bytes: pngOfSize(2000, 600) }
+    const heavy = { ...IMAGE, bytes: pngOfSize(800, 600, MSTEAMS_INLINE_IMAGE_MAX_BYTES + 1) }
+    expect(await conn.uploadFile(GROUP, wide)).toMatchObject({ ok: false, reason: 'too_large' })
+    expect(await conn.uploadFile(GROUP, heavy)).toMatchObject({ ok: false, reason: 'too_large' })
+    expect(calls).toEqual([])
+    expect(await conn.uploadFile(PERSONAL, wide)).toMatchObject({ ok: true, warning: MSTEAMS_CONSENT_PENDING_NOTE })
+    expect(inlineOf(calls[0]).attachments[0]!.contentType).toBe(MSTEAMS_FILE_CONSENT_TYPE)
+  })
+
+  it('refuses a GIF or another file outside a 1:1 chat, naming what Teams shows there', async () => {
+    const { conn, calls } = connection()
+    seen(conn, GROUP, false)
+    const gif = { bytes: Buffer.from('GIF89a\u0001\u0000\u0001\u0000'), name: 'a.gif', mimeType: 'image/gif' }
+    const refused = await conn.uploadFile(GROUP, gif)
+    expect(refused).toMatchObject({ ok: false, reason: 'forbidden' })
+    expect(refused.ok ? '' : refused.detail).toContain('PNG or JPEG')
+    expect(calls).toEqual([])
+  })
+
+  it('posts a long caption after the image as text', async () => {
+    const { conn, calls } = connection()
+    seen(conn, GROUP, false)
+    const caption = 'x'.repeat(MSTEAMS_INLINE_CAPTION_MAX_BYTES + 1)
+    expect(await conn.uploadFile(GROUP, IMAGE, caption)).toEqual({ ok: true, messageId: '170000000001' })
+    expect(inlineOf(calls[0]).text).toBeUndefined()
+    expect(calls[1]!.body).toMatchObject({ text: caption })
+  })
+
+  it('reads Teams refusing the message’s size as too large', async () => {
+    const { conn } = connection(() => Response.json({ error: { code: 'MessageSizeTooBig' } }, { status: 413 }))
+    seen(conn, GROUP, false)
+    expect(await conn.uploadFile(GROUP, IMAGE)).toMatchObject({ ok: false, reason: 'too_large' })
   })
 })
