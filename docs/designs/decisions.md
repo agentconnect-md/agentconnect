@@ -511,6 +511,16 @@ organization of the evaluation using this precedence:
 A managed daemon never reads the organization key for a provider its gateway
 serves: the deployment's gateway is the only egress there, so an organization
 key applies to self-hosted daemons and to providers the gateway does not serve.
+Meeting transcription ([meeting-notetaker.md](meeting-notetaker.md) D3) is the one
+case where the daemon's choice of source differs from the provider's: a managed
+daemon whose gateway serves OpenAI but not transcription reads the organization's
+`openai` connection for transcription. The request still names `openai`, and
+transcription uses the connection's key, endpoint and headers as a Decision does,
+so an endpoint that does not serve transcription fails the meeting with the reason.
+No deployment gateway serves transcription today, and no configuration tells a
+managed daemon that one does. Adding that configuration changes this rule: it moves
+a Cloud organization's transcription from its own key to AC credits, so it ships
+with a notice in the agent's Meetings settings and in the release notes.
 Elsewhere, an invalid, exhausted, or temporarily unreadable organization key is still a
 configured key. Its failure must not silently start charging AC credits. The
 internal key store returns `null` only for an absent row and propagates decryption

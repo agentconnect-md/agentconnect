@@ -1,12 +1,14 @@
 # Meeting Notetaker: an Agent Joins Google Meet
 
-**Status:** Draft, not implemented. Product decisions approved 2026-12-15 (§1). This is the
+**Status:** Approved, being built behind the `meetings` feature switch (§8.1). Product decisions
+approved 2026-12-15 (§1); the open items were settled the same day (§9.1). This is the
 concrete design for phase 1 of [voice-meeting-participation.md](voice-meeting-participation.md)
 (§6.2 there: Google Meet, listen only), rewritten after two rounds of joining real meetings
 (§2). Where the two differ, this document decides phase 1 (D7 to D9).
 
 **Issue:** [#2361](https://github.com/agentconnect-md/agentconnect/issues/2361) ("be able to
 talk or group meet in voice with agent").
+Tracking: [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894).
 
 **Builds on:** [notes.md](notes.md) (meeting notes are a new Notes source, §6),
 [artifacts.md](artifacts.md) (what the notes are stored as),
@@ -137,32 +139,51 @@ to allow guests). Only a Google Meet link is accepted; the browser never opens t
 ## 4. One join module, two places to run it
 
 The join module, ported from the prototype, holds the state machine of §2.4, the human-like
-input generator and the retries. Both places run headful Chrome on a display (Xvfb or a real
-desktop), never headless. Input has one path on Linux, macOS and Windows: DevTools
+input generator and the retries. Both places run headful Chrome on an Xvfb display of the
+meeting's own, never headless and never on a person's desktop; both are Linux only in phase 1,
+where audio can be captured (§4.3). Input has one path on Linux, macOS and Windows: DevTools
 `Input.dispatchMouseEvent` / `Input.dispatchKeyEvent` with the input generator (§2.2), so no
 xdotool, xclip or XTest is needed.
 
 ### 4.1 From a Computer
 
-The module runs in the Computer's desktop daemon, which already has a headful Chrome and CDP,
-on the agent's desktop where the Computer has them ([computer-use.md](computer-use.md) §3.9).
-The join uses its own browser profile and never touches the user's main one. The Computer's
-click and type tools were refused in testing, so the join uses the module's own DevTools input.
+The module runs in the Computer's desktop daemon, which starts the meeting's own Chrome with
+its own browser profile on its own Xvfb display, as the daemon path does (§4.2); it never
+touches the user's main profile or a desktop ([computer-use.md](computer-use.md) §3.9). The
+Computer's click and type tools were refused in testing, so the join uses the module's own
+DevTools input. A Computer joins meetings on Linux only in phase 1, where its audio can be
+captured (§4.3); a macOS or Windows Computer answers that it cannot.
 
 - **Contract.** A `computer-meeting-v1` contract beside `computer-browser-v1`, over the
   Computer's existing data-plane channel through the relay (§3.7 there): start and leave a
   join, read its state, and read audio after a sequence number. The agent's daemon pulls audio
   every few seconds, at most 30 s of compressed audio (about 32 kbit/s) a response, so a request
   stays far inside the channel's body and time limits and a meeting hour is about 15 MB through
-  the relay. The channel grant names the meeting and is renewed by the agent's daemon while it
-  runs; the desktop daemon leaves a meeting whose grant lapses.
+  the relay. The contract is a set of MCP tools on the desktop's existing `/mcp`, so the channel
+  carries it unchanged. The channel grant names the meeting (computer-use.md §3.7) and is
+  renewed by the agent's daemon while it runs; the desktop daemon leaves a meeting whose grant
+  lapses.
 - **Lease.** The join takes no control lease: its input goes only into its own browser over
   DevTools, never to the screen. The Computer's controls still bind it: a pause, Stop, revoke,
   or removing the agent's access leaves the meeting, which ends as failed with the reason. The
   Computer's audit records each join and leave.
-- **Who else sees it.** The meeting is on a desktop of the Computer, captions included, so
-  whoever may watch that desktop in the viewer, and screenshots the agent's sessions take there,
-  see it too (computer-use.md §6, §9). Settings say so when a Computer is picked.
+- **Contract reported.** A desktop daemon that can join reports `computer-meeting-v1` in its
+  heartbeat (Linux, Chrome, Xvfb and an audio server present), as it reports `exec`. The CP
+  grants a meeting only for a Computer that reports it, and settings offer only such
+  Computers. A meeting token carries no shell, files or browser-tier claim, so a desktop that
+  predates the meeting claim reads it as a token with none of them.
+- **Who else sees it.** The meeting's display is not a desktop, so the viewer's capture, stored
+  screenshots and GUI input never reach it (computer-use.md §6, §9). That does not close the
+  Computer's account: where the Computer's `shell` is not `off` (a managed Computer's default,
+  §5.7 there) or a member may take a desktop over, a command from any session of any agent
+  granted that Computer, or that member's terminal, runs as the same user as the meeting's
+  browser and can reach a live meeting's display, audio and profile. D9 therefore holds on a
+  Computer only against the viewer, screenshots and GUI tools. Settings say so when such a
+  Computer is picked, the one-time notice of §8 says so, and the threat-model entry of M2
+  covers it. The Computer's audit and controls see that a meeting runs.
+- **Capacity.** The meeting's display and browser use the Computer's memory beside its agent
+  desktops (§3.9 there budgets those by free memory), and each grant renewal marks a managed
+  Computer in use, so a meeting keeps it awake and counts toward its use (§15.1, §15.5 there).
 
 ### 4.2 From the agent's daemon
 
@@ -173,8 +194,7 @@ console reads through `GET /daemons/capabilities`. The feature is `meeting-join-
 when all three hold:
 
 - **Browser:** Chrome, or a compatible Chromium browser such as Edge.
-- **Display:** Xvfb on a headless Linux machine, or a desktop session on macOS, Windows or
-  Linux.
+- **Display:** Xvfb, which the daemon starts for each meeting; Linux only in phase 1.
 - **Audio capture:** a virtual output device the daemon can record (§4.3); Linux only in phase 1.
 
 Pool daemons do not report it in phase 1; Cloud joins from a Computer. To join, the daemon runs
@@ -184,17 +204,18 @@ access to the workspace.
 
 ### 4.3 Audio and transcription
 
-| Part          | How                                                                                                                                                                                                                                                                                                        |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Audio         | Give the meeting browser a virtual output device (a PulseAudio null sink on Linux) and record its playback, the mixed call.                                                                                                                                                                                |
-| Transcription | The agent's daemon cuts the audio into segments and sends them to OpenAI with the credential of D3. From a Computer, the agent's daemon pulls the audio (§4.1); the credential never goes to the Computer. Transcription is built as the first implementer of the voice design's speech seam (§5.1 there). |
-| Speakers      | Read the names in caption blocks from the DOM and align them with the audio by time. Not yet verified.                                                                                                                                                                                                     |
-| In the call   | Stay in, detect the meeting ending or the agent being removed, and leave on request.                                                                                                                                                                                                                       |
+| Part          | How                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Audio         | Give the meeting browser a virtual output device (a PulseAudio null sink on Linux) and record its playback, the mixed call.                                                                                                                                                                                                                                                                                                             |
+| Transcription | The agent's daemon cuts the audio into segments and sends them to OpenAI with the credential of D3; no deployment gateway serves transcription today, so that is the organization's `openai` key ([decisions.md](decisions.md)). From a Computer, the agent's daemon pulls the audio (§4.1); the credential never goes to the Computer. Transcription is built as the first implementer of the voice design's speech seam (§5.1 there). |
+| Speakers      | Read the names in caption blocks from the DOM and align them with the audio by time. Not yet verified.                                                                                                                                                                                                                                                                                                                                  |
+| In the call   | Stay in, detect the meeting ending or the agent being removed, and leave on request.                                                                                                                                                                                                                                                                                                                                                    |
 
 ## 5. The agent's tools
 
-When the switch is on, a join location is set and a transcription credential resolves (D3),
-the agent's daemon lists for the agent's sessions:
+When the Control Plane advertises `meetings-v1` (§8.1), the agent's Meetings switch is on, a
+join location is set and a transcription credential resolves (D3), the agent's daemon lists
+for the agent's sessions:
 
 - `joinMeeting(url, instructions?)` starts a join and returns a `meetingId` at once.
   `instructions` are this meeting's asks ("focus on the release plan") and go to the notes
@@ -299,7 +320,8 @@ person started can ([assistant-mode.md](assistant-mode.md) §5.12).
 
 The first time someone turns Meetings on, a notice says once that the agent joins Meet as an
 automated guest, that meetings are transcribed, that organization owners can read every
-meeting's notes and transcript, and that use must follow Meet's terms. That person confirms
+meeting's notes and transcript, that on a Computer whose shell is on other agents' sessions
+can reach a live meeting (§4.1), and that use must follow Meet's terms. That person confirms
 once; meetings do not ask again. **[legal]** Joining as an automated guest past Google's
 screening, from the deployment's own addresses in Cloud, needs counsel before release.
 
@@ -309,9 +331,31 @@ screening, from the deployment's own addresses in Cloud, needs counsel before re
 | No transcription credential (D3)                     | The switch is unavailable, says it needs an OpenAI key, and links to Provider keys |
 | Switch off                                           | No meeting tools                                                                   |
 | The agent's daemon does not report `meeting-join-v1` | "The agent's daemon" cannot be picked; settings say what is missing                |
+| A Computer does not report `computer-meeting-v1`     | It cannot be picked; settings say what is missing                                  |
 | The chosen Computer is offline                       | `joinMeeting` fails with the reason                                                |
 | The key is deleted during a call                     | Transcription stops; the meeting ends as failed with the reason                    |
 | Refused after all retries                            | `getMeeting` returns failed with the reason; the agent tells the conversation      |
+
+### 8.1 Feature switch
+
+The whole feature sits behind one deployment switch, `meetings`, off by default: the chart's
+`features.meetings`, which sets both the console flag (`FEATURE_FLAGS`) and the Control Plane's
+`MEETINGS_ENABLED`, or those two directly in Compose. While it is off nothing of it is visible
+or callable: the console shows no Meetings item, no "Send meeting link" box and no meeting in
+Notes; the Control Plane refuses the Meetings setting, ships none in an agent's spec, issues no
+meeting grant and files no meeting notes; and it advertises neither `meetings-v1` nor
+`notes-meeting-v1`, so a daemon lists no meeting tools, runs no capability check for
+`meeting-join-v1` and starts no meeting notes run. `MEETINGS_ENABLED` is the guard; the console
+flag only hides, so when the two disagree in a hand-written Compose file nothing becomes
+callable. Turning the switch on in Cloud is the release the **[legal]** gate of §8 refers to.
+
+Turning it off later keeps what exists and stops what runs. An agent's saved Meetings setting
+is kept and shipped to no daemon, so its tools go at the daemon's next spec. A live meeting
+ends as failed with the reason when its agent's spec drops the setting; a Computer's meeting
+also ends when its grant can no longer be renewed. A transcript whose notes can no longer be
+filed stays on the daemon until its session retention deletes it. Meeting notes already
+written are hidden from Notes and stay in the artifact store, in the Notes folder for owners,
+until the switch is on again or an owner deletes them.
 
 ## 9. Risks
 
@@ -323,15 +367,23 @@ screening, from the deployment's own addresses in Cloud, needs counsel before re
 - **Transcripts read by attendees.** The source panel proxies a daemon-held transcript to
   members the Control Plane admits (§6); the read checks the notes' audience on every page.
 
-**Open before building:**
+### 9.1 Settled before building (2026-12-15)
 
-- **M2:** a separate Xvfb for the meeting browser on a Linux Computer, as the daemon path
-  starts, so the viewer and `computer_*` tools do not reach it and D9 holds there too.
-- **M2:** `computer-channel/grant` and its token name a session today; a grant that names a
-  meeting changes that frame, and [computer-use.md](computer-use.md) records it with the
-  `agentMode` a join needs.
-- **M4:** [decisions.md](decisions.md) gains D3's case: a managed daemon whose gateway serves
-  OpenAI but not transcription reads the organization key for transcription.
+- **M2, a display of its own.** On a Linux Computer the meeting browser gets its own Xvfb, as
+  the daemon path starts one, never a desktop, so the viewer's capture, screenshots and GUI
+  input do not reach it. The Computer's shell and a member's takeover still can, so D9 holds
+  there only against those three and settings and the notice disclose the rest (§4.1). Phase 1
+  joins from Linux Computers that report `computer-meeting-v1` only.
+- **M2, a grant that names a meeting.** `computer-channel/grant` gains an optional `meetingId`,
+  and its token an optional meeting claim that older desktops ignore. The `sessionId` stays the
+  session that started the join. The CP grants it only with the switch of §8.1 on, for the
+  Computer the agent's Meetings setting picks, which reports `computer-meeting-v1`, under
+  `agentMode: control`; such a token carries no shell, files or browser-tier claim and reaches
+  that meeting's tools only. [computer-use.md](computer-use.md) §3.7 records it.
+- **M4, transcription's credential.** [decisions.md](decisions.md) records D3's case: a managed
+  daemon whose gateway serves OpenAI but not transcription reads the organization's `openai`
+  connection for transcription: its key, endpoint and headers. No gateway serves transcription
+  today.
 
 ## 10. Milestones
 
