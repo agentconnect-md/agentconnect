@@ -329,7 +329,7 @@ composition point. Do not add speculative backend branches throughout ACP.
 The current microsandbox integration supports Linux with usable KVM. The startup
 probe is the cheap one of the [strategy table](#strategy-table-implemented-on-the-daemon):
 it opens `/dev/kvm` and, when the runtime store already holds the pinned
-`microsandbox@0.8.4` package, checks its msb and libkrunfw, then recovers the
+`microsandbox@0.8.5` package, checks its msb and libkrunfw, then recovers the
 state an earlier run left and collects the cached images no binding needs. It boots
 no VM; that rule is the availability probe's alone. Once it passes, a background task
 of the ready daemon, started only while one of its agents names `microsandbox`, or a
@@ -380,6 +380,19 @@ refuses to start it and can still discard it.
 A VM bound before the upgrade has no spec hash until its next start records one.
 Until then it is held to its recorded identity alone, so that one start adopts
 whatever configuration the VM holds.
+
+From 0.8.5, msb keeps a VM's credential values in a host secret store, and its
+catalog keeps only a reference. The daemon selects the file store in code, beside
+`MSB_HOME`, rather than the OS keyring msb defaults to, which headless hosts lack:
+the values rest unencrypted, private to the daemon's user, under
+`<root>/microsandbox/secrets/`, as they rested in the catalog before.
+msb deletes a VM's entries when the VM is discarded or a credential is replaced;
+suspend keeps them. Each resume re-supplies every credential, so a VM bound under
+0.8.4 moves its values into the store at its first 0.8.5 resume. The 0.8.4 SDK
+refuses store references it is asked to resolve. A rolled-back daemon re-supplies
+the values inline before each start, but that path is untested across versions,
+and entries it stops referencing stay in `secrets/` until removed by hand. Back up
+stopped VM state and bindings before an upgrade that may need rollback.
 
 This implementation adds no new backend for Linux hosts without usable KVM. They can
 keep SRT, including fail-closed startup with `sandbox.host: false`. The
@@ -939,7 +952,7 @@ boot and stop/start, reusing the prepared image cache. msb sends whatever
 registry login the host's Docker configuration holds. When the registry refuses
 the pull, the manager retries it once with an empty Docker configuration, so a
 stale login cannot block a public image; a private image still needs a valid one.
-The manager recognizes a refusal by msb's error text, as observed in `0.8.4`, so
+The manager recognizes a refusal by msb's error text, as observed in `0.8.5`, so
 an msb upgrade has to re-check that wording: a changed one only drops the retry.
 
 ### Release image selection and Docker

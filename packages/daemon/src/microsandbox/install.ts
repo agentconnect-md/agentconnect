@@ -14,7 +14,7 @@ import type { Logger } from '../log.js'
 import { resolveMicrosandboxImage } from '../release-image.js'
 import { kvmPreflightFailure, observeKvm, type KvmObservation } from './kvm.js'
 
-export const MICROSANDBOX_VERSION = '0.8.4'
+export const MICROSANDBOX_VERSION = '0.8.5'
 
 const MSB_PACKAGE = { name: 'microsandbox', range: MICROSANDBOX_VERSION, bin: 'msb', args: [] }
 
@@ -76,6 +76,8 @@ export async function openMicrosandbox(tree: string, opts: MicrosandboxInstallOp
   // The SDK has process-wide local state; this daemon owns its home for its entire lifetime.
   process.env.MSB_HOME = state
   process.env.MSB_BACKEND = 'local'
+  // Credential values rest as owner-private files in this home, never in an OS keyring a headless host lacks.
+  process.env.MSB_SECRET_STORE = 'file'
   const sdk = (await import(
     pathToFileURL(createRequire(join(tree, 'package.json')).resolve('microsandbox')).href
   )) as typeof import('microsandbox')

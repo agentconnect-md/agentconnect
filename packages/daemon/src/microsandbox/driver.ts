@@ -34,7 +34,7 @@ const runFile = promisify(execFile)
 const STOP_TIMEOUT_MS = 10_000
 const SECRET_HEADER_FIELDS = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key']
 const IMAGE_LOCK_POLL_MS = 250
-// msb 0.8.4's wording for a registry refusal; re-check it when MICROSANDBOX_VERSION moves, since a new wording only drops the retry.
+// msb 0.8.5's wording for a registry refusal; re-check it when MICROSANDBOX_VERSION moves, since a new wording only drops the retry.
 const REGISTRY_REFUSED_RE = /registry error: (Not authorized|unauthorized|denied)/i
 // Above a pull and its anonymous retry (two five-minute pulls); a reused pid reads as a live holder, so a waiter fails at this cap instead of racing it.
 const IMAGE_LOCK_WAIT_MS = 15 * 60_000
@@ -278,7 +278,12 @@ export class MicrosandboxManager {
     this.options.log?.info(`microsandbox: preparing image ${this.options.config.image}`)
     const pull = (env: NodeJS.ProcessEnv) =>
       runFile(command, [...args, 'pull', this.options.config.image, '--materialize', 'layered', '--quiet'], {
-        env: { ...env, MSB_HOME: join(this.options.root, 'microsandbox'), MSB_BACKEND: 'local' },
+        env: {
+          ...env,
+          MSB_HOME: join(this.options.root, 'microsandbox'),
+          MSB_BACKEND: 'local',
+          MSB_SECRET_STORE: 'file'
+        },
         timeout: 5 * 60_000,
         maxBuffer: 1024 * 1024
       })
