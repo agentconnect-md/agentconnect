@@ -143,7 +143,9 @@ on the server's own page, with no callback to observe. So at each connect the CP
 own document the way an outside server would, with no outbound allowlist, and uses it only
 when the answer is a 200 naming that URL. A private address, a gateway's sign-in redirect,
 or a TLS or connection failure keeps the deployment on DCR, together with any client it
-already holds. A deployment behind an access gateway gets the document by letting this one
+already holds. The check is best-effort: it runs from the CP, so split DNS, or a gateway
+that trusts the CP's own source address, can still show the server a different answer.
+A deployment behind an access gateway gets the document by letting this one
 path through unauthenticated.
 
 A document identity is re-derived at every connect and never reused: a stored anonymous
