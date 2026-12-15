@@ -44,22 +44,29 @@ describe('Codex session Git grants', () => {
           string,
           { filesystem: Record<string, string> }
         >
-        for (const id of [config.modeProfiles.agent, config.modeProfiles['agent-full-access']]) {
-          const fs = profiles[id]!.filesystem
-          expect(fs[join(base, 'credentials')]).toBe('deny')
-          for (const directory of directories) {
-            const admin = resolve(git('-C', directory, 'rev-parse', '--absolute-git-dir'))
-            expect(fs[admin]).toBe('write')
-            expect(statSync(join(admin, 'hooks')).isDirectory()).toBe(true)
-            for (const name of ['hooks', 'config', 'config.worktree']) expect(fs[join(admin, name)]).toBe('read')
-          }
-          for (const root of roots) {
-            expect(fs[join(root, 'config')]).toBe('read')
-            expect(statSync(join(root, 'hooks')).isDirectory()).toBe(true)
-          }
-          if (label === 'warm')
-            expect(Object.keys(fs).some((path) => path.endsWith(join('worktrees', 'primary-cold')))).toBe(false)
+        const fs = profiles[config.modeProfiles.agent]!.filesystem
+        expect(fs[join(base, 'credentials')]).toBe('deny')
+        for (const directory of directories) {
+          const admin = resolve(git('-C', directory, 'rev-parse', '--absolute-git-dir'))
+          expect(fs[admin]).toBe('write')
+          expect(statSync(join(admin, 'hooks')).isDirectory()).toBe(true)
+          for (const name of ['hooks', 'config', 'config.worktree']) expect(fs[join(admin, name)]).toBe('read')
         }
+        for (const root of roots) {
+          expect(fs[join(root, 'config')]).toBe('read')
+          expect(statSync(join(root, 'hooks')).isDirectory()).toBe(true)
+        }
+        if (label === 'warm')
+          expect(Object.keys(fs).some((path) => path.endsWith(join('worktrees', 'primary-cold')))).toBe(false)
+        // Full access already writes `:root`, so it takes no exact admin grant.
+        expect(profiles[config.modeProfiles['agent-full-access']]!.filesystem).toEqual({
+          ':root': 'write',
+          '/.git': 'write',
+          '/.agents': 'write',
+          '/.codex': 'write',
+          '/.aws': 'write',
+          [join(base, 'credentials')]: 'deny'
+        })
         expect(Object.values(profiles[config.modeProfiles['read-only']]!.filesystem)).not.toContain('write')
         expect(await codexSessionPermissionProfiles(serialized, [], directories)).toBeUndefined()
         const staleConfig = codexPermissionProfileConfig({
@@ -71,12 +78,10 @@ describe('Codex session Git grants', () => {
           roots.slice(0, 1),
           directories
         )) as Record<string, { filesystem: Record<string, string> }>
-        for (const id of [config.modeProfiles.agent, config.modeProfiles['agent-full-access']]) {
-          const fs = staleProfiles[id]!.filesystem
-          expect(fs[resolve(git('-C', directories[0]!, 'rev-parse', '--absolute-git-dir'))]).toBe('write')
-          expect(fs[resolve(git('-C', directories[1]!, 'rev-parse', '--absolute-git-dir'))]).toBeUndefined()
-          expect(fs[join(base, 'credentials')]).toBe('deny')
-        }
+        const staleFs = staleProfiles[config.modeProfiles.agent]!.filesystem
+        expect(staleFs[resolve(git('-C', directories[0]!, 'rev-parse', '--absolute-git-dir'))]).toBe('write')
+        expect(staleFs[resolve(git('-C', directories[1]!, 'rev-parse', '--absolute-git-dir'))]).toBeUndefined()
+        expect(staleFs[join(base, 'credentials')]).toBe('deny')
       }
       expect(JSON.stringify(config)).toBe(serialized)
     } finally {
@@ -337,23 +342,27 @@ describe.skipIf(process.platform === 'win32')('Codex permission profile launch c
     )
   })
 
-  // bwrap's `--bind` is nodev, and the restricted path rebinds a writable `/` over its minimal `/dev`: `/dev/null` would refuse every open.
-  it('never pairs a writable root with a deny in the full-access profile', () => {
+  // Codex's restricted path recreates `/dev` after binding a writable `/` (openai/codex#48155); `/.aws` must be open too, or it cannot mount its guard there.
+  it('keeps a writable root beside the denies in the full-access profile', () => {
+    const home = '/agent/sessions/s1/home'
     const config = codexPermissionProfileConfig({
-      protectedRoots: ['/agent/home/.codex'],
+      protectedRoots: [`${home}/.codex`],
+      readOnlyRoots: ['/agent/home/.codex'],
       sessionGitMetadataRoots: ['/agent/sessions/s1/workspace/.git'],
-      sessionHomeRoot: '/agent/sessions/s1/home'
+      sessionHomeRoot: home,
+      sharedWriteRoots: ['/host/store']
     })!
     const full = config.configOverrides.filter((value) =>
       value.startsWith('permissions.agentconnect-protected-full-access.')
     )
-    expect(full).toContain('permissions.agentconnect-protected-full-access.extends=":workspace"')
-    const filesystem = full.find((value) => value.includes('.filesystem='))!
-    expect(filesystem).not.toContain(':root')
-    expect(filesystem).toContain('"/agent/home/.codex" = "deny"')
-    expect(filesystem).toContain('"/agent/sessions/s1/workspace/.git" = "write"')
-    expect(filesystem).toContain('"/agent/sessions/s1/home" = "write"')
-    expect(full).toContain('permissions.agentconnect-protected-full-access.network.enabled=true')
+    expect(full).toEqual([
+      'permissions.agentconnect-protected-full-access.filesystem={ ":root" = "write", "/.git" = "write", ' +
+        '"/.agents" = "write", "/.codex" = "write", "/.aws" = "write", "/host/store" = "write", "/agent/home/.codex" = "read", ' +
+        `"${home}/.codex" = "deny", "${home}/.codex/tmp/arg0" = "write" }`,
+      'permissions.agentconnect-protected-full-access.network.enabled=true',
+      'permissions.agentconnect-protected-full-access.network.allow_local_binding=true',
+      'permissions.agentconnect-protected-full-access.network.dangerously_allow_all_unix_sockets=true'
+    ])
   })
 
   // With nothing to deny, a writable root is Codex's full-disk policy, which mounts `/dev` after it.
