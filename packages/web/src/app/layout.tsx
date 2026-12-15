@@ -6,6 +6,7 @@ import { Analytics } from '@/components/Analytics'
 import { BrowserTelemetry } from '@/components/BrowserTelemetry'
 import { BrowserTimeZoneProvider } from '@/i18n/browser-time-zone'
 import { LOCALES, type Locale } from '@/i18n/config'
+import { CHUNK_RECOVERY_INIT } from '@/lib/chunk-recovery'
 import { pageTitleMetadata } from '@/lib/page-title'
 import { PublicEnvScript } from '@/lib/public-env'
 
@@ -30,6 +31,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     // The app layout sets data-theme before hydration, so this attribute intentionally differs from SSR.
     <html lang={meta.htmlLang} dir={meta.dir} suppressHydrationWarning>
       <head>
+        {/* Registered before the page's async chunks can fail, so a page caught mid-rollout reloads instead of hanging. */}
+        <script dangerouslySetInnerHTML={{ __html: CHUNK_RECOVERY_INIT }} />
         <PublicEnvScript />
       </head>
       <body>

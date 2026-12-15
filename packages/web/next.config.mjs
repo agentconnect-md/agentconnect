@@ -63,6 +63,8 @@ const nextConfig = {
   },
   async rewrites() {
     return [
+      // A `/_next/static` file this build lacks (another build's, mid-rollout) gets the root 404, not `[slug]/[...notFound]`'s 200 page.
+      { source: '/_next/static/:path*', destination: '/_next-static-missing' },
       ...(devCpProxyTarget ? [{ source: '/cp/:path*', destination: `${devCpProxyTarget}/:path*` }] : []),
       ...(devBillingProxyTarget
         ? [{ source: '/billing-api/:path*', destination: `${devBillingProxyTarget}/:path*` }]
