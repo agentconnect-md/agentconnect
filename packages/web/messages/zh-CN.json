@@ -695,6 +695,11 @@
     "daysAgo": "{count} 天前"
   },
   "Sessions": {
+    "rename": {
+      "forbidden": "你无权重命名此会话。",
+      "gone": "此会话已不可用。",
+      "failed": "新名称未能保存，请重试。"
+    },
     "fileBrowser": {
       "backToFiles": "返回文件",
       "fileNamePlaceholder": "输入文件名…",

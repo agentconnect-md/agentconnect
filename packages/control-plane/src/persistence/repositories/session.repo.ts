@@ -92,6 +92,16 @@ function normalizeSharedWith(ids: readonly string[]): string[] {
   return [...new Set(ids)].sort()
 }
 
+/** A conversation's earliest-started member, as the routes pick its representative outside webchat. */
+function earliestStarted<T extends Pick<SessionMeta, 'id' | 'startedAt'>>(rows: readonly T[]): T | undefined {
+  return [...rows].sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || a.id.localeCompare(b.id))[0]
+}
+
+/** The title a session is shown by: a person's rename when set, else the daemon's own (session-concept.md §1.2). */
+function presentedTitle(s: Pick<SessionMeta, 'title' | 'manualTitle'>): string | null {
+  return s.manualTitle ?? s.title
+}
+
 function toRecord(s: SessionMeta): SessionMetaRecord {
   return {
     id: SessionId(s.id),
@@ -106,7 +116,7 @@ function toRecord(s: SessionMeta): SessionMetaRecord {
     phase: s.phase as SessionPhase,
     link: s.link,
     summary: s.summary,
-    title: s.title,
+    title: presentedTitle(s),
     status: s.status,
     lastActivityAt: s.lastActivityAt,
     triggeredBy: s.triggeredBy,
@@ -1553,7 +1563,10 @@ export class PgSessionRepo implements SessionRepo {
     const titleOf = (c: (typeof collapsed)[number]): { title: string | null } | Record<string, never> => {
       const primary = c.rep.platform === 'webchat' && c.rep.channel ? primaries.get(c.rep.channel) : undefined
       const row = primary ? c.members.find((member) => member.agentId === primary) : undefined
-      return row ? { title: row.title } : {}
+      if (row) return { title: presentedTitle(row) }
+      // Elsewhere the conversation page renames its earliest-started member (the routes' representative), whose rename titles the row.
+      const first = c.members.length > 1 ? earliestStarted(c.members) : undefined
+      return first?.manualTitle ? { title: first.manualTitle } : {}
     }
     return {
       conversations: collapsed.map((c) => ({
@@ -1824,6 +1837,12 @@ export class PgSessionRepo implements SessionRepo {
     // is indistinguishable from a missing row (org-scoped-data-layer.md §3).
     const s = await this.db.sessionMeta.findUnique({ where: { id, orgId } })
     return s ? toRecord(s) : null
+  }
+
+  async setManualTitle(orgId: OrgId, id: SessionId, title: string | null): Promise<SessionMetaRecord | null> {
+    // Activity order is untouched: a rename is not activity in the conversation.
+    const { count } = await this.db.sessionMeta.updateMany({ where: { id, orgId }, data: { manualTitle: title } })
+    return count === 0 ? null : this.get(orgId, id)
   }
 
   async latestConversationSession(

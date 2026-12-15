@@ -1305,7 +1305,8 @@ keeps its composer:
 - Rename in place, for those allowed: a pencil beside the title (shown on hover where there is
   a pointer, always on a phone) turns the title into an input, as does a click on the title.
   Enter or leaving the input saves, Escape cancels, and an empty title is not saved. On the
-  phone the app bar's title renames the same way.
+  phone the app bar's title renames the same way. A session page renames its title the same
+  way, where an empty title restores the automatic one (session-concept.md §1.2).
 - More menu: delete, for those allowed.
 - Info line: the producing agent, who can open it, the update time. Who can open it is the
   general access tier in the Share dialog's words, or a wider one a folder above gives (§6.1

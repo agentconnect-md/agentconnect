@@ -3009,6 +3009,8 @@ export interface SessionRepo {
   ): Promise<Array<{ id: SessionId; daemonId: string | null } & SessionContentStore>>
   /** Release these sessions from their coordinator, which unlocks their visibility; how many still held one. */
   releaseTaskLocks(orgId: OrgId, agentId: AgentId, sessionIds: readonly SessionId[]): Promise<number>
+  /** Store a person's rename, or clear it with null so the daemon's title shows again (session-concept.md §1.2); null when no such session. */
+  setManualTitle(orgId: OrgId, id: SessionId, title: string | null): Promise<SessionMetaRecord | null>
   /** §4.3 reclassification: widening reaches a webchat coordinator's lineage or a row's own tasks, tightening every descendant (§4.5). */
   setVisibility(
     orgId: OrgId,
