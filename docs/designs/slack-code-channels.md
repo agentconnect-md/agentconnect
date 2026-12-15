@@ -120,16 +120,19 @@ The platform-owned session tool registry exposes four tools only to Slack sessio
   an owner, and one that could not be archived is named in the refusal. Each fire makes at most one channel, keyed on its anchor, and a retried creation
   starts the task once.
 - `setSlackCodeView`: publish a unified diff, self-contained HTML preview, PR tab, or
-  existing Canvas with comment access using `type: canvas`, `canvasId` and `viewKey`.
-  Attaching checks both conversation and document write authority. HTML and Canvas keys
-  are stable upsert identities; content is bounded by UTF-8 bytes. A PR tab is Slack's
-  `pull_request` view where the workspace accepts one. Slack's public API documents no such
-  view, so when Slack answers `invalid_view_type` the tab is published as a Block Kit view
-  linking the PR instead, keyed by its URL and labelled with its number unless the agent
-  names them. Any other refusal is reported as it is, with no substitute tab.
-- `manageSlackCodeChannel`: replace up to three informational context links, list/remove tabs,
-  read an attached Canvas with `action: getCanvas` and `canvasId`, or archive a completed task
-  with an optional existing summary message. Canvas reads return Markdown, comment threads,
+  existing Canvas or Slack List with comment access, using `type: canvas` with `canvasId`
+  and `viewKey`, or `type: list` with `listId`. Attaching checks both conversation and
+  document write authority. HTML and Canvas keys are stable upsert identities; content is
+  bounded by UTF-8 bytes. A PR tab is Slack's `pull_request` view, keyed `owner/repo#number`
+  unless the agent names a key. Slack shows only GitHub PRs natively and is still enabling
+  the view per workspace, so when it answers `unsupported_pr_host` or `invalid_view_type`
+  the tab is published as a Block Kit view linking the PR instead, under the same key and
+  labelled with its number unless the agent names it. Any other refusal is reported as it
+  is, with no substitute tab.
+- `manageSlackCodeChannel`: replace up to three informational context links, set the
+  channel's PR status, list/remove tabs, read an attached Canvas with `action: getCanvas`
+  and `canvasId`, or archive a completed task with an optional existing summary message.
+  Canvas reads return Markdown, comment threads,
   quoted text, replies and truncation flags from Slack; `includeResolved` defaults to false.
   Reads use the tool's existing conversation authorization and channel ownership checks.
 
@@ -150,6 +153,14 @@ head. The agent supplies observed check status through the context tool; this is
 a background CI polling service. Unknown or absent checks have no pass indicator.
 The connection serializes context replacements and preserves the session controls
 when informational links change, and links when model or usage changes.
+
+The channel's PR status (`code_channel.pr_status`) is the rollup Slack shows on the
+channel's sidebar icon, header and browser: `draft`, `open` (ready for review), `blocked`
+(changes requested, failing checks or conflicts), `merged` or `closed`, the first of
+blocked, open, draft, merged and closed across the channel's PRs. Slack never changes it.
+The agent sets it with `action: prStatus` when it opens a PR and as the PR's state changes;
+`none` clears it. Like check status, it is what the agent observed, not a polled value. The
+write sends only that field, so the context bar is untouched.
 
 Context-bar action keys are delivered as slash-command payloads. Socket Mode routes
 them to Bolt command listeners; HTTP apps set `features.code_channels.slash_command_url`
