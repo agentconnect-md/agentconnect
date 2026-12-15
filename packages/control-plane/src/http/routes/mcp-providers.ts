@@ -160,7 +160,8 @@ export function mcpProviderRoutes(deps: HttpDeps) {
     // Shared relay+daemon push (also used by the connectors create flow).
     const { pushAssign, pushUnassign } = makeMcpPush(deps)
     // A relay can list the tools once it holds the binding; the outcome is recorded, never awaited here.
-    const refreshCatalog = (orgId: OrgId, providerId: string) => deps.mcpToolCatalog?.schedule(orgId, providerId)
+    const refreshCatalog = (orgId: OrgId, providerId: string, opts?: { newAddress?: boolean }) =>
+      deps.mcpToolCatalog?.schedule(orgId, providerId, opts)
     // The stored server icon's URL, versioned so a new icon busts caches (mcp-tool-permissions.md §4.1).
     const iconUrlOf = async (p: McpProviderRecord): Promise<string | undefined> => {
       if (!deps.iconStore) return undefined
@@ -395,7 +396,9 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           if (grant) await pushAssign(provider, await upstreamFor(provider, orgOf(req))(), grant, orgOf(req))
         })
         if (req.body.headers !== undefined) await headersSaved(orgOf(req), provider, ctxOf(req).userId)
-        if (req.body.url !== undefined || req.body.headers !== undefined) refreshCatalog(orgOf(req), provider.id)
+        // A new address is another server, so the old server's icon is dropped before its catalog is fetched (§4.1).
+        if (req.body.url !== undefined || req.body.headers !== undefined)
+          refreshCatalog(orgOf(req), provider.id, { newAddress: provider.url !== existing.url })
         return toDto(provider, ctxOf(req), headers, { iconUrl: await iconUrlOf(provider) })
       }
     )

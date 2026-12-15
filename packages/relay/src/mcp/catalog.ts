@@ -57,7 +57,7 @@ export async function fetchMcpCatalog(up: McpUpstream | null, deps: CatalogDeps)
   try {
     const raw: UpstreamCatalog =
       deps.openConnectorUrl && isOpenConnectorBinding(up.headers)
-        ? { tools: await openConnectorTools(up, deps.openConnectorUrl, deps.openConnectorToken), icons: [] }
+        ? { tools: await openConnectorTools(up, deps.openConnectorUrl, deps.openConnectorToken) }
         : await upstreamTools(up, deps)
     return fitReply(
       raw.tools.map(catalogTool).filter((tool): tool is McpCatalogTool => tool !== undefined),
@@ -119,10 +119,11 @@ export function serverIcons(serverInfo: unknown): McpServerIcon[] {
 }
 
 /** Keep the reply within one frame: drop descriptions first, then give up. */
-function fitReply(tools: McpCatalogTool[], icons: McpServerIcon[] = []): RcMcpCatalogOk {
+function fitReply(tools: McpCatalogTool[], icons?: McpServerIcon[]): RcMcpCatalogOk {
   if (tools.length > MCP_TOOL_LIST_MAX) return { failure: 'too_large' }
-  const extra = icons.length > 0 ? { icons } : {}
-  const budget = MAX_REPLY_BYTES - Buffer.byteLength(JSON.stringify(icons))
+  // An empty list says the server advertises none, so the CP removes a stored icon; absence keeps it.
+  const extra = icons ? { icons } : {}
+  const budget = MAX_REPLY_BYTES - Buffer.byteLength(JSON.stringify(icons ?? []))
   if (Buffer.byteLength(JSON.stringify(tools)) <= budget) return { tools, ...extra }
   const bare = tools.map(({ description: _description, ...tool }) => tool)
   if (Buffer.byteLength(JSON.stringify(bare)) <= budget) return { tools: bare, ...extra }
@@ -131,7 +132,8 @@ function fitReply(tools: McpCatalogTool[], icons: McpServerIcon[] = []): RcMcpCa
 
 interface UpstreamCatalog {
   tools: unknown[]
-  icons: McpServerIcon[]
+  // Absent when the relay never read `serverInfo` (an open-connector provider).
+  icons?: McpServerIcon[]
 }
 
 async function openConnectorTools(up: McpUpstream, operatorUrl: string, token?: string): Promise<unknown[]> {

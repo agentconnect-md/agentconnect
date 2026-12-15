@@ -48,7 +48,8 @@ S3_REGION             "auto" for stores that ignore region (default)
 
 The non-secret values and the two secret keys are supplied through runtime
 configuration. Objects are stored under an `icon/` prefix:
-`icon/agents/<id>`, `icon/orgs/<id>`.
+`icon/agents/<id>`, `icon/orgs/<id>`, and `icon/mcp-providers/<id>` for a custom MCP
+server's own icon (`mcp-tool-permissions.md` §4.1).
 
 With `S3_PUBLIC_BASE_URL` set and no `S3_ENDPOINT`, icons share the console file
 transfer bucket (`AC_FILE_TRANSFER`): its endpoint, addressing, region and
