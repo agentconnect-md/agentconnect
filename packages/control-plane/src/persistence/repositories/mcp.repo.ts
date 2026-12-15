@@ -385,11 +385,17 @@ export class PgMcpToolCatalogRepo implements McpToolCatalogRepo {
       mcpProviderId: row.mcpProviderId,
       tools: row.tools as unknown as McpToolCatalogRecord['tools'],
       fetchedAt: row.fetchedAt,
-      failure: row.failure
+      failure: row.failure,
+      iconSrc: row.iconSrc,
+      iconUpdatedAt: row.iconUpdatedAt
     }
   }
 
-  async put(orgId: OrgId, providerId: string, snapshot: Omit<McpToolCatalogRecord, 'mcpProviderId'>): Promise<void> {
+  async put(
+    orgId: OrgId,
+    providerId: string,
+    snapshot: Omit<McpToolCatalogRecord, 'mcpProviderId' | 'iconSrc' | 'iconUpdatedAt'>
+  ): Promise<void> {
     await this.fence(orgId, providerId)
     const data = {
       tools: snapshot.tools as unknown as Prisma.InputJsonValue,
@@ -399,6 +405,16 @@ export class PgMcpToolCatalogRepo implements McpToolCatalogRepo {
     await this.db.mcpToolCatalog.upsert({
       where: { mcpProviderId: providerId },
       create: { mcpProviderId: providerId, ...data },
+      update: data
+    })
+  }
+
+  async setIcon(orgId: OrgId, providerId: string, icon: { src: string; updatedAt: Date } | null): Promise<void> {
+    await this.fence(orgId, providerId)
+    const data = { iconSrc: icon?.src ?? null, iconUpdatedAt: icon?.updatedAt ?? null }
+    await this.db.mcpToolCatalog.upsert({
+      where: { mcpProviderId: providerId },
+      create: { mcpProviderId: providerId, tools: [], fetchedAt: null, failure: null, ...data },
       update: data
     })
   }

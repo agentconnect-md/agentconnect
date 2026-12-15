@@ -1,5 +1,10 @@
 // Provider tool catalogs, fetched by a capable relay with its own binding and stored as snapshots (mcp-tool-permissions.md §4).
-import { MCP_TOOL_POLICY_V1_FEATURE, type McpCatalogFailure, type RcMcpCatalogOk } from '@agentconnect.md/protocol'
+import {
+  MCP_TOOL_POLICY_V1_FEATURE,
+  type McpCatalogFailure,
+  type McpServerIcon,
+  type RcMcpCatalogOk
+} from '@agentconnect.md/protocol'
 import type { Clock } from '../domain/clock.js'
 import type { OrgId } from '../domain/ids.js'
 import { advertises } from '../domain/daemon-features.js'
@@ -15,6 +20,8 @@ export interface McpToolCatalogDeps {
   catalogs: McpToolCatalogRepo
   clock: Pick<Clock, 'now'>
   log?: { warn: (obj: Record<string, unknown>, message: string) => void }
+  /** Store or remove the server's own icon after a successful fetch (§4.1); absent without an icon store. */
+  serverIcon?: (orgId: OrgId, providerId: string, icons: readonly McpServerIcon[]) => Promise<void>
 }
 
 export class McpToolCatalogService {
@@ -72,6 +79,10 @@ export class McpToolCatalogService {
       tools: reply.tools,
       fetchedAt: new Date(this.deps.clock.now()),
       failure: null
+    })
+    // The icon never fails the catalog: the tools are already stored, and a tile without an icon keeps its plug.
+    await this.deps.serverIcon?.(orgId, providerId, reply.icons ?? []).catch((err: unknown) => {
+      this.deps.log?.warn({ err, providerId }, 'mcp server icon: sync failed')
     })
   }
 

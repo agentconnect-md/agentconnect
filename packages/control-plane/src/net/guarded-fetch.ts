@@ -120,6 +120,9 @@ export interface GuardedResponse {
   headers: Record<string, string | string[] | undefined>
   /** Raw body text, truncated at `maxBytes`. `json()` is the usual way in. */
   text: string
+  /** The same body as bytes, for a binary response such as an image. Always set by
+   *  {@link guardedRequest}; optional only so JSON-only test doubles can leave it out. */
+  bytes?: Buffer
   /** Parsed body, or undefined when it is not a JSON object/array. */
   json: unknown
 }
@@ -212,13 +215,14 @@ export function guardedRequest(
         ...(target.protocol === 'https:' ? { servername: target.hostname } : {})
       },
       (res) => {
-        let text = ''
+        const chunks: Buffer[] = []
+        let size = 0
         let over = false
-        res.setEncoding('utf8')
-        res.on('data', (chunk: string) => {
+        res.on('data', (chunk: Buffer) => {
           if (over) return
-          text += chunk
-          if (Buffer.byteLength(text) > maxBytes) {
+          chunks.push(chunk)
+          size += chunk.length
+          if (size > maxBytes) {
             // Settle here rather than on `end`: a destroyed response emits `close`, not `end`.
             over = true
             res.destroy()
@@ -226,13 +230,15 @@ export function guardedRequest(
           }
         })
         res.on('end', () => {
+          const bytes = Buffer.concat(chunks)
+          const text = bytes.toString('utf8')
           let json: unknown
           try {
             json = text.length > 0 ? JSON.parse(text) : undefined
           } catch {
             json = undefined
           }
-          done({ ok: true, response: { status: res.statusCode ?? 0, headers: res.headers, text, json } })
+          done({ ok: true, response: { status: res.statusCode ?? 0, headers: res.headers, text, bytes, json } })
         })
         res.on('error', () => done({ ok: false, failure: 'unreachable' }))
       }

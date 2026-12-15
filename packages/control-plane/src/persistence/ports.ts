@@ -9028,12 +9028,21 @@ export interface McpToolCatalogRecord {
   tools: McpCatalogTool[]
   fetchedAt: Date | null
   failure: string | null
+  /** The `serverInfo.icons` source last stored in the icon store, and when (§4.1). */
+  iconSrc?: string | null
+  iconUpdatedAt?: Date | null
 }
 
 /** Catalog snapshots fence through their provider's organization. */
 export interface McpToolCatalogRepo {
   get(orgId: OrgId, providerId: string): Promise<McpToolCatalogRecord | null>
-  put(orgId: OrgId, providerId: string, snapshot: Omit<McpToolCatalogRecord, 'mcpProviderId'>): Promise<void>
+  put(
+    orgId: OrgId,
+    providerId: string,
+    snapshot: Omit<McpToolCatalogRecord, 'mcpProviderId' | 'iconSrc' | 'iconUpdatedAt'>
+  ): Promise<void>
+  /** Record the server icon now in the icon store, or null once it is removed. */
+  setIcon(orgId: OrgId, providerId: string, icon: { src: string; updatedAt: Date } | null): Promise<void>
   /** Record a failed fetch, keeping any previous tools and `fetchedAt`. */
   recordFailure(orgId: OrgId, providerId: string, failure: string): Promise<void>
 }

@@ -36,7 +36,8 @@ import {
   GITHUB_APP_WEBHOOK_V1_FEATURE,
   COMPUTER_WS_PUBLIC_PATH,
   WECOM_PLATFORM,
-  MATTERMOST_PLATFORM
+  MATTERMOST_PLATFORM,
+  type McpServerIcon
 } from '@agentconnect.md/protocol'
 
 import { type AppConfig, resolveWebAppUrl, tokenSigningRoot } from './config/env.js'
@@ -394,6 +395,7 @@ import { makeMcpPush } from './http/mcp-push.js'
 import { makeOauthRebind, serializeByProvider } from './http/provider-chain.js'
 import { makeMcpAgentGrantMinter } from './orchestrator/mcpAgentGrants.js'
 import { McpToolCatalogService } from './orchestrator/mcpToolCatalog.js'
+import { syncMcpServerIcon } from './orchestrator/mcpServerIcon.js'
 import { McpProviderOauthService } from './mcp-oauth/service.js'
 import { McpProviderTokenService } from './mcp-oauth/token-service.js'
 import { McpOauthRefresher } from './mcp-oauth/refresher.js'
@@ -2973,7 +2975,26 @@ export function buildContainer(
     relays: relayReg,
     catalogs: repos.mcpToolCatalog,
     clock,
-    log: { warn: (o, m) => http.log.warn(o, m) }
+    log: { warn: (o, m) => http.log.warn(o, m) },
+    // A server's own icon is copied into the icon store, so it needs one (mcp-tool-permissions.md §4.1).
+    // No outbound allowlist: an icon is public, never on the deployment's own network.
+    ...(iconStore
+      ? {
+          serverIcon: (orgId: OrgId, providerId: string, icons: readonly McpServerIcon[]) =>
+            syncMcpServerIcon(
+              {
+                store: iconStore,
+                catalogs: repos.mcpToolCatalog,
+                dial: (url, init) => guardedRequest(url, init),
+                clock,
+                log: { warn: (o, m) => http.log.warn(o, m) }
+              },
+              orgId,
+              providerId,
+              icons
+            )
+        }
+      : {})
   })
   const pushRepo = new PgPushRepo(prisma)
   const pushService = new PushService({

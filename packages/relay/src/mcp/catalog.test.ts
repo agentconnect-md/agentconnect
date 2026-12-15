@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { catalogTool, fetchMcpCatalog } from './catalog.js'
+import { catalogTool, fetchMcpCatalog, serverIcons } from './catalog.js'
 import { OPEN_CONNECTOR_ALIAS_HEADER, OPEN_CONNECTOR_SERVICE_HEADER } from './open-connector.js'
 
 interface Seen {
@@ -49,8 +49,24 @@ function fakeServer(): Promise<{ url: string; seen: Seen[]; close: () => Promise
         return
       }
       let result: unknown
-      if (body.method === 'initialize') result = { protocolVersion: '2025-06-18', capabilities: { tools: {} } }
-      else if (path === '/endless') result = { tools: [{ name: 'x' }], nextCursor: 'more' }
+      if (body.method === 'initialize') {
+        result = {
+          protocolVersion: '2025-06-18',
+          capabilities: { tools: {} },
+          ...(path === '/icons'
+            ? {
+                serverInfo: {
+                  name: 'iconic',
+                  version: '1',
+                  icons: [
+                    { src: 'https://mcp.example.test/icon.png', mimeType: 'image/png', sizes: ['64x64'] },
+                    { src: 'javascript:alert(1)' }
+                  ]
+                }
+              }
+            : {})
+        }
+      } else if (path === '/endless') result = { tools: [{ name: 'x' }], nextCursor: 'more' }
       else {
         const cursor = ((body.params as { cursor?: string } | undefined)?.cursor ?? '') as string
         result = { tools: pages[cursor], ...(cursor === '' ? { nextCursor: 'next' } : {}) }
@@ -107,6 +123,23 @@ describe('fetchMcpCatalog', () => {
     expect(server.seen.slice(1).every((s) => s.headers['mcp-session-id'] === 'session-1')).toBe(true)
   })
 
+  it('asks for the protocol version that carries icons and returns the server https icons', async () => {
+    server.seen.length = 0
+    const result = await fetchMcpCatalog({ upstreamUrl: `${server.url}/icons`, headers: [] }, { allowlist })
+    expect(result.tools).toHaveLength(3)
+    expect(result.icons).toEqual([
+      { src: 'https://mcp.example.test/icon.png', mimeType: 'image/png', sizes: ['64x64'] }
+    ])
+    expect((server.seen[0]?.body.params as { protocolVersion?: string }).protocolVersion).toBe('2025-11-25')
+    // The server answered with an older version, and every later request carries the one it chose.
+    expect(server.seen[1]?.headers['mcp-protocol-version']).toBe('2025-06-18')
+  })
+
+  it('leaves icons out when the server advertises none', async () => {
+    const result = await fetchMcpCatalog({ upstreamUrl: `${server.url}/json`, headers: [] }, { allowlist })
+    expect(result).not.toHaveProperty('icons')
+  })
+
   it('reads replies streamed as SSE', async () => {
     const result = await fetchMcpCatalog({ upstreamUrl: `${server.url}/sse`, headers: [] }, { allowlist })
     expect(result.tools).toHaveLength(3)
@@ -158,5 +191,34 @@ describe('catalogTool', () => {
     expect(catalogTool({ name: 't', annotations: { title: 'From annotations' } })?.title).toBe('From annotations')
     expect(catalogTool({ title: 'x' })).toBeUndefined()
     expect(catalogTool({ name: 'legacy', _meta: { 'ui/resourceUri': 'ui://x' } })?.interactive).toBe(true)
+  })
+})
+
+describe('serverIcons', () => {
+  it('keeps https icons with their metadata and drops every other scheme', () => {
+    expect(
+      serverIcons({
+        name: 's',
+        icons: [
+          { src: 'https://cdn.example.test/a.png', sizes: ['48x48', 7], theme: 'dark', mimeType: 'image/png' },
+          { src: 'http://cdn.example.test/b.png' },
+          { src: 'data:image/png;base64,AAAA' },
+          { src: 'https://user:pass@cdn.example.test/c.png' },
+          { src: 'not a url' },
+          { src: 42 },
+          { src: 'https://cdn.example.test/d.svg', theme: 'sepia' }
+        ]
+      })
+    ).toEqual([
+      { src: 'https://cdn.example.test/a.png', mimeType: 'image/png', sizes: ['48x48'], theme: 'dark' },
+      { src: 'https://cdn.example.test/d.svg' }
+    ])
+  })
+
+  it('caps the count and ignores a missing or malformed serverInfo', () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ src: `https://cdn.example.test/${i}.png` }))
+    expect(serverIcons({ icons: many })).toHaveLength(8)
+    expect(serverIcons(undefined)).toEqual([])
+    expect(serverIcons({ icons: 'nope' })).toEqual([])
   })
 })

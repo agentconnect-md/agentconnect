@@ -4,10 +4,13 @@ import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
 import {
   MCP_CATALOG_DESCRIPTION_MAX,
+  MCP_SERVER_ICON_MAX,
+  MCP_SERVER_ICON_SRC_MAX,
   MCP_TOOL_LIST_MAX,
   MCP_TOOL_NAME_MAX,
   type McpCatalogFailure,
   type McpCatalogTool,
+  type McpServerIcon,
   type RcMcpCatalogOk
 } from '@agentconnect.md/protocol'
 import type { McpUpstream } from './binding-table.js'
@@ -35,7 +38,8 @@ const MAX_PAGES = 10
 const MAX_RESPONSE_BYTES = 1024 * 1024
 /** The reply must fit one relay frame, which the relay cannot fragment. */
 const MAX_REPLY_BYTES = 200 * 1024
-const PROTOCOL_VERSION = '2025-06-18'
+/** 2025-11-25 adds `serverInfo.icons`; a server that speaks an older version answers with it. */
+const PROTOCOL_VERSION = '2025-11-25'
 
 class CatalogError extends Error {
   constructor(readonly failure: McpCatalogFailure) {
@@ -51,11 +55,14 @@ const isMessage = (value: unknown): value is Message =>
 export async function fetchMcpCatalog(up: McpUpstream | null, deps: CatalogDeps): Promise<RcMcpCatalogOk> {
   if (!up) return { failure: 'unknown_provider' }
   try {
-    const raw =
+    const raw: UpstreamCatalog =
       deps.openConnectorUrl && isOpenConnectorBinding(up.headers)
-        ? await openConnectorTools(up, deps.openConnectorUrl, deps.openConnectorToken)
+        ? { tools: await openConnectorTools(up, deps.openConnectorUrl, deps.openConnectorToken), icons: [] }
         : await upstreamTools(up, deps)
-    return fitReply(raw.map(catalogTool).filter((tool): tool is McpCatalogTool => tool !== undefined))
+    return fitReply(
+      raw.tools.map(catalogTool).filter((tool): tool is McpCatalogTool => tool !== undefined),
+      raw.icons
+    )
   } catch (err) {
     return { failure: err instanceof CatalogError ? err.failure : 'unreachable' }
   }
@@ -84,13 +91,51 @@ export function catalogTool(tool: unknown): McpCatalogTool | undefined {
   }
 }
 
+/**
+ * The icons a server advertises for itself in `serverInfo.icons` (MCP 2025-11-25). Only `https:`
+ * sources are kept: the spec rejects every other scheme, and `data:` URIs would crowd the frame.
+ * The control plane picks one, applies the same-origin rule and validates the bytes it fetches.
+ */
+export function serverIcons(serverInfo: unknown): McpServerIcon[] {
+  if (!isMessage(serverInfo) || !Array.isArray(serverInfo.icons)) return []
+  const icons: McpServerIcon[] = []
+  for (const icon of serverInfo.icons) {
+    if (icons.length === MCP_SERVER_ICON_MAX) break
+    if (!isMessage(icon) || typeof icon.src !== 'string' || icon.src.length > MCP_SERVER_ICON_SRC_MAX) continue
+    let src: URL
+    try {
+      src = new URL(icon.src)
+    } catch {
+      continue
+    }
+    if (src.protocol !== 'https:' || src.username || src.password) continue
+    const sizes = Array.isArray(icon.sizes)
+      ? icon.sizes.filter((size): size is string => typeof size === 'string' && size.length <= 32).slice(0, 16)
+      : []
+    icons.push({
+      src: icon.src,
+      ...(typeof icon.mimeType === 'string' && icon.mimeType.length <= 100 ? { mimeType: icon.mimeType } : {}),
+      ...(sizes.length > 0 ? { sizes } : {}),
+      ...(icon.theme === 'light' || icon.theme === 'dark' ? { theme: icon.theme } : {})
+    })
+  }
+  return icons
+}
+
 /** Keep the reply within one frame: drop descriptions first, then give up. */
-function fitReply(tools: McpCatalogTool[]): RcMcpCatalogOk {
+function fitReply(tools: McpCatalogTool[], icons: McpServerIcon[] = []): RcMcpCatalogOk {
   if (tools.length > MCP_TOOL_LIST_MAX) return { failure: 'too_large' }
-  if (Buffer.byteLength(JSON.stringify(tools)) <= MAX_REPLY_BYTES) return { tools }
+  const extra = icons.length > 0 ? { icons } : {}
+  const budget = MAX_REPLY_BYTES - Buffer.byteLength(JSON.stringify(icons))
+  if (Buffer.byteLength(JSON.stringify(tools)) <= budget) return { tools, ...extra }
   const bare = tools.map(({ description: _description, ...tool }) => tool)
-  if (Buffer.byteLength(JSON.stringify(bare)) <= MAX_REPLY_BYTES) return { tools: bare }
+  if (Buffer.byteLength(JSON.stringify(bare)) <= budget) return { tools: bare, ...extra }
   return { failure: 'too_large' }
+}
+
+interface UpstreamCatalog {
+  tools: unknown[]
+  icons: McpServerIcon[]
 }
 
 async function openConnectorTools(up: McpUpstream, operatorUrl: string, token?: string): Promise<unknown[]> {
@@ -112,8 +157,8 @@ interface Exchange {
   text: string
 }
 
-/** A minimal Streamable HTTP client session: initialize, page through tools/list, end the session. */
-async function upstreamTools(up: McpUpstream, deps: CatalogDeps): Promise<unknown[]> {
+/** A minimal Streamable HTTP client session: initialize (keeping the server's icons), page through tools/list, end the session. */
+async function upstreamTools(up: McpUpstream, deps: CatalogDeps): Promise<UpstreamCatalog> {
   let target: URL
   try {
     target = new URL(up.upstreamUrl)
@@ -160,6 +205,7 @@ async function upstreamTools(up: McpUpstream, deps: CatalogDeps): Promise<unknow
       clientInfo: { name: 'agentconnect-relay-catalog', version: '1' }
     })
     if (typeof init.result.protocolVersion === 'string') version = init.result.protocolVersion
+    const icons = serverIcons(init.result.serverInfo)
     session = firstHeader(init.headers, 'mcp-session-id')
     checkStatus((await send('POST', { jsonrpc: '2.0', method: 'notifications/initialized' })).status)
     const tools: unknown[] = []
@@ -170,7 +216,7 @@ async function upstreamTools(up: McpUpstream, deps: CatalogDeps): Promise<unknow
       if (!Array.isArray(result.tools)) throw new CatalogError('invalid_response')
       tools.push(...result.tools)
       if (tools.length > MCP_TOOL_LIST_MAX) throw new CatalogError('too_large')
-      if (typeof result.nextCursor !== 'string' || result.nextCursor.length === 0) return tools
+      if (typeof result.nextCursor !== 'string' || result.nextCursor.length === 0) return { tools, icons }
       cursor = result.nextCursor
     }
   } finally {

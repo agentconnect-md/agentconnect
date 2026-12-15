@@ -57,8 +57,9 @@ export function AgentToolsCard({
   // Candidate list = daemon-configured servers ∪ org-registry provider names, gated
   // by the runtime's transport support (registry providers are http-proxied).
   const registryNames = useMemo(() => mcpProviders.map((p) => p.name), [mcpProviders])
-  // Same catalog icons the registry card's tiles use, keyed here by provider NAME
-  // (that's all a candidate row carries). Names off the registry get the plug glyph.
+  // Same icons the registry card's tiles use, keyed here by provider NAME (that's all a
+  // candidate row carries): a server's own icon, else its catalog icon. Names off the
+  // registry get the plug glyph.
   const serviceByName = useMemo(
     () => new Map(mcpProviders.flatMap((p) => (p.service ? [[p.name, p.service] as const] : []))),
     [mcpProviders]
@@ -69,6 +70,8 @@ export function AgentToolsCard({
   const providerByName = useMemo(() => new Map(mcpProviders.map((p) => [p.name, p] as const)), [mcpProviders])
   const iconByService = useConnectorIcons(connectorsEnabled && serviceByName.size > 0)
   const iconFor = (name: string) => {
+    const own = providerByName.get(name)?.iconUrl
+    if (own) return own
     const service = serviceByName.get(name)
     return service ? iconByService.get(service) : undefined
   }

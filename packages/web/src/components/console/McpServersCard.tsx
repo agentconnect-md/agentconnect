@@ -171,7 +171,7 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
             <ProviderTile
               key={p.id}
               p={p}
-              iconUrl={p.service ? iconByService.get(p.service) : undefined}
+              iconUrl={p.iconUrl ?? (p.service ? iconByService.get(p.service) : undefined)}
               canWrite={canWrite}
               onEdit={() => setEditing(p)}
               onDelete={() => setDeleting(p)}
@@ -211,8 +211,8 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
 
 // One provider tile — the shared ToolTile (see ToolTile.tsx), with edit/delete as its
 // action. The upstream url, transport, and header names are intentionally not surfaced
-// here — they live in the edit dialog. open_connector tiles show the provider's catalog
-// icon (falls back to the generic plug glyph).
+// here — they live in the edit dialog. A custom server shows its own `serverInfo` icon and
+// open_connector tiles the provider's catalog icon (both fall back to the generic plug glyph).
 function ProviderTile({
   p,
   iconUrl,
