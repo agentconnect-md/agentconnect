@@ -407,7 +407,13 @@ events, to prevent self-reply loops and agent-to-agent mention loops. Revision-b
 PR events authored by the configured App are admitted as the lifecycle
 exception: same-repository PRs are treated as an internal CI lane and may start review
 without a human-author permission lookup, while fork PRs remain on the maintainer
-workflow-approval path. Deployments are the other exception: GitHub Actions and
+workflow-approval path. Another bot's revision-bearing PR event — a dependency
+update, or a bot pushing onto someone's pull request — reaches the actor check,
+which then authorizes the bot that sent it as well as the pull request's author.
+A bot holds no repository role, so only a bot on the repository's
+[Trusted Users](#trusted-users) list passes; any other bot's revision, the
+configured App's own push onto a person's pull request included, publishes the
+manual-request Check. Deployments are the other exception: GitHub Actions and
 deployment Apps author nearly all of them, and nothing posts back into a
 deployment, so the bot veto does not apply. Like a push, a deployment has no
 thread actor to authorize and is trusted on the installation gate alone.
@@ -495,7 +501,10 @@ subject family, reads the same one — because trust is in a person, not in a
 subject family. A user on it passes every actor check above exactly as a
 role-holder does: as the commenter, as the subject author of an unmentioned
 continuation, and as the author of a pull request that would otherwise wait for
-a maintainer request. Nothing about the resulting turn differs; the vouch is the
+a maintainer request. A GitHub bot account such as `dependabot[bot]` can be
+listed too: its pull request revisions then fire as a maintainer's do, while its
+comments and other events stay behind the bot veto, which runs before any actor
+check. Nothing about the resulting turn differs; the vouch is the
 same human decision as granting `triage` on GitHub, made without touching the
 repository's own permission model, and it is the only path on GitLab and Gitea
 — whose role bars are push permissions — to let a non-committer fire an agent.
@@ -1078,8 +1087,9 @@ without the relay, while a webhook always requires a public ingress process.
 - Installation membership comes from CP-owned records.
 - Bot senders never trigger GitHub hooks, except for the listed lifecycle,
   deployment, release and filtered-label exceptions. Another bot's PR revision
-  (a dependency update, say) never fires and its author is never authorized;
-  it only publishes the manual-request Check, so a maintainer can start the review.
+  (a dependency update, say) fires only when that bot is on the repository's
+  Trusted Users list and the PR author passes too; otherwise it publishes the
+  manual-request Check, so a maintainer can start the review.
 - Issue/PR actors pass live repository-role checks; payload associations never authorize.
 - External Issues and pull requests require an explicit maintainer request.
 - Event bodies remain relay-to-daemon only.

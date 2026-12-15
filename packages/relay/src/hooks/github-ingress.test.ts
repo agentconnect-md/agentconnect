@@ -1957,14 +1957,10 @@ describe('github ingress', () => {
       expect(h.reports).toEqual([expect.objectContaining({ status: 'accepted' })])
     })
 
-    it.each(['opened', 'synchronize'] as const)(
-      "publishes the manual-request Check for another bot's PR %s without authorizing the bot",
-      async (action) => {
-        h.table.upsert(rule({}, { events: ['pull_request:*'], appSlug: 'example-review-app' }))
-        h.authzResult = true
+    describe("another bot's PR revision", () => {
+      const dependencyBot = { login: 'dependabot[bot]', type: 'Bot' }
+      const postBotRevision = async (action: string, author: { login: string; type: string }): Promise<void> => {
         const pullRequest = pullPayload().pull_request as Record<string, unknown>
-        const dependencyBot = { login: 'dependabot[bot]', type: 'Bot' }
-
         await post(
           'pull_request',
           pullPayload({
@@ -1972,25 +1968,64 @@ describe('github ingress', () => {
             sender: dependencyBot,
             pull_request: {
               ...pullRequest,
-              user: dependencyBot,
+              user: author,
               head: { sha: 'a'.repeat(40), repo: { full_name: 'acme/infra' } },
               base: { sha: 'b'.repeat(40), repo: { full_name: 'acme/infra' } }
             }
           })
         )
         await flush()
+      }
 
-        expect(h.authzRequests).toHaveLength(0)
+      beforeEach(() => {
+        h.table.upsert(rule({}, { events: ['pull_request:*'], appSlug: 'example-review-app' }))
+      })
+
+      it.each(['opened', 'synchronize'] as const)('fires %s once the CP trusts the bot', async (action) => {
+        h.authzResult = true
+
+        await postBotRevision(action, dependencyBot)
+
+        expect(h.authzRequests).toEqual([expect.objectContaining({ senderLogin: 'dependabot[bot]' })])
+        expect(h.authzRequests[0]).not.toHaveProperty('subjectAuthorLogin')
+        expect(h.sent).toHaveLength(1)
+        expect(h.sent[0]).toMatchObject({ event: `pull_request:${action}`, agentId: AGENT })
+        expect(h.reports).toEqual([expect.objectContaining({ status: 'accepted' })])
+      })
+
+      it.each(['opened', 'synchronize'] as const)(
+        'publishes the manual-request Check for %s when the CP refuses the bot',
+        async (action) => {
+          h.authzResult = false
+
+          await postBotRevision(action, dependencyBot)
+
+          expect(h.authzRequests).toHaveLength(1)
+          expect(h.sent).toHaveLength(0)
+          expect(h.reports).toEqual([
+            expect.objectContaining({
+              event: `pull_request:${action}`,
+              status: 'failed',
+              reason: HOOK_DELIVERY_REASON_REVIEW_REQUEST_REQUIRED
+            })
+          ])
+        }
+      )
+
+      it("authorizes the pushing bot as well as the author of the person's PR it pushed onto", async () => {
+        h.authzResult = false
+
+        await postBotRevision('synchronize', { login: 'alice', type: 'User' })
+
+        expect(h.authzRequests).toEqual([
+          expect.objectContaining({ senderLogin: 'dependabot[bot]', subjectAuthorLogin: 'alice' })
+        ])
         expect(h.sent).toHaveLength(0)
         expect(h.reports).toEqual([
-          expect.objectContaining({
-            event: `pull_request:${action}`,
-            status: 'failed',
-            reason: HOOK_DELIVERY_REASON_REVIEW_REQUEST_REQUIRED
-          })
+          expect.objectContaining({ status: 'failed', reason: HOOK_DELIVERY_REASON_REVIEW_REQUEST_REQUIRED })
         ])
-      }
-    )
+      })
+    })
 
     it('keeps an App-authored fork PR behind the workflow-approval marker', async () => {
       h.table.upsert(rule({}, { events: ['pull_request:*'], appSlug: 'example-review-app' }))
