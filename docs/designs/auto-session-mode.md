@@ -290,13 +290,15 @@ names whom else it mentions, taken from the message itself, and the instructions
 own name there:
 
 ```text
-<message id="msg-1700000900300" from="example-user" mentions-you="no" mentions="Other Bot">
+<message id="msg-1700000900300" from="example-user" mentions-you="no" mentions="Other Bot (another bot)">
 @Other Bot can you add retry with backoff to the webhook sender?
 </message>
 ```
 
 The names come from the message, not from the list of other agents, so a mention of a bot that joins
-through that very message is still named. Whether to answer stays the coordinator's call.
+through that very message is still named. A bot among them is marked `(another bot)`: the agent's
+own mention is never listed, so a bot named like the agent, such as another deployment's copy of it,
+does not pass for it. Whether to answer stays the coordinator's call.
 
 A message that mentions the agent and is left unanswered when the turn ends, by `ignoreMessage` or
 with neither a call nor a reply in text, takes the fallback of §4.5: a task opens for it.
@@ -1258,6 +1260,10 @@ decided before §6.9's homes are built for it.
 Each agent has its own coordinator, and each decides independently. The prompt lists the other
 agents in the conversation, by name and description, so a message for one of them is recognized as
 not addressed to this agent. Cost grows with the number of agents.
+
+The list holds only the organization's own agents, so in a platform conversation the prompt never
+says that no other bot is there: it says bots and apps from elsewhere may be present unlisted, and
+that a message mentioning one of them, even one whose name resembles the agent's, is not for it.
 
 The list holds the agents that answer in the conversation. An agent whose bot has left it is no
 longer listed, and neither is a paused agent: a coordinator that still deferred to one would leave
