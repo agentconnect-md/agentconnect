@@ -4268,6 +4268,56 @@
           "saving": "Saving…"
         }
       },
+      "meetings": {
+        "title": "Meetings",
+        "description": "Lets {name} join Google Meet calls as a guest, transcribe them and write their notes.",
+        "readOnly": "Only editors of this agent can change this",
+        "saving": "Saving…",
+        "blocked": {
+          "notServed": "Meetings aren't available on this deployment.",
+          "noArtifacts": "Meetings need Notes, which this deployment doesn't offer.",
+          "noKey": "Meetings need your organization's OpenAI key to transcribe.",
+          "providerKeys": "Add one in Infra → Provider keys"
+        },
+        "notice": {
+          "title": "Before {name} joins meetings",
+          "guest": "{name} joins Google Meet calls as an automated guest, which the host admits from the waiting room.",
+          "transcribed": "Every meeting it joins is transcribed, and notes are written from the transcript.",
+          "readers": "Organization owners can read every meeting's notes and transcript, and members who attended can read theirs.",
+          "computer": "On a computer whose command line is on, other agents' sessions on that computer, and anyone who can take over its desktop, can reach a live meeting.",
+          "terms": "Use must follow Google Meet's terms.",
+          "once": "You confirm this once for this agent; meetings don't ask again.",
+          "confirm": "Turn on Meetings"
+        },
+        "where": {
+          "title": "Joins from",
+          "none": "Pick where it joins from. It can't join a meeting until you do.",
+          "daemon": "The agent's daemon",
+          "daemonReady": "Starts its own browser on the machine the agent runs on.",
+          "daemonMissing": "Needs a Linux daemon with Chrome, Xvfb and an audio server.",
+          "daemonCloud": "Cloud agents join from a computer.",
+          "notLinux": "Joins meetings on Linux only.",
+          "updateComputer": "Update this computer to join meetings; it needs Chrome, Xvfb and an audio server.",
+          "viewOnly": "Agents may only watch this computer; joining needs control.",
+          "gone": "A computer this agent can't use",
+          "exposureShell": "Other agents' sessions on this computer and anyone with its terminal can reach a live meeting's screen, audio and browser.",
+          "exposureTakeover": "Anyone who takes over this computer's desktop can reach a live meeting's screen, audio and browser."
+        },
+        "displayName": {
+          "label": "Name in the meeting",
+          "hint": "Shown in the participant list. Leave it empty to use {name}.",
+          "invalid": "Use one line of up to 64 characters.",
+          "save": "Save"
+        },
+        "send": {
+          "title": "Send meeting link",
+          "label": "Google Meet link for {name}",
+          "hint": "Opens a new conversation with the link filled in. Add a time before sending to have it join later.",
+          "invalid": "Only Google Meet links work, like https://meet.google.com/abc-defg-hij.",
+          "submit": "Open conversation",
+          "prompt": "Join this meeting: {link}"
+        }
+      },
       "toolPermissions": {
         "restricted": "Restricted",
         "summaryFull": "Every tool is allowed.",

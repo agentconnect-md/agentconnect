@@ -4268,6 +4268,56 @@
           "saving": "正在保存…"
         }
       },
+      "meetings": {
+        "title": "会议",
+        "description": "让 {name} 以访客身份加入 Google Meet 会议，转写会议内容并撰写会议纪要。",
+        "readOnly": "仅此 Agent 的编辑者可以修改",
+        "saving": "正在保存…",
+        "blocked": {
+          "notServed": "此部署未提供会议功能。",
+          "noArtifacts": "会议功能需要纪要，而此部署未提供纪要。",
+          "noKey": "会议转写需要组织的 OpenAI 密钥。",
+          "providerKeys": "前往 基础设施 → 服务商密钥 添加"
+        },
+        "notice": {
+          "title": "{name} 加入会议之前",
+          "guest": "{name} 以自动化访客身份加入 Google Meet 会议，需由主持人从等候室准入。",
+          "transcribed": "它加入的每场会议都会被转写，并根据转写内容撰写纪要。",
+          "readers": "组织所有者可以阅读每场会议的纪要和转写，参会成员可以阅读其参加的会议。",
+          "computer": "在已开启命令行的电脑上，该电脑上其他 Agent 的会话以及能接管其桌面的人都能接触到进行中的会议。",
+          "terms": "使用须遵守 Google Meet 的服务条款。",
+          "once": "此 Agent 只需确认一次，之后加入会议不会再次询问。",
+          "confirm": "开启会议"
+        },
+        "where": {
+          "title": "加入位置",
+          "none": "请选择从哪里加入会议。选择之前它无法加入会议。",
+          "daemon": "Agent 所在的 Daemon",
+          "daemonReady": "在 Agent 运行的机器上启动独立的浏览器。",
+          "daemonMissing": "需要装有 Chrome、Xvfb 和音频服务的 Linux Daemon。",
+          "daemonCloud": "云端 Agent 从电脑加入会议。",
+          "notLinux": "仅 Linux 电脑可以加入会议。",
+          "updateComputer": "请更新此电脑以加入会议；它需要 Chrome、Xvfb 和音频服务。",
+          "viewOnly": "Agent 在此电脑上只能观看；加入会议需要控制权限。",
+          "gone": "此 Agent 无法使用的电脑",
+          "exposureShell": "此电脑上其他 Agent 的会话以及能使用其终端的人，都能接触到进行中会议的画面、音频和浏览器。",
+          "exposureTakeover": "能接管此电脑桌面的人，都能接触到进行中会议的画面、音频和浏览器。"
+        },
+        "displayName": {
+          "label": "会议中的名称",
+          "hint": "显示在参会者列表中。留空则使用 {name}。",
+          "invalid": "请使用一行、不超过 64 个字符。",
+          "save": "保存"
+        },
+        "send": {
+          "title": "发送会议链接",
+          "label": "发给 {name} 的 Google Meet 链接",
+          "hint": "打开一个已填好链接的新对话。发送前可加上时间，让它稍后加入。",
+          "invalid": "只支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
+          "submit": "打开对话",
+          "prompt": "加入这个会议：{link}"
+        }
+      },
       "toolPermissions": {
         "restricted": "受限",
         "summaryFull": "允许使用所有工具。",

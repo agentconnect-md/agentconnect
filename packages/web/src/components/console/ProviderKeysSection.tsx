@@ -94,7 +94,7 @@ function ProviderKeysForOrg({ orgId, isOwner }: { orgId: string; isOwner: boolea
   }
 
   return (
-    <section aria-labelledby={`${inputId}-title`}>
+    <section id="provider-keys" aria-labelledby={`${inputId}-title`}>
       <SectionHeader
         id={`${inputId}-title`}
         label={t('title')}

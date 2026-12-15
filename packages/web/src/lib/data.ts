@@ -10,6 +10,7 @@ import type {
   ChannelDecisionBinding
 } from '@agentconnect.md/protocol/decision'
 import type { NativeMcpUi } from '@agentconnect.md/protocol/mcp-app'
+import type { AgentMeetingsSetting } from '@agentconnect.md/protocol/meetings'
 import { scheduleOfChannel } from '@agentconnect.md/protocol/minted-channel'
 import {
   COORDINATOR_DEFAULT_EFFORT,
@@ -643,6 +644,8 @@ export interface Agent {
   assistantMode?: AssistantModePolicy
   /** Computer use (computer-use.md §4.1); absent ⇒ never configured, off. */
   computerUse?: { enabled: boolean; computers: string[]; managed?: { mode: 'ephemeral' | 'per-agent' } }
+  /** The Meetings setting (meeting-notetaker.md §8): null ⇒ never set; absent ⇒ the deployment serves no meetings. */
+  meetings?: AgentMeetingsSetting | null
   /** Runtime permission/approval mode; 'default' means the runtime default. */
   permissionMode: string
   /** What people can do in chat: only talk, also approve tool calls, or also change runtime settings. */

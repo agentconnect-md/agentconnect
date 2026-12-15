@@ -67,6 +67,7 @@ import type {
   SkillSourceFailureCode
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
+import type { AgentMeetingsSetting } from '@agentconnect.md/protocol/meetings'
 import { isSubsessionCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import { isCoordinatorCoordinate } from '@agentconnect.md/protocol/append-coordinate'
 import {
@@ -417,6 +418,7 @@ export interface AgentDto {
   chatActions: ChatActions // what people can do in chat
   pause: boolean | null // operational message-processing toggle; true ⇒ agent skips all messages; null ⇒ not paused
   computerUse?: AgentComputerUse | null // computer use (computer-use.md §4.1); null or absent ⇒ off
+  meetings?: AgentMeetingsSetting | null // meeting-notetaker.md §8; null ⇒ never set, absent ⇒ the deployment serves no meetings
   env: Record<string, string> // the agent's OWN variables
   secretKeys: string[] // names of the agent's write-only secret env vars (values never returned)
   liveSecrets?: Array<{ name: string; description: string | null }> // live secrets by name; absent on list reads and an older CP
@@ -1283,6 +1285,10 @@ export interface UpdateAgentInput {
   newConversationMode?: NewConversationMode | null
   /** The managed computer mode, replaced wholesale; null clears (computer-use.md §4.1). */
   computerUse?: AgentComputerSetting | null
+  /** Where the agent joins Google Meet calls from, replaced wholesale; null clears (meeting-notetaker.md §8). */
+  meetings?: Omit<AgentMeetingsSetting, 'acknowledged'> | null
+  /** Confirms the one-time Meetings notice on the write that first turns Meetings on. */
+  acknowledge?: boolean
   /** The strategy new sessions run in, checked against the placement's table (409 with the reason when it cannot run there). */
   execution?: string
   /** Widen an existing App-backed GitHub workspace from read to write. */
@@ -2309,6 +2315,7 @@ export function agentFromDto(d: AgentDto): Agent {
     // default). Never fall back to the runtime id: that would fabricate a model.
     model: d.model ?? '',
     ...(d.computerUse ? { computerUse: d.computerUse } : {}),
+    ...(d.meetings !== undefined ? { meetings: d.meetings } : {}),
     modelSelection: d.modelSelection ?? null,
     coordinatorModel: d.coordinatorModel ?? null,
     coordinatorDisabled: d.coordinatorDisabled === true,
