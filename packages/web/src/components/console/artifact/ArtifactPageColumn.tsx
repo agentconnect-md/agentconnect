@@ -1,15 +1,13 @@
 'use client'
 
 // The artifact and notes pages' main column, laid out like a session (artifacts.md §11.3, notes.md §7.3): one header bar, then the body edge to edge.
-import { Fragment, type ReactNode } from 'react'
-import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import type { ReactNode } from 'react'
 import { HeaderPeople } from '@/components/console/HeaderPeople'
 import { AgentIconView } from '@/components/marks'
-import { Icon } from '@/components/ui'
 import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
+import { ArtifactPath, ArtifactPathCrumb, type ArtifactPathLink } from './ArtifactPath'
 import type { ArtifactViewerParts } from './ArtifactViewer'
 
 // The session detail page's header chip.
@@ -27,11 +25,7 @@ const HEADER_BAR =
 const HEADER_BAR_DOCKED = `${HEADER_BAR} desktop:max-wide:pr-11`
 
 /** A place or folder before the title, linking to its list. */
-export interface ArtifactCrumb {
-  id: string
-  label: string
-  href: string
-}
+export type ArtifactCrumb = ArtifactPathLink
 
 export function ArtifactPageColumn({
   title,
@@ -42,7 +36,7 @@ export function ArtifactPageColumn({
   docked
 }: {
   title: string
-  /** The place and folders the artifact is in, top first (artifacts.md §11.3). */
+  /** The place, then the folders down to the artifact's own (artifacts.md §11.3). */
   crumbs?: ArtifactCrumb[]
   /** Beside the title: the notes' platform and kind, or the source a fork was made from. */
   chip?: ReactNode
@@ -52,7 +46,6 @@ export function ArtifactPageColumn({
   /** Whether the page draws the dock beside the column. */
   docked: boolean
 }) {
-  const t = useTranslations('Artifacts.folders')
   const { agents } = useConsoleData()
   const { orgPath } = useOrgs()
   const agent = agentId ? agents.find((a) => a.id === agentId) : undefined
@@ -66,32 +59,29 @@ export function ArtifactPageColumn({
           {/* The mobile app bar carries the title, as on a session page. */}
           <div className="hidden min-w-0 items-center gap-1 desktop:flex">
             {crumbs.length > 0 ? (
-              <nav
-                aria-label={t('breadcrumbs')}
-                data-artifact-breadcrumbs=""
-                className="flex min-w-0 items-center gap-1 font-sans text-[17px] leading-normal tracking-[-.01em]"
+              // The title is the path's last item, so the crumbs give way well before it does.
+              <ArtifactPath
+                root={<ArtifactPathCrumb link={crumbs[0]!} fit="shrink" />}
+                folders={crumbs.slice(1)}
+                current={
+                  <h1
+                    title={title}
+                    className="m-0 min-w-12 flex-[0_1_auto] truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
+                  >
+                    {title}
+                  </h1>
+                }
+                fit="shrink"
+                className="min-w-0"
+              />
+            ) : (
+              <h1
+                title={title}
+                className="m-0 min-w-0 truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
               >
-                {crumbs.map((crumb) => (
-                  <Fragment key={crumb.id}>
-                    <Link
-                      href={crumb.href}
-                      title={crumb.label}
-                      data-crumb={crumb.id}
-                      className="min-w-0 max-w-[160px] truncate text-(--text-secondary) no-underline hover:text-(--text-primary)"
-                    >
-                      {crumb.label}
-                    </Link>
-                    <Icon name="chevron-right" size={14} color="var(--text-tertiary)" className="flex-none" />
-                  </Fragment>
-                ))}
-              </nav>
-            ) : null}
-            <h1
-              title={title}
-              className="m-0 min-w-0 truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
-            >
-              {title}
-            </h1>
+                {title}
+              </h1>
+            )}
           </div>
           {chip}
         </div>

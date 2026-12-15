@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
-import { Select } from '@/components/ui/Select'
+import { Select, type SelectTriggerProps } from '@/components/ui/Select'
 
 export type FilterOption = {
   v: string
@@ -58,12 +58,6 @@ function FilterOptBody({ option, selected, mono }: { option: FilterOption; selec
   )
 }
 
-// A breadcrumb that opens the menu: the current page's label in plain text with a chevron.
-const CRUMB =
-  '-ml-[6px] flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent py-[3px] pr-[5px] pl-[6px] font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors hover:bg-(--surface-hover)'
-const CRUMB_ON =
-  '-ml-[6px] flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-(--surface-hover) py-[3px] pr-[5px] pl-[6px] font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors'
-
 /** A button showing the selection's face and label, and a menu of options (optionally grouped), searchable by default. */
 export function FilterSelect({
   value,
@@ -75,7 +69,7 @@ export function FilterSelect({
   ariaLabel,
   testId,
   searchable = true,
-  crumb = false
+  trigger
 }: {
   value: string
   onChange: (v: string) => void
@@ -88,8 +82,8 @@ export function FilterSelect({
   testId?: string
   /** A short list leaves the search box out. */
   searchable?: boolean
-  /** Drawn as a breadcrumb instead of a bordered button. */
-  crumb?: boolean
+  /** Draws the trigger in place of the bordered button, such as a breadcrumb's. */
+  trigger?: (props: SelectTriggerProps, open: boolean, selected: FilterOption | undefined) => ReactNode
 }) {
   const t = useTranslations('Common.filterMenu')
   const all = [
@@ -106,7 +100,7 @@ export function FilterSelect({
       searchable={searchable}
       searchPlaceholder={placeholder}
       emptyText={t('noMatches')}
-      triggerClassName={crumb ? 'flex min-w-0' : 'inline-flex'}
+      triggerClassName={trigger ? 'flex min-w-0 items-center' : 'inline-flex'}
       groupHeader={(group) =>
         groups?.[Number(group)]?.label ? (
           <div className="fhdr">{groups[Number(group)]!.label}</div>
@@ -115,11 +109,8 @@ export function FilterSelect({
         )
       }
       trigger={(props, open) =>
-        crumb ? (
-          <button {...props} className={open ? CRUMB_ON : CRUMB} data-filter={testId}>
-            <span className="min-w-0 truncate">{selected?.label}</span>
-            <Icon name="chevron-down" size={13} color="var(--text-tertiary)" className="flex-none" />
-          </button>
+        trigger ? (
+          trigger(props, open, selected)
         ) : (
           <button {...props} className={open ? 'selbtn on' : 'selbtn'} data-filter={testId}>
             <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{selected?.face}</span>

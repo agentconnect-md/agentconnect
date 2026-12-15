@@ -1,7 +1,7 @@
 'use client'
 
 // A row's actions on the Artifacts page: a menu beside the row on desktop, a bottom sheet on a phone (artifacts.md §11.5).
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
@@ -22,12 +22,26 @@ export interface RowMenuItem {
   hint?: string
 }
 
-export function ArtifactRowMenu({ title, items }: { title: string; items: RowMenuItem[] }) {
+export function ArtifactRowMenu({
+  title,
+  items,
+  label: givenLabel,
+  trigger: givenTrigger,
+  triggerClassName = 'flex flex-none'
+}: {
+  title: string
+  items: RowMenuItem[]
+  /** The menu's name, when it is not the row's actions. */
+  label?: string
+  /** Draws the trigger in place of the row's "⋯" button. */
+  trigger?: (onClick: () => void, expanded: boolean) => ReactNode
+  triggerClassName?: string
+}) {
   const t = useTranslations('Artifacts.manage')
   const isMobile = useIsMobile()
   const [sheet, setSheet] = useState(false)
-  const label = t('actions.menu', { title })
-  const trigger = (onClick: () => void, expanded: boolean) => (
+  const label = givenLabel ?? t('actions.menu', { title })
+  const ellipsis = (onClick: () => void, expanded: boolean) => (
     <button
       type="button"
       className="iconbtn h-8 w-8"
@@ -41,6 +55,7 @@ export function ArtifactRowMenu({ title, items }: { title: string; items: RowMen
       <Icon name="ellipsis" size={16} />
     </button>
   )
+  const trigger = givenTrigger ?? ellipsis
 
   if (isMobile)
     return (
@@ -78,7 +93,7 @@ export function ArtifactRowMenu({ title, items }: { title: string; items: RowMen
       ariaLabel={label}
       width={260}
       estimatedHeight={items.length * 38 + 12}
-      triggerClassName="flex flex-none"
+      triggerClassName={triggerClassName}
       trigger={({ open, toggle }) => trigger(toggle, open)}
     >
       {({ close }) =>
