@@ -232,9 +232,25 @@ describe('Slack PR tab', () => {
       expect(
         await SLACK_SESSION_TOOLS.execute('setSlackCodeView', ctx, { type: 'pull_request', prUrl }, f.env)
       ).toEqual({ ok: true, view_id: 'V_PR' })
-      expect(f.api.setView).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ channel_id: 'C1', type: 'pull_request', pr_url: prUrl })
+      expect(f.api.setView).toHaveBeenCalledExactlyOnceWith({
+        channel_id: 'C1',
+        type: 'pull_request',
+        view_key: 'acme/web#3406',
+        pr_url: prUrl
+      })
+      await SLACK_SESSION_TOOLS.execute(
+        'setSlackCodeView',
+        ctx,
+        { type: 'pull_request', prUrl, viewKey: 'web-pr', name: 'Web PR', baseBranch: 'main' },
+        f.env
       )
+      expect(f.api.setView).toHaveBeenLastCalledWith({
+        channel_id: 'C1',
+        type: 'pull_request',
+        view_key: 'web-pr',
+        name: 'Web PR',
+        pr_url: prUrl
+      })
     } finally {
       await f.conn.stop()
     }
@@ -253,7 +269,7 @@ describe('Slack PR tab', () => {
       expect(f.api.setView).toHaveBeenLastCalledWith({
         channel_id: 'C1',
         type: 'block_kit',
-        view_key: prUrl,
+        view_key: 'acme/web#3406',
         name: 'PR #3406',
         blocks: [
           {
@@ -267,9 +283,9 @@ describe('Slack PR tab', () => {
           }
         ]
       })
-      // The agent's own key and label win, and a link with no trailing number still gets a label.
+      // A host Slack cannot show natively gets the link tab, labelled without a number; the agent's key and label win.
       const other = 'https://git.example.test/acme/web/-/merge_requests/new-tab'
-      f.api.setView.mockRejectedValueOnce(slackError('invalid_view_type'))
+      f.api.setView.mockRejectedValueOnce(slackError('unsupported_pr_host'))
       await SLACK_SESSION_TOOLS.execute('setSlackCodeView', ctx, { type: 'pull_request', prUrl: other }, f.env)
       expect(f.api.setView).toHaveBeenLastCalledWith(expect.objectContaining({ view_key: other, name: 'Pull request' }))
       f.api.setView.mockRejectedValueOnce(slackError('invalid_view_type'))
@@ -293,6 +309,81 @@ describe('Slack PR tab', () => {
         SLACK_SESSION_TOOLS.execute('setSlackCodeView', ctx, { type: 'pull_request', prUrl }, f.env)
       ).rejects.toThrow('Slack agents.conversations.setView failed: too_many_views')
       expect(f.api.setView).toHaveBeenCalledOnce()
+    } finally {
+      await f.conn.stop()
+    }
+  })
+})
+
+describe('Slack code channel List tab and PR status', () => {
+  it('attaches an existing List with document authorization and comment access', async () => {
+    const f = await fixture()
+    try {
+      await expect(SLACK_SESSION_TOOLS.execute('setSlackCodeView', ctx, { type: 'list' }, f.env)).rejects.toThrow(
+        'listId'
+      )
+      expect(f.judgeWrite).not.toHaveBeenCalled()
+      await SLACK_SESSION_TOOLS.execute(
+        'setSlackCodeView',
+        ctx,
+        { type: 'list', listId: 'F_BUGS', name: 'Bugs' },
+        f.env
+      )
+      expect(f.judgeWrite).toHaveBeenCalledWith({
+        kind: 'document',
+        platform: 'slack',
+        integrationId: 'i1',
+        documentId: 'F_BUGS'
+      })
+      expect(f.api.setView).toHaveBeenCalledExactlyOnceWith({
+        channel_id: 'C1',
+        type: 'list',
+        name: 'Bugs',
+        list_id: 'F_BUGS',
+        access_level: 'comment'
+      })
+      f.judgeWrite.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Document write refused'))
+      await expect(
+        SLACK_SESSION_TOOLS.execute('setSlackCodeView', ctx, { type: 'list', listId: 'F_OTHER' }, f.env)
+      ).rejects.toThrow('Document write refused')
+      expect(f.api.setView).toHaveBeenCalledOnce()
+    } finally {
+      await f.conn.stop()
+    }
+  })
+
+  it("sets and clears the channel's PR status without touching its context bar", async () => {
+    const f = await fixture()
+    try {
+      await expect(
+        SLACK_SESSION_TOOLS.execute('manageSlackCodeChannel', ctx, { action: 'prStatus' }, f.env)
+      ).rejects.toThrow('prStatus')
+      await expect(
+        SLACK_SESSION_TOOLS.execute('manageSlackCodeChannel', ctx, { action: 'prStatus', prStatus: 'ready' }, f.env)
+      ).rejects.toThrow()
+      expect(f.api.setProperties).not.toHaveBeenCalled()
+      await SLACK_SESSION_TOOLS.execute(
+        'manageSlackCodeChannel',
+        ctx,
+        { action: 'prStatus', prStatus: 'blocked' },
+        f.env
+      )
+      expect(f.api.setProperties).toHaveBeenLastCalledWith({ channel_id: 'C1', code_channel: { pr_status: 'blocked' } })
+      await SLACK_SESSION_TOOLS.execute('manageSlackCodeChannel', ctx, { action: 'prStatus', prStatus: 'none' }, f.env)
+      expect(f.api.setProperties).toHaveBeenLastCalledWith({ channel_id: 'C1', code_channel: { pr_status: '' } })
+      expect(f.api.setProperties).toHaveBeenCalledTimes(2)
+    } finally {
+      await f.conn.stop()
+    }
+  })
+
+  it('refuses a PR status in a channel this bot does not own', async () => {
+    const f = await fixture(false)
+    try {
+      await expect(
+        SLACK_SESSION_TOOLS.execute('manageSlackCodeChannel', ctx, { action: 'prStatus', prStatus: 'open' }, f.env)
+      ).rejects.toThrow('This bot does not own that Slack code channel')
+      expect(f.api.setProperties).not.toHaveBeenCalled()
     } finally {
       await f.conn.stop()
     }
