@@ -68,6 +68,14 @@ nothing, so it is available as soon as the row opens. A reviewed row keeps one
 line of outcome: the accepted revision, with the row linking to its entry, or
 the rejection and its reason. Rejected items remain in history.
 
+The pending count also sits on the Knowledge item of the console's navigation,
+for owners, so the queue is seen without opening the page. **Reject all**, on
+the pending list, rejects after one confirmation every suggestion listed when it
+was opened that a row's Reject could reject. Each is the same record a row's
+Reject makes, reviewer and time, and a suggestion whose source daemon cannot
+take the decision stays pending, as it does on its row. A retry after a partial
+failure takes only the suggestions that failed, never one listed since.
+
 Managed organization skills appear in the existing **Skills library** card on
 Tools & Skills, alongside Git-backed sources. A managed tile is labeled as an
 immutable managed bundle; opening it loads the revision history and shows the

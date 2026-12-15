@@ -5307,6 +5307,7 @@
     "emptySuggestions": "{state, select, pending {暂无待处理建议} accepted {暂无已接受建议} other {暂无已拒绝建议}}",
     "emptySuggestionsHint": "Agent 及其 Dream 会在这里提出知识和技能建议，等待审核。",
     "suggestionCount": "{count, plural, other {# 条建议}}",
+    "navCount": "{count, plural, other {# 条建议待审核}}",
     "proposedBy": "提议者：{name}",
     "suggestedBy": "{name} 在会话中建议",
     "openSession": "打开会话",
@@ -5320,6 +5321,13 @@
     "unavailableHint": "提议的 Agent 离线时无法审核。",
     "reject": "拒绝",
     "rejecting": "正在拒绝…",
+    "rejectAll": {
+      "action": "全部拒绝",
+      "title": "拒绝所有待处理的建议？",
+      "body": "{count, plural, other {这 # 条待处理的建议}}会移到“已拒绝”。被拒绝的建议之后不能再接受。",
+      "unreachable": "另有 {count, plural, other {# 条}}因提议的 Agent 离线，会继续待处理。",
+      "failed": "{count, plural, other {有 # 条建议}}没能拒绝，再试一次。"
+    },
     "accept": "接受",
     "accepting": "正在接受…",
     "acceptedAs": "已接受为版本 {revision}",

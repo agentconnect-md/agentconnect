@@ -76,6 +76,7 @@ import { NAV_GROUPS, NAV_LABEL_KEYS, SECTIONS, navVisible } from './nav'
 import { useNavHolds } from './useNavHolds'
 import { HELP_LINK_DEFAULTS, helpDocsBase, helpSupportUrl } from '@/lib/help-links'
 import { DaemonApprovalCount } from './DaemonApproval'
+import { KnowledgeSuggestionCount } from './KnowledgeSuggestionCount'
 import { useMenuKeys } from '@/lib/menu-keys'
 
 // The push bar's title, as `.mtop-title` draws it, for a title its viewer may rename in place.
@@ -837,6 +838,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                         <Icon name={item.icon} size={18} />
                         <span>{navLabel(item.href, item.label)}</span>
                         {item.href === '/daemons' && <DaemonApprovalCount />}
+                        {item.href === '/knowledge' && <KnowledgeSuggestionCount />}
                       </Link>
                     )
                   })}
@@ -1371,6 +1373,7 @@ function MobileDrawer({
                 <Icon name={item.icon} size={20} />
                 <span>{navLabel(item.href, item.label)}</span>
                 {item.href === '/daemons' && <DaemonApprovalCount />}
+                {item.href === '/knowledge' && <KnowledgeSuggestionCount />}
               </Link>
             ))}
           </Fragment>
