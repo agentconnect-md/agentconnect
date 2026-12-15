@@ -1,0 +1,234 @@
+// Joining from a calendar invite sent to the agent's address (meeting-notetaker.md §7): read it, keep one row per event, join at its start.
+import type { AgentMeetingsSpec } from '@agentconnect.md/protocol'
+import type { ReadAsker } from '../assistant/place-access.js'
+import type { MeetingInviteConversation, MeetingInviteRow, MeetingInvites } from '../store/meeting-invites.js'
+import { readMeetingInvite } from './ics.js'
+import type { MeetingJoinRequest, MeetingJoinResult } from './service.js'
+
+/** How long before its start an invite's meeting is joined. */
+export const INVITE_JOIN_LEAD_MS = 60_000
+/** An invite is kept this long after its event ended. */
+export const INVITE_RETENTION_MS = 24 * 60 * 60_000
+/** The longest the sweep sleeps, so a pool member that takes an agent over joins its invites in time. */
+export const INVITE_SWEEP_MAX_MS = 60_000
+
+/** One calendar part of an admitted mail, with who sent it and where it arrived. */
+export interface InviteMail {
+  agentId: string
+  calendar: { method?: string | undefined; text: string }
+  /** The member who sent it; null for someone outside the organization under Anyone. */
+  requester: ReadAsker | null
+  requesterName?: string | undefined
+  conversation: MeetingInviteConversation
+  sessionKey: string
+}
+
+export interface MeetingInvitesDeps {
+  invites(): MeetingInvites
+  join(req: MeetingJoinRequest): Promise<MeetingJoinResult>
+  /** Whether the Control Plane advertises `meetings-v1`. */
+  served(): boolean
+  spec(agentId: string): AgentMeetingsSpec | undefined
+  agents(): Iterable<{ id: string }>
+  /** This daemon may run the agent's work now: it holds its duty and the agent is not paused or draining. */
+  mayRun(agentId: string): boolean
+  orgFor(agentId: string): string | undefined
+  /** The requester's time zone, for an invite's floating times. */
+  zoneOf(agentId: string, requester: ReadAsker): Promise<string | undefined>
+  /** The conversation's outward session id, minted before its session exists. */
+  sessionId(sessionKey: string, agentId: string): Promise<string>
+  /** Tell the invite's conversation, as a system turn, that its join was refused; false when it cannot take it now. */
+  notify(invite: MeetingInviteRow, text: string): Promise<boolean>
+  now(): number
+  setTimer(fn: () => void, ms: number): unknown
+  clearTimer(timer: unknown): void
+  log: { info(message: string): void; warn(message: string): void; debug(message: string): void }
+}
+
+/** The system turn an invite's refused join sends its conversation. */
+export function inviteRefusalNotice(invite: MeetingInviteRow, message: string): string {
+  const what = invite.title
+    ? `"${invite.title}" (Google Meet ${invite.code})`
+    : `the Google Meet meeting ${invite.code}`
+  return [
+    `[Meeting notetaker] The notetaker could not join ${what}, which a calendar invite to you scheduled: ${message}`,
+    'Tell the people here in one or two sentences what happened and what to do next; do not call joinMeeting unless someone asks.'
+  ].join('\n')
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** The agent's invites: received from mail, kept durably, and joined by a sweep that survives restarts. */
+export class MeetingInviteScheduler {
+  private timer: unknown
+  private sweeping: Promise<void> | undefined
+  private again = false
+  private stopped = true
+
+  constructor(private readonly deps: MeetingInvitesDeps) {}
+
+  /** Handle an invite: `consumed` when it scheduled, updated or cancelled a join, `ordinary` for mail as before (§7). */
+  async receive(mail: InviteMail): Promise<'consumed' | 'ordinary'> {
+    const { agentId } = mail
+    if (!this.deps.served() || !this.deps.spec(agentId)) return 'ordinary'
+    const zone = mail.requester ? await this.deps.zoneOf(agentId, mail.requester).catch(() => undefined) : undefined
+    const read = readMeetingInvite(mail.calendar.text, { method: mail.calendar.method, floatingZone: zone })
+    if (read.kind !== 'invite') {
+      this.deps.log.debug(`meetings: invite for ${agentId} not scheduled (${read.reason})`)
+      return 'ordinary'
+    }
+    const { invite } = read
+    const invites = this.deps.invites()
+    const stored = await invites.get(agentId, invite.uid)
+    const now = this.deps.now()
+    if (invite.method === 'CANCEL') {
+      if (!stored) return 'ordinary'
+      // A live meeting is left running; only a join still to come is cancelled.
+      if (invite.sequence >= stored.sequence && stored.state === 'scheduled') {
+        await invites.put({ ...stored, sequence: invite.sequence, state: 'cancelled', updatedAt: now })
+        this.deps.log.info(`meetings: invite ${invite.uid} of ${agentId} cancelled`)
+      }
+      return 'consumed'
+    }
+    if (invite.method !== 'REQUEST') return 'ordinary'
+    if (!invite.code) return 'ordinary'
+    if (stored && invite.sequence < stored.sequence) return 'consumed'
+    if (stored?.state === 'cancelled' && invite.sequence === stored.sequence) return 'consumed'
+    if (invite.end <= now) return stored ? 'consumed' : 'ordinary'
+    // The same meeting at the same times stays joined, so a repeated invite never joins twice.
+    const joined =
+      stored?.state === 'joined' &&
+      stored.code === invite.code &&
+      stored.startAt === invite.start &&
+      stored.endAt === invite.end
+    const row: MeetingInviteRow = {
+      agentId,
+      uid: invite.uid,
+      code: invite.code,
+      startAt: invite.start,
+      endAt: invite.end,
+      title: invite.title,
+      organizer: invite.organizer,
+      attendees: invite.attendees,
+      sequence: invite.sequence,
+      requester: stored?.requester ?? mail.requester,
+      requesterName: stored?.requester ? stored.requesterName : (mail.requesterName ?? null),
+      conversation: mail.conversation,
+      sessionKey: mail.sessionKey,
+      state: joined ? 'joined' : 'scheduled',
+      meetingId: joined ? stored.meetingId : null,
+      createdAt: stored?.createdAt ?? now,
+      updatedAt: now
+    }
+    await invites.put(row)
+    this.deps.log.info(
+      `meetings: invite ${invite.uid} of ${agentId} ${stored ? 'updated' : 'scheduled'} for ${invite.code}`
+    )
+    this.kick()
+    return 'consumed'
+  }
+
+  /** Start the sweep: due joins now, then at each next start. */
+  start(): void {
+    this.stopped = false
+    this.kick()
+  }
+
+  stop(): void {
+    this.stopped = true
+    if (this.timer !== undefined) this.deps.clearTimer(this.timer)
+    this.timer = undefined
+  }
+
+  /** Sweep now and re-arm for the next start. */
+  kick(): void {
+    if (this.stopped) return
+    if (this.timer !== undefined) this.deps.clearTimer(this.timer)
+    this.timer = undefined
+    void this.sweep()
+      .catch((error: unknown) => this.deps.log.warn(`meetings: invite sweep failed: ${messageOf(error)}`))
+      .then(() => this.arm())
+  }
+
+  /** Join every invite whose start is a minute away or past, settle those that cannot be, and drop old rows. */
+  async sweep(): Promise<void> {
+    // A sweep asked for while one runs runs again after it, so a row written meanwhile is not missed.
+    if (this.sweeping) {
+      this.again = true
+      return await this.sweeping
+    }
+    this.sweeping = (async () => {
+      do {
+        this.again = false
+        await this.sweepOnce()
+      } while (this.again)
+    })().finally(() => (this.sweeping = undefined))
+    await this.sweeping
+  }
+
+  private async sweepOnce(): Promise<void> {
+    const invites = this.deps.invites()
+    const now = this.deps.now()
+    await invites.prune(now - INVITE_RETENTION_MS)
+    const agentIds = [...this.deps.agents()].map((agent) => agent.id).filter((id) => this.deps.mayRun(id))
+    for (const invite of await invites.due(agentIds, now + INVITE_JOIN_LEAD_MS)) {
+      await this.joinOne(invite).catch((error: unknown) =>
+        this.deps.log.warn(`meetings: invite ${invite.uid} of ${invite.agentId} not joined: ${messageOf(error)}`)
+      )
+    }
+  }
+
+  private async joinOne(invite: MeetingInviteRow): Promise<void> {
+    const invites = this.deps.invites()
+    const now = this.deps.now()
+    const { agentId, uid } = invite
+    if (invite.endAt <= now) {
+      await invites.settle(invite, 'skipped', null, now)
+      return
+    }
+    if (!this.deps.spec(agentId)) {
+      await invites.settle(invite, 'skipped', null, now)
+      this.deps.log.info(`meetings: invite ${uid} of ${agentId} skipped: Meetings are off for the agent`)
+      return
+    }
+    // A Control Plane that does not answer now is waited for until the event ends.
+    if (!this.deps.served()) return
+    const result = await this.deps.join({
+      agentId,
+      orgId: this.deps.orgFor(agentId),
+      code: invite.code,
+      requester: invite.requester,
+      requesterName: invite.requesterName ?? undefined,
+      session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
+      ...(invite.title ? { title: invite.title } : {}),
+      attendees: invite.attendees
+    })
+    if ('meetingId' in result) {
+      await invites.settle(invite, 'joined', result.meetingId, this.deps.now())
+      return
+    }
+    if (!(await invites.settle(invite, 'failed', null, this.deps.now()))) return
+    await this.deps
+      .notify(invite, inviteRefusalNotice(invite, result.message))
+      .catch((error: unknown) => this.deps.log.warn(`meetings: invite ${uid} notice failed: ${messageOf(error)}`))
+  }
+
+  // Sleep until the next join is due, at most a minute; with nothing scheduled, until an invite arrives.
+  private arm(): void {
+    if (this.stopped) return
+    void this.deps
+      .invites()
+      .nextStart()
+      .catch(() => undefined)
+      .then((start) => {
+        if (this.stopped || this.timer !== undefined || start === undefined) return
+        const due = start - INVITE_JOIN_LEAD_MS - this.deps.now()
+        // A due row still scheduled waits for its agent or the Control Plane, so it is looked at again in a minute.
+        const ms = due <= 0 ? INVITE_SWEEP_MAX_MS : Math.max(1_000, Math.min(due, INVITE_SWEEP_MAX_MS))
+        this.timer = this.deps.setTimer(() => {
+          this.timer = undefined
+          this.kick()
+        }, ms)
+      })
+  }
+}

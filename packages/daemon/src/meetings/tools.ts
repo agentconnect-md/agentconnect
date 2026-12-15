@@ -87,7 +87,8 @@ export class MeetingSessionTools implements NonNullable<MeetingToolDeps['meeting
   // The requester or an organization owner (§5).
   private async mayLeave(ctx: SessionContext, record: MeetingRecord): Promise<boolean> {
     const { people } = await this.deps.askers(ctx).catch(() => NOBODY)
-    if (people.some((person) => sameAsker(person, record.requester))) return true
+    const requester = record.requester
+    if (requester && people.some((person) => sameAsker(person, requester))) return true
     for (const person of people) {
       if (await this.deps.ownsOrg(ctx.agentId, person).catch(() => false)) return true
     }

@@ -313,7 +313,12 @@ Every entry calls the same `joinMeeting` and is deduplicated by meeting code.
 a join from the calendar invite (ICS) it receives. Any calendar works, and nobody's whole
 calendar is read. The address accepts authenticated mail from members by default
 ([email-integration.md](email-integration.md) §4); an outside host's invite needs the address
-set to Anyone (§4.1 there).
+set to Anyone (§4.1 there). Settled when it was built:
+
+- An invite that schedules, updates or cancels a join is consumed: it starts no agent turn and
+  sends no reply mail; the join itself and its notes link are the answer.
+- Recurring invites are not scheduled in this phase.
+- Cancelling an invite cancels a join still to come; it does not end a live meeting.
 
 **Later, not phase 1:** the agent reads a user's calendar daily and creates a `followUp` for
 each event with a Meet link. It relies on the model to judge which meetings to attend, so it is

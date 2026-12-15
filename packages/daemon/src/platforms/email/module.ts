@@ -6,9 +6,11 @@ import {
   WireEmailAdapterExt,
   type PlaceExternalReason,
   type RdMsgIm,
+  type WireEmailCalendar,
   type WireEmailAdapterExt as EmailExt
 } from '@agentconnect.md/protocol'
 import { emailParticipants, renderEmailHeaderBlock } from '@agentconnect.md/message'
+import type { ReadAsker } from '../../assistant/place-access.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
 import type { EmailMessages } from '../../store/email-messages.js'
 import type { DaemonPlatformModule, RelayIngressStrategy } from '../contract.js'
@@ -25,8 +27,21 @@ export interface EmailModuleHost {
   /** Who may write to the integration's address, as its spec says; absent reads as Members (§4.1). */
   whoMayWrite(integrationId: string): 'members' | 'anyone'
   store(): { emailMessages: EmailMessages }
+  /** A calendar invite in an admitted mail (meeting-notetaker.md §7): `consumed` once the meetings path handled it, else it is ordinary mail. */
+  invite?(mail: EmailInvite): Promise<'consumed' | 'ordinary'>
   now(): number
   warn(message: string): void
+}
+
+/** An admitted mail's calendar part, who sent it and where it arrived. */
+export interface EmailInvite {
+  agentId: string
+  integrationId: string
+  message: NormalizedMessage
+  calendar: WireEmailCalendar
+  /** The member who sent it as a console user; null for someone outside the organization. */
+  requester: ReadAsker | null
+  requesterName?: string | undefined
 }
 
 /** A mail's header fields from the message bag, read defensively because the bag is persisted. */
@@ -206,32 +221,63 @@ export function emailRelayIngress(host: EmailModuleHost): RelayIngressStrategy {
       normalized.text = emailPrompt(normalized.text, marked, leftOff, outsidersCopied, !!started, extra)
       return 'admit'
     },
-    // Mail has no commands and no acknowledgement, so an admitted message goes straight to dispatch.
-    prepare: async (_msg, _normalized, trace) => {
+    // Mail has no commands and no acknowledgement, so an admitted message goes to dispatch unless it is an invite the meetings path takes.
+    prepare: async (msg, normalized, trace) => {
+      const ext = emailExtOf(normalized)
+      const calendar = ext?.calendar
+      if (ext && calendar && host.invite) {
+        trace.stage = 'email:invite'
+        try {
+          // A member's invite asks as their console user; someone outside asks as no one (§7).
+          const member = ext.outsider ? undefined : await host.members.consoleUser(msg.agentId, ext.from.address)
+          const requester: ReadAsker | null = member ? { kind: 'console', userId: member } : null
+          const handled = await host.invite({
+            agentId: msg.agentId,
+            integrationId: msg.integrationId,
+            message: normalized,
+            calendar,
+            requester,
+            requesterName: requester ? ext.from.name : undefined
+          })
+          // A consumed invite starts no turn and sends no reply; its row lets the join's notices answer it.
+          if (handled === 'consumed') {
+            await recordReceived(host, msg, normalized)
+            return 'settled'
+          }
+        } catch (err) {
+          host.warn(`email: reading a calendar invite failed (${(err as Error).message}); it is retried`)
+          return 'refused'
+        }
+      }
       trace.stage = 'email:dispatch'
       return 'dispatch'
     },
     // The index row is written with the admission, so the fence and a reply read only admitted mail.
-    onAdmitted: async (msg, normalized) => {
-      const ext = emailExtOf(normalized)
-      const conn = host.connection(msg.integrationId)
-      if (!ext || !conn) throw new Error('email: the admitted mail has no connection to be indexed under')
-      const stored: EmailStoredMail = { ...ext, participants: emailParticipants(ext, conn.address) }
-      await host.store().emailMessages.record({
-        address: conn.address,
-        messageId: ext.messageId,
-        thread: normalized.thread ?? ext.messageId,
-        conversation: normalized.channel,
-        direction: 'received',
-        mail: JSON.stringify(stored),
-        ts: emailTranscriptTs(normalized),
-        createdAt: host.now()
-      })
-    },
+    onAdmitted: async (msg, normalized) => await recordReceived(host, msg, normalized),
     // The relay settles a redelivery from the admission, so the ack waits for the durable row (§5.5).
     requireDurable: true,
     receiptId: emailDeliveryReceiptId
   }
+}
+
+// The received mail's index row, which placement and a reply read.
+async function recordReceived(host: EmailModuleHost, msg: RdMsgIm, normalized: NormalizedMessage): Promise<void> {
+  const ext = emailExtOf(normalized)
+  const conn = host.connection(msg.integrationId)
+  if (!ext || !conn) throw new Error('email: the admitted mail has no connection to be indexed under')
+  // The index keeps headers only, never the calendar part's text.
+  const { calendar: _calendar, ...headers } = ext
+  const stored: EmailStoredMail = { ...headers, participants: emailParticipants(ext, conn.address) }
+  await host.store().emailMessages.record({
+    address: conn.address,
+    messageId: ext.messageId,
+    thread: normalized.thread ?? ext.messageId,
+    conversation: normalized.channel,
+    direction: 'received',
+    mail: JSON.stringify(stored),
+    ts: emailTranscriptTs(normalized),
+    createdAt: host.now()
+  })
 }
 
 /** Email's daemon platform module, bound to one daemon's host. */

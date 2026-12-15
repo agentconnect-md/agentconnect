@@ -107,9 +107,13 @@ export interface MeetingJoinRequest {
   orgId: string | undefined
   code: string
   instructions?: string | undefined
-  requester: ReadAsker
+  /** Null only for an invite from someone outside the organization (§7). */
+  requester: ReadAsker | null
   requesterName?: string | undefined
   session: { key: string; id: string }
+  /** A calendar invite's event title and its organizer and attendee addresses (§6, §7). */
+  title?: string | undefined
+  attendees?: readonly string[] | undefined
 }
 
 /** What the tools return for a meeting. */
@@ -336,6 +340,8 @@ export class Meetings {
         location,
         displayName: spec.displayName,
         instructions: req.instructions ?? null,
+        title: req.title ?? null,
+        attendees: req.attendees ? [...req.attendees] : null,
         state: 'joining',
         reason: null,
         detail: null,

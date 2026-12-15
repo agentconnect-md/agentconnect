@@ -193,6 +193,7 @@ import {
   MEETING_JOIN_FEATURE,
   MEETING_TRANSCRIPT_READS_FEATURE,
   NOTES_MEETING_FEATURE,
+  NOTES_MEETING_ATTENDEES_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
   CAPABILITY_REQUESTS_V3_FEATURE,
   CAPABILITY_REQUESTS_V4_FEATURE,
@@ -813,7 +814,7 @@ import { createMattermostTurnOutput } from './platforms/mattermost/surface.js'
 import type { EmailConnection } from './platforms/email/connection.js'
 import { emailCommandChrome } from './platforms/email/command-chrome.js'
 import { EmailMembers } from './platforms/email/members.js'
-import { emailPlatformModule } from './platforms/email/module.js'
+import { emailPlatformModule, type EmailInvite } from './platforms/email/module.js'
 import { createEmailTurnOutput, deliverEmailReply, type EmailTurnHost } from './platforms/email/turn-output.js'
 import { TelegramConnection, type TelegramCallback } from './telegram/connection.js'
 import { DiscordConnection } from './discord/connection.js'
@@ -1502,12 +1503,14 @@ import { capabilityRequestToolsFor } from './mcp/ops/capability-requests.js'
 import { meetingToolsFor } from './mcp/ops/meetings.js'
 import { LocalMeetings } from './meetings/local.js'
 import { Meetings } from './meetings/service.js'
+import { MeetingInviteScheduler } from './meetings/invites.js'
 import { MeetingNotes } from './meetings/notes.js'
 import { meetingNotesTitle } from './notes/meeting.js'
 import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcription.js'
 import { MeetingSessionTools } from './meetings/tools.js'
 import { connectComputerMcp } from './computer/data-plane.js'
 import type { MeetingRecord } from './store/meetings.js'
+import type { MeetingInviteConversation, MeetingInviteRow } from './store/meeting-invites.js'
 import { agentCronToolsFor } from './mcp/ops/agent-crons.js'
 import type { ApprovalCardFacet } from './platforms/approval-card.js'
 import { discordElicitCards } from './platforms/discord/elicit-card.js'
@@ -2905,7 +2908,9 @@ export class Daemon {
       spec: (agentId) => this.agents.get(agentId)?.meetings,
       exclusive: (agentId, work) => this.notesWatch.exclusive(agentId, work),
       run: (job) => this.notesRuns.runMeeting(job),
-      zoneOf: (meeting) => this.personTimeZone(meeting.agentId, meeting.requester),
+      zoneOf: async (meeting) =>
+        meeting.requester ? await this.personTimeZone(meeting.agentId, meeting.requester) : undefined,
+      attendeesServed: () => this.cpClient?.supportsServerFeature?.(NOTES_MEETING_ATTENDEES_FEATURE) === true,
       notify: (meeting, text) => this.dispatchMeetingNotice(meeting, text, 'notes'),
       notesLink: (_agentId, artifactId) => this.notesLink(artifactId),
       now: () => this.clock.now(),
@@ -2923,6 +2928,23 @@ export class Daemon {
       return { key, id: await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now()) }
     },
     orgFor: (agentId) => this.orgForAgent(agentId)
+  })
+  /** Calendar invites to the agent's address (meeting-notetaker.md §7): kept durably and joined a minute before their start. */
+  private readonly meetingInvites = new MeetingInviteScheduler({
+    invites: () => this.store.meetingInvites,
+    join: (req) => this.meetings.join(req),
+    served: () => this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true,
+    spec: (agentId) => this.agents.get(agentId)?.meetings,
+    agents: () => this.agents.values(),
+    mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
+    orgFor: (agentId) => this.orgForAgent(agentId),
+    zoneOf: (agentId, requester) => this.personTimeZone(agentId, requester),
+    sessionId: (key, agentId) => this.store.ensureOutwardSessionId(key, agentId, this.clock.now()),
+    notify: (invite, text) => this.dispatchInviteNotice(invite, text),
+    now: () => this.clock.now(),
+    setTimer: (fn, ms) => this.clock.setTimeout(fn, ms),
+    clearTimer: (timer) => this.clock.clearTimeout(timer as TimerHandle),
+    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
   })
   /** Whom a failed meeting's notice speaks for, by its message id: the meeting's requester. */
   private readonly meetingNoticeOpeners = new Map<string, TurnAskers>()
@@ -7298,6 +7320,8 @@ export class Daemon {
     await this.meetings
       .recover()
       .catch((err) => this.log.warn(`meetings: startup settlement failed: ${formatErr(err)}`))
+    // Invites scheduled before the restart are joined from their rows (meeting-notetaker.md §7).
+    this.meetingInvites.start()
     // After the inbox replay, whose receipts tell recovery which verdicts were already admitted.
     await this.decisionGate.recover()
     await this.decisionRouter.recover()
@@ -13774,8 +13798,11 @@ export class Daemon {
   private async meetingNotesPlatform(meeting: MeetingRecord): Promise<string> {
     const session = await this.store.getSession(meeting.sessionKey).catch(() => undefined)
     if (session?.platform && originKindOf(session.platform) === 'chat') return session.platform
+    // An invite's conversation may have no session yet (§7).
+    const invite = await this.store.meetingInvites.byMeeting(meeting.agentId, meeting.meetingId).catch(() => undefined)
+    if (invite && originKindOf(invite.conversation.platform) === 'chat') return invite.conversation.platform
     // A console-started meeting has no chat platform; headless runs without one report as `slack`, as a target-less schedule does.
-    return meeting.requester.kind === 'member' ? meeting.requester.platform : 'slack'
+    return meeting.requester?.kind === 'member' ? meeting.requester.platform : 'slack'
   }
 
   /** A meeting this daemon holds, for the console's transcript read (meeting-notetaker.md §6); undefined for any other. */
@@ -13783,7 +13810,9 @@ export class Daemon {
     if (!this.agents.has(agentId)) return undefined
     const meeting = await this.store.meetings.get(agentId, meetingId)
     if (!meeting) return undefined
-    const zone = await this.personTimeZone(agentId, meeting.requester).catch(() => undefined)
+    const zone = meeting.requester
+      ? await this.personTimeZone(agentId, meeting.requester).catch(() => undefined)
+      : undefined
     return {
       state: meeting.state,
       title: meetingNotesTitle(meeting, zone),
@@ -14872,39 +14901,73 @@ export class Daemon {
 
   /** A meeting's notice, its failure (§3) or its notes' link (§6), as a durable system turn of the session that started it; false when it cannot take it now. */
   private async dispatchMeetingNotice(record: MeetingRecord, text: string, kind: string): Promise<boolean> {
-    if (this.draining) return false
-    const session = await this.store.getSession(record.sessionKey)
-    // The session went with retention: there is nothing left to tell.
-    if (!session || session.agentId !== record.agentId) return true
-    const originKind = originKindOf(session.platform) ?? 'chat'
-    const integrationId =
-      originKind === 'chat'
-        ? this.integrationIdForSessionTransport(record.agentId, session.platform, session.transportScope)
-        : undefined
-    if (originKind === 'chat' && (!integrationId || !this.connForIntegration(integrationId))) return false
+    const invite = () => this.store.meetingInvites.byMeeting(record.agentId, record.meetingId)
     const deliveryId = `meeting:${record.meetingId}:${kind}`
+    return await this.dispatchMeetingTurn(record, deliveryId, text, async () => (await invite())?.conversation)
+  }
+
+  /** Tell an invite's conversation that its join was refused (meeting-notetaker.md §7). */
+  private async dispatchInviteNotice(invite: MeetingInviteRow, text: string): Promise<boolean> {
+    const id = createHash('sha256').update(`${invite.agentId}\u0000${invite.uid}`).digest('hex').slice(0, 32)
+    const deliveryId = `meeting-invite:${id}:${invite.sequence}:refused`
+    return await this.dispatchMeetingTurn(invite, deliveryId, text, async () => invite.conversation)
+  }
+
+  /** A meeting's system turn in the conversation that started it; an invite's conversation may have no session yet. */
+  private async dispatchMeetingTurn(
+    target: { agentId: string; sessionKey: string; requester: ReadAsker | null },
+    deliveryId: string,
+    text: string,
+    conversation: () => Promise<MeetingInviteConversation | undefined>
+  ): Promise<boolean> {
+    if (this.draining) return false
+    const session = await this.store.getSession(target.sessionKey)
+    const started = session?.agentId === target.agentId ? undefined : await conversation()
+    // The session went with retention: there is nothing left to tell.
+    if ((!session || session.agentId !== target.agentId) && !started) return true
+    const platform = started?.platform ?? session!.platform
+    const transportScope = started ? started.transportScope : session!.transportScope
+    const originKind = originKindOf(platform) ?? 'chat'
+    const integrationId =
+      originKind !== 'chat'
+        ? undefined
+        : started
+          ? started.integrationId
+          : this.integrationIdForSessionTransport(target.agentId, platform, transportScope)
+    if (originKind === 'chat' && (!integrationId || !this.connForIntegration(integrationId))) return false
+    const place = started
+      ? {
+          channel: started.channel,
+          ...(started.thread ? { thread: started.thread } : {}),
+          isDm: started.isDm,
+          ...(started.isGroupDm ? { isGroupDm: true } : {})
+        }
+      : sessionWakeFields(session!)
     const msg: NormalizedMessage = {
       msgId: deliveryId,
       traceId: deliveryId,
       transcriptTs: monotonicTs(),
       source: 'system',
-      platform: session.platform,
-      ...sessionWakeFields(session),
-      ...(session.transportScope ? { transportScope: session.transportScope } : {}),
+      platform,
+      ...place,
+      ...(transportScope ? { transportScope } : {}),
       sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
       text,
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto'
     }
-    this.meetingNoticeOpeners.set(deliveryId, { people: [record.requester], nobody: false })
+    this.meetingNoticeOpeners.set(
+      deliveryId,
+      target.requester ? { people: [target.requester], nobody: false } : { people: [], nobody: true }
+    )
     if (this.meetingNoticeOpeners.size > 512) {
       const oldest = this.meetingNoticeOpeners.keys().next().value
       if (oldest !== undefined) this.meetingNoticeOpeners.delete(oldest)
     }
-    const externalOrigin = this.externalAudienceForSessionRecord(session)
+    const externalOrigin = session && !started ? this.externalAudienceForSessionRecord(session) : undefined
     const callMeta: CallMeta = {
-      callFrom: record.agentId,
+      callFrom: target.agentId,
       hopCount: 0,
       deliveryId,
       conversationContinuation: true,
@@ -14912,16 +14975,16 @@ export class Daemon {
     }
     const admitted = await new Promise<{ accepted: boolean; reason?: string }>((resolve) => {
       void this.dispatch(
-        record.agentId,
+        target.agentId,
         msg,
         integrationId,
-        this.webchatTransport.webchatWakeContext(session.platform, session.channel),
+        this.webchatTransport.webchatWakeContext(platform, msg.channel),
         callMeta,
         { requireDurable: true, deliveryId, onAdmission: (result) => resolve(result) }
       ).then(
         () => resolve({ accepted: false, reason: 'durability' }),
         (err) => {
-          this.log.warn(`meetings: ${record.meetingId} notice dispatch failed: ${formatErr(err)}`)
+          this.log.warn(`meetings: ${deliveryId} notice dispatch failed: ${formatErr(err)}`)
           resolve({ accepted: false, reason: 'error' })
         }
       )
@@ -20000,10 +20063,39 @@ export class Daemon {
         return (int && platformIntegrationConfig('email', int)?.whoMayWrite) ?? 'members'
       },
       store: () => this.store,
+      invite: (mail) => this.receiveMeetingInvite(mail),
       now: () => this.clock.now(),
       warn: (message) => this.log.warn(message)
     })
   ])
+
+  /** An admitted mail's calendar part, handed to the invite scheduler with the conversation it arrived in (meeting-notetaker.md §7). */
+  private async receiveMeetingInvite(mail: EmailInvite): Promise<'consumed' | 'ordinary'> {
+    const { message } = mail
+    const key = sessionKey(
+      message.platform,
+      sessionChannelOf(message),
+      sessionThreadOf(message),
+      mail.agentId,
+      message.transportScope
+    )
+    return await this.meetingInvites.receive({
+      agentId: mail.agentId,
+      calendar: mail.calendar,
+      requester: mail.requester,
+      requesterName: mail.requesterName,
+      conversation: {
+        integrationId: mail.integrationId,
+        platform: message.platform,
+        channel: message.channel,
+        ...(message.thread ? { thread: message.thread } : {}),
+        ...(message.transportScope ? { transportScope: message.transportScope } : {}),
+        isDm: message.isDm === true,
+        ...(message.isGroupDm ? { isGroupDm: true } : {})
+      },
+      sessionKey: key
+    })
+  }
 
   /** The one narrow port every relay-ingress strategy reaches the daemon through; only the connection accessor is per platform. */
   private relayIngressHost<C extends ChannelInfoSource>(
@@ -37220,6 +37312,7 @@ export class Daemon {
     // Every turn has left; drop the bounded replay windows they were streaming through.
     this.webchatTransport.dispose()
     // Leave live meetings while the CP and relays are still reachable (meeting-notetaker.md §5).
+    this.meetingInvites.stop()
     await this.meetings.stop().catch((err) => this.log.warn(`meetings: stop failed: ${formatErr(err)}`))
     await this.localMeetings
       .close()

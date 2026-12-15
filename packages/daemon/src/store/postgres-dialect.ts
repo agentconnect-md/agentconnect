@@ -426,7 +426,12 @@ export const canonicalColumns = [
   'displayName',
   'knockedAt',
   'joinedAt',
-  'notifiedAt'
+  'notifiedAt',
+  'attendeesJson',
+  // meeting_invite (meeting-notetaker.md §7)
+  'startAt',
+  'endAt',
+  'conversationJson'
 ] as const
 
 /** Lower-cased column name → the camelCase spelling every row shape expects back. */

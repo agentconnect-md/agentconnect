@@ -1,0 +1,126 @@
+// A calendar invite in an admitted mail (meeting-notetaker.md §7): consumed without a turn when the meetings path takes it, ordinary mail otherwise.
+import { describe, expect, it, vi } from 'vitest'
+import type { RdMsgIm, WireEmailAdapterExt } from '@agentconnect.md/protocol'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
+import type { EmailConnection } from '../src/platforms/email/connection.js'
+import { EmailMembers } from '../src/platforms/email/members.js'
+import { emailRelayIngress, type EmailInvite } from '../src/platforms/email/module.js'
+
+const AGENT = 'helper@mail.example.test'
+const AGENT_ID = '00000000-0000-4000-8000-0000000000a1'
+const ALICE = 'alice@corp.example.test'
+const CALENDAR = { method: 'REQUEST', text: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' }
+
+function delivery(ext: WireEmailAdapterExt): { msg: RdMsgIm; normalized: NormalizedMessage } {
+  const normalized = {
+    msgId: `email:${AGENT}:${ext.messageId}`,
+    platform: 'email',
+    channel: `dm:${ext.from.address}`,
+    thread: ext.messageId,
+    sender: { id: ext.from.address, isBot: false },
+    text: 'Invitation',
+    mentionedBots: [],
+    isDm: true,
+    source: 'user',
+    adapterExt: { email: ext }
+  } as unknown as NormalizedMessage
+  return { msg: { msgId: normalized.msgId, agentId: AGENT_ID, integrationId: 'int-email' } as RdMsgIm, normalized }
+}
+
+function mail(over: Record<string, unknown> = {}): WireEmailAdapterExt {
+  return {
+    from: { address: ALICE, name: 'Alice' },
+    to: [{ address: AGENT }],
+    cc: [],
+    subject: 'Invitation: Release planning',
+    messageId: 'invite@corp.example.test',
+    references: [],
+    attachments: [],
+    calendar: CALENDAR,
+    ...over
+  } as WireEmailAdapterExt
+}
+
+function ingress(invite: (mail: EmailInvite) => Promise<'consumed' | 'ordinary'>) {
+  const conn = { address: AGENT } as unknown as EmailConnection
+  const members = new EmailMembers({
+    ask: async (_agent, addresses) => ({
+      members: addresses.filter((a) => a === ALICE).map((address) => ({ address, consoleUserId: 'user-alice' })),
+      outsiders: addresses.filter((a) => a !== ALICE),
+      outsideSenders: 'admitted'
+    }),
+    now: () => 0
+  })
+  const record = vi.fn(async () => true)
+  const received = vi.fn(invite)
+  const strategy = emailRelayIngress({
+    connection: () => conn,
+    members,
+    placeExternal: () => {},
+    whoMayWrite: () => 'anyone',
+    store: () => ({ emailMessages: { record } as never }),
+    invite: received,
+    now: () => 5,
+    warn: () => {}
+  })
+  return { strategy, record, received }
+}
+
+describe('an invite in an admitted mail', () => {
+  it('is consumed without a turn once the meetings path takes it, its row kept without the calendar text', async () => {
+    const { strategy, record, received } = ingress(async () => 'consumed')
+    const { msg, normalized } = delivery(mail())
+    const trace = { stage: '' }
+    expect(await strategy.prepare(msg, normalized, trace)).toBe('settled')
+    expect(trace.stage).toBe('email:invite')
+    expect(received).toHaveBeenCalledWith({
+      agentId: AGENT_ID,
+      integrationId: 'int-email',
+      message: normalized,
+      calendar: CALENDAR,
+      requester: { kind: 'console', userId: 'user-alice' },
+      requesterName: 'Alice'
+    })
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'invite@corp.example.test', direction: 'received' })
+    )
+    const stored = JSON.parse((record.mock.calls[0] as unknown as [{ mail: string }])[0].mail)
+    expect(stored.calendar).toBeUndefined()
+    expect(stored.participants).toEqual([ALICE])
+  })
+
+  it('asks as no one for a sender outside the organization', async () => {
+    const { strategy, received } = ingress(async () => 'consumed')
+    const { msg, normalized } = delivery(mail({ outsider: true }))
+    expect(await strategy.prepare(msg, normalized, { stage: '' })).toBe('settled')
+    expect(received.mock.calls[0]![0]).toMatchObject({ requester: null, requesterName: undefined })
+  })
+
+  it('goes to the agent as ordinary mail when the meetings path leaves it, or when there is no calendar part', async () => {
+    const ordinary = ingress(async () => 'ordinary')
+    const one = delivery(mail())
+    expect(await ordinary.strategy.prepare(one.msg, one.normalized, { stage: '' })).toBe('dispatch')
+    expect(ordinary.record).not.toHaveBeenCalled()
+    const plain = ingress(async () => 'consumed')
+    const bare = delivery(mail({ calendar: undefined }))
+    expect(await plain.strategy.prepare(bare.msg, bare.normalized, { stage: '' })).toBe('dispatch')
+    expect(plain.received).not.toHaveBeenCalled()
+  })
+
+  it('is refused, so redelivered, when the invite could not be handled', async () => {
+    const { strategy } = ingress(async () => {
+      throw new Error('store unavailable')
+    })
+    const { msg, normalized } = delivery(mail())
+    expect(await strategy.prepare(msg, normalized, { stage: '' })).toBe('refused')
+  })
+
+  it('keeps the calendar text out of an ordinary mail’s index row too', async () => {
+    const { strategy, record } = ingress(async () => 'ordinary')
+    const { msg, normalized } = delivery(mail())
+    await strategy.onAdmitted!(msg, normalized, false, false)
+    const stored = JSON.parse((record.mock.calls[0] as unknown as [{ mail: string }])[0].mail)
+    expect(stored.calendar).toBeUndefined()
+    expect(stored.subject).toBe('Invitation: Release planning')
+  })
+})

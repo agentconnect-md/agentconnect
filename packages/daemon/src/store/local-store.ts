@@ -25,6 +25,7 @@ import {
 } from './assistant-watch-tasks.js'
 import { PLACE_TIME_ZONE_SCHEMA, PlaceTimeZones } from './place-time-zones.js'
 import { NOTES_RECORD_SCHEMA, NotesRecords } from './notes-records.js'
+import { MEETING_INVITE_SCHEMA, MeetingInvites } from './meeting-invites.js'
 import { MEETING_SCHEMA, MeetingRecords } from './meetings.js'
 import { KNOWLEDGE_SUGGESTION_SCHEMA, KnowledgeSuggestions } from './knowledge-suggestions.js'
 import { SLACK_CHANNEL_INFO_SCHEMA, SlackChannelInfos } from './slack-channel-infos.js'
@@ -1480,7 +1481,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 94
+export const SCHEMA_VERSION = 95
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2342,6 +2343,11 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     await addColumn(db, store.postgres, 'sessions', 'lastReplyUs', 'INTEGER')
     if (await tableExists(db, store.postgres, 'sessions'))
       await db.exec('CREATE INDEX IF NOT EXISTS sessions_agent_thread ON sessions (agentId, thread)')
+  },
+  // v95 keeps a meeting's calendar title and attendees when an invite started it (meeting-notetaker.md §6, §7).
+  async (db, store) => {
+    await addColumn(db, store.postgres, 'meeting', 'title', 'TEXT')
+    await addColumn(db, store.postgres, 'meeting', 'attendeesJson', 'TEXT')
   }
 ]
 
@@ -3159,6 +3165,8 @@ export class LocalStore {
   readonly notesRecords: NotesRecords
   /** The meetings agents joined (meeting-notetaker.md §5). */
   readonly meetings: MeetingRecords
+  /** Calendar invites to join from (meeting-notetaker.md §7). */
+  readonly meetingInvites: MeetingInvites
   readonly knowledgeSuggestions: KnowledgeSuggestions
   readonly slackChannelInfos: SlackChannelInfos
   /** Each channel's Work page and each targeted cron's latest anchor (assistant-mode.md §5.19). */
@@ -3214,6 +3222,7 @@ export class LocalStore {
     this.placeTimeZones = new PlaceTimeZones({ query: (sql, params) => this.db.query(sql, params) })
     this.notesRecords = new NotesRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.meetings = new MeetingRecords({ query: (sql, params) => this.db.query(sql, params) })
+    this.meetingInvites = new MeetingInvites({ query: (sql, params) => this.db.query(sql, params) })
     this.knowledgeSuggestions = new KnowledgeSuggestions({ query: (sql, params) => this.db.query(sql, params) })
     this.slackChannelInfos = new SlackChannelInfos({ query: (sql, params) => this.db.query(sql, params) })
     this.workCanvases = new WorkCanvases({ query: (sql, params) => this.db.query(sql, params) })
@@ -3314,6 +3323,7 @@ export class LocalStore {
       ${PLACE_TIME_ZONE_SCHEMA}
       ${NOTES_RECORD_SCHEMA}
       ${MEETING_SCHEMA}
+      ${MEETING_INVITE_SCHEMA}
       ${KNOWLEDGE_SUGGESTION_SCHEMA}
       ${SLACK_CHANNEL_INFO_SCHEMA}
       ${WORK_CANVAS_SCHEMA}
