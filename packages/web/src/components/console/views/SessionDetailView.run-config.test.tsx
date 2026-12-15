@@ -294,7 +294,7 @@ describe('an open session page after its run config changes', () => {
     wire.openCoordinator.mockRejectedValueOnce(new Error('offline'))
     await render()
     await vi.waitFor(() =>
-      expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Could not open this conversation')
+      expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t open this conversation')
     )
     expect(wire.openPlayground).not.toHaveBeenCalled()
     expect(wire.replace).not.toHaveBeenCalled()

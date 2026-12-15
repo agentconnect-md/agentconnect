@@ -1270,7 +1270,7 @@
       "jumpToLatest": "Jump to latest",
       "attachFailed": "Couldn’t prepare that image.",
       "fillOpenFailed": "This Fill card can’t be opened here: {reason}",
-      "coordinatorUnavailable": "Could not open this conversation. Try again."
+      "coordinatorUnavailable": "Couldn’t open this conversation."
     },
     "share": {
       "share": "Share",
@@ -1912,7 +1912,7 @@
       "send": "Send",
       "byDecision": "By decision",
       "addFiles": "Add files",
-      "coordinatorUnavailable": "Could not open this conversation. Your message is still here.",
+      "coordinatorUnavailable": "Couldn’t open this conversation. Your message is still here.",
       "tryAgain": "Try again"
     },
     "blocked": {
@@ -4363,7 +4363,7 @@
         "saving": "Saving…",
         "returnToFull": "Return to Full access"
       },
-      "playgroundUnavailable": "Could not open this conversation. Try again.",
+      "playgroundUnavailable": "Couldn’t open this conversation.",
       "tryAgain": "Try again"
     }
   },
@@ -8760,8 +8760,8 @@
       "heading": "{agent} requested a capability",
       "askedBy": "Asked by {people}",
       "askedByNobody": "Requested during an unattended run",
-      "askerUnnamedConsole": "A member",
-      "askerUnnamedMember": "Someone in the conversation",
+      "askerUnnamedConsole": "a member",
+      "askerUnnamedMember": "someone in the conversation",
       "externalPlace": "An external conversation",
       "openConversation": "Open conversation",
       "askedAt": "Asked {time}",
