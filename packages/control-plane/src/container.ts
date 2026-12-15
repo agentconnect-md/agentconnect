@@ -3283,6 +3283,8 @@ export function buildContainer(
     states: repos.mcpProviderOauthState,
     cipher: secretCipher,
     dial: mcpOauthDial,
+    // No outbound allowlist: the metadata document is offered only where an outside server could fetch it.
+    publicDial: (url, init) => guardedRequest(url, init),
     clock,
     ...(config.PUBLIC_CP_URL ? { publicCpUrl: config.PUBLIC_CP_URL } : {}),
     ...(gitlabWebAppUrl ? { webAppUrl: gitlabWebAppUrl } : {}),

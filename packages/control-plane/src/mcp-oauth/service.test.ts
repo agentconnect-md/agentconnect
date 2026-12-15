@@ -381,11 +381,24 @@ describe('McpProviderOauthService — client metadata documents', () => {
     })
   }
 
+  /** The public origin as an outside authorization server sees it: by default, serving the document. */
+  const outside = (result: GuardedResult = ok(200, { client_id: DOCUMENT_URL })) => fakeDial({ [DOCUMENT_URL]: result })
+  const UNFETCHABLE: Array<[string, GuardedResult]> = [
+    ['a private address', { ok: false, failure: 'address_blocked' }],
+    ['a gateway sign-in redirect', ok(302, undefined, { location: 'https://sso.example.test/login' })],
+    ['a document naming another url', ok(200, { client_id: 'https://elsewhere.example.test/doc.json' })]
+  ]
+  const start = (svc: McpProviderOauthService) => svc.start({ orgId: ORG, providerId: PROVIDER, userId: USER })
+
   it('identifies itself by its document url and authorizes with it, without registering', async () => {
     const world = fakeWorld()
     const { dial, seen } = fakeDial(CIMD_AS)
-    const { authorize, result } = await walk(world, dial)
+    const probe = outside()
+    const { authorize, result } = await walk(world, dial, service(world, dial, { publicDial: probe.dial }))
     expect(world.read()).toMatchObject({ clientId: DOCUMENT_URL, clientSource: 'metadata_document' })
+    // The document is checked the way an outside server fetches it, never through the allowlisted dial.
+    expect(probe.seen.map((s) => s.url)).toEqual([DOCUMENT_URL])
+    expect(seen.some((s) => s.url === DOCUMENT_URL)).toBe(false)
     expect(authorize.searchParams.get('client_id')).toBe(DOCUMENT_URL)
     expect(seen.some((s) => s.url === `${ISSUER}/register`)).toBe(false)
     expect(result).toEqual({ redirectPath: '/tools', result: 'connected' })
@@ -397,31 +410,61 @@ describe('McpProviderOauthService — client metadata documents', () => {
 
   it('moves an anonymous registration to the document once the server takes documents', async () => {
     const world = fakeWorld()
-    await service(world, fakeDial().dial).start({ orgId: ORG, providerId: PROVIDER, userId: USER })
+    await start(service(world, fakeDial().dial, { publicDial: outside().dial }))
     expect(world.read()).toMatchObject({ clientId: 'dcr-id', clientSource: 'dynamic' })
     const { dial, seen } = fakeDial(CIMD_AS)
-    await service(world, dial).start({ orgId: ORG, providerId: PROVIDER, userId: USER })
+    await start(service(world, dial, { publicDial: outside().dial }))
     expect(world.read()).toMatchObject({ clientId: DOCUMENT_URL, clientSource: 'metadata_document' })
     expect(seen.some((s) => s.url === `${ISSUER}/register`)).toBe(false)
   })
 
-  it('keeps an operator pre-registration even when the server takes documents', async () => {
+  it.each(UNFETCHABLE)('keeps its registration when an outside server meets %s', async (_label, answer) => {
     const world = fakeWorld()
-    const { dial } = fakeDial(CIMD_AS)
-    const svc = service(world, dial)
-    await svc.start({ orgId: ORG, providerId: PROVIDER, userId: USER, clientId: 'manual-id' })
-    await svc.start({ orgId: ORG, providerId: PROVIDER, userId: USER })
-    expect(world.read()).toMatchObject({ clientId: 'manual-id', clientSource: 'preregistered' })
+    await start(service(world, fakeDial().dial))
+    const { dial, seen } = fakeDial(CIMD_AS)
+    await start(service(world, dial, { publicDial: outside(answer).dial }))
+    expect(world.read()).toMatchObject({ clientId: 'dcr-id', clientSource: 'dynamic' })
+    expect(seen.some((s) => s.url === `${ISSUER}/register`)).toBe(false)
   })
 
-  it('registers dynamically when the public origin is not https', async () => {
+  const STOPS_APPLYING: Array<[string, Record<string, GuardedResult>, GuardedResult | undefined]> = [
+    ['the server stops advertising documents', {}, undefined],
+    ...UNFETCHABLE.map(([label, answer]): [string, Record<string, GuardedResult>, GuardedResult] => [
+      `the document meets ${label}`,
+      CIMD_AS,
+      answer
+    ])
+  ]
+  it.each(STOPS_APPLYING)(
+    'registers dynamically once %s, not under the stored document url',
+    async (_l, as, answer) => {
+      const world = fakeWorld()
+      await start(service(world, fakeDial(CIMD_AS).dial, { publicDial: outside().dial }))
+      expect(world.read()).toMatchObject({ clientId: DOCUMENT_URL, clientSource: 'metadata_document' })
+      const later = fakeDial(as)
+      await start(service(world, later.dial, { publicDial: outside(answer).dial }))
+      expect(world.read()).toMatchObject({ clientId: 'dcr-id', clientSource: 'dynamic' })
+      expect(later.seen.some((s) => s.url === `${ISSUER}/register`)).toBe(true)
+    }
+  )
+
+  it('keeps an operator pre-registration even when the server takes documents, without checking the document', async () => {
     const world = fakeWorld()
     const { dial } = fakeDial(CIMD_AS)
-    await service(world, dial, { publicCpUrl: 'http://cp.example.test' }).start({
-      orgId: ORG,
-      providerId: PROVIDER,
-      userId: USER
-    })
+    const probe = outside()
+    const svc = service(world, dial, { publicDial: probe.dial })
+    await svc.start({ orgId: ORG, providerId: PROVIDER, userId: USER, clientId: 'manual-id' })
+    await start(svc)
+    expect(world.read()).toMatchObject({ clientId: 'manual-id', clientSource: 'preregistered' })
+    expect(probe.seen).toHaveLength(0)
+  })
+
+  it.each([
+    ['the public origin is not https', { publicCpUrl: 'http://cp.example.test', publicDial: outside().dial }],
+    ['there is no public dial to check the document with', {}]
+  ])('registers dynamically when %s', async (_label, over) => {
+    const world = fakeWorld()
+    await start(service(world, fakeDial(CIMD_AS).dial, over))
     expect(world.read()).toMatchObject({ clientId: 'dcr-id', clientSource: 'dynamic' })
   })
 

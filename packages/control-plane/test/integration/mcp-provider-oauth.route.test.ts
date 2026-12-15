@@ -85,6 +85,7 @@ function makeApp(dial: Dial): { app: HttpApp; bound: Array<{ providerId: string;
     states: new PgMcpProviderOauthStateStore(prisma),
     cipher,
     dial,
+    publicDial: dial,
     publicCpUrl: PUBLIC_CP,
     webAppUrl: 'https://console.example.test',
     onConnected: async (orgId, providerId) => {
@@ -177,21 +178,27 @@ describe('MCP provider OAuth funnel', () => {
   })
 
   it('authorizes by document url against a server that takes documents', async () => {
-    const { app } = makeApp(
-      fakeUpstream({
-        [`${ISSUER}/.well-known/oauth-authorization-server`]: ok(200, {
-          issuer: ISSUER,
-          authorization_endpoint: `${ISSUER}/authorize`,
-          token_endpoint: `${ISSUER}/token`,
-          registration_endpoint: `${ISSUER}/register`,
-          authorization_response_iss_parameter_supported: true,
-          client_id_metadata_document_supported: true
-        })
+    const documentUrl = `${PUBLIC_CP}/v1/mcp-providers/oauth/client-metadata.json`
+    const upstream = fakeUpstream({
+      [`${ISSUER}/.well-known/oauth-authorization-server`]: ok(200, {
+        issuer: ISSUER,
+        authorization_endpoint: `${ISSUER}/authorize`,
+        token_endpoint: `${ISSUER}/token`,
+        registration_endpoint: `${ISSUER}/register`,
+        authorization_response_iss_parameter_supported: true,
+        client_id_metadata_document_supported: true
       })
-    )
+    })
+    // The outside fetch of the document lands on the CP's own route, so the check reads what it serves.
+    const dial: Dial = async (url, init) => {
+      if (url !== documentUrl) return upstream(url, init)
+      const res = await app.app.inject({ method: 'GET', url: '/v1/mcp-providers/oauth/client-metadata.json' })
+      return ok(res.statusCode, res.json())
+    }
+    const { app } = makeApp(dial)
     const providerId = await createOauthProvider(app)
     const { authorize, done } = await walk(app, providerId, '/v1')
-    expect(authorize.searchParams.get('client_id')).toBe(`${PUBLIC_CP}/v1/mcp-providers/oauth/client-metadata.json`)
+    expect(authorize.searchParams.get('client_id')).toBe(documentUrl)
     expect(done.headers.location).toBe('https://console.example.test/tools?mcpOauth=connected')
   })
 
