@@ -7,7 +7,16 @@ import { ComputerChannel, ComputerChannelError, type ComputerTarget } from '../s
 import type { SessionContext } from '../src/mcp/ops/context.js'
 import { JOIN_MEETING_ARGS, meetingToolsFor } from '../src/mcp/ops/meetings.js'
 import { parseArgs } from '../src/mcp/ops/args.js'
-import { Meetings, meetingChatLine, type MeetingConnection, type MeetingsDeps } from '../src/meetings/service.js'
+import {
+  Meetings,
+  meetingChatLine,
+  meetingNotesNotice,
+  transcriptionGlossary,
+  type MeetingConnection,
+  type MeetingTranscriptionPort,
+  type MeetingsDeps
+} from '../src/meetings/service.js'
+import { TranscriptionError } from '../src/meetings/transcription.js'
 import { MeetingSessionTools, sameAsker } from '../src/meetings/tools.js'
 import { notesCoordinate } from '../src/notes/coordinate.js'
 import { checkCoordinate, gettingToKnowCoordinate, researchCoordinate } from '../src/session/subsession-coordinate.js'
@@ -46,6 +55,7 @@ interface Harness {
   targets: ComputerTarget[]
   wakes: string[]
   notices: { record: MeetingRecord; text: string }[]
+  done: string[]
   closed: () => number
   setHandler(handler: Handler): void
   setSpec(spec: AgentMeetingsSpec | undefined): void
@@ -63,6 +73,7 @@ async function harness(
     wake?: () => Promise<void>
     notify?: (record: MeetingRecord) => boolean
     clock?: { now: number }
+    transcription?: MeetingTranscriptionPort
   } = {}
 ): Promise<Harness> {
   // One store and one daemon's meetings per test: a second harness replaces the first.
@@ -76,6 +87,7 @@ async function harness(
   const targets: ComputerTarget[] = []
   const wakes: string[] = []
   const notices: Harness['notices'] = []
+  const done: string[] = []
   let closed = 0
   const clock = opts.clock ?? { now: 1_000_000 }
   const credential = opts.credential
@@ -115,6 +127,9 @@ async function harness(
       clock.now += 5_000
       await new Promise((resolve) => setTimeout(resolve, 1))
     },
+    ...(opts.transcription ? { transcription: opts.transcription } : {}),
+    transcriptDone: (record) => done.push(record.meetingId),
+    notesLink: (agentId, artifactId) => `https://console.example.test/org/notes/${artifactId}?agent=${agentId}`,
     log: { info: () => undefined, warn: () => undefined, debug: () => undefined }
   }
   meetings = new Meetings(deps)
@@ -125,6 +140,7 @@ async function harness(
     targets,
     wakes,
     notices,
+    done,
     closed: () => closed,
     setHandler: (next) => (handler = next),
     setSpec: (next) => (spec = next)
@@ -681,5 +697,185 @@ describe('a meeting-scoped channel', () => {
         meetingId: '77777777-7777-4777-8777-777777777777'
       }
     ])
+  })
+})
+
+describe('the transcript', () => {
+  const KEY = { apiKey: 'sk-test', endpoint: null, headers: {} }
+  const JOINED = '2026-12-15T10:00:30.000Z'
+  const chunk = (seq: number) => ({
+    seq,
+    startedAt: new Date(Date.parse(JOINED) + (seq - 1) * 10_000).toISOString(),
+    durationMs: 10_000,
+    mime: 'audio/ogg',
+    data: Buffer.from(`chunk-${seq}`).toString('base64')
+  })
+  const port = (transcribe?: MeetingTranscriptionPort['transcribe']): MeetingTranscriptionPort => ({
+    credentials: async () => KEY,
+    transcribe: transcribe ?? (async (_key, audio) => `said ${audio.toString()}`)
+  })
+
+  // A desktop that is in the call until `end()`, holds `held` chunks, and is final once ended and every chunk was read.
+  function desktop() {
+    const held: number[] = []
+    let ended = false
+    const audioReads: number[] = []
+    const handler: Handler = (name, args) => {
+      if (name === 'meeting_leave') ended = true
+      if (name === 'meeting_audio') {
+        const after = args.after as number
+        audioReads.push(after)
+        const rest = held.filter((seq) => seq > after)
+        return text({
+          meetingId: args.meetingId,
+          chunks: rest.slice(0, 3).map(chunk),
+          captions: [],
+          final: ended && rest.length <= 3
+        })
+      }
+      return status(args, ended ? 'ended' : 'in_call', { joinedAt: JOINED, ...(ended ? { endedAt: JOINED } : {}) })
+    }
+    return { handler, held, audioReads, end: () => (ended = true) }
+  }
+
+  const transcriptOf = async (h: Harness, id: string) =>
+    (await h.store.meetings.transcript(id, undefined, 100)).reverse().map((r) => [r.seq, r.text])
+
+  it('pulls audio every 10 s while in the call, transcribes it, and reads the rest once the meeting ends', async () => {
+    const d = desktop()
+    const transcribe = vi.fn(async (_key: unknown, audio: Buffer, prompt: string | undefined) => {
+      expect(prompt).toBe('Names: Notetaker, Ada. focus on the release')
+      return `said ${audio.toString()}`
+    })
+    const h = await harness({ handler: d.handler, transcription: port(transcribe) })
+    const id = await joined(h, { instructions: 'focus on the release' })
+    d.held.push(1, 2)
+    await vi.waitFor(async () =>
+      expect(await transcriptOf(h, id)).toEqual([
+        [1, 'said chunk-1'],
+        [2, 'said chunk-2']
+      ])
+    )
+    // Seq 3 was lost on the desktop; 4 to 7 arrive in more than one reply.
+    d.held.push(4, 5, 6, 7)
+    d.end()
+    await vi.waitFor(() => expect(h.done).toEqual([id]))
+    expect(await transcriptOf(h, id)).toEqual([
+      [1, 'said chunk-1'],
+      [2, 'said chunk-2'],
+      [3, null],
+      [4, 'said chunk-4'],
+      [5, 'said chunk-5'],
+      [6, 'said chunk-6'],
+      [7, 'said chunk-7']
+    ])
+    expect(await stateOf(h, id)).toBe('ended')
+    expect(await h.store.meetings.notes(id)).toMatchObject({ attempts: 0, coveredAt: null })
+    // Each read names the last seq received.
+    expect(d.audioReads).toEqual(expect.arrayContaining([0, 2, 6]))
+  })
+
+  it('reads the audio left after a leave before closing the channel', async () => {
+    const d = desktop()
+    const h = await harness({ handler: d.handler, transcription: port() })
+    const id = await joined(h)
+    await vi.waitFor(async () => expect(await stateOf(h, id)).toBe('in_call'))
+    d.held.push(1)
+    const left = await h.meetings.leave((await h.store.meetings.get(AGENT, id))!)
+    expect(left.state).toBe('ended')
+    const names = h.calls.map((c) => c.name)
+    expect(names.lastIndexOf('meeting_audio')).toBeGreaterThan(names.indexOf('meeting_leave'))
+    expect(await transcriptOf(h, id)).toEqual([[1, 'said chunk-1']])
+    expect(h.done).toEqual([id])
+  })
+
+  it('ends the meeting failed when the key refuses transcription, tells the conversation and keeps what was transcribed', async () => {
+    const d = desktop()
+    let refuse = false
+    const h = await harness({
+      handler: d.handler,
+      transcription: port(async (_key, audio) => {
+        if (refuse) throw new TranscriptionError('refused', 'The OpenAI endpoint answered 401 to transcription.')
+        return `said ${audio.toString()}`
+      })
+    })
+    const id = await joined(h)
+    d.held.push(1)
+    await vi.waitFor(async () => expect(await transcriptOf(h, id)).toEqual([[1, 'said chunk-1']]))
+    refuse = true
+    d.held.push(2)
+    await vi.waitFor(async () => expect(await stateOf(h, id)).toBe('failed'))
+    expect(await h.store.meetings.get(AGENT, id)).toMatchObject({
+      reason: 'transcription_failed',
+      detail: 'The OpenAI endpoint answered 401 to transcription.'
+    })
+    expect(h.calls.map((c) => c.name)).toContain('meeting_leave')
+    await vi.waitFor(() => expect(h.notices.length).toBe(1))
+    expect(h.notices[0]!.text).toMatch(/transcription_failed/)
+    await vi.waitFor(() => expect(h.done).toEqual([id]))
+    expect(await transcriptOf(h, id)).toEqual([[1, 'said chunk-1']])
+  })
+
+  it('owes no notes for a meeting that never reached the call', async () => {
+    const h = await harness({
+      handler: (name, args) => status(args, name === 'meeting_leave' ? 'ended' : 'waiting'),
+      transcription: port()
+    })
+    const id = await joined(h)
+    await vi.waitFor(async () => expect(await stateOf(h, id)).toBe('waiting'))
+    await h.meetings.leave((await h.store.meetings.get(AGENT, id))!)
+    expect(h.calls.map((c) => c.name)).not.toContain('meeting_audio')
+    expect(h.done).toEqual([])
+    expect(await h.store.meetings.notes(id)).toBeUndefined()
+  })
+
+  it('makes notes owed at startup for a meeting a stop cut short', async () => {
+    const d = desktop()
+    const h = await harness({ handler: d.handler, transcription: port() })
+    const id = await joined(h)
+    await vi.waitFor(async () => expect(await stateOf(h, id)).toBe('in_call'))
+    await h.store.meetings.progress(id, { state: 'failed', reason: 'daemon_stopped' }, 1)
+    const next = new Meetings({
+      records: () => h.store.meetings,
+      ownerId: () => undefined,
+      served: () => true,
+      spec: () => SPEC,
+      agentName: () => 'Ada',
+      hasCredential: async () => true,
+      computer: { wake: async () => undefined, connect: async () => Promise.reject(new Error('unused')) },
+      notify: async () => true,
+      transcriptDone: (record) => h.done.push(`next:${record.meetingId}`),
+      now: () => 2_000_000,
+      log: { info: () => undefined, warn: () => undefined, debug: () => undefined }
+    })
+    await next.recover()
+    expect(h.done).toContain(`next:${id}`)
+    expect(await h.store.meetings.notes(id)).toBeDefined()
+    await next.stop()
+  })
+
+  it('gives getMeeting the notes state and, once written, their link', async () => {
+    const d = desktop()
+    const h = await harness({ handler: d.handler, transcription: port() })
+    const id = await joined(h)
+    await vi.waitFor(async () => expect(await stateOf(h, id)).toBe('in_call'))
+    const live = (await h.store.meetings.get(AGENT, id))!
+    expect(await h.meetings.notesOf(live)).toBeUndefined()
+    const ended = await h.meetings.leave(live)
+    expect(await h.meetings.notesOf(ended)).toEqual({ state: 'writing' })
+    await h.store.meetings.notesRan(id, { kind: 'covered', artifactId: 'art-1' }, 3_000_000)
+    expect(await h.meetings.notesOf(ended)).toEqual({
+      state: 'written',
+      link: `https://console.example.test/org/notes/art-1?agent=${AGENT}`
+    })
+    expect(meetingNotesNotice(ended, 'https://console.example.test/org/notes/art-1')).toMatch(
+      /notes of the Google Meet meeting abc-defg-hij .* are written: https:\/\/console\.example\.test\/org\/notes\/art-1/
+    )
+  })
+
+  it('builds a short glossary from the names and the asks', () => {
+    const record = { displayName: 'Notetaker', instructions: 'Terms:  Kubernetes,\n Postgres' } as MeetingRecord
+    expect(transcriptionGlossary(record, 'Notetaker')).toBe('Names: Notetaker. Terms: Kubernetes, Postgres')
+    expect(transcriptionGlossary({ ...record, instructions: 'x'.repeat(900) }, 'Ada')!.length).toBe(500)
   })
 })

@@ -531,6 +531,7 @@ export class CpClient {
       pullRequestFeedback: deps.pullRequestFeedback && ((req) => deps.pullRequestFeedback!(req)),
       sharedImageResolve: deps.sharedImageResolve && ((req, orgId) => deps.sharedImageResolve!(req, orgId)),
       connectionForIntegration: deps.connectionForIntegration,
+      meetingTranscriptSource: deps.meetingTranscriptSource,
       workspaceRead: deps.workspaceRead,
       workspaceGit: deps.workspaceGit,
       // Every transfer URL is signed by the control plane, over this socket.

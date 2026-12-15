@@ -6250,7 +6250,15 @@ export class LocalStore {
       await tx.prepare('DELETE FROM session_mutes WHERE key = ?').run(key)
       // The affinity record outlives nothing: its whole meaning is the session it names.
       await tx.prepare('DELETE FROM thread_participation WHERE sessionKey = ?').run(key)
-      // A meeting goes with the session that started it, as its transcript will (meeting-notetaker.md §5).
+      // A meeting goes with the session that started it, and its transcript and notes record with it (meeting-notetaker.md §5).
+      await tx
+        .prepare(
+          'DELETE FROM meeting_transcript WHERE meetingId IN (SELECT meetingId FROM meeting WHERE sessionKey = ?)'
+        )
+        .run(key)
+      await tx
+        .prepare('DELETE FROM meeting_notes WHERE meetingId IN (SELECT meetingId FROM meeting WHERE sessionKey = ?)')
+        .run(key)
       await tx.prepare('DELETE FROM meeting WHERE sessionKey = ?').run(key)
       // §8 rule 1: the session's admissions go, and with them the internal rows only this session
       // produced; conversational rows stay as observations for rule 2's floor to reclaim.

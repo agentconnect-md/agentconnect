@@ -79,7 +79,8 @@ export const GET_MEETING_TOOL: ToolDescriptor = {
   name: 'getMeeting',
   description:
     'Read a meeting your notetaker joined: its state (joining, waiting for the host to admit it, in_call, ended, ' +
-    'or failed with a reason and a detail). Any of your conversations may read it.',
+    'or failed with a reason and a detail), and once it is over the link to its notes in Notes when they are ' +
+    'written. Any of your conversations may read it.',
   inputSchema: obj(
     { meetingId: { type: 'string', minLength: 1, description: 'The meetingId joinMeeting returned.' } },
     ['meetingId']

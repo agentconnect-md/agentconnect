@@ -2,20 +2,32 @@
 import { randomUUID } from 'node:crypto'
 import { ProtocolErrorCode } from '@modelcontextprotocol/client'
 import {
+  COMPUTER_MEETING_AUDIO_TOOL,
   COMPUTER_MEETING_LEAVE_TOOL,
   COMPUTER_MEETING_START_TOOL,
   COMPUTER_MEETING_STATE_TOOL,
+  MEETING_AUDIO_CHUNKS_MAX,
   MEETING_CHAT_LINE_MAX,
   MEETING_DETAIL_MAX,
+  MeetingAudio,
   MeetingFailureReason,
   MeetingStatus,
   meetUrl,
   type AgentMeetingsSpec,
-  type MeetingState
+  type MeetingState,
+  type ProviderCredential
 } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../assistant/place-access.js'
 import { ComputerChannelError, type ComputerTarget } from '../computer/data-plane.js'
-import { isLiveMeetingState, type MeetingProgress, type MeetingRecord, type MeetingRecords } from '../store/meetings.js'
+import {
+  MEETING_NOTES_MAX_ATTEMPTS,
+  isLiveMeetingState,
+  type MeetingNotesRow,
+  type MeetingProgress,
+  type MeetingRecord,
+  type MeetingRecords
+} from '../store/meetings.js'
+import { MeetingTranscriber } from './transcript.js'
 
 /** How often a live meeting's status is read; each read also renews the meeting's grant before it lapses (§4.1). */
 export const MEETING_POLL_MS = 5_000
@@ -33,11 +45,36 @@ const LEAVE_WAIT_MS = 15_000
 const STOP_WAIT_MS = 10_000
 /** The longest one call to the desktop may take. */
 const CALL_TIMEOUT_MS = 60_000
+/** How often audio is pulled while in the call (§4.1). */
+export const MEETING_AUDIO_MS = 10_000
+/** How long the audio left after a meeting ends is read for, and how often while the desktop still encodes it. */
+const TAIL_MS = 60_000
+const TAIL_POLL_MS = 2_000
+/** Reads in one pull while the desktop holds more than one reply's chunks. */
+const CATCH_UP_READS = 4
+/** How long a transcription credential is reused before it is asked for again. */
+const TRANSCRIPTION_CREDENTIAL_TTL_MS = 5 * 60_000
+/** The longest glossary given to the transcription model. */
+const GLOSSARY_MAX = 500
+/** A meeting that ended longer ago than this no longer gets notes. */
+export const MEETING_NOTES_MAX_AGE_MS = 24 * 60 * 60_000
 
 /** One open MCP connection to a Computer for one meeting. */
 export interface MeetingConnection {
   call(name: string, args: Record<string, unknown>, timeoutMs: number): Promise<unknown>
   close(): Promise<void>
+}
+
+/** Transcription (§4.3): the organization's `openai` connection, and one chunk's request. */
+export interface MeetingTranscriptionPort {
+  /** The connection, or null when no key is configured; rejects when that cannot be answered. */
+  credentials(agentId: string): Promise<ProviderCredential | null>
+  transcribe(
+    credentials: ProviderCredential,
+    audio: Buffer,
+    prompt: string | undefined,
+    signal: AbortSignal
+  ): Promise<string>
 }
 
 /** The Computer side: wake a pool Computer, then open the meeting's channel to it. */
@@ -59,9 +96,16 @@ export interface MeetingsDeps {
   computer: MeetingComputerPort
   /** Tell the session that started a meeting that it failed, as a system turn; false when it cannot take it now. */
   notify(record: MeetingRecord, text: string): Promise<boolean>
+  /** Transcribes a meeting's audio; absent, meetings join without pulling audio. */
+  transcription?: MeetingTranscriptionPort
+  /** A meeting's transcript is complete, so its notes are owed. */
+  transcriptDone?(record: MeetingRecord): void
+  /** The console link to a meeting's notes. */
+  notesLink?(agentId: string, artifactId: string): string
   now(): number
   sleep?(ms: number, signal: AbortSignal): Promise<void>
   pollMs?: number
+  audioMs?: number
   lostAfterMs?: number
   log: { info(message: string): void; warn(message: string): void; debug(message: string): void }
 }
@@ -89,6 +133,8 @@ export interface MeetingView {
   knockedAt?: string
   joinedAt?: string
   endedAt?: string
+  /** Once the meeting ended after reaching the call: whether its notes are being written, written (with their link) or given up. */
+  notes?: { state: 'writing' | 'written' | 'none'; link?: string }
 }
 
 export type MeetingJoinResult =
@@ -104,6 +150,10 @@ interface Run {
   // Set once a leave or settlement owns the ending, so the poll loop neither closes the connection nor records a state.
   ending?: Promise<void>
   done: Promise<void>
+  transcript?: MeetingTranscriber
+  audioAt: number
+  audioFinal: boolean
+  completing?: Promise<void>
 }
 
 type CallOutcome =
@@ -130,8 +180,20 @@ function toolMissing(error: unknown, name: string): boolean {
   )
 }
 
+/** What the tools say of a meeting's notes: none before it ends or when it never reached the call. */
+export function meetingNotesView(
+  record: MeetingRecord,
+  notes: MeetingNotesRow | undefined,
+  link: ((artifactId: string) => string) | undefined
+): MeetingView['notes'] {
+  if (isLiveMeetingState(record.state) || record.joinedAt === null) return undefined
+  if (notes?.artifactId && link) return { state: 'written', link: link(notes.artifactId) }
+  if (notes && (notes.coveredAt !== null || notes.attempts >= MEETING_NOTES_MAX_ATTEMPTS)) return { state: 'none' }
+  return { state: 'writing' }
+}
+
 /** A meeting as the tools show it. */
-export function meetingView(record: MeetingRecord): MeetingView {
+export function meetingView(record: MeetingRecord, notes?: MeetingView['notes']): MeetingView {
   const at = (key: 'knockedAt' | 'joinedAt' | 'endedAt') => {
     const value = iso(record[key])
     return value ? { [key]: value } : {}
@@ -147,7 +209,8 @@ export function meetingView(record: MeetingRecord): MeetingView {
     startedAt: new Date(record.createdAt).toISOString(),
     ...at('knockedAt'),
     ...at('joinedAt'),
-    ...at('endedAt')
+    ...at('endedAt'),
+    ...(notes ? { notes } : {})
   }
 }
 
@@ -177,7 +240,7 @@ const NEXT_STEP: Record<MeetingFailureReason, string> = {
     "The agent's daemon restarted or stopped, which ends its meetings. If the meeting is still going, join again.",
   no_credential: 'Meetings need an OpenAI key: an organization owner must add one under Infra → Provider keys.',
   transcription_failed:
-    "The organization's OpenAI key or endpoint refused to transcribe the meeting. An organization owner should check it under Infra → Provider keys.",
+    "The organization's OpenAI key or endpoint could not transcribe the meeting, so the notetaker left; notes cover what was transcribed before. An organization owner should check the key under Infra → Provider keys.",
   internal: 'Something went wrong on the agent’s side. Suggest joining again.'
 }
 
@@ -192,6 +255,26 @@ export function meetingFailureNotice(record: MeetingRecord): string {
   ].join('\n')
 }
 
+/** The system turn that gives the requester's conversation the link to a meeting's notes (D5). */
+export function meetingNotesNotice(record: MeetingRecord, link: string): string {
+  return [
+    `[Meeting notetaker] The notes of the Google Meet meeting ${record.code} (meetingId ${record.meetingId}) are written: ${link}`,
+    'Organization owners and the members who attended can read them in Notes.',
+    'Tell the people here in one sentence that the notes are ready, with the link; do not summarize the meeting here.'
+  ].join('\n')
+}
+
+/** The glossary the transcription model is given: the names the notetaker goes by and the meeting's asks. */
+export function transcriptionGlossary(record: MeetingRecord, agentName: string): string | undefined {
+  const names = [...new Set([record.displayName, agentName].map((name) => name.trim()).filter(Boolean))]
+  const parts = [
+    ...(names.length ? [`Names: ${names.join(', ')}.`] : []),
+    ...(record.instructions ? [record.instructions] : [])
+  ]
+  const text = parts.join(' ').replace(/\s+/g, ' ').trim()
+  return text ? text.slice(0, GLOSSARY_MAX) : undefined
+}
+
 /** The meetings this daemon holds, and the join each one runs. */
 export class Meetings {
   private readonly runs = new Map<string, Run>()
@@ -199,6 +282,9 @@ export class Meetings {
   private readonly credentials = new Map<string, { present: boolean; at: number }>()
   private readonly checking = new Map<string, Promise<boolean>>()
   private readonly noticeTimers = new Set<ReturnType<typeof setTimeout>>()
+  private readonly transcriptionKeys = new Map<string, { credentials: ProviderCredential | null; at: number }>()
+  // Aborted on stop, so a tail's waits end with the daemon.
+  private readonly stopping = new AbortController()
   private stopped = false
 
   constructor(private readonly deps: MeetingsDeps) {}
@@ -301,6 +387,14 @@ export class Meetings {
     return await this.deps.records().get(agentId, meetingId)
   }
 
+  /** What the tools say of a meeting's notes. */
+  async notesOf(record: MeetingRecord): Promise<MeetingView['notes']> {
+    if (isLiveMeetingState(record.state) || record.joinedAt === null) return undefined
+    const notes = await this.deps.records().notes(record.meetingId)
+    const link = this.deps.notesLink
+    return meetingNotesView(record, notes, link ? (artifactId) => link(record.agentId, artifactId) : undefined)
+  }
+
   /** Leave a meeting the caller may leave; the caller has checked who asks. */
   async leave(record: MeetingRecord): Promise<MeetingRecord> {
     if (!isLiveMeetingState(record.state)) return record
@@ -336,6 +430,8 @@ export class Meetings {
       if (this.runs.has(record.meetingId)) continue
       await this.settle(record, { state: 'failed', reason: 'daemon_stopped', detail: 'The daemon restarted.' }, false)
     }
+    // Their notes run over the transcript so far (§5 "Lifetime").
+    await this.completeUnfinished(owner === undefined ? {} : { ownerId: owner })
     await this.notifyOwed()
   }
 
@@ -347,11 +443,13 @@ export class Meetings {
       const detail = 'The daemon pool member holding it stopped.'
       await this.settle(record, { state: 'failed', reason: 'daemon_stopped', detail }, true)
     }
+    await this.completeUnfinished({ notOwnerId: owner, agentIds })
   }
 
   /** Clean stop: leave live meetings best-effort and record them failed; the next start tells their conversations. */
   async stop(): Promise<void> {
     this.stopped = true
+    this.stopping.abort()
     for (const timer of this.noticeTimers) clearTimeout(timer)
     this.noticeTimers.clear()
     const final: Final = { state: 'failed', reason: 'daemon_stopped', detail: 'The daemon stopped.' }
@@ -363,6 +461,7 @@ export class Meetings {
       const owner = this.deps.ownerId()
       const left = await this.deps.records().live(owner === undefined ? {} : { ownerId: owner })
       for (const record of left) await this.settle(record, final, false)
+      await this.completeUnfinished(owner === undefined ? {} : { ownerId: owner })
     } catch (error) {
       // A daemon that never opened its store has nothing to settle; a later start settles what is left.
       this.deps.log.debug(`meetings: settling at stop failed: ${messageOf(error)}`)
@@ -397,7 +496,8 @@ export class Meetings {
   }
 
   private start(record: MeetingRecord): void {
-    const run: Run = { record, abort: new AbortController(), done: Promise.resolve() }
+    const run: Run = { record, abort: new AbortController(), done: Promise.resolve(), audioAt: 0, audioFinal: false }
+    run.transcript = this.transcriberFor(run)
     this.runs.set(record.meetingId, run)
     run.done = this.drive(run)
       .catch((error: unknown) => {
@@ -408,6 +508,7 @@ export class Meetings {
       .then(() => undefined)
       .finally(async () => {
         if (!run.ending) await run.conn?.close().catch(() => undefined)
+        if (!run.ending) await this.completeTranscript(run, { discard: false })
         if (this.runs.get(record.meetingId) === run) this.runs.delete(record.meetingId)
       })
   }
@@ -440,7 +541,7 @@ export class Meetings {
       const started = await this.call(run, COMPUTER_MEETING_START_TOOL, startArgs)
       if (run.ending) return
       if (started.ok) {
-        if (!(await this.apply(run, started.status))) return
+        if ((await this.apply(run, started.status)) !== 'live') return
         break
       }
       if (started.definite || this.deps.now() - answeredAt > lostAfter) {
@@ -458,7 +559,11 @@ export class Meetings {
       if (run.ending) return
       if (polled.ok) {
         answeredAt = this.deps.now()
-        if (!(await this.apply(run, polled.status))) return
+        const live = await this.apply(run, polled.status)
+        if (live === 'gone') return
+        // Audio is read while in the call, and once it ends the rest of it, until the desktop says there is no more.
+        if (record.joinedAt !== null) await this.pullAudio(run, live === 'final' ? 'tail' : 'live', () => !!run.ending)
+        if (live === 'final') return
         continue
       }
       // A refused renewal is the grant lapsing: the Computer's controls or the agent's access ended it.
@@ -473,8 +578,18 @@ export class Meetings {
     }
   }
 
-  // One call to the desktop's meeting tools; the connection is opened on first use and dropped after a failed call.
+  // One status call to the desktop's meeting tools.
   private async call(run: Run, name: string, args: Record<string, unknown>): Promise<CallOutcome> {
+    const outcome = await this.invoke(run, name, args)
+    return outcome.ok ? outcomeOf(outcome.raw, run.record.meetingId) : outcome
+  }
+
+  // One call to the desktop's meeting tools; the connection is opened on first use and dropped after a failed call.
+  private async invoke(
+    run: Run,
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<{ ok: true; raw: unknown } | Extract<CallOutcome, { ok: false }>> {
     const { record } = run
     let conn = run.conn
     try {
@@ -490,7 +605,7 @@ export class Meetings {
         })
         run.conn = conn
       }
-      return outcomeOf(await conn.call(name, args, CALL_TIMEOUT_MS), record.meetingId)
+      return { ok: true, raw: await conn.call(name, args, CALL_TIMEOUT_MS) }
     } catch (error) {
       if (conn && run.conn === conn) {
         run.conn = undefined
@@ -517,19 +632,120 @@ export class Meetings {
     }
   }
 
-  // Record a status from the desktop; false once the meeting is final, here or in the store.
-  private async apply(run: Run, status: MeetingStatus): Promise<boolean> {
+  // Record a status from the desktop: `final` once it ended, `gone` when the store no longer holds it live.
+  private async apply(run: Run, status: MeetingStatus): Promise<'live' | 'final' | 'gone'> {
     const { record } = run
     const progress = progressOf(status)
     const updated = await this.deps.records().progress(record.meetingId, progress, this.deps.now())
     if (!updated) {
       // Settled elsewhere (a pool takeover) or deleted with its session or agent: nothing follows it, so it is left.
-      await this.leaveDesktop(run)
-      return false
+      run.transcript?.abandon()
+      await this.leaveDesktop(run, false)
+      return 'gone'
     }
     Object.assign(record, progress)
     if (status.state === 'failed') await this.told(record)
-    return isLiveMeetingState(status.state)
+    return isLiveMeetingState(status.state) ? 'live' : 'final'
+  }
+
+  // A transcriber for a meeting this daemon transcribes; undefined without transcription.
+  private transcriberFor(run: Run): MeetingTranscriber | undefined {
+    const port = this.deps.transcription
+    if (!port) return undefined
+    const { record } = run
+    const glossary = transcriptionGlossary(record, this.deps.agentName(record.agentId))
+    return new MeetingTranscriber({
+      meetingId: record.meetingId,
+      append: (row) => this.deps.records().appendTranscript(row),
+      credentials: (fresh) => this.transcriptionCredentials(record.agentId, fresh),
+      transcribe: (credentials, audio, signal) => port.transcribe(credentials, audio, glossary, signal),
+      joinedAt: () => record.joinedAt,
+      // A missing or refused key ends the meeting; its notes cover what was transcribed (§8).
+      fatal: (detail) =>
+        void this.end(record, run, { state: 'failed', reason: 'transcription_failed', detail }).catch(
+          (error: unknown) => this.deps.log.warn(`meetings: ${record.meetingId} ending failed: ${messageOf(error)}`)
+        ),
+      now: () => this.deps.now(),
+      sleep: (ms, signal) => (this.deps.sleep ?? abortableSleep)(ms, signal),
+      log: this.deps.log
+    })
+  }
+
+  // The agent's transcription key, kept a few minutes so a Control Plane outage does not stop a meeting's transcript.
+  private async transcriptionCredentials(agentId: string, fresh: boolean): Promise<ProviderCredential | null> {
+    const port = this.deps.transcription
+    if (!port) return null
+    const known = this.transcriptionKeys.get(agentId)
+    if (known && !fresh && this.deps.now() - known.at < TRANSCRIPTION_CREDENTIAL_TTL_MS) return known.credentials
+    try {
+      const credentials = await port.credentials(agentId)
+      this.transcriptionKeys.set(agentId, { credentials, at: this.deps.now() })
+      return credentials
+    } catch (error) {
+      if (known?.credentials) return known.credentials
+      throw error
+    }
+  }
+
+  // Read the meeting's audio for its transcript: every 10 s while live, or after it ended until the desktop has no more.
+  private async pullAudio(run: Run, mode: 'live' | 'tail', interrupted: () => boolean = () => false): Promise<void> {
+    const transcript = run.transcript
+    if (!transcript || run.audioFinal) return
+    const now = this.deps.now()
+    if (mode === 'live' && now - run.audioAt < (this.deps.audioMs ?? MEETING_AUDIO_MS)) return
+    run.audioAt = now
+    const deadline = now + TAIL_MS
+    const sleep = this.deps.sleep ?? abortableSleep
+    for (let reads = 1; ; reads++) {
+      // The poll loop's reads stop once a leave takes over; the leave reads the tail itself.
+      if (interrupted()) return
+      const read = await this.invoke(run, COMPUTER_MEETING_AUDIO_TOOL, {
+        meetingId: run.record.meetingId,
+        after: transcript.lastSeq
+      })
+      const audio = read.ok ? audioOf(read.raw, run.record.meetingId) : undefined
+      if (audio) {
+        transcript.receive(audio)
+        if (audio.final) {
+          run.audioFinal = true
+          return
+        }
+      }
+      const full = audio?.chunks.length === MEETING_AUDIO_CHUNKS_MAX
+      if (mode === 'live') {
+        if (!full || reads >= CATCH_UP_READS) return
+        continue
+      }
+      if ((!read.ok && read.definite) || this.deps.now() >= deadline || this.stopping.signal.aborted) return
+      // The desktop still encodes the last chunk, or holds more than one reply.
+      if (!full) await sleep(TAIL_POLL_MS, this.stopping.signal)
+    }
+  }
+
+  // The meeting is over here: its transcript is finished, and if it reached the call its notes are owed (§6).
+  private async completeTranscript(run: Run, opts: { discard: boolean }): Promise<void> {
+    run.completing ??= (async () => {
+      await run.transcript?.finish(opts)
+      if (!run.transcript) return
+      // The stored record decides: a leave settles its own copy, and a record gone or still live owes nothing.
+      const record = await this.deps.records().get(run.record.agentId, run.record.meetingId)
+      if (!record || record.joinedAt === null || isLiveMeetingState(record.state)) return
+      await this.deps.records().transcriptComplete(record, this.deps.now())
+      this.deps.transcriptDone?.(record)
+    })().catch((error: unknown) =>
+      this.deps.log.warn(`meetings: ${run.record.meetingId} transcript not completed: ${messageOf(error)}`)
+    )
+    await run.completing
+  }
+
+  // Meetings that ended without this daemon finishing their transcript: their notes run over what was stored.
+  private async completeUnfinished(filter: { ownerId?: string; notOwnerId?: string; agentIds?: readonly string[] }) {
+    const since = this.deps.now() - MEETING_NOTES_MAX_AGE_MS
+    for (const record of await this.deps.records().uncompleted({ ...filter, since })) {
+      if (this.runs.has(record.meetingId)) continue
+      await this.deps.records().transcriptComplete(record, this.deps.now())
+      this.deps.transcriptDone?.(record)
+    }
   }
 
   // Leave or settle a meeting this daemon may be running, then record how it ended.
@@ -538,20 +754,25 @@ export class Meetings {
     if (run.ending) return await run.ending
     run.ending = (async () => {
       run.abort.abort()
+      // A meeting whose transcription failed, or a daemon stopping, reads no more audio.
+      const tail = !this.stopped && !(final.state === 'failed' && final.reason === 'transcription_failed')
+      if (!tail) run.transcript?.stop()
       await within(run.done, LEAVE_WAIT_MS)
-      const left = await this.leaveDesktop(run)
+      const left = await this.leaveDesktop(run, tail)
       const ended: Final =
         final.state === 'ended' && left && !left.ok
           ? { state: 'ended', detail: `The Computer did not confirm leaving: ${left.detail}` }
           : final
       await this.settle(record, ended, notify, left?.ok ? left.status : undefined)
+      await this.completeTranscript(run, { discard: !tail })
     })()
     await run.ending
   }
 
-  // Ask the desktop to leave; undefined when the join never reached it.
-  private async leaveDesktop(run: Run): Promise<CallOutcome | undefined> {
+  // Ask the desktop to leave, then with `tail` read the audio it still holds.
+  private async leaveDesktop(run: Run, tail: boolean): Promise<CallOutcome | undefined> {
     const outcome = await this.call(run, COMPUTER_MEETING_LEAVE_TOOL, { meetingId: run.record.meetingId })
+    if (tail && run.record.joinedAt !== null) await this.pullAudio(run, 'tail')
     await run.conn?.close().catch(() => undefined)
     run.conn = undefined
     return outcome
@@ -651,6 +872,23 @@ function outcomeOf(raw: unknown, meetingId: string): CallOutcome {
       detail: 'The Computer answered with a status this daemon cannot read.'
     }
   return { ok: true, status: parsed.data }
+}
+
+// A `meeting_audio` reply for this meeting, else undefined.
+function audioOf(raw: unknown, meetingId: string): MeetingAudio | undefined {
+  const result = (raw ?? {}) as { isError?: unknown; structuredContent?: unknown; content?: unknown }
+  if (result.isError === true) return undefined
+  let body: unknown = result.structuredContent
+  const first = Array.isArray(result.content) ? (result.content[0] as { type?: unknown; text?: unknown }) : undefined
+  if (body === undefined && first?.type === 'text' && typeof first.text === 'string') {
+    try {
+      body = JSON.parse(first.text)
+    } catch {
+      return undefined
+    }
+  }
+  const parsed = MeetingAudio.safeParse(body)
+  return parsed.success && parsed.data.meetingId === meetingId ? parsed.data : undefined
 }
 
 // Wait for the work, or no longer than `ms`.
