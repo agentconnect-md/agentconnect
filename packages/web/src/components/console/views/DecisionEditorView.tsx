@@ -134,13 +134,37 @@ function questionFrom(draft: Draft): DecisionQuestion {
   }
 }
 
-function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+// A label names only its input via htmlFor; button groups keep a plain span so a click on it presses nothing.
+function Field({
+  label,
+  htmlFor,
+  hint,
+  children
+}: {
+  label: string
+  htmlFor?: string
+  hint?: ReactNode
+  children: ReactNode
+}) {
   return (
-    <label className="fld">
-      <span className="fldlbl">{label}</span>
+    <div className="fld">
+      {htmlFor ? (
+        <label className="fldlbl" htmlFor={htmlFor}>
+          {label}
+        </label>
+      ) : (
+        <span className="fldlbl">{label}</span>
+      )}
       {children}
-      {hint && <span className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--text-tertiary)">{hint}</span>}
-    </label>
+      {hint && (
+        <span
+          id={htmlFor ? `${htmlFor}-hint` : undefined}
+          className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--text-tertiary)"
+        >
+          {hint}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -722,8 +746,9 @@ function DecisionEditor() {
 
           <fieldset disabled={!editable || saving} className="card min-w-0 flex flex-col gap-[15px] p-4">
             <div className="grid grid-cols-1 gap-3 desktop:grid-cols-2">
-              <Field label={t('name')}>
+              <Field label={t('name')} htmlFor={`${fid}-name`}>
                 <input
+                  id={`${fid}-name`}
                   value={draft.name}
                   onChange={(event) => patch({ name: event.target.value })}
                   placeholder={t('namePlaceholder')}
@@ -757,8 +782,10 @@ function DecisionEditor() {
               />
             </Field>
 
-            <Field label={t('instructions')} hint={t('instructionsHelp')}>
+            <Field label={t('instructions')} htmlFor={`${fid}-instructions`} hint={t('instructionsHelp')}>
               <textarea
+                id={`${fid}-instructions`}
+                aria-describedby={`${fid}-instructions-hint`}
                 value={draft.instructions}
                 rows={3}
                 onChange={(event) => patch({ instructions: event.target.value })}

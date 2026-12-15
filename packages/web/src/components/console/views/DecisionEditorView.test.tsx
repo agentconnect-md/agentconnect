@@ -200,6 +200,21 @@ describe('DecisionEditorView', () => {
     expect(byText('Create')).toBeTruthy()
   })
 
+  it('names each field by its label alone and keeps hints and errors out of the name', async () => {
+    await render()
+    await click(byText('Create'))
+    const name = document.body.querySelector<HTMLInputElement>('input[placeholder="Request type"]')!
+    const instructions = document.body.querySelector<HTMLTextAreaElement>(
+      'textarea[placeholder="Ask one question about the latest message."]'
+    )!
+    expect([...(name.labels ?? [])].map((label) => label.textContent)).toEqual(['Name'])
+    expect([...instructions.labels].map((label) => label.textContent)).toEqual(['Instructions'])
+    expect(document.getElementById(instructions.getAttribute('aria-describedby')!)?.textContent).toContain(
+      'Earlier messages are included automatically.'
+    )
+    expect(document.body.querySelector('label button')).toBeNull()
+  })
+
   it('refuses to save without a question to ask', async () => {
     await render()
     await click(byText('Create'))
