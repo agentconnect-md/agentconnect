@@ -45,6 +45,13 @@ describe('session message display', () => {
     expect(notes[0]).toContain('You are the task receiving this request')
     expect(notes[1]).toContain('Your final response is automatically returned')
     for (const note of notes) expect(input.turnBody.prompt).toContain(note)
+    // A task answering in the thread the input was asked in is told that thread is public and nothing returns.
+    const inThread = renderedSessionMessageInput(
+      { ...view, kind: 'taskInput', coordinatorTaskInput: true, answersWhereAsked: true },
+      'Answer privately.'
+    )
+    expect(inThread.turnBody.prompt).toContain('Your final response is posted in this thread')
+    expect(inThread.turnBody.prompt).not.toContain('automatically returned')
     const ordinary = renderedSessionMessageInput({ ...view, kind: 'taskInput' }, 'Do the work')
     expect(ordinary.turnBody.prompt).not.toContain('coordinator')
     expect(ordinary.turnBody.prompt).toContain('Send progress, a question, or your result')
