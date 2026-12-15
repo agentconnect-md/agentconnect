@@ -37,6 +37,8 @@ import type {
   AgentIcon,
   AgentMemoryBinding,
   AgentComputerSetting,
+  AgentMeetingsSetting,
+  MeetingAcknowledgement,
   AssistantModePolicy,
   AssistantOnboarding,
   AssistantOnboardingHints,
@@ -2118,6 +2120,8 @@ export interface UpdateAgentInput {
   knowledgeEntryIds?: string[] // ids of this organization's entries; [] under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
   computerUse?: AgentComputerSetting | null // the managed computer mode (computer-use.md §4.1); replaced wholesale, null clears
+  meetings?: AgentMeetingsSetting | null // meeting-notetaker.md §8: replaced wholesale, its acknowledgement kept; null clears the rest
+  meetingsAcknowledgement?: MeetingAcknowledgement // the one-time notice confirmed by this write, recorded only on a first switch-on
   execution?: string // the strategy slug, resolved by the route against the placement's table
   /** Widen an existing App-backed GitHub workspace from read to write. */
   gitAccess?: 'write'
@@ -2226,6 +2230,7 @@ export interface AgentRecord {
   knowledgeEntryIds: string[] // organization_knowledge ids chosen for it; kept but not read under 'all'
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
   computerUse?: AgentComputerSetting // from runtimeOverrides.computerUse: the managed mode only, access lives on each Computer
+  meetings?: AgentMeetingsSetting // from runtimeOverrides.meetings (meeting-notetaker.md §8); shown and projected only while the switch is on
   execution: string // the strategy slug sessions run in (session-executors.md §5)
   lastModifiedAt: Date // last human edit (create/PATCH); defaults to createdAt
   lastModifiedBy: AgentCreator | null // WebUI user who last edited it; null ⇒ never edited by a human

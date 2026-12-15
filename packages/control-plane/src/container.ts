@@ -1047,7 +1047,8 @@ export function buildContainer(
     // Each agent's organization GitHub App, whose bot its commits are attributed to.
     repos.githubApp,
     // The MCP providers each agent is restricted on, dropped from the spec an older daemon receives.
-    repos.agentMcpToolPolicy
+    repos.agentMcpToolPolicy,
+    config.MEETINGS_ENABLED
   )
 
   // Browser webchat token mint/verify (§10, A4): a short-lived HS256 JWT bound to
@@ -1560,7 +1561,14 @@ export function buildContainer(
     },
     stunUrls: externalStun ? () => Promise.resolve(externalStun) : () => relayRoster.stunUrls(),
     onUse: (computerId) => computerPool?.touch(computerId),
-    viewerQuota: computerPlan
+    viewerQuota: computerPlan,
+    // Meeting tokens follow the agent's Meetings setting, and only while the switch is on (meeting-notetaker.md §8.1).
+    ...(config.MEETINGS_ENABLED
+      ? {
+          meetingsOf: async (orgId: OrgId, agentId: string) =>
+            (await repos.agent.get(orgId, AgentId(agentId)))?.meetings
+        }
+      : {})
   })
   // Cloud compute starts ask the key server first (key-server.md §2.3); unset ⇒ no standing gate.
   const orgStanding: OrgStanding | undefined =
@@ -4058,6 +4066,7 @@ export function buildContainer(
     pullRequestFeedback: sessionPullRequestFeedback,
     followUpWatch,
     ...(config.CAPABILITY_REQUESTS_ENABLED ? { capabilityRequests } : {}),
+    meetingsEnabled: config.MEETINGS_ENABLED,
     agentCrons,
     codeHostFeedback,
     events,

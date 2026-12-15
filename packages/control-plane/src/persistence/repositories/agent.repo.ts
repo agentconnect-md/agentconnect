@@ -6,6 +6,7 @@ import { Prisma } from '../../generated/prisma/client.js'
 import type { Agent, PrismaClient, User } from '../../generated/prisma/client.js'
 import {
   AgentComputerSetting,
+  type AgentMeetingsSetting,
   AgentMemoryBinding,
   AssistantOnboarding,
   type AssistantModePolicy,
@@ -75,6 +76,7 @@ import {
   assistantOnboardingForEdit,
   StoredAssistantModePolicyRow
 } from '../../agents/assistant-mode.js'
+import { MeetingsNoticeRequired, meetingsSettingOf, resolveMeetingsSetting } from '../../agents/meetings.js'
 import { PgHookRepo } from './hook.repo.js'
 import { joinGiteaBindingFence } from './gitea-binding-fence.js'
 import { joinAzureDevOpsBindingFence } from './azure-devops-binding-fence.js'
@@ -266,6 +268,8 @@ type RuntimeOverrides = {
   memory?: AgentMemoryBinding
   // The managed computer mode (computer-use.md §4.1); which Computers it may use lives on each Computer.
   computerUse?: AgentComputerSetting
+  // The Meetings setting (meeting-notetaker.md §8), its write-once acknowledgement included.
+  meetings?: AgentMeetingsSetting
 }
 
 function overridesOf(a: Agent): RuntimeOverrides {
@@ -402,6 +406,7 @@ function toRecord(a: AgentWithUsers): AgentRecord {
   const assistantMode = assistantModeOf(a.assistantMode)
   const assistantOnboarding = assistantOnboardingOf(a.assistantOnboarding)
   const computerUse = computerUseOf(ov.computerUse)
+  const meetings = meetingsSettingOf(ov.meetings)
   return {
     id: AgentId(a.id),
     orgId: OrgId(a.orgId),
@@ -436,6 +441,7 @@ function toRecord(a: AgentWithUsers): AgentRecord {
     ...(assistantMode ? { assistantMode } : {}),
     ...(assistantOnboarding ? { assistantOnboarding } : {}),
     ...(computerUse ? { computerUse } : {}),
+    ...(meetings ? { meetings } : {}),
     status: a.status as AgentRecord['status'],
     placementKind: a.placementKind,
     daemonId: a.daemonId ? DaemonId(a.daemonId) : null,
@@ -715,6 +721,7 @@ export class PgAgentRepo implements AgentRepo {
       patch.apiGates !== undefined ||
       patch.memory !== undefined ||
       patch.computerUse !== undefined ||
+      patch.meetings !== undefined ||
       opts?.memoryHome !== undefined
     ) {
       // Row-lock the read: overrides are ONE JsonB bag, so the read-merge-write
@@ -839,6 +846,17 @@ export class PgAgentRepo implements AgentRepo {
       if (patch.computerUse !== undefined) {
         if (patch.computerUse === null) delete next.computerUse
         else next.computerUse = patch.computerUse
+      }
+      // Judged against the locked row, so two first switch-ons cannot both record an acknowledgement.
+      if (patch.meetings !== undefined) {
+        const change = resolveMeetingsSetting(
+          meetingsSettingOf(cur?.meetings),
+          patch.meetings,
+          patch.meetingsAcknowledgement
+        )
+        if (change.kind === 'refused') throw new MeetingsNoticeRequired()
+        if (change.kind === 'clear') delete next.meetings
+        else next.meetings = change.setting
       }
       // The managed home is decided here, against the locked binding (memory-evolution.md §3.2.1): a completion
       // `memory/home/migrated` recorded since the caller read the agent is what this write sees, not the caller's copy.

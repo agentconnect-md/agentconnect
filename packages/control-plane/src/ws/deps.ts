@@ -155,6 +155,8 @@ export interface DaemonWsDeps {
   sessionAdmission?: Pick<OrgSessionPolicyRepo, 'admit' | 'sessionMayAct'>
   /** Reads the served orgs' history retention for `register/ok` (org-session-policy.md, History retention); absent ⇒ the field is never sent. */
   orgHistoryRetention?: Pick<OrgSessionPolicyRepo, 'historyRetention'>
+  /** The meeting notetaker switch (meeting-notetaker.md §8.1): `register/ok` advertises `meetings-v1` only when true. */
+  meetingsEnabled?: boolean
   /** The install's reclaim switch, sent beside that snapshot to a daemon that reads it (org-session-policy.md, Reclaim); absent ⇒ off. */
   orgHistoryReclaim?: boolean
   /** Resolves a webchat conversation's owning user for session-visibility ingest

@@ -132,6 +132,11 @@ const CoreConfigShape = {
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
+  // The meeting notetaker (meeting-notetaker.md §8.1): 'true' serves the agent Meetings setting and meeting grants; the console flag `meetings` shows it.
+  MEETINGS_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   // How long an ephemeral managed computer may sit idle before it is reclaimed, pod and volume.
   COMPUTER_POOL_EPHEMERAL_IDLE_SEC: z.coerce.number().int().min(60).max(86_400).default(600),
   // How long a per-agent or manual managed computer may sit idle before it sleeps, its volume kept.

@@ -259,6 +259,12 @@ spec:
             # Capability requests: daemons offer agents requestCapability (capability-requests.md); on unless turned off.
             - name: CAPABILITY_REQUESTS_ENABLED
               value: {{ ternary "true" "false" (ne .Values.features.capabilityRequests false) | quote }}
+            {{- if hasKey $.Values.controlPlane.extraEnv "MEETINGS_ENABLED" }}
+            {{- fail "controlPlane.extraEnv.MEETINGS_ENABLED collides with the features block: flip features.meetings instead" }}
+            {{- end }}
+            # The meeting notetaker (meeting-notetaker.md §8.1); off unless features.meetings turns it on with the console flag.
+            - name: MEETINGS_ENABLED
+              value: {{ ternary "true" "false" (eq .Values.features.meetings true) | quote }}
             {{- if hasKey $.Values.controlPlane.extraEnv "AC_COMPUTER_PLAN" }}
             {{- fail "controlPlane.extraEnv.AC_COMPUTER_PLAN collides with the chart-owned computerPlan values" }}
             {{- end }}

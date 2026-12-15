@@ -30,6 +30,7 @@ import { handleComputerChannelGrant } from '../../src/ws/handlers/computer-chann
 import type { DaemonConnection } from '../../src/ws/connection.js'
 import type { DaemonWsDeps } from '../../src/ws/deps.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
+import { AgentId } from '../../src/domain/ids.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const PEPPER = 'computer-channel-pepper-0123456789abcdefghij'
@@ -151,7 +152,7 @@ async function relayVerify(relay: WebSocket, credential: string, computerId: str
 }
 
 // An agent daemon's end of the daemon wire, answered by the handler directly with the CP's own grant service.
-function agentDaemon(daemonId = DAEMON) {
+function agentDaemon(daemonId = DAEMON, meetings = false) {
   const replies: Array<{ type: string; payload: unknown }> = []
   const conn = {
     daemonId,
@@ -173,17 +174,26 @@ function agentDaemon(daemonId = DAEMON) {
       new PgComputerRepo(prisma),
       new ComputerChannelKeys(PEPPER, 300),
       systemClock,
-      { staleAfterMs: 45_000, relays: async () => [] }
+      {
+        staleAfterMs: 45_000,
+        relays: async () => [],
+        ...(meetings
+          ? {
+              meetingsOf: async (orgId, agentId) =>
+                (await new PgAgentRepo(prisma).get(orgId, AgentId(agentId)))?.meetings
+            }
+          : {})
+      }
     )
   } as unknown as DaemonWsDeps
   return {
-    async grant(computerId: string, sessionId = SESSION, agentId = AGENT) {
+    async grant(computerId: string, sessionId = SESSION, agentId = AGENT, meetingId?: string) {
       const frame = {
         v: 1,
         id: randomUUID(),
         ts: new Date().toISOString(),
         type: 'computer-channel/grant',
-        payload: { computerId, agentId, sessionId }
+        payload: { computerId, agentId, sessionId, ...(meetingId ? { meetingId } : {}) }
       } as AnyFrame
       await handleComputerChannelGrant(frame, conn, deps)
       return replies.at(-1)!
@@ -262,6 +272,64 @@ describe('Computer data-plane credentials', () => {
     })
     expect(ungranted.statusCode).toBe(200)
     expect((await agentDaemon().grant(computerId)).payload).toMatchObject({ code: 'denied' })
+    desktop.ws.close()
+  })
+
+  it('grants a meeting token only for the Computer the Meetings setting picks, once its desktop reports meetings', async () => {
+    await seedDaemon(prisma, DAEMON)
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    const { app, base } = await start()
+    const { computerId, apiKey } = await registerComputer(app, [AGENT], 'container')
+    const desktop = await connectDesktop(base, apiKey)
+    const meetingId = randomUUID()
+    const setting = { enabled: true, location: { kind: 'computer', computerId }, notes: true }
+    await prisma.agent.update({ where: { id: AGENT }, data: { runtimeOverrides: { meetings: setting } } })
+    const meetingGrant = () => agentDaemon(DAEMON, true).grant(computerId, SESSION, AGENT, meetingId)
+
+    // The switch off never grants one; on, a desktop that has not reported meetings is refused too.
+    expect((await agentDaemon().grant(computerId, SESSION, AGENT, meetingId)).payload).toMatchObject({
+      granted: false,
+      code: 'denied'
+    })
+    expect((await meetingGrant()).payload).toMatchObject({
+      granted: false,
+      code: 'denied',
+      message: 'this computer cannot join meetings'
+    })
+
+    // The heartbeat capability is stored like the others and shown on the Computer.
+    desktop.ws.send(
+      JSON.stringify(
+        buildComputerCpFrame('computer/heartbeat', { status: 'online', capabilities: { viewer: true, meeting: true } })
+      )
+    )
+    await expect
+      .poll(
+        async () =>
+          (await app.http.inject({ method: 'GET', url: `${ORG}/computers/${computerId}` })).json().capabilities?.meeting
+      )
+      .toBe(true)
+
+    const reply = await meetingGrant()
+    expect(reply.payload).toMatchObject({ granted: true, mode: 'control' })
+    const { token } = reply.payload as { token: string }
+    const key = Buffer.from(desktop.auth.credential.key, 'base64url')
+    const claims = verifyComputerChannelToken(token, {
+      aud: 'mcp',
+      computerId,
+      key: (kid) => (kid === desktop.auth.credential.keyId ? key : undefined),
+      now: Date.now()
+    })
+    expect(claims).toMatchObject({ mtg: meetingId, ses: SESSION, agt: AGENT })
+    expect(claims).not.toHaveProperty('br')
+    expect(claims).not.toHaveProperty('sh')
+
+    // A setting that picks the daemon grants no meeting token on this Computer.
+    await prisma.agent.update({
+      where: { id: AGENT },
+      data: { runtimeOverrides: { meetings: { ...setting, location: { kind: 'daemon' } } } }
+    })
+    expect((await meetingGrant()).payload).toMatchObject({ granted: false, code: 'denied' })
     desktop.ws.close()
   })
 })

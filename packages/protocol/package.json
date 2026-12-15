@@ -59,6 +59,12 @@
       "import": "./dist/computer-browser.js",
       "default": "./dist/computer-browser.js"
     },
+    "./meetings": {
+      "development": "./src/meetings.ts",
+      "types": "./dist/meetings.d.ts",
+      "import": "./dist/meetings.js",
+      "default": "./dist/meetings.js"
+    },
     "./computer-form-fill": {
       "development": "./src/computer-form-fill.ts",
       "types": "./dist/computer-form-fill.d.ts",

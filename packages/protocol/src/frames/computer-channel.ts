@@ -47,7 +47,9 @@ export type ComputerChannelRefusal = (typeof COMPUTER_CHANNEL_REFUSALS)[number]
 export const ComputerChannelGrantRequest = z.object({
   computerId: z.string().uuid(),
   agentId: z.string().uuid(),
-  sessionId: z.string().min(1).max(256)
+  sessionId: z.string().min(1).max(256),
+  // Behind `meetings-v1`: a token that reaches only this meeting's tools (meeting-notetaker.md §4.1); `sessionId` stays the session that started the join.
+  meetingId: z.string().uuid().optional()
 })
 export type ComputerChannelGrantRequest = z.infer<typeof ComputerChannelGrantRequest>
 

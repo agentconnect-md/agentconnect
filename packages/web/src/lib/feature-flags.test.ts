@@ -18,6 +18,7 @@ describe('featureFlagEnabled', () => {
     expect(featureFlagEnabled('daemon-pool')).toBe(false)
     // `managed` off is the SELF-HOSTED reading, which is what an unconfigured install is.
     expect(featureFlagEnabled('managed')).toBe(false)
+    expect(featureFlagEnabled('meetings')).toBe(false)
     setEnv('')
     expect(featureFlagEnabled('billing')).toBe(false)
     expect(featureFlagEnabled('daemon-pool')).toBe(false)
@@ -35,6 +36,13 @@ describe('featureFlagEnabled', () => {
     expect(featureFlagEnabled('managed')).toBe(false)
     setEnv('daemon-pool,managed')
     expect(featureFlagEnabled('managed')).toBe(true)
+  })
+
+  it('turns meetings on only when the deployment names it', () => {
+    setEnv('billing')
+    expect(featureFlagEnabled('meetings')).toBe(false)
+    setEnv('billing,meetings')
+    expect(featureFlagEnabled('meetings')).toBe(true)
   })
 
   it('reads a comma-separated list, tolerating spacing and case', () => {

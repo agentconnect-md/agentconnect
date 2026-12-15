@@ -176,6 +176,8 @@ features:
   repositoryDecision: false
   # Capability requests: agents ask for a setting or tool they lack and people complete it in the console; set false to turn the server side off.
   capabilityRequests: true
+  # The meeting notetaker (meeting-notetaker.md §8.1): the console's Meetings surfaces and the Control Plane's MEETINGS_ENABLED.
+  meetings: false
   # GitHub proxy-only on the pool: a pod's managed GitHub Git goes through the daemon's credential proxy, and no GitHub token reaches a pod's helper; false keeps the earlier helper path.
   githubGitProxy: true
 

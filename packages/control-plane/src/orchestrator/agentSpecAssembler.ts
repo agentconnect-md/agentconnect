@@ -29,6 +29,7 @@ import {
   type ChannelDecisionGate,
   type HookRoutingProjection,
   type ManagedSkillEntry,
+  type AgentMeetingsSpec,
   type AgentSpec,
   type GitCommitIdentity,
   agentComputerUseOf
@@ -57,6 +58,7 @@ import { withRestrictedMcpServers } from '../domain/daemon-features.js'
 import { codeHostProviders } from '../codehost/registry.js'
 import { githubAppBotIdentity } from '../github/config.js'
 import { resolveAgentIconUrl, type IconUrlBases } from '../agents/agent-icon.js'
+import { agentMeetingsSpecOf } from '../agents/meetings.js'
 import { hookRoutingProjection, routingMembers } from '../hooks/hook-routing.js'
 import { resolveAgentSkillEntries, type InvalidSkillSourceProjection } from './skillSource.js'
 import {
@@ -124,7 +126,9 @@ export class AgentSpecAssembler {
     // The organization GitHub Apps, for an agent's own commit identity; absent ⇒ every agent commits as the built-in App.
     private readonly githubApps?: Pick<GithubAppRepo, 'get'>,
     // The agent's per-tool MCP policies (mcp-tool-permissions.md §8); absent ⇒ no provider is restricted.
-    private readonly mcpToolPolicies?: Pick<AgentMcpToolPolicyRepo, 'listForAgent'>
+    private readonly mcpToolPolicies?: Pick<AgentMcpToolPolicyRepo, 'listForAgent'>,
+    // The deployment's meetings switch (meeting-notetaker.md §8.1); off, every spec ships `meetings: null`.
+    private readonly meetingsEnabled = false
   ) {}
 
   /** The enabled MCP providers this agent is restricted on, which an older daemon must not attach at all. */
@@ -410,7 +414,8 @@ export class AgentSpecAssembler {
       additionalInstallations,
       apiGates,
       computers,
-      gitCommitIdentity
+      gitCommitIdentity,
+      agentMeetingsSpecOf(this.meetingsEnabled, a.meetings, a)
     )
   }
 }
@@ -495,7 +500,9 @@ export function agentRecordToSpec(
   // The Computers whose agent access grants the agent, already derived by {@link AgentSpecAssembler.computersOf}.
   computers: readonly string[] = [],
   // The agent's own App bot, already resolved by {@link AgentSpecAssembler.gitCommitIdentityOf}.
-  gitCommitIdentity?: GitCommitIdentity
+  gitCommitIdentity?: GitCommitIdentity,
+  // Already decided by {@link agentMeetingsSpecOf} against the deployment's switch; null clears it daemon-side.
+  meetings: AgentMeetingsSpec | null = null
 ): AssembledAgentSpec {
   // Domain AgentWorkspace uses `gitBranch`; the wire AgentWorkspace uses `branch`.
   // The assembled spec always carries the host-neutral `git` arm; the per-peer
@@ -628,6 +635,8 @@ export function agentRecordToSpec(
     // The Notes setting (notes.md §6), always shipped.
     // Derived (computer-use.md §4.1): the granting Computers and the managed mode, or null so losing the last one replicates.
     computerUse: agentComputerUseOf(a.computerUse, computers),
+    // Value or null, so turning Meetings or the deployment's switch off replicates (meeting-notetaker.md §8.1).
+    meetings,
     // The strategy sessions run in (session-executors.md §5), always shipped.
     execution: a.execution,
     // Preset marker (preset-agents.md §3.1). Always shipped (definite record field)
