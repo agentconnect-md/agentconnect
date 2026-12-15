@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { AgentModelProvider } from '@agentconnect.md/protocol'
 import { ModelProviderField } from '@/components/console/ModelProviderField'
 import { useSavedModelSource } from '@/lib/use-saved-model-source'
@@ -149,6 +149,7 @@ export default function EditAgentModal({
   onFailed?: (message: string) => void
   onClose: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Agents.dialog')
   const acpRegistry = useAcpRegistry()
   const {
@@ -868,10 +869,13 @@ export default function EditAgentModal({
                   />
                 </div>
                 <div className="fld">
-                  <span className="fldlbl">{t('displayName')}</span>
+                  <label className="fldlbl" htmlFor={`${fid}-display-name`}>
+                    {t('displayName')}
+                  </label>
                   {/* Built-in preset agents keep their fixed brand identity — the CP
                       refuses the change too. */}
                   <input
+                    id={`${fid}-display-name`}
                     className="inp"
                     placeholder={t('displayNamePlaceholder')}
                     value={displayName}

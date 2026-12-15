@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { DaemonRow } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
@@ -12,6 +12,7 @@ import { DialogHeader } from '@/components/ui/Dialog'
 
 // The daemon's rename + retention + sharing editor: name and both retention windows PATCH (canEdit), visibility rides /sharing (canManageSharing); unchanged fields skip their write.
 export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow; onClose: () => void }) {
+  const fid = useId()
   const { renameDaemon, setDaemonSessionRetention, setDaemonWorkspaceRetention, saveSharing } = useConsoleData()
   const t = useTranslations('Daemons.dialog')
   const [name, setName] = useState(daemon.name)
@@ -49,8 +50,11 @@ export default function EditDaemonModal({ daemon, onClose }: { daemon: DaemonRow
       </DialogHeader>
       <div className="modalbody">
         <div className="fld">
-          <span className="fldlbl">{t('name')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-name`}>
+            {t('name')}
+          </label>
           <input
+            id={`${fid}-name`}
             className="inp"
             value={name}
             maxLength={64}

@@ -289,6 +289,7 @@ function ShareWithList({ selected, onToggle }: { selected: string[]; onToggle: (
           </span>
         ))}
         <input
+          aria-label={t('searchMembers')}
           ref={inputRef}
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -601,6 +602,7 @@ function AgentReaders({ selected, onToggle }: { selected: string[]; onToggle: (a
       <div className="flex items-center gap-[6px] border-b border-(--border-subtle) px-[11px] py-2">
         <Icon name="search" size={14} color="var(--text-tertiary)" className="flex-none" />
         <input
+          aria-label={t('searchAgents')}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={t('searchAgents')}

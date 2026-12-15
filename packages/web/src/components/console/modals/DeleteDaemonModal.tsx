@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import type { DaemonRow } from '@/lib/data'
@@ -12,6 +12,7 @@ import { DialogHeader } from '@/components/ui/Dialog'
 // drops its keys + unplaces its agents; the daemon binary keeps running on the host
 // until stopped there. The CP refuses (409) if the daemon raced back online.
 export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonRow; onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Daemons.deleteModal')
   const { deleteDaemon, agents } = useConsoleData()
   const [confirm, setConfirm] = useState('')
@@ -55,8 +56,11 @@ export default function DeleteDaemonModal({ daemon, onClose }: { daemon: DaemonR
           </div>
         )}
         <div className="fld mt-4">
-          <span className="fldlbl">{t('typeToConfirm', { daemon: daemon.name })}</span>
+          <label className="fldlbl" htmlFor={`${fid}-type-to-confirm`}>
+            {t('typeToConfirm', { daemon: daemon.name })}
+          </label>
           <input
+            id={`${fid}-type-to-confirm`}
             autoFocus
             value={confirm}
             disabled={busy}

@@ -325,6 +325,7 @@ export function AgentCallVisibility({
             />
           )}
           <input
+            aria-label={t('searchAgents')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onFocus={() => setOpen(true)}

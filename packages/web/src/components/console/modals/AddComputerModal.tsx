@@ -2,7 +2,7 @@
 
 // Add Computer (computer-use.md §3.6): mint a one-time registration token on open and wait for the desktop to come online.
 import { Tabs, TabList, TabTrigger, TabPanel } from '@/components/ui/Tabs'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import {
@@ -28,6 +28,7 @@ export const REGISTRATION_POLL_MS = 3000
 const KINDS: InstallKind[] = ['desktop', 'docker']
 
 export default function AddComputerModal({ onClose }: { onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Computers.add')
   const ago = useAgo()
   const router = useRouter()
@@ -233,10 +234,11 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
         )}
         {/* The name rides in the command, so it only counts until the desktop registers. */}
         <div className="fld mt-[14px]">
-          <span className="fldlbl">
+          <label className="fldlbl" htmlFor={`${fid}-name`}>
             {t('name')} <span className="font-normal text-(--text-tertiary)">· {t('optional')}</span>
-          </span>
+          </label>
           <input
+            id={`${fid}-name`}
             className="inp"
             value={name}
             maxLength={120}

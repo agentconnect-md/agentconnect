@@ -2,7 +2,7 @@
 
 // Owner-only Settings card for service accounts: org members that never sign in and act through keys an owner mints (daemon-api-key-auth.md §6).
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -114,6 +114,7 @@ function ServiceAccountFormModal({
   onClose: () => void
   onSaved: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Settings.serviceAccounts')
   const tRole = useTranslations('Settings.members.roles')
   const [name, setName] = useState(editing?.displayName ?? '')
@@ -162,8 +163,11 @@ function ServiceAccountFormModal({
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="flex flex-col gap-[6px]">
-            <span className="fldlbl">{editing ? t('displayName') : t('name')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-display-name`}>
+              {editing ? t('displayName') : t('name')}
+            </label>
             <input
+              id={`${fid}-display-name`}
               className="inp placeholder:text-(--text-tertiary)"
               placeholder={editing ? undefined : t('namePlaceholder')}
               value={name}

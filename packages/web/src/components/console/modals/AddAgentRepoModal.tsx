@@ -796,6 +796,7 @@ export default function AddAgentRepoModal({
                   onKeyDown={roveSearchList}
                 >
                   <input
+                    aria-label={t('searchRepository')}
                     className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}

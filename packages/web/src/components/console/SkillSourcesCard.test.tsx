@@ -365,6 +365,13 @@ describe('organization Skills library', () => {
     await act(async () => buttonWithText('Import from a Git URL', 'body').click())
 
     const inputs = () => [...host.querySelectorAll<HTMLInputElement>('.modalbody input.inp')]
+    expect(inputs().map((input) => [...input.labels!].map((label) => label.textContent))).toEqual([
+      ['Repository URL'],
+      ['Name'],
+      ['Ref (optional)'],
+      ['Subdir (optional)'],
+      ['Skills (optional)']
+    ])
     await typeInto(inputs()[0]!, 'http://git.example.test/ops/kit')
     expect(host.querySelector('.modalbody')?.textContent).toContain('Enter a plain https:// URL')
     expect(buttonWithText('Check repository', '.modalbody').disabled).toBe(true)
