@@ -4,7 +4,7 @@
 // Name, expiry, permission and agents are edited in place with the same secret; Regenerate alone reveals a new plaintext once (§6).
 // Self-contained: fetches `/me/keys` and renders its own scrim dialogs, so it drops into the Profile layouts and a service account's keys.
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -408,6 +408,7 @@ export function ApiKeyFormModal({
   onClose: () => void
   onSaved: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Profile')
   const [orgId, setOrgId] = useState(editing?.orgId ?? defaultOrgId ?? orgs[0]?.id ?? '')
   const [name, setName] = useState(editing?.name ?? defaultName ?? '')
@@ -513,8 +514,11 @@ export function ApiKeyFormModal({
                 />
               </div>
               <div className="flex flex-col gap-[6px]">
-                <span className="fldlbl">{t('apiKeys.nameOptional')}</span>
+                <label className="fldlbl" htmlFor={`${fid}-name-optional`}>
+                  {t('apiKeys.nameOptional')}
+                </label>
                 <input
+                  id={`${fid}-name-optional`}
                   className="inp placeholder:text-(--text-tertiary)"
                   placeholder={t('apiKeys.namePlaceholder')}
                   value={name}

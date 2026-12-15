@@ -642,6 +642,7 @@ export function RecordTextEditor({
       <DialogHeader>{title}</DialogHeader>
       <div className="modalbody">
         <textarea
+          aria-label={title}
           className="inp mn min-h-[280px] w-full resize-y py-3"
           value={text}
           onChange={(event) => setText(event.target.value)}

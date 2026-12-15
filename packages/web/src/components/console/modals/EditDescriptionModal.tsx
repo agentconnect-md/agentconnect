@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Agent } from '@/lib/data'
 import { fetchAgentDto } from '@/lib/api'
@@ -12,6 +12,7 @@ import { DialogHeader } from '@/components/ui/Dialog'
 // The Description card's dedicated editor (design: isEditDescModal) — description
 // left the Edit-agent form when it became its own card on the config tab.
 export default function EditDescriptionModal({ agent, onClose }: { agent: Agent; onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Agents.descriptionEdit')
   const { updateAgent } = useConsoleData()
   const [loaded, setLoaded] = useState(false)
@@ -62,8 +63,11 @@ export default function EditDescriptionModal({ agent, onClose }: { agent: Agent;
           </div>
         ) : (
           <div className="fld">
-            <span className="fldlbl">{t('description')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-description`}>
+              {t('description')}
+            </label>
             <textarea
+              id={`${fid}-description`}
               className="inp resize-y px-3 py-[10px] leading-[1.6]"
               rows={6}
               placeholder={t('placeholder')}

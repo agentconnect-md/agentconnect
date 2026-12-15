@@ -2,7 +2,7 @@
 // is the client boundary. Keeping the directive off this file avoids Next's
 // "props must be serializable" entry-file check on the onClose callback.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { AgentModelProvider, ChatActions } from '@agentconnect.md/protocol'
 import { ModelProviderField } from '@/components/console/ModelProviderField'
 import { useTranslations } from 'next-intl'
@@ -168,6 +168,7 @@ export default function AddAgentModal({
   /** Why a submitted create did not land, for the same reader — a failure the caller must hear too. */
   onFailed?: (message: string) => void
 }) {
+  const fid = useId()
   const t = useTranslations('Agents.dialog')
   const { createAgent, daemons, agents, memberSets } = useConsoleData()
   // Read once: a draft is the form's starting point, and re-seeding on a later render would undo
@@ -1078,8 +1079,11 @@ export default function AddAgentModal({
             </div>
             <div className="mt-[13px] grid grid-cols-1 gap-[14px] desktop:grid-cols-2">
               <div className="fld">
-                <span className="fldlbl">{t('name')}</span>
+                <label className="fldlbl" htmlFor={`${fid}-name`}>
+                  {t('name')}
+                </label>
                 <input
+                  id={`${fid}-name`}
                   className="inp mn"
                   placeholder={t('namePlaceholder')}
                   value={name}
@@ -1088,8 +1092,11 @@ export default function AddAgentModal({
                 />
               </div>
               <div className="fld">
-                <span className="fldlbl">{t('displayName')}</span>
+                <label className="fldlbl" htmlFor={`${fid}-display-name`}>
+                  {t('displayName')}
+                </label>
                 <input
+                  id={`${fid}-display-name`}
                   className="inp"
                   placeholder={t('displayNamePlaceholder')}
                   value={displayName}
@@ -1097,8 +1104,11 @@ export default function AddAgentModal({
                 />
               </div>
               <div className="fld desktop:col-span-2">
-                <span className="fldlbl">{t('description')}</span>
+                <label className="fldlbl" htmlFor={`${fid}-description`}>
+                  {t('description')}
+                </label>
                 <textarea
+                  id={`${fid}-description`}
                   className="inp resize-y px-3 py-[8px] leading-[1.5]"
                   rows={2}
                   placeholder={t('descriptionPlaceholder')}
@@ -1313,13 +1323,16 @@ export default function AddAgentModal({
               {wsMode === 'github' && ghEnabled === false && (
                 <>
                   <div className="fld desktop:col-span-2">
-                    <span className="fldlbl">{t('githubRepository')}</span>
+                    <label className="fldlbl" htmlFor={`${fid}-github-repository`}>
+                      {t('githubRepository')}
+                    </label>
                     <div className="inp relative min-w-0 pl-[10px]">
                       <span className="inline-flex min-w-0 flex-1 items-center gap-2">
                         <span className="imark h-4 w-4 border-0 bg-transparent">
                           <GithubMark color="var(--text-secondary)" />
                         </span>
                         <input
+                          id={`${fid}-github-repository`}
                           className="mn min-w-0 flex-1 border-0 bg-transparent font-mono text-[12.5px] font-medium leading-normal text-(--text-primary) outline-none"
                           placeholder={t('repositoryPlaceholder')}
                           value={repo}

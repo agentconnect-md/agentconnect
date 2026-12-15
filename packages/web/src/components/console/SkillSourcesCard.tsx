@@ -2,7 +2,7 @@
 
 // Skills library card: Git sources (shared-skills.md; GitHub, Git URL or skills.sh import) and managed bundles, with "private" and "trusted by URL" badges.
 
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
@@ -313,6 +313,7 @@ export function CreateSkillSourceModal({
   /** Why a submitted import did not land — a native card reports a refusal as well as a save. */
   onFailed?: (message: string) => void
 }) {
+  const fid = useId()
   const t = useTranslations('Tools.skills.create')
   const formT = useTranslations('Tools.skillSourceForm')
   const { createSkillSource } = useConsoleData()
@@ -372,8 +373,11 @@ export function CreateSkillSourceModal({
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('source')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-source`}>
+              {t('source')}
+            </label>
             <input
+              id={`${fid}-source`}
               className="inp mn"
               placeholder={formT('sourcePlaceholder')}
               value={source}
@@ -385,8 +389,11 @@ export function CreateSkillSourceModal({
             </span>
           </div>
           <div className="fld">
-            <span className="fldlbl">{t('name')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-name`}>
+              {t('name')}
+            </label>
             <input
+              id={`${fid}-name`}
               className="inp mn"
               placeholder={derivedName || 'platform-skills'}
               value={name}
@@ -396,8 +403,11 @@ export function CreateSkillSourceModal({
           </div>
           <div className="grid grid-cols-2 gap-[14px]">
             <div className="fld">
-              <span className="fldlbl">{t('refOptional')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-ref-optional`}>
+                {t('refOptional')}
+              </label>
               <input
+                id={`${fid}-ref-optional`}
                 className="inp mn"
                 placeholder={formT('refPlaceholder')}
                 value={ref}
@@ -405,8 +415,11 @@ export function CreateSkillSourceModal({
               />
             </div>
             <div className="fld">
-              <span className="fldlbl">{t('subdirOptional')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-subdir-optional`}>
+                {t('subdirOptional')}
+              </label>
               <input
+                id={`${fid}-subdir-optional`}
                 className="inp mn"
                 placeholder={formT('subdirPlaceholder')}
                 value={subDir}
@@ -415,8 +428,11 @@ export function CreateSkillSourceModal({
             </div>
           </div>
           <div className="fld">
-            <span className="fldlbl">{t('skillsOptional')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-skills-optional`}>
+              {t('skillsOptional')}
+            </label>
             <input
+              id={`${fid}-skills-optional`}
               className="inp mn"
               placeholder={t('skillsPlaceholder')}
               value={skills}
@@ -454,6 +470,7 @@ export function CreateGitUrlSkillSourceModal({
   onClose: () => void
   onCreated?: (created: SkillSourceDto) => void
 }) {
+  const fid = useId()
   const t = useTranslations('Tools.skills.gitCreate')
   const createT = useTranslations('Tools.skills.create')
   const formT = useTranslations('Tools.skillSourceForm')
@@ -553,8 +570,11 @@ export function CreateGitUrlSkillSourceModal({
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('source')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-source`}>
+              {t('source')}
+            </label>
             <input
+              id={`${fid}-source`}
               className="inp mn"
               placeholder={t('sourcePlaceholder')}
               value={source}
@@ -568,8 +588,11 @@ export function CreateGitUrlSkillSourceModal({
             </span>
           </div>
           <div className="fld">
-            <span className="fldlbl">{createT('name')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-name`}>
+              {createT('name')}
+            </label>
             <input
+              id={`${fid}-name`}
               className="inp mn"
               placeholder={derivedName || 'platform-skills'}
               value={name}
@@ -579,8 +602,11 @@ export function CreateGitUrlSkillSourceModal({
           </div>
           <div className="grid grid-cols-1 gap-[14px] desktop:grid-cols-2">
             <div className="fld">
-              <span className="fldlbl">{createT('refOptional')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-ref-optional`}>
+                {createT('refOptional')}
+              </label>
               <input
+                id={`${fid}-ref-optional`}
                 className="inp mn"
                 placeholder={formT('refPlaceholder')}
                 value={ref}
@@ -596,8 +622,11 @@ export function CreateGitUrlSkillSourceModal({
               )}
             </div>
             <div className="fld">
-              <span className="fldlbl">{createT('subdirOptional')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-subdir-optional`}>
+                {createT('subdirOptional')}
+              </label>
               <input
+                id={`${fid}-subdir-optional`}
                 className="inp mn"
                 placeholder={formT('subdirPlaceholder')}
                 value={subDir}
@@ -666,8 +695,11 @@ export function CreateGitUrlSkillSourceModal({
             </div>
           ) : (
             <div className="fld">
-              <span className="fldlbl">{createT('skillsOptional')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-skills-optional`}>
+                {createT('skillsOptional')}
+              </label>
               <input
+                id={`${fid}-skills-optional`}
                 className="inp mn"
                 placeholder={createT('skillsPlaceholder')}
                 value={skills}
@@ -699,6 +731,7 @@ export function CreateGitUrlSkillSourceModal({
 }
 
 function EditSkillSourceModal({ source: s, onClose }: { source: SkillSourceDto; onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Tools.skills.edit')
   const formT = useTranslations('Tools.skillSourceForm')
   const { updateSkillSource, saveSharing } = useConsoleData()
@@ -743,16 +776,21 @@ function EditSkillSourceModal({ source: s, onClose }: { source: SkillSourceDto; 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('source')}</span>
-            <input className="inp mn" value={source} onChange={(e) => setSource(e.target.value)} />
+            <label className="fldlbl" htmlFor={`${fid}-source`}>
+              {t('source')}
+            </label>
+            <input id={`${fid}-source`} className="inp mn" value={source} onChange={(e) => setSource(e.target.value)} />
             <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
               {t('nameLocked')}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-[14px]">
             <div className="fld">
-              <span className="fldlbl">{t('ref')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-ref`}>
+                {t('ref')}
+              </label>
               <input
+                id={`${fid}-ref`}
                 className="inp mn"
                 placeholder={formT('editRefPlaceholder')}
                 value={ref}
@@ -760,13 +798,23 @@ function EditSkillSourceModal({ source: s, onClose }: { source: SkillSourceDto; 
               />
             </div>
             <div className="fld">
-              <span className="fldlbl">{t('subdir')}</span>
-              <input className="inp mn" value={subDir} onChange={(e) => setSubDir(e.target.value)} />
+              <label className="fldlbl" htmlFor={`${fid}-subdir`}>
+                {t('subdir')}
+              </label>
+              <input
+                id={`${fid}-subdir`}
+                className="inp mn"
+                value={subDir}
+                onChange={(e) => setSubDir(e.target.value)}
+              />
             </div>
           </div>
           <div className="fld">
-            <span className="fldlbl">{t('skills')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-skills`}>
+              {t('skills')}
+            </label>
             <input
+              id={`${fid}-skills`}
               className="inp mn"
               placeholder={t('skillsPlaceholderEdit')}
               value={skills}

@@ -2,7 +2,7 @@
 
 // Edits the display name (PATCH /me) and photo, is display-only without a CP /me record, and deletes the account when sign-in is configured.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Avatar, Button, Icon } from '@/components/ui'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
@@ -21,6 +21,7 @@ import { applyMe, useProfile } from '@/lib/profile'
 import { DialogHeader } from '@/components/ui/Dialog'
 
 export default function EditProfileModal({ onClose }: { onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Profile')
   const { user, me } = useProfile()
   const [name, setName] = useState(me?.name ?? user.name)
@@ -165,9 +166,12 @@ export default function EditProfileModal({ onClose }: { onClose: () => void }) {
         </div>
         <div className="grid grid-cols-1 gap-[14px] min-[440px]:grid-cols-2">
           <div className="fld">
-            <span className="fldlbl">{t('fullName')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-full-name`}>
+              {t('fullName')}
+            </label>
             <div className="inp">
               <input
+                id={`${fid}-full-name`}
                 value={name}
                 onChange={(e) => {
                   setDirty(true)

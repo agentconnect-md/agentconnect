@@ -6,7 +6,7 @@
 // time they sign in with SSO; an existing user gains access immediately.
 
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { addMember, ApiError, type MemberRole } from '@/lib/api'
@@ -19,6 +19,7 @@ const dotOff =
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function InviteMembersModal({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
+  const fid = useId()
   const t = useTranslations('Settings.members.inviteDialog')
   const [role, setRole] = useState<MemberRole>('collaborator')
   const [raw, setRaw] = useState('')
@@ -72,9 +73,12 @@ export default function InviteMembersModal({ onClose, onAdded }: { onClose: () =
       </DialogHeader>
       <div className="modalbody">
         <div className="fld">
-          <span className="fldlbl">{t('emailAddresses')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-email-addresses`}>
+            {t('emailAddresses')}
+          </label>
           <div className="inp">
             <input
+              id={`${fid}-email-addresses`}
               className="mono min-w-0 flex-1 border-0 bg-transparent font-[inherit] normal-nums text-[12.5px] outline-none"
               value={raw}
               onChange={(e) => setRaw(e.target.value)}

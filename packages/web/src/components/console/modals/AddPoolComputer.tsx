@@ -1,7 +1,7 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
 // A `manual` computer from the deployment's pool (computer-use.md §10, §15.1): a name and who sees it; agents get it on their Tools tab.
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { createPoolComputer } from '@/lib/api'
@@ -12,6 +12,7 @@ import { Button, Icon } from '@/components/ui'
 import { DialogHeader } from '@/components/ui/Dialog'
 
 export default function AddPoolComputer({ onClose }: { onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Computers.add')
   const available = useComputerPool().data?.available === true
   const router = useRouter()
@@ -49,8 +50,11 @@ export default function AddPoolComputer({ onClose }: { onClose: () => void }) {
           {t('poolDescription')}
         </p>
         <div className="fld">
-          <span className="fldlbl">{t('poolName')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-pool-name`}>
+            {t('poolName')}
+          </label>
           <input
+            id={`${fid}-pool-name`}
             className="inp"
             value={name}
             maxLength={120}

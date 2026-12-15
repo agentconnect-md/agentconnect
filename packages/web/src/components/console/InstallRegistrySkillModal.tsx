@@ -13,7 +13,7 @@
 // The search is proxied by the CP (skills.sh sends no CORS headers) and never
 // persists anything — the create at the end is the only write.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import { useProfile } from '@/lib/profile'
@@ -70,6 +70,7 @@ export function InstallRegistrySkillModal({
   /** Why a submitted install did not land — a native card reports a refusal as well as a save. */
   onFailed?: (message: string) => void
 }) {
+  const fid = useId()
   const t = useTranslations('Tools.skills.registry')
   const { createSkillSource } = useConsoleData()
   const { me } = useProfile()
@@ -188,8 +189,16 @@ export function InstallRegistrySkillModal({
               </button>
             </div>
             <div className="fld">
-              <span className="fldlbl">{t('nameInLibrary')}</span>
-              <input className="inp mn" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
+              <label className="fldlbl" htmlFor={`${fid}-name-in-library`}>
+                {t('nameInLibrary')}
+              </label>
+              <input
+                id={`${fid}-name-in-library`}
+                className="inp mn"
+                value={name}
+                maxLength={64}
+                onChange={(e) => setName(e.target.value)}
+              />
               <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
                 {t.rich('installHint', {
                   command: () => (
@@ -203,8 +212,11 @@ export function InstallRegistrySkillModal({
         ) : (
           <>
             <div className="fld">
-              <span className="fldlbl">{t('searchLabel')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-search-label`}>
+                {t('searchLabel')}
+              </label>
               <input
+                id={`${fid}-search-label`}
                 className="inp"
                 placeholder={t('searchPlaceholder')}
                 value={q}

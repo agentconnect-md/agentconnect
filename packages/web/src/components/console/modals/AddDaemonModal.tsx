@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useConsoleData } from '@/lib/data-context'
 import { useProfile } from '@/lib/profile'
 import type { DaemonConnectDto } from '@/lib/api'
@@ -107,6 +107,7 @@ export default function AddDaemonModal({
   onDone?: (daemonId: string) => void
   registerDismiss: (handler: () => void) => () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Daemons.dialog')
   const ta = useTranslations('Daemons.approval')
   const router = useRouter()
@@ -279,10 +280,11 @@ export default function AddDaemonModal({
             and the visibility on Everyone to keep the org-wide default. Written on
             Done (see `finish`). */}
         <div className="fld mt-[14px]">
-          <span className="fldlbl">
+          <label className="fldlbl" htmlFor={`${fid}-name`}>
             {t('name')} <span className="font-normal text-(--text-tertiary)">· {t('optional')}</span>
-          </span>
+          </label>
           <input
+            id={`${fid}-name`}
             className="inp"
             value={name}
             maxLength={64}

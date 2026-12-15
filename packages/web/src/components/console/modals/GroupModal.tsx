@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { presentedDaemonStatus, type MemberSetRow } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { Button, Icon, Toggle } from '@/components/ui'
@@ -28,6 +28,7 @@ import { DialogHeader } from '@/components/ui/Dialog'
  * that machine's local config and is deliberately nothing the console can set.
  */
 export default function GroupModal({ group, onClose }: { group?: MemberSetRow; onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Daemons.dialog')
   const { createGroup, renameGroup, setGroupSpreadSessions, enrollInGroup, withdrawFromGroup, daemons } =
     useConsoleData()
@@ -84,8 +85,11 @@ export default function GroupModal({ group, onClose }: { group?: MemberSetRow; o
       </DialogHeader>
       <div className="modalbody">
         <div className="fld">
-          <span className="fldlbl">{t('name')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-name`}>
+            {t('name')}
+          </label>
           <input
+            id={`${fid}-name`}
             className="inp"
             placeholder={t('groupPlaceholder')}
             value={name}

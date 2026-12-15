@@ -14,7 +14,7 @@
 // create — never retrievable afterward. Self-contained (own create/edit/delete
 // dialogs in a scrim, like the API-keys card).
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import useSWR from 'swr'
 import { CompactToggleField } from '@/components/console/CompactToggleField'
 import { useConsoleData } from '@/lib/data-context'
@@ -487,6 +487,7 @@ export function CreateMcpProviderModal({
   /** Why a submitted registration did not land — a native card reports a refusal as well as a save. */
   onFailed?: (message: string) => void
 }) {
+  const fid = useId()
   const t = useTranslations('Tools.mcp.create')
   const { createMcpProvider } = useConsoleData()
   const { me } = useProfile()
@@ -547,8 +548,11 @@ export function CreateMcpProviderModal({
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('name')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-name`}>
+              {t('name')}
+            </label>
             <input
+              id={`${fid}-name`}
               className="inp mn"
               placeholder={t('namePlaceholder')}
               value={name}
@@ -558,8 +562,11 @@ export function CreateMcpProviderModal({
             />
           </div>
           <div className="fld">
-            <span className="fldlbl">{t('url')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-url`}>
+              {t('url')}
+            </label>
             <input
+              id={`${fid}-url`}
               className="inp mn"
               placeholder={t('urlPlaceholder')}
               value={url}
@@ -598,12 +605,14 @@ export function CreateMcpProviderModal({
               <summary className="fldlbl cursor-pointer">{t('advancedOauth')}</summary>
               <div className="mt-2 flex flex-col gap-2">
                 <input
+                  aria-label={t('clientIdPlaceholder')}
                   className="inp mn"
                   placeholder={t('clientIdPlaceholder')}
                   value={clientId}
                   onChange={(e) => setClientId(e.target.value)}
                 />
                 <input
+                  aria-label={t('clientSecretPlaceholder')}
                   className="inp mn"
                   placeholder={t('clientSecretPlaceholder')}
                   type="password"
@@ -654,6 +663,7 @@ export function EditMcpProviderModal({
   onSaved?: () => void
   onClose: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Tools.mcp.edit')
   const { updateMcpProvider, saveSharing } = useConsoleData()
   const [url, setUrl] = useState(provider.url)
@@ -733,15 +743,19 @@ export function EditMcpProviderModal({
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('name')}</span>
-            <input className="inp mn opacity-60" value={provider.name} readOnly disabled />
+            <label className="fldlbl" htmlFor={`${fid}-name`}>
+              {t('name')}
+            </label>
+            <input id={`${fid}-name`} className="inp mn opacity-60" value={provider.name} readOnly disabled />
             <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
               {t('nameLocked')}
             </span>
           </div>
           <div className="fld">
-            <span className="fldlbl">{t('url')}</span>
-            <input className="inp mn" value={url} onChange={(e) => setUrl(e.target.value)} />
+            <label className="fldlbl" htmlFor={`${fid}-url`}>
+              {t('url')}
+            </label>
+            <input id={`${fid}-url`} className="inp mn" value={url} onChange={(e) => setUrl(e.target.value)} />
           </div>
           {provider.auth === 'oauth2' ? (
             <OauthConnectionField provider={provider} />
@@ -819,6 +833,7 @@ export function EditMcpProviderModal({
 // multi-method one is ambiguous (the row doesn't record which was used), so we let the
 // user pick. Visibility stays editable regardless.
 export function EditConnectorModal({ provider, onClose }: { provider: McpProviderDto; onClose: () => void }) {
+  const fid = useId()
   const t = useTranslations('Tools.mcp.editConnector')
   const { reconnectConnectorConnection, saveSharing } = useConsoleData()
   const { data: catalog, error: catalogErr } = useSWR('connector-catalog', () => fetchConnectorCatalog(), {
@@ -908,8 +923,10 @@ export function EditConnectorModal({ provider, onClose }: { provider: McpProvide
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('connection')}</span>
-            <input className="inp mn opacity-60" value={provider.name} readOnly disabled />
+            <label className="fldlbl" htmlFor={`${fid}-connection`}>
+              {t('connection')}
+            </label>
+            <input id={`${fid}-connection`} className="inp mn opacity-60" value={provider.name} readOnly disabled />
             <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
               {provider.service
                 ? t('openConnectorService', { service: provider.service })

@@ -172,6 +172,11 @@ describe('GlobalSearch pages & settings', () => {
     expect(push).toHaveBeenCalledWith('/org-test/notes')
   })
 
+  it('names the search box for screen readers', () => {
+    render()
+    expect(host.querySelector('input')?.getAttribute('aria-label')).toBe('Search agents, daemons, schedules…')
+  })
+
   it('finds a feature page by label and navigates to it', () => {
     render()
     type('knowledge')

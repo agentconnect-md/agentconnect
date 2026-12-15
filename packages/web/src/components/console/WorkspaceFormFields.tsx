@@ -718,6 +718,7 @@ function RepositoryPickerField({
               onKeyDown={roveSearchList}
             >
               <input
+                aria-label={searchPlaceholder}
                 className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                 value={query}
                 onChange={(event) => onQueryChange(event.target.value)}
@@ -1474,6 +1475,7 @@ export function WorkspaceBranchField({
                 onKeyDown={roveSearchList}
               >
                 <input
+                  aria-label={t('searchBranches')}
                   className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                   value={query}
                   onChange={(event) => onQueryChange(event.target.value)}
@@ -1511,6 +1513,7 @@ export function WorkspaceBranchField({
           <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
             <Icon name="git-branch" size={16} color="var(--text-tertiary)" className="flex-none" />
             <input
+              aria-label={t('branch')}
               className="mn min-w-0 flex-1 border-0 bg-transparent font-mono text-[12.5px] font-medium leading-normal text-(--text-primary) outline-none"
               placeholder={t('mainBranch')}
               value={value}

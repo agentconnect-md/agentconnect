@@ -656,6 +656,7 @@ export function ComputerViewerScreen({
             }}
           >
             <input
+              aria-label={t('textPlaceholder')}
               className="inp min-w-0 flex-1"
               value={text}
               placeholder={t('textPlaceholder')}

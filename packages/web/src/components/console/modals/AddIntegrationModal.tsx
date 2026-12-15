@@ -1,7 +1,7 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
 import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
@@ -506,6 +506,7 @@ export default function AddIntegrationModal({
   onFailed?: (message: string) => void
   onClose: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Integrations.dialog')
   const tWorkspaceEdit = useTranslations('Agents.workspaceEdit')
   // The platform-module hints name their key in full (`Integrations.dialog.platformHints.*`),
@@ -1750,8 +1751,11 @@ export default function AddIntegrationModal({
         {platform === 'webhook' && !createdHook && (
           <div className="mb-4 rounded-[9px] border border-(--border-subtle) bg-(--surface-app) p-[14px]">
             <div className="fld">
-              <span className="fldlbl">{t('name')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-name`}>
+                {t('name')}
+              </label>
               <input
+                id={`${fid}-name`}
                 className="inp mn"
                 placeholder={`${agent.name}-webhook`}
                 value={hookName}
@@ -1759,8 +1763,11 @@ export default function AddIntegrationModal({
               />
             </div>
             <div className="fld mt-3">
-              <span className="fldlbl">{t('sessionContinuity')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-session-continuity`}>
+                {t('sessionContinuity')}
+              </label>
               <select
+                id={`${fid}-session-continuity`}
                 className="inp mn"
                 value={hookSessionMode}
                 onChange={(e) => setHookSessionMode(e.target.value as 'perDelivery' | 'perSubject' | 'shared')}
@@ -1776,8 +1783,11 @@ export default function AddIntegrationModal({
               )}
             </div>
             <div className="fld mt-3">
-              <span className="fldlbl">{t('webhookInstructions')}</span>
+              <label className="fldlbl" htmlFor={`${fid}-webhook-instructions`}>
+                {t('webhookInstructions')}
+              </label>
               <textarea
+                id={`${fid}-webhook-instructions`}
                 className="inp min-h-15 resize-y px-3 py-2 leading-[1.5]"
                 rows={3}
                 maxLength={8000}
@@ -2161,6 +2171,7 @@ export default function AddIntegrationModal({
                             onKeyDown={roveSearchList}
                           >
                             <input
+                              aria-label={t('workspaceFields.searchOwnerRepo')}
                               className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                               value={ghQ}
                               onChange={(e) => setGhQ(e.target.value)}

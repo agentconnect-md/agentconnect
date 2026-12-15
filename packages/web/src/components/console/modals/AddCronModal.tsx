@@ -5,7 +5,7 @@
 // the run posts its output; empty ⇒ session only), and a fresh-session info note.
 // Creator/created-at live on the schedule DETAIL page, not here.
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { agentLabel, MOCK_PREFIX } from '@/lib/data'
 import { chatRoomSigil } from '@/lib/platform-labels'
 import type { CronDto } from '@/lib/api'
@@ -105,6 +105,7 @@ export default function AddCronModal({
   onSaved?: (cronId: string) => void
   onClose: () => void
 }) {
+  const fid = useId()
   const t = useTranslations('Crons.dialog')
   const locale = useLocale()
   const unnamedLabel = useUnnamedLabel()
@@ -280,8 +281,11 @@ export default function AddCronModal({
       <div className="modalbody">
         <div className="grid grid-cols-2 gap-[12px] min-[440px]:gap-[14px]">
           <div className="fld">
-            <span className="fldlbl">{t('name')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-name`}>
+              {t('name')}
+            </label>
             <input
+              id={`${fid}-name`}
               className="inp mn"
               placeholder={t('namePlaceholder')}
               value={name}
@@ -422,8 +426,11 @@ export default function AddCronModal({
 
         {mode === 'custom' && (
           <div className="fld mt-3">
-            <span className="fldlbl">{t('cronExpression')}</span>
+            <label className="fldlbl" htmlFor={`${fid}-cron-expression`}>
+              {t('cronExpression')}
+            </label>
             <input
+              id={`${fid}-cron-expression`}
               className="inp mn"
               placeholder="0 9 * * 1"
               value={customExpr}
@@ -450,8 +457,11 @@ export default function AddCronModal({
         </div>
 
         <div className="fld mt-3">
-          <span className="fldlbl">{t('timezone')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-timezone`}>
+            {t('timezone')}
+          </label>
           <select
+            id={`${fid}-timezone`}
             className="inp mn"
             value={timezone}
             onChange={(e) => setTimezone(e.target.value)}
@@ -491,8 +501,11 @@ export default function AddCronModal({
         </div>
 
         <div className="fld mt-[14px]">
-          <span className="fldlbl">{t('prompt')}</span>
+          <label className="fldlbl" htmlFor={`${fid}-prompt`}>
+            {t('prompt')}
+          </label>
           <textarea
+            id={`${fid}-prompt`}
             className="inp min-h-15 resize-y px-3 py-2 leading-[1.5]"
             placeholder={t('promptPlaceholder')}
             value={trigger}
