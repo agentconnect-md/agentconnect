@@ -148,20 +148,36 @@ _, refused_proxy, refused_proxy_status = Open3.capture3(*command, '--set', 'daem
 abort('daemonPool.extraEnv.AC_GITHUB_GIT_PROXY must be refused') if refused_proxy_status.success?
 abort("refusal for AC_GITHUB_GIT_PROXY must say why:\n#{refused_proxy}") unless refused_proxy.include?('features.githubGitProxy')
 
-# A console flag is one features knob: email and mattermost are off by default and their knobs alone turn them on.
+# A console flag is one features knob: email, mattermost and meetings are off by default and their knobs alone turn them on.
 feature_flags = lambda do |docs|
   web = docs.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-web' } ||
         abort('the web Deployment must render')
   web.dig('spec', 'template', 'spec', 'containers').flat_map { |item| item.fetch('env', []) }
      .find { |item| item['name'] == 'FEATURE_FLAGS' }&.fetch('value', '').to_s.split(',')
 end
-%w[email mattermost].each do |flag|
+%w[email mattermost meetings].each do |flag|
   abort("features.#{flag} must be off by default") if feature_flags.call(documents).include?(flag)
   rendered_flag, error_flag, status_flag = Open3.capture3(*command, '--set', "features.#{flag}=true")
   abort("helm template with features.#{flag}=true failed:\n#{error_flag}") unless status_flag.success?
   abort("features.#{flag}=true must put #{flag} in FEATURE_FLAGS") unless
     feature_flags.call(YAML.load_stream(rendered_flag).compact).include?(flag)
 end
+
+# The meetings knob also drives the Control Plane's MEETINGS_ENABLED, which extraEnv may not set beside it.
+meetings_env = lambda do |docs|
+  cp = docs.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-control-plane' } ||
+       abort('the control-plane Deployment must render')
+  cp.dig('spec', 'template', 'spec', 'containers').flat_map { |item| item.fetch('env', []) }
+    .find { |item| item['name'] == 'MEETINGS_ENABLED' }&.fetch('value', nil)
+end
+abort('features.meetings must leave MEETINGS_ENABLED false by default') unless meetings_env.call(documents) == 'false'
+rendered_meetings, error_meetings, status_meetings = Open3.capture3(*command, '--set', 'features.meetings=true')
+abort("helm template with features.meetings=true failed:\n#{error_meetings}") unless status_meetings.success?
+abort('features.meetings=true must set MEETINGS_ENABLED') unless
+  meetings_env.call(YAML.load_stream(rendered_meetings).compact) == 'true'
+_, refused_meetings, refused_meetings_status = Open3.capture3(*command, '--set', 'controlPlane.extraEnv.MEETINGS_ENABLED=true')
+abort('controlPlane.extraEnv.MEETINGS_ENABLED must be refused') if refused_meetings_status.success?
+abort("refusal for MEETINGS_ENABLED must say why:\n#{refused_meetings}") unless refused_meetings.include?('features.meetings')
 
 # Mattermost dial policy is one mattermost block read by both the Control Plane and the pool, so they cannot disagree.
 mattermost_env = lambda do |docs, name|

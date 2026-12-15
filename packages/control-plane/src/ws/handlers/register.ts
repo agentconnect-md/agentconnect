@@ -90,6 +90,7 @@ import {
   DAEMON_LIFECYCLE_BEGIN_FEATURE
 } from '@agentconnect.md/protocol'
 import { COMPUTER_BROWSER_FEATURE } from '@agentconnect.md/protocol/computer-browser'
+import { MEETINGS_FEATURE } from '@agentconnect.md/protocol/meetings'
 import { AgentId, DaemonId } from '../../domain/ids.js'
 import type { Handler } from './index.js'
 import { clearAwaitingApprovals } from '../approval-waits.js'
@@ -296,6 +297,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       SESSION_EXECUTORS_V1_FEATURE,
       // assistant-mode.md §5.14: this CP takes follow-up watches and sends their wakes.
       ...(deps.followUpWatch ? [FOLLOW_UP_WATCH_FEATURE] : []),
+      // meeting-notetaker.md §8.1: this CP ships agents' Meetings and grants meeting tokens; a daemon offers no meeting tool without it.
+      ...(deps.meetingsEnabled === true ? [MEETINGS_FEATURE] : []),
       // capability-requests.md: this CP takes `capability/*` and sends `session/capability-settled`.
       ...(deps.capabilityRequests ? [CAPABILITY_REQUESTS_FEATURE] : []),
       // …and its repository, connection and MCP-header secret kinds, with `agent/mcp-rebound`.

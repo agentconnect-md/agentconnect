@@ -226,6 +226,7 @@ describe('agent config replication CP→daemon (REST → agent/upsert·remove)',
         introduceOnJoin: false,
         autoPublishKnowledge: false,
         computerUse: null, // always shipped value-or-null so switching computer use off replicates
+        meetings: null, // always shipped value-or-null so the meetings switch turning off replicates
         // The execution strategy (session-executors.md §5) — always shipped (definite column); default host.
         execution: 'host',
         // Preset marker — always shipped so the daemon can gate preset-only capabilities.

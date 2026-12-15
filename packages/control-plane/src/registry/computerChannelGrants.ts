@@ -7,6 +7,7 @@ import {
   COMPUTER_VIEWER_TOKEN_TTL_MS,
   LEGACY_COMPUTER_APPROVALS_OFF,
   computerCommandLine,
+  type AgentMeetingsSetting,
   type ComputerAgentMode,
   type ComputerIceServer,
   readComputerChannelToken,
@@ -44,6 +45,8 @@ export interface ComputerChannelGrantOpts {
   stunUrls?: () => Promise<string[]>
   /** Told of every grant, so a managed computer an agent or a viewer is using does not idle out (§15.1). */
   onUse?: (computerId: string) => void
+  /** The agent's Meetings setting, which a meeting grant must match; absent while the meetings switch is off, so none is granted. */
+  meetingsOf?: (orgId: OrgId, agentId: string) => Promise<AgentMeetingsSetting | undefined>
   /** Viewer concurrency and monthly relayed media quotas (§15.5); absent enforces none. */
   viewerQuota?: {
     viewerRefusal(orgId: string, computerId: string, userId: string): Promise<{ message: string } | null>
@@ -69,6 +72,8 @@ export interface GrantRequester {
   agentId: string
   sessionId: string
   daemonId: string
+  /** Set, the token reaches only this meeting's tools (meeting-notetaker.md §4.1, §9.1). */
+  meetingId?: string
 }
 
 export class ComputerChannelGrants {
@@ -91,6 +96,11 @@ export class ComputerChannelGrants {
     if (!computerGrantsAgent(computer, who.agentId)) return refuse('denied', 'this agent is not granted this computer')
     if (computer.poolSessionId && computer.poolSessionId !== who.sessionId)
       return refuse('denied', 'this computer belongs to another session')
+    if (who.meetingId !== undefined) {
+      const refusal = await this.meetingRefusal(orgId, computer, who.agentId)
+      if (refusal) return refuse('denied', refusal)
+    }
+    const meeting = who.meetingId
     const now = this.clock.now()
     const status = presentComputerStatus(computer, now, this.opts.staleAfterMs)
     if (!isComputerReachable(status))
@@ -107,6 +117,8 @@ export class ComputerChannelGrants {
     const tier = computerCommandLine(computer.policy, computer)
     const browserTier =
       computer.policy.agentMode === 'control' && computerBrowserPolicy(computer.policy, computer.isolation).browserTier
+    // A meeting token names no command-line or browser tier, so a desktop that predates `mtg` reads it as allowing neither.
+    const tiers = meeting ? {} : { sh: tier.shell, fs: tier.files, br: browserTier }
     const token = signComputerChannelToken(
       {
         aud: 'mcp',
@@ -118,9 +130,8 @@ export class ComputerChannelGrants {
         agt: who.agentId,
         dmn: who.daemonId,
         mode: computer.policy.agentMode,
-        sh: tier.shell,
-        fs: tier.files,
-        br: browserTier
+        ...tiers,
+        ...(meeting ? { mtg: meeting } : {})
       },
       Buffer.from(credential.key, 'base64url')
     )
@@ -137,10 +148,25 @@ export class ComputerChannelGrants {
       ownerUserId: computer.ownerUserId,
       approvals: { ...computer.policy.approvals, ...LEGACY_COMPUTER_APPROVALS_OFF },
       approvers: withOwnerMember(computer.policy, computer.ownerUserId).allowedMembers,
-      shell: tier.shell,
-      files: tier.files,
-      browserTier
+      ...(meeting ? {} : { shell: tier.shell, files: tier.files, browserTier })
     }
+  }
+
+  // Why a meeting token is refused: the switch, the agent's setting, the Computer's policy and what its desktop reports.
+  private async meetingRefusal(
+    orgId: OrgId,
+    computer: { id: string; policy: { agentMode: ComputerAgentMode }; capabilities: { meeting?: boolean } },
+    agentId: string
+  ): Promise<string | null> {
+    if (!this.opts.meetingsOf) return 'meetings are not enabled on this deployment'
+    const setting = await this.opts.meetingsOf(orgId, agentId)
+    const location = setting?.enabled ? setting.location : null
+    if (location?.kind !== 'computer' || location.computerId !== computer.id)
+      return "this computer is not where the agent's Meetings setting joins from"
+    if (computer.policy.agentMode !== 'control')
+      return 'this computer lets agents only view, so it cannot join meetings'
+    if (computer.capabilities.meeting !== true) return 'this computer cannot join meetings'
+    return null
   }
 
   /** A viewer token for one member watching (or taking over) a Computer; the caller has already checked who may. */

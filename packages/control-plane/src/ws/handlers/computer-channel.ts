@@ -34,12 +34,16 @@ export const handleComputerChannelGrant: Handler = async (frame, conn, deps) => 
     const result = await grants.grant(orgId, p.computerId, {
       agentId: p.agentId,
       sessionId: p.sessionId,
-      daemonId: conn.daemonId
+      daemonId: conn.daemonId,
+      ...(p.meetingId !== undefined ? { meetingId: p.meetingId } : {})
     })
     // The reply carries a bearer token and is never logged.
     conn.replyTo(frame, 'computer-channel/grant/result', result)
   } catch (err) {
-    deps.log.error({ err, computerId: p.computerId, sessionId: p.sessionId }, 'computer-channel/grant failed')
+    deps.log.error(
+      { err, computerId: p.computerId, sessionId: p.sessionId, meetingId: p.meetingId },
+      'computer-channel/grant failed'
+    )
     conn.sendError(frame.id, 'INTERNAL', 'computer channel grant failed', true)
   }
 }

@@ -416,3 +416,83 @@ describe('ComputerChannelGrants.grantViewer', () => {
     expect(granted).toHaveLength(1)
   })
 })
+
+describe('meeting grants (meeting-notetaker.md §4.1, §9.1)', () => {
+  const MEETING = '0e0e0e0e-eeee-4eee-8eee-eeeeeeeeeeee'
+  const onThis = { enabled: true, location: { kind: 'computer' as const, computerId: CID }, notes: true }
+  const meetingGrants = (
+    setting: unknown,
+    over: Partial<ComputerRecord> = {},
+    policy: Record<string, unknown> = {},
+    switchOn = true
+  ) => {
+    const { repo, keys, clock } = setup(
+      { isolation: 'container', capabilities: { viewer: true, meeting: true }, ...over } as Partial<ComputerRecord>,
+      policy
+    )
+    const meetingsOf = vi.fn(async () => setting as never)
+    return new ComputerChannelGrants(repo, keys, clock, {
+      staleAfterMs: 45_000,
+      relays: async () => [relay],
+      ...(switchOn ? { meetingsOf } : {})
+    })
+  }
+  const meetingWho = { ...who, meetingId: MEETING }
+
+  it('names the meeting and no command-line or browser tier, whatever the policy allows', async () => {
+    const result = await meetingGrants(onThis, { kind: 'managed' }, { shell: 'on', files: 'read-write' }).grant(
+      ORG,
+      CID,
+      meetingWho
+    )
+    if (!result.granted) throw new Error(`refused: ${result.message}`)
+    const claims = readComputerChannelToken(result.token)
+    expect(claims).toMatchObject({ mtg: MEETING, ses: 'sess-1', mode: 'control' })
+    expect(claims).not.toHaveProperty('sh')
+    expect(claims).not.toHaveProperty('fs')
+    expect(claims).not.toHaveProperty('br')
+    expect(result).not.toHaveProperty('shell')
+    expect(result).not.toHaveProperty('files')
+    expect(result).not.toHaveProperty('browserTier')
+  })
+
+  it('leaves an ordinary grant without a meeting claim', async () => {
+    const result = await meetingGrants(onThis).grant(ORG, CID, who)
+    if (!result.granted) throw new Error('refused')
+    expect(readComputerChannelToken(result.token)).not.toHaveProperty('mtg')
+    expect(result.browserTier).toBe(true)
+  })
+
+  it.each([
+    ['the switch is off', onThis, {}, {}, false, /not enabled/],
+    ['the agent has no Meetings setting', undefined, {}, {}, true, /not where/],
+    ['Meetings is off for the agent', { ...onThis, enabled: false }, {}, {}, true, /not where/],
+    ['the agent joins from its daemon', { ...onThis, location: { kind: 'daemon' } }, {}, {}, true, /not where/],
+    [
+      'the setting picks another Computer',
+      { ...onThis, location: { kind: 'computer', computerId: '0f0f0f0f-ffff-4fff-8fff-ffffffffffff' } },
+      {},
+      {},
+      true,
+      /not where/
+    ],
+    ['the policy lets agents only view', onThis, {}, { agentMode: 'view' }, true, /only view/],
+    [
+      'the desktop does not report meetings',
+      onThis,
+      { capabilities: { viewer: true } },
+      {},
+      true,
+      /cannot join meetings/
+    ]
+  ] as const)('is denied when %s', async (_label, setting, over, policy, switchOn, message) => {
+    const result = await meetingGrants(setting, over as Partial<ComputerRecord>, policy, switchOn).grant(
+      ORG,
+      CID,
+      meetingWho
+    )
+    expect(result).toMatchObject({ granted: false, code: 'denied' })
+    if (result.granted) throw new Error('granted')
+    expect(result.message).toMatch(message)
+  })
+})

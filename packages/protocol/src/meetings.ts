@@ -1,0 +1,170 @@
+// Meeting notetaker (meeting-notetaker.md): the switch's features, Meet codes, the agent setting and spec, and the Computer contract.
+import { z } from 'zod'
+
+/** The CP serves meetings (§8.1): advertised in `register/ok` only while `MEETINGS_ENABLED` is on. */
+export const MEETINGS_FEATURE = 'meetings-v1'
+/** A daemon that can join a meeting itself (§4.2). */
+export const MEETING_JOIN_FEATURE = 'meeting-join-v1'
+/** A Computer's meeting tools on its `/mcp` (§4.1), reachable only with a token that names the meeting. */
+export const COMPUTER_MEETING_FEATURE = 'computer-meeting-v1'
+
+/** The only host a meeting link may name; the browser opens the URL rebuilt from the code, never the one given. */
+export const MEET_HOST = 'meet.google.com'
+const MEET_CODE_PATTERN = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/
+
+/** A Google Meet code in its canonical lower-case form, e.g. `abc-defg-hij`. */
+export const MeetCode = z.string().regex(MEET_CODE_PATTERN, 'expected a Google Meet code like abc-defg-hij')
+export type MeetCode = z.infer<typeof MeetCode>
+
+/** The lower-case code of a `https://meet.google.com/<code>` link or a bare code, or null for anything else. */
+export function parseMeetCode(input: string): string | null {
+  const text = input.trim()
+  const bare = text.toLowerCase()
+  if (MEET_CODE_PATTERN.test(bare)) return bare
+  const url = URL.parse(text)
+  if (!url || url.protocol !== 'https:' || url.hostname !== MEET_HOST || url.port !== '') return null
+  if (url.username !== '' || url.password !== '') return null
+  const code = /^\/([A-Za-z-]+)\/?$/.exec(url.pathname)?.[1]?.toLowerCase()
+  return code && MEET_CODE_PATTERN.test(code) ? code : null
+}
+
+/** The only URL a meeting browser opens. */
+export function meetUrl(code: string): string {
+  return `https://${MEET_HOST}/${MeetCode.parse(code)}`
+}
+
+export const MEETING_STATES = ['joining', 'waiting', 'in_call', 'ended', 'failed'] as const
+export const MeetingState = z.enum(MEETING_STATES)
+export type MeetingState = z.infer<typeof MeetingState>
+
+// `unsupported` is a place that cannot join; `computer_stopped` covers pause, Stop, revoke, removed access and a lapsed grant.
+export const MEETING_FAILURE_REASONS = [
+  'refused',
+  'denied',
+  'admit_timeout',
+  'no_guests',
+  'invalid_meeting',
+  'browser_lost',
+  'unsupported',
+  'computer_unavailable',
+  'computer_stopped',
+  'daemon_stopped',
+  'no_credential',
+  'internal'
+] as const
+export const MeetingFailureReason = z.enum(MEETING_FAILURE_REASONS)
+export type MeetingFailureReason = z.infer<typeof MeetingFailureReason>
+
+export const MEETING_DISPLAY_NAME_MAX = 64
+/** The name the agent joins under: trimmed, one line, 1 to 64 characters. */
+export const MeetingDisplayName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MEETING_DISPLAY_NAME_MAX)
+  .refine((name) => !/[\p{Cc}\u2028\u2029]/u.test(name), 'a display name is one line')
+
+/** Where the agent joins from (D1): one Computer of its organization, or its own daemon. */
+export const MeetingLocation = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('computer'), computerId: z.uuid() }).strict(),
+  z.object({ kind: z.literal('daemon') }).strict()
+])
+export type MeetingLocation = z.infer<typeof MeetingLocation>
+
+/** Who confirmed the one-time notice of §8, and when; the CP writes it once and keeps it. */
+export const MeetingAcknowledgement = z.object({ userId: z.string().min(1).max(128), at: z.iso.datetime() }).strict()
+export type MeetingAcknowledgement = z.infer<typeof MeetingAcknowledgement>
+
+/** The agent's Meetings setting as the CP stores it; a client's `acknowledged` is ignored, the CP's is kept. */
+export const AgentMeetingsSetting = z
+  .object({
+    enabled: z.boolean(),
+    location: MeetingLocation.nullable(),
+    // Absent, the agent joins under its own name.
+    displayName: MeetingDisplayName.optional(),
+    notes: z.boolean().default(true),
+    acknowledged: MeetingAcknowledgement.optional()
+  })
+  .strict()
+export type AgentMeetingsSetting = z.infer<typeof AgentMeetingsSetting>
+
+/** The spec's meetings: shipped only while the switch is on, the setting enabled and a location set; null clears. */
+export const AgentMeetingsSpec = z.object({
+  location: MeetingLocation,
+  displayName: MeetingDisplayName,
+  notes: z.boolean()
+})
+export type AgentMeetingsSpec = z.infer<typeof AgentMeetingsSpec>
+
+export const MEETING_DETAIL_MAX = 500
+
+/** One meeting's progress as the place that runs the join reports it. */
+export const MeetingStatus = z.object({
+  meetingId: z.uuid(),
+  state: MeetingState,
+  reason: MeetingFailureReason.optional(),
+  detail: z.string().max(MEETING_DETAIL_MAX).optional(),
+  // Join attempts so far, each with a fresh browser profile (§3).
+  attempts: z.number().int().nonnegative(),
+  knockedAt: z.iso.datetime().optional(),
+  joinedAt: z.iso.datetime().optional(),
+  endedAt: z.iso.datetime().optional()
+})
+export type MeetingStatus = z.infer<typeof MeetingStatus>
+
+export const MEETING_CHAT_LINE_MAX = 500
+
+export const MeetingStartArgs = z
+  .object({
+    meetingId: z.uuid(),
+    code: MeetCode,
+    displayName: MeetingDisplayName,
+    // The one line posted in the meeting chat on joining (§3).
+    chatLine: z.string().trim().min(1).max(MEETING_CHAT_LINE_MAX).optional()
+  })
+  .strict()
+export type MeetingStartArgs = z.infer<typeof MeetingStartArgs>
+
+export const MeetingRefArgs = z.object({ meetingId: z.uuid() }).strict()
+export type MeetingRefArgs = z.infer<typeof MeetingRefArgs>
+
+export const COMPUTER_MEETING_START_TOOL = 'meeting_start'
+export const COMPUTER_MEETING_STATE_TOOL = 'meeting_state'
+export const COMPUTER_MEETING_LEAVE_TOOL = 'meeting_leave'
+
+export interface ComputerMeetingTool<Args extends z.ZodType = z.ZodType> {
+  name: string
+  description: string
+  args: Args
+  result: typeof MeetingStatus
+}
+
+// `computer-meeting-v1`: tools on the desktop's `/mcp`, listed only to a token whose `mtg` claim names the meeting each call names.
+export const COMPUTER_MEETING_TOOLS = [
+  {
+    name: COMPUTER_MEETING_START_TOOL,
+    description:
+      'Join a Google Meet call in a browser of its own; repeating it for the same meetingId returns its status.',
+    args: MeetingStartArgs,
+    result: MeetingStatus
+  },
+  {
+    name: COMPUTER_MEETING_STATE_TOOL,
+    description: 'Read the status of a meeting this Computer is joining or has joined.',
+    args: MeetingRefArgs,
+    result: MeetingStatus
+  },
+  {
+    name: COMPUTER_MEETING_LEAVE_TOOL,
+    description: 'Leave a meeting and close its browser.',
+    args: MeetingRefArgs,
+    result: MeetingStatus
+  }
+] as const satisfies readonly ComputerMeetingTool[]
+
+const MEETING_TOOLS_BY_NAME = new Map<string, ComputerMeetingTool>(
+  COMPUTER_MEETING_TOOLS.map((tool) => [tool.name, tool])
+)
+
+/** The v1 meeting tool of this name, or undefined for any name outside the contract. */
+export const computerMeetingTool = (name: string): ComputerMeetingTool | undefined => MEETING_TOOLS_BY_NAME.get(name)

@@ -9,6 +9,7 @@
  *
  * Runs over the `InMemoryDaemonStub` against real Testcontainers Postgres.
  */
+import { MEETINGS_FEATURE } from '@agentconnect.md/protocol/meetings'
 import { describe, it, expect, vi } from 'vitest'
 import {
   AGENT_MEMORY_STORE_V1_FEATURE,
@@ -160,6 +161,17 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
     await vi.waitFor(() => expect(recover).toHaveBeenCalledWith(AGENT, DAEMON, MOVE_ID))
   })
 
+  it.each([false, true])('advertises meetings-v1 only while the switch is on (switch on: %s)', async (enabled) => {
+    await seedReconcileState()
+    const h = buildWsHarness(prisma)
+    if (enabled) h.deps.meetingsEnabled = true
+    const { stub } = await authThenAwaitOk(h)
+    stub.inject('register', registerPayload(), { id: REG_ID })
+    const ok = await stub.expectFrame('register/ok')
+    if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
+    expect(ok.payload.serverFeatures?.includes(MEETINGS_FEATURE)).toBe(enabled)
+  })
+
   it('after auth/ok, register → register/ok with the seeded reconcile snapshot', async () => {
     await seedReconcileState()
     const h = buildWsHarness(prisma)
@@ -270,6 +282,7 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
       introduceOnJoin: false,
       autoPublishKnowledge: false,
       computerUse: null, // always shipped value-or-null so switching computer use off replicates
+      meetings: null, // always shipped value-or-null so the meetings switch turning off replicates
       // The execution strategy (session-executors.md §5) — always shipped (definite column); default host.
       execution: 'host',
       // Preset marker — always shipped so the daemon can gate preset-only capabilities.

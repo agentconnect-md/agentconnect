@@ -1,0 +1,68 @@
+// The agent's Meetings setting (meeting-notetaker.md §8): the acknowledgement rule, the stored read and the spec projection.
+import {
+  AgentMeetingsSetting,
+  MEETING_DISPLAY_NAME_MAX,
+  type AgentMeetingsSpec,
+  type MeetingAcknowledgement
+} from '@agentconnect.md/protocol'
+
+/** The switch is off: the setting is refused and nothing of it is shown. */
+export const MEETINGS_NOT_ENABLED = 'MEETINGS_NOT_ENABLED'
+/** Turning Meetings on the first time takes the one-time notice, confirmed with `acknowledge: true`. */
+export const MEETINGS_NOTICE_REQUIRED = 'MEETINGS_NOTICE_REQUIRED'
+
+export class MeetingsNoticeRequired extends Error {
+  readonly code = MEETINGS_NOTICE_REQUIRED
+  constructor() {
+    super('turning Meetings on needs the one-time notice confirmed: send acknowledge: true')
+    this.name = 'MeetingsNoticeRequired'
+  }
+}
+
+/** A stored setting that no longer parses reads as none, so a read never fails on it. */
+export function meetingsSettingOf(value: unknown): AgentMeetingsSetting | undefined {
+  if (value === null || value === undefined) return undefined
+  const parsed = AgentMeetingsSetting.safeParse(value)
+  return parsed.success ? parsed.data : undefined
+}
+
+export type MeetingsChange = { kind: 'store'; setting: AgentMeetingsSetting } | { kind: 'clear' } | { kind: 'refused' }
+
+/** The stored setting after a write, judged against the locked stored one; the acknowledgement is write-once and never the client's. */
+export function resolveMeetingsSetting(
+  stored: AgentMeetingsSetting | undefined,
+  incoming: AgentMeetingsSetting | null,
+  acknowledgement: MeetingAcknowledgement | undefined
+): MeetingsChange {
+  const kept = stored?.acknowledged
+  if (incoming === null) {
+    return kept
+      ? { kind: 'store', setting: { enabled: false, location: null, notes: true, acknowledged: kept } }
+      : { kind: 'clear' }
+  }
+  const { acknowledged: _ignored, ...rest } = incoming
+  const acknowledged = kept ?? (incoming.enabled ? acknowledgement : undefined)
+  if (incoming.enabled && !acknowledged) return { kind: 'refused' }
+  return { kind: 'store', setting: { ...rest, ...(acknowledged ? { acknowledged } : {}) } }
+}
+
+/** The agent's name as a meeting display name: one line, at most the contract's length. */
+export function meetingDisplayNameOf(name: string): string {
+  let text = name.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim()
+  while (text.length > MEETING_DISPLAY_NAME_MAX) text = Array.from(text).slice(0, -1).join('').trimEnd()
+  return text.length > 0 ? text : 'Agent'
+}
+
+/** The spec's meetings: null unless the switch is on, the setting enabled and a location picked. */
+export function agentMeetingsSpecOf(
+  enabled: boolean,
+  setting: AgentMeetingsSetting | undefined,
+  agent: { name: string; displayName: string | null }
+): AgentMeetingsSpec | null {
+  if (!enabled || !setting?.enabled || !setting.location) return null
+  return {
+    location: setting.location,
+    displayName: setting.displayName ?? meetingDisplayNameOf(agent.displayName ?? agent.name),
+    notes: setting.notes
+  }
+}

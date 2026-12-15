@@ -533,7 +533,8 @@ export function buildHttpApp(
     new PgDecisionRepo(prisma),
     computerRepo,
     new PgGithubAppRepo(prisma),
-    agentMcpToolPolicyRepo
+    agentMcpToolPolicyRepo,
+    configOverrides?.MEETINGS_ENABLED === true
   )
   const agentDelivery = new AgentDelivery({
     control: sender,

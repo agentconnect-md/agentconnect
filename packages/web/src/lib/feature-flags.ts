@@ -25,6 +25,8 @@ export type FeatureFlagId =
   | 'google-chat-deployment-app'
   // The By decision checkout for additional repositories; a row already By decision keeps it, and a set selector stays shown.
   | 'repository-decision'
+  // The agent's Meetings setting and Send meeting link; the Control Plane serves them only with MEETINGS_ENABLED too.
+  | 'meetings'
 
 function enabledIds(): ReadonlySet<string> {
   // Match PublicEnvScript's precedence so server rendering and browser hydration agree.

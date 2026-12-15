@@ -182,6 +182,8 @@ export const ComputerCapabilitiesSchema = z.object({
   // The command-line tier can run here (§5.7): computer_exec, and the file tools.
   exec: z.boolean().optional(),
   files: z.boolean().optional(),
+  // `computer-meeting-v1` is served here: a meeting browser can join on its own display (meeting-notetaker.md §4.1).
+  meeting: z.boolean().optional(),
   // The browser extension is installed here and `computer_form_*` are served (computer-form-fill-and-vault.md §8).
   formFill: z.boolean().optional(),
   // The desktops ('main' or an agent desktop's id) whose browser has a checked DevTools endpoint (§5.8).
