@@ -710,8 +710,7 @@
       "newFile": "New file",
       "editFile": "Edit {path}",
       "newFileContent": "New file content",
-      "selectFile": "Select a file to preview.",
-      "history": "History"
+      "selectFile": "Select a file to preview."
     },
     "focusMenu": {
       "focus": "Focus"

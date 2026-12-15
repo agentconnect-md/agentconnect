@@ -5,7 +5,6 @@ import {
   FileBrowserBreadcrumb,
   FileBrowserEditor,
   FileBrowserEditorActions,
-  FileBrowserHistoryButton,
   FileBrowserLayout,
   FileBrowserPreviewHeader,
   FileBrowserPreviewSummary,
@@ -118,16 +117,12 @@ describe('shared file browser', () => {
     const html = renderToStaticMarkup(
       createElement(FileBrowserPreviewSummary, {
         meta: '60 B · edited 1d ago',
-        actions: createElement(FileBrowserHistoryButton, {
-          active: false,
-          onClick: () => undefined
-        })
+        actions: createElement('button', null, 'Download')
       })
     )
 
     expect(html).toContain('h-[37px]')
     expect(html).toContain('60 B · edited 1d ago')
-    expect(html).toContain('aria-pressed="false"')
-    expect(html).toContain('History')
+    expect(html).toContain('Download')
   })
 })
