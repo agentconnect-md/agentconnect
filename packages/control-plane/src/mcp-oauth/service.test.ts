@@ -372,6 +372,69 @@ describe('McpProviderOauthService — start refusals', () => {
   })
 })
 
+describe('McpProviderOauthService — client metadata documents', () => {
+  const DOCUMENT_URL = `${CP}/v1/mcp-providers/oauth/client-metadata.json`
+  const CIMD_AS = {
+    'https://auth.example.test/.well-known/oauth-authorization-server': ok(200, {
+      ...AS_DOC,
+      client_id_metadata_document_supported: true
+    })
+  }
+
+  it('identifies itself by its document url and authorizes with it, without registering', async () => {
+    const world = fakeWorld()
+    const { dial, seen } = fakeDial(CIMD_AS)
+    const { authorize, result } = await walk(world, dial)
+    expect(world.read()).toMatchObject({ clientId: DOCUMENT_URL, clientSource: 'metadata_document' })
+    expect(authorize.searchParams.get('client_id')).toBe(DOCUMENT_URL)
+    expect(seen.some((s) => s.url === `${ISSUER}/register`)).toBe(false)
+    expect(result).toEqual({ redirectPath: '/tools', result: 'connected' })
+    // A public client: no secret, so no Basic header.
+    const token = seen.find((s) => s.url === `${ISSUER}/token`)!
+    expect(token.headers?.authorization).toBeUndefined()
+    expect(new URLSearchParams(token.body!).get('client_id')).toBe(DOCUMENT_URL)
+  })
+
+  it('moves an anonymous registration to the document once the server takes documents', async () => {
+    const world = fakeWorld()
+    await service(world, fakeDial().dial).start({ orgId: ORG, providerId: PROVIDER, userId: USER })
+    expect(world.read()).toMatchObject({ clientId: 'dcr-id', clientSource: 'dynamic' })
+    const { dial, seen } = fakeDial(CIMD_AS)
+    await service(world, dial).start({ orgId: ORG, providerId: PROVIDER, userId: USER })
+    expect(world.read()).toMatchObject({ clientId: DOCUMENT_URL, clientSource: 'metadata_document' })
+    expect(seen.some((s) => s.url === `${ISSUER}/register`)).toBe(false)
+  })
+
+  it('keeps an operator pre-registration even when the server takes documents', async () => {
+    const world = fakeWorld()
+    const { dial } = fakeDial(CIMD_AS)
+    const svc = service(world, dial)
+    await svc.start({ orgId: ORG, providerId: PROVIDER, userId: USER, clientId: 'manual-id' })
+    await svc.start({ orgId: ORG, providerId: PROVIDER, userId: USER })
+    expect(world.read()).toMatchObject({ clientId: 'manual-id', clientSource: 'preregistered' })
+  })
+
+  it('registers dynamically when the public origin is not https', async () => {
+    const world = fakeWorld()
+    const { dial } = fakeDial(CIMD_AS)
+    await service(world, dial, { publicCpUrl: 'http://cp.example.test' }).start({
+      orgId: ORG,
+      providerId: PROVIDER,
+      userId: USER
+    })
+    expect(world.read()).toMatchObject({ clientId: 'dcr-id', clientSource: 'dynamic' })
+  })
+
+  it('serves the document for its own public origin and callback', () => {
+    expect(service(fakeWorld(), fakeDial().dial).clientMetadataDocument()).toMatchObject({
+      client_id: DOCUMENT_URL,
+      client_uri: CP,
+      redirect_uris: [CALLBACK]
+    })
+    expect(service(fakeWorld(), fakeDial().dial, { publicCpUrl: undefined }).clientMetadataDocument()).toBeUndefined()
+  })
+})
+
 describe('McpProviderOauthService — callback validation', () => {
   it('binds the browser exactly once, so a replayed begin link gets nothing', async () => {
     const world = fakeWorld()

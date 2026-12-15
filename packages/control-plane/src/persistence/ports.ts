@@ -9064,7 +9064,7 @@ export interface McpToolCatalogRepo {
 export type McpProviderOauthStatus = 'pending' | 'connected' | 'reauth_required'
 
 /** Where the client_id came from — what the console explains when authorization fails. */
-export type McpOauthClientSource = 'preregistered' | 'dynamic'
+export type McpOauthClientSource = 'preregistered' | 'metadata_document' | 'dynamic'
 
 /** How the client secret reaches the token endpoint: the HTTP Basic default, or in the form
  *  body for a server that advertises only `client_secret_post`. */

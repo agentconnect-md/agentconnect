@@ -162,6 +162,39 @@ describe('MCP provider OAuth funnel', () => {
     expect(bound).toEqual([{ providerId, headers: [{ name: 'Authorization', value: 'Bearer access-1' }] }])
   })
 
+  it.each(['/api/v1', '/v1'] as const)('serves the client metadata document over the %s mount', async (prefix) => {
+    const { app } = makeApp(fakeUpstream())
+    const res = await app.app.inject({ method: 'GET', url: `${prefix}/mcp-providers/oauth/client-metadata.json` })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toMatch(/^application\/json/)
+    expect(res.json()).toMatchObject({
+      // The id an authorization server compares against the url it fetched: the public form.
+      client_id: `${PUBLIC_CP}/v1/mcp-providers/oauth/client-metadata.json`,
+      client_name: 'AgentConnect',
+      redirect_uris: [`${PUBLIC_CP}/v1/mcp-providers/oauth/callback`],
+      token_endpoint_auth_method: 'none'
+    })
+  })
+
+  it('authorizes by document url against a server that takes documents', async () => {
+    const { app } = makeApp(
+      fakeUpstream({
+        [`${ISSUER}/.well-known/oauth-authorization-server`]: ok(200, {
+          issuer: ISSUER,
+          authorization_endpoint: `${ISSUER}/authorize`,
+          token_endpoint: `${ISSUER}/token`,
+          registration_endpoint: `${ISSUER}/register`,
+          authorization_response_iss_parameter_supported: true,
+          client_id_metadata_document_supported: true
+        })
+      })
+    )
+    const providerId = await createOauthProvider(app)
+    const { authorize, done } = await walk(app, providerId, '/v1')
+    expect(authorize.searchParams.get('client_id')).toBe(`${PUBLIC_CP}/v1/mcp-providers/oauth/client-metadata.json`)
+    expect(done.headers.location).toBe('https://console.example.test/tools?mcpOauth=connected')
+  })
+
   it('shows the connection state without ever returning a token', async () => {
     const { app } = makeApp(fakeUpstream())
     const providerId = await createOauthProvider(app)
