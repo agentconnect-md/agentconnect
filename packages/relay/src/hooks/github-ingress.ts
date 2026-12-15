@@ -412,7 +412,7 @@ export function githubRuleMatch(rule: RcHookAssign, ctx: GithubMatchCtx): Github
     return noMatch('lifecycle')
   // A draft-skipping rule leaves draft revisions to `ready_for_review`, which reviews the head they reached.
   if (rule.github.skipDrafts && ctx.isDraft === true && isGithubPullRequestRevision(ctx)) return noMatch('draft')
-  // Decision 10: bots are vetoed except PR revisions (another bot's earns only the manual-request Check), deployments, which cannot loop, other bots' releases, and filtered labels.
+  // Decision 10: bots are vetoed except PR revisions (another bot's fires only from Trusted users), deployments, which cannot loop, other bots' releases, and filtered labels.
   if (
     ctx.senderType === 'Bot' &&
     !(ctx.event === 'pull_request' && isGithubPullRequestRevision(ctx)) &&
@@ -1496,21 +1496,19 @@ export function registerGithubIngress(app: FastifyInstance, deps: GithubIngressD
         for (const rule of matched.filter((candidate) => candidate.verdict === 'trusted').map(({ rule }) => rule)) {
           dispatchRule(rule, true)
         }
-        const pending = matched.filter((candidate) => candidate.verdict === 'needs-authz').map(({ rule }) => rule)
-        // Another bot's revision never fires and its author is never authorized: it publishes the manual-request Check.
-        const botRevision = (rule: RcHookAssign): boolean =>
-          ctx.senderType === 'Bot' && !isConfiguredAppPullRequest(rule, ctx)
-        for (const rule of pending.filter(botRevision)) dispatchRule(rule)
-        const needsAuthz = pending.filter((rule) => !botRevision(rule))
+        const needsAuthz = matched.filter((candidate) => candidate.verdict === 'needs-authz').map(({ rule }) => rule)
         if (needsAuthz.length > 0) {
+          // A bot's revision authorizes the bot too, which has no repository role: only a Trusted users bot fires one.
+          const actors =
+            ctx.event === 'pull_request' && ctx.senderType === 'Bot'
+              ? { senderLogin: ctx.senderLogin, subjectAuthorLogin: ctx.subjectAuthorLogin, requireSubjectAuthor: true }
+              : { senderLogin: ctx.subjectAuthorLogin }
           router.track(
-            authorizeAndDispatch(
-              needsAuthz,
-              { senderLogin: ctx.subjectAuthorLogin },
-              ctx.event === 'pull_request' ? 'request-review' : 'skip'
-            ).catch((err) => {
-              deps.log.warn(`github ingress: thread-author authz task failed ${deliveryKey}: ${String(err)}`)
-            })
+            authorizeAndDispatch(needsAuthz, actors, ctx.event === 'pull_request' ? 'request-review' : 'skip').catch(
+              (err) => {
+                deps.log.warn(`github ingress: thread-author authz task failed ${deliveryKey}: ${String(err)}`)
+              }
+            )
           )
         }
         routeScopes()
