@@ -26,6 +26,7 @@ import {
   RD_WEBCHAT_THREAD_SCOPE_V1,
   RD_IM_ADMISSION_V1,
   RD_WEBCHAT_IMAGES_V1,
+  RD_EMAIL_CALENDAR_V1,
   RELAY_DAEMON_SUBPROTOCOL,
   type RelayDaemonFrame,
   type RdMsg,
@@ -323,7 +324,8 @@ describe('RelayClient (daemon → one relay)', () => {
         HOOK_DECISION_ROUTING_V1_FEATURE,
         HOOK_DECISION_ROUTING_V2_FEATURE,
         RD_IM_ADMISSION_V1,
-        RD_WEBCHAT_IMAGES_V1
+        RD_WEBCHAT_IMAGES_V1,
+        RD_EMAIL_CALENDAR_V1
       ]
     })
     expect(client.state).toBe('READY')

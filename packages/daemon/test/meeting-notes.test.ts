@@ -49,6 +49,8 @@ function meeting(overrides: Partial<MeetingRecord> = {}): MeetingRecord {
     location: SPEC.location,
     displayName: 'Notetaker',
     instructions: 'focus on the release plan',
+    title: null,
+    attendees: null,
     state: 'ended',
     reason: null,
     detail: null,
@@ -169,6 +171,33 @@ describe('a meeting notes run', () => {
     expect(meetingNotesTitle(late)).toBe('Meeting abc-defg-hij · 2026-12-15')
     expect(meetingNotesTitle(late, 'Asia/Shanghai')).toBe('Meeting abc-defg-hij · 2026-12-16')
     expect(meetingNotesTitle(late, 'Not/AZone')).toBe('Meeting abc-defg-hij · 2026-12-15')
+    expect(meetingNotesTitle({ ...late, title: 'Release planning' }, 'Asia/Shanghai')).toBe('Release planning')
+  })
+
+  it('carries an invite’s attendees when the job has them, and no requester when the invite had none (§7)', () => {
+    const invited = meetingNotesRunMessage(
+      job({
+        meeting: meeting({ requester: null, title: 'Release planning' }),
+        title: 'Release planning',
+        attendees: ['alice@corp.example.test', 'bob@corp.example.test']
+      }),
+      'email',
+      'run-3',
+      'p'
+    )
+    expect(invited.notesSource).toEqual({
+      kind: 'meeting',
+      meetingId: MEETING_ID,
+      attendees: ['alice@corp.example.test', 'bob@corp.example.test']
+    })
+    expect(invited.initialSessionTitle).toBe('Release planning')
+    // The frame takes at most 200 entries, so they are lower-cased, deduplicated and capped before sending.
+    const many = Array.from({ length: 250 }, (_, i) => `P${i}@Corp.Example.Test`)
+    const capped = meetingNotesRunMessage(job({ attendees: [...many, 'p0@corp.example.test'] }), 'email', 'run-4', 'p')
+    const sent = capped.notesSource?.kind === 'meeting' ? capped.notesSource.attendees : undefined
+    expect(sent).toHaveLength(200)
+    expect(sent?.[0]).toBe('p0@corp.example.test')
+    expect(new Set(sent).size).toBe(200)
   })
 
   it('reads earlier segments of its own meeting in pages through readConversationHistory', async () => {
@@ -232,6 +261,8 @@ describe('the meeting notes sweep', () => {
     notify?: () => boolean
     spec?: AgentMeetingsSpec | undefined
     available?: boolean
+    attendeesServed?: boolean
+    record?: Partial<MeetingRecord>
   }) {
     store = await openTestStore()
     const s = store
@@ -260,6 +291,7 @@ describe('the meeting notes sweep', () => {
         return (await opts.run?.(j)) ?? { artifactId: 'art-1' }
       },
       zoneOf: async () => 'Asia/Shanghai',
+      attendeesServed: () => opts.attendeesServed ?? false,
       notify: async (_meeting, text) => {
         told.push(text)
         return opts.notify?.() ?? true
@@ -268,7 +300,7 @@ describe('the meeting notes sweep', () => {
       now: () => clock.now,
       log: { info: () => undefined, warn: () => undefined }
     }
-    const record = meeting()
+    const record = meeting(opts.record)
     await s.meetings.insert(record)
     await s.meetings.transcriptComplete(record, clock.now)
     return { notes: new MeetingNotes(deps), jobs, told, clock, watch, s }
@@ -287,6 +319,20 @@ describe('the meeting notes sweep', () => {
     await notes.sweep()
     expect(jobs.length).toBe(1)
     expect(told.length).toBe(1)
+  })
+
+  it('names an invite’s notes by its event and gives its attendees only to a CP that takes them (§7)', async () => {
+    const attendees = ['alice@corp.example.test', 'bob@corp.example.test']
+    const record = { title: 'Release planning', attendees }
+    for (const attendeesServed of [true, false]) {
+      const { notes, jobs } = await sweeper({ record, attendeesServed })
+      await notes.sweep()
+      await vi.waitFor(() => expect(jobs.length).toBe(1))
+      expect(jobs[0]!.title).toBe('Release planning')
+      expect(jobs[0]!.attendees).toEqual(attendeesServed ? attendees : undefined)
+      await store?.close()
+      store = undefined
+    }
   })
 
   it('waits while an archive run of the agent is under way', async () => {

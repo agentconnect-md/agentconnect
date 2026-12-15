@@ -263,6 +263,7 @@ export async function applyReconcileSnapshot(host: ConfigApplyHost, snap: Regist
                 await host.store().placeTimeZones.deleteForAgent(agentId)
                 await host.store().notesRecords.deleteForAgent(agentId)
                 await host.store().meetings.deleteForAgent(agentId)
+                await host.store().meetingInvites.deleteForAgent(agentId)
                 await host.store().knowledgeSuggestions.deleteForAgent(agentId)
                 await host.store().workCanvases.deleteForAgent(agentId)
                 await host.store().sessionMessages.deleteForAgent(agentId)

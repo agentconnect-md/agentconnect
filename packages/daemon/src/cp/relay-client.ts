@@ -51,6 +51,7 @@ import {
   RD_IM_ADMISSION_V1,
   RD_WEBCHAT_IMAGES_V1,
   RD_WEBCHAT_PROMPT_SUGGESTION_V1,
+  RD_EMAIL_CALENDAR_V1,
   type WebchatImageUpdate,
   type WebchatPromptSuggestion,
   type RdRoute,
@@ -120,7 +121,9 @@ const DAEMON_RD_CAPABILITIES: readonly string[] = [
   // An im ack answered through a platform strategy carries the strict routeAdmission/recoverable verdict; the shared path carries none, which the relay's strict forward reads as unsupported.
   RD_IM_ADMISSION_V1,
   // Shared-image cards: `image` events, post images and `rd/webchat-image-update`.
-  RD_WEBCHAT_IMAGES_V1
+  RD_WEBCHAT_IMAGES_V1,
+  // The relay keeps a mail's calendar part only here, where a meeting invite is read (meeting-notetaker.md §7).
+  RD_EMAIL_CALENDAR_V1
 ]
 
 export type RelayClientState = 'CONNECTING' | 'HELLO' | 'READY' | 'CLOSED' | 'DEGRADED'

@@ -16,6 +16,8 @@ export const MEETING_SCHEMA = `
         locationJson TEXT NOT NULL,
         displayName TEXT NOT NULL,
         instructions TEXT,
+        title TEXT,
+        attendeesJson TEXT,
         state TEXT NOT NULL,
         reason TEXT,
         detail TEXT,
@@ -64,7 +66,8 @@ export interface MeetingRecord {
   orgId: string | null
   /** The parsed Meet code, the deduplication key. */
   code: string
-  requester: ReadAsker
+  /** The person who started the join; null for an invite from someone outside the organization (§7). */
+  requester: ReadAsker | null
   requesterName: string | null
   /** The session that started the join: its key, and the outward id its grant and notices name. */
   sessionKey: string
@@ -72,6 +75,10 @@ export interface MeetingRecord {
   location: MeetingLocation
   displayName: string
   instructions: string | null
+  /** The calendar event's title, which names its notes; null outside an invite (§6). */
+  title: string | null
+  /** An invite's organizer and attendee addresses, sent with its notes; null outside an invite (§6). */
+  attendees: string[] | null
   state: MeetingState
   reason: MeetingFailureReason | null
   detail: string | null
@@ -133,7 +140,7 @@ export interface MeetingDatabase {
 
 const COLUMNS =
   'meetingId, agentId, orgId, code, requesterJson, requesterName, sessionKey, sessionId, locationJson, displayName, ' +
-  'instructions, state, reason, detail, attempts, knockedAt, joinedAt, endedAt, notifiedAt, ownerId, createdAt, updatedAt'
+  'instructions, title, attendeesJson, state, reason, detail, attempts, knockedAt, joinedAt, endedAt, notifiedAt, ownerId, createdAt, updatedAt'
 
 const optNum = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value))
 const optStr = (value: unknown): string | null => (typeof value === 'string' ? value : null)
@@ -175,13 +182,15 @@ function rowOf(raw: unknown): MeetingRecord {
     agentId: String(row.agentId),
     orgId: optStr(row.orgId),
     code: String(row.code),
-    requester: JSON.parse(String(row.requesterJson)) as ReadAsker,
+    requester: JSON.parse(String(row.requesterJson)) as ReadAsker | null,
     requesterName: optStr(row.requesterName),
     sessionKey: String(row.sessionKey),
     sessionId: String(row.sessionId),
     location: JSON.parse(String(row.locationJson)) as MeetingLocation,
     displayName: String(row.displayName),
     instructions: optStr(row.instructions),
+    title: optStr(row.title),
+    attendees: typeof row.attendeesJson === 'string' ? (JSON.parse(row.attendeesJson) as string[]) : null,
     state: String(row.state) as MeetingState,
     reason: optStr(row.reason) as MeetingFailureReason | null,
     detail: optStr(row.detail),
@@ -212,6 +221,8 @@ export class MeetingRecords {
       JSON.stringify(record.location),
       record.displayName,
       record.instructions,
+      record.title,
+      record.attendees ? JSON.stringify(record.attendees) : null,
       record.state,
       record.reason,
       record.detail,

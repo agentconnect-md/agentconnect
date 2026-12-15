@@ -23,6 +23,8 @@ export interface MeetingNotesDeps {
   run(job: MeetingNotesJob): Promise<NotesRunResult>
   /** The requester's time zone, for the notes' title. */
   zoneOf(meeting: MeetingRecord): Promise<string | undefined>
+  /** Whether the Control Plane takes an invite's attendees (`notes-meeting-attendees-v1`). */
+  attendeesServed(): boolean
   /** Give the meeting's conversation the link, as a system turn; false when it cannot take it now. */
   notify(meeting: MeetingRecord, text: string): Promise<boolean>
   notesLink(agentId: string, artifactId: string): string
@@ -90,7 +92,8 @@ export class MeetingNotes {
       agentId: row.agentId,
       meeting,
       title: meetingNotesTitle(meeting, zone),
-      ...(row.artifactId ? { artifactId: row.artifactId } : {})
+      ...(row.artifactId ? { artifactId: row.artifactId } : {}),
+      ...(meeting.attendees?.length && this.deps.attendeesServed() ? { attendees: meeting.attendees } : {})
     }
     const result = await this.deps.run(job).catch((error: unknown): NotesRunResult => {
       this.deps.log.warn(`meetings: notes run for ${row.meetingId} failed: ${messageOf(error)}`)

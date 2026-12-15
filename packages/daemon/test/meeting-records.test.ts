@@ -26,6 +26,8 @@ function meeting(overrides: Partial<MeetingRecord> = {}): MeetingRecord {
     location: { kind: 'computer', computerId: '11111111-1111-4111-8111-111111111111' },
     displayName: 'Notetaker',
     instructions: null,
+    title: null,
+    attendees: null,
     state: 'joining',
     reason: null,
     detail: null,

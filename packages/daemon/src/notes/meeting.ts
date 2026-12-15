@@ -1,6 +1,6 @@
 // A meeting's notes run (meeting-notetaker.md §6): the transcript as quoted data, the prompt, the run's message and its history read.
 import { randomBytes } from 'node:crypto'
-import { NotesMeetingRequester, type NotesSource } from '@agentconnect.md/protocol'
+import { NOTES_MEETING_ATTENDEES_MAX, NotesMeetingRequester, type NotesSource } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../assistant/place-access.js'
 import type { NormalizedMessage } from '../messages/normalized.js'
 import type { MeetingRecord, MeetingRecords, MeetingTranscriptRow } from '../store/meetings.js'
@@ -23,6 +23,8 @@ export interface MeetingNotesJob {
   meeting: MeetingRecord
   title: string
   artifactId?: string
+  /** An invite's addresses, given only to a Control Plane advertising `notes-meeting-attendees-v1`. */
+  attendees?: readonly string[]
 }
 
 /** What the daemon read of a meeting for one run: its newest segments, oldest first, and the spans not transcribed. */
@@ -32,8 +34,12 @@ export interface MeetingReading {
   dropped: boolean
 }
 
-/** The notes' title: the meeting code and the day it started, in the requester's zone where known. */
-export function meetingNotesTitle(meeting: Pick<MeetingRecord, 'code' | 'joinedAt' | 'createdAt'>, zone?: string) {
+/** The notes' title: the calendar event's title, else the meeting code and the day it started, in the requester's zone where known. */
+export function meetingNotesTitle(
+  meeting: Pick<MeetingRecord, 'code' | 'joinedAt' | 'createdAt'> & { title?: string | null },
+  zone?: string
+) {
+  if (meeting.title) return meeting.title
   const at = new Date(meeting.joinedAt ?? meeting.createdAt)
   let day: string
   try {
@@ -160,11 +166,16 @@ export function meetingNotesRunMessage(
   runId: string,
   prompt: string
 ): NormalizedMessage {
-  const requester = notesMeetingRequester(job.meeting.requester)
+  const requester = job.meeting.requester ? notesMeetingRequester(job.meeting.requester) : undefined
+  // The frame refuses more than 200 entries, so they are lower-cased, deduplicated and capped here.
+  const attendees = [
+    ...new Set((job.attendees ?? []).map((a) => a.trim().toLowerCase()).filter((a) => a && a.length <= 320))
+  ].slice(0, NOTES_MEETING_ATTENDEES_MAX)
   const notesSource: NotesSource = {
     kind: 'meeting',
     meetingId: job.meeting.meetingId,
-    ...(requester ? { requester } : {})
+    ...(requester ? { requester } : {}),
+    ...(attendees.length ? { attendees } : {})
   }
   return {
     msgId: `notes:${runId}`,

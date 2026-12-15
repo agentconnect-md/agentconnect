@@ -14,6 +14,7 @@ import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { notesCoordinate } from '../src/notes/coordinate.js'
 import { checkCoordinate } from '../src/session/subsession-coordinate.js'
 import { sessionKey, type SessionRecord } from '../src/store/local-store.js'
+import type { MeetingInviteRow } from '../src/store/meeting-invites.js'
 import type { MeetingRecord } from '../src/store/meetings.js'
 
 const SPEC: AgentMeetingsSpec = {
@@ -135,7 +136,7 @@ describe('a failed meeting tells its conversation', () => {
     reason: 'admit_timeout'
   } as MeetingRecord
 
-  function harness(admission: { accepted: boolean; reason?: string }) {
+  function harness(admission: { accepted: boolean; reason?: string }, invite?: MeetingInviteRow) {
     const daemon = new Daemon({ sandboxMechanism: null } as never)
     const inner = daemon as any
     const session = {
@@ -151,7 +152,13 @@ describe('a failed meeting tells its conversation', () => {
     } as unknown as SessionRecord
     inner.agents.set(AGENT_ID, { id: AGENT_ID, integrations: [{ id: 'int-s', platform: 'slack' }] })
     inner.connByIntegration.set('int-s', { postMessage: vi.fn() })
-    inner.store = { getSession: vi.fn(async (k: string) => (k === key ? session : undefined)) }
+    inner.connByIntegration.set('int-email', { send: vi.fn() })
+    inner.store = {
+      getSession: vi.fn(async (k: string) => (k === key ? session : undefined)),
+      meetingInvites: {
+        byMeeting: vi.fn(async (_agentId: string, id: string) => (id === invite?.meetingId ? invite : undefined))
+      }
+    }
     inner.dispatch = vi.fn(async (...args: unknown[]) => {
       ;(args[5] as { onAdmission: (result: unknown) => void }).onAdmission(admission)
     })
@@ -192,6 +199,61 @@ describe('a failed meeting tells its conversation', () => {
     )
     expect(gone.dispatch).not.toHaveBeenCalled()
   })
+
+  const invite: MeetingInviteRow = {
+    agentId: AGENT_ID,
+    uid: 'event-1@example.test',
+    code: 'abc-defg-hij',
+    startAt: 1,
+    endAt: 2,
+    title: 'Release planning',
+    organizer: 'alice@corp.example.test',
+    attendees: ['alice@corp.example.test'],
+    sequence: 0,
+    requester: null,
+    requesterName: null,
+    conversation: {
+      integrationId: 'int-email',
+      platform: 'email',
+      channel: 'group:m1@corp.example.test',
+      thread: 'm1@corp.example.test',
+      isDm: false,
+      isGroupDm: true
+    },
+    sessionKey: 'email:group:m1@corp.example.test:m1@corp.example.test:' + AGENT_ID,
+    state: 'joined',
+    meetingId: record.meetingId,
+    createdAt: 1,
+    updatedAt: 1
+  }
+
+  it('goes to the conversation an invite arrived in before any session exists there (§7)', async () => {
+    const inner = harness({ accepted: true }, invite)
+    const started = { ...record, sessionKey: invite.sessionKey, requester: null } as MeetingRecord
+    await expect(inner.dispatchMeetingNotice(started, 'the link', 'notes')).resolves.toBe(true)
+    const [, message, integrationId] = inner.dispatch.mock.calls[0] as [string, NormalizedMessage, string]
+    expect(integrationId).toBe('int-email')
+    expect(message).toMatchObject({
+      platform: 'email',
+      channel: 'group:m1@corp.example.test',
+      thread: 'm1@corp.example.test',
+      isDm: false,
+      isGroupDm: true,
+      source: 'system',
+      text: 'the link'
+    })
+    inner.activeGateEntries.set(invite.sessionKey, { msg: { msgId: message.msgId } })
+    await expect(inner.openerOf(AGENT_ID, 'm1@corp.example.test', invite.sessionKey)).resolves.toEqual({
+      people: [],
+      nobody: true
+    })
+    // A refused join from an invite says so in the same conversation.
+    const refused = harness({ accepted: true })
+    await expect(refused.dispatchInviteNotice(invite, 'refused')).resolves.toBe(true)
+    expect((refused.dispatch.mock.calls[0] as [string, NormalizedMessage])[1].channel).toBe(
+      'group:m1@corp.example.test'
+    )
+  })
 })
 
 describe("a meeting's transcript and notes in a running daemon", () => {
@@ -211,6 +273,8 @@ describe("a meeting's transcript and notes in a running daemon", () => {
         location: SPEC.location,
         displayName: 'Notetaker',
         instructions: null,
+        title: null,
+        attendees: null,
         state: 'ended',
         reason: null,
         detail: null,
