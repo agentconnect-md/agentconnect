@@ -278,7 +278,12 @@ export class MicrosandboxManager {
     this.options.log?.info(`microsandbox: preparing image ${this.options.config.image}`)
     const pull = (env: NodeJS.ProcessEnv) =>
       runFile(command, [...args, 'pull', this.options.config.image, '--materialize', 'layered', '--quiet'], {
-        env: { ...env, MSB_HOME: join(this.options.root, 'microsandbox'), MSB_BACKEND: 'local' },
+        env: {
+          ...env,
+          MSB_HOME: join(this.options.root, 'microsandbox'),
+          MSB_BACKEND: 'local',
+          MSB_SECRET_STORE: 'file'
+        },
         timeout: 5 * 60_000,
         maxBuffer: 1024 * 1024
       })
