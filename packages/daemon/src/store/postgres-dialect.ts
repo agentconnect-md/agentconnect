@@ -418,7 +418,15 @@ export const canonicalColumns = [
   'requestId',
   'botId',
   'pollCursor',
-  'contextToken'
+  'contextToken',
+  // meeting (meeting-notetaker.md §5)
+  'meetingId',
+  'requesterJson',
+  'locationJson',
+  'displayName',
+  'knockedAt',
+  'joinedAt',
+  'notifiedAt'
 ] as const
 
 /** Lower-cased column name → the camelCase spelling every row shape expects back. */

@@ -1248,6 +1248,25 @@ export class ComputerTools {
     return id
   }
 
+  /** Wake a pool Computer for work outside the tool calls, such as a meeting (meeting-notetaker.md §4.1); rejects with the pool's refusal. */
+  async wake(
+    target: { agentId: string; sessionId: string; orgId: string | undefined },
+    computerId: string
+  ): Promise<void> {
+    if (!this.poolOn()) return
+    const state: SessionState = {
+      ...target,
+      awake: new Set(),
+      links: new Map(),
+      allowed: new Set(),
+      commandsAllowed: new Set(),
+      browserScriptsAllowed: new Set(),
+      approving: Promise.resolve(),
+      usedAt: this.now()
+    }
+    await this.poolWait(state, computerId)
+  }
+
   // Ask the pool until the computer is ready, it refuses, or the wait runs out; nothing is sent to a desktop meanwhile.
   private async poolWait(state: SessionState, computerId: string | undefined): Promise<string> {
     const pool = this.deps.pool!

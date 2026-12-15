@@ -25,6 +25,7 @@ import {
 } from './assistant-watch-tasks.js'
 import { PLACE_TIME_ZONE_SCHEMA, PlaceTimeZones } from './place-time-zones.js'
 import { NOTES_RECORD_SCHEMA, NotesRecords } from './notes-records.js'
+import { MEETING_SCHEMA, MeetingRecords } from './meetings.js'
 import { KNOWLEDGE_SUGGESTION_SCHEMA, KnowledgeSuggestions } from './knowledge-suggestions.js'
 import { SLACK_CHANNEL_INFO_SCHEMA, SlackChannelInfos } from './slack-channel-infos.js'
 import { WORK_CANVAS_SCHEMA, WorkCanvases } from './work-canvases.js'
@@ -3156,6 +3157,8 @@ export class LocalStore {
   readonly placeTimeZones: PlaceTimeZones
   /** The Notes watch's bots and conversations (notes.md §4.1). */
   readonly notesRecords: NotesRecords
+  /** The meetings agents joined (meeting-notetaker.md §5). */
+  readonly meetings: MeetingRecords
   readonly knowledgeSuggestions: KnowledgeSuggestions
   readonly slackChannelInfos: SlackChannelInfos
   /** Each channel's Work page and each targeted cron's latest anchor (assistant-mode.md §5.19). */
@@ -3210,6 +3213,7 @@ export class LocalStore {
     this.assistantOnboarding = new AssistantOnboardingLedger({ query: (sql, params) => this.db.query(sql, params) })
     this.placeTimeZones = new PlaceTimeZones({ query: (sql, params) => this.db.query(sql, params) })
     this.notesRecords = new NotesRecords({ query: (sql, params) => this.db.query(sql, params) })
+    this.meetings = new MeetingRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.knowledgeSuggestions = new KnowledgeSuggestions({ query: (sql, params) => this.db.query(sql, params) })
     this.slackChannelInfos = new SlackChannelInfos({ query: (sql, params) => this.db.query(sql, params) })
     this.workCanvases = new WorkCanvases({ query: (sql, params) => this.db.query(sql, params) })
@@ -3309,6 +3313,7 @@ export class LocalStore {
       ${ASSISTANT_ONBOARDING_SCHEMA}
       ${PLACE_TIME_ZONE_SCHEMA}
       ${NOTES_RECORD_SCHEMA}
+      ${MEETING_SCHEMA}
       ${KNOWLEDGE_SUGGESTION_SCHEMA}
       ${SLACK_CHANNEL_INFO_SCHEMA}
       ${WORK_CANVAS_SCHEMA}
@@ -6245,6 +6250,8 @@ export class LocalStore {
       await tx.prepare('DELETE FROM session_mutes WHERE key = ?').run(key)
       // The affinity record outlives nothing: its whole meaning is the session it names.
       await tx.prepare('DELETE FROM thread_participation WHERE sessionKey = ?').run(key)
+      // A meeting goes with the session that started it, as its transcript will (meeting-notetaker.md §5).
+      await tx.prepare('DELETE FROM meeting WHERE sessionKey = ?').run(key)
       // §8 rule 1: the session's admissions go, and with them the internal rows only this session
       // produced; conversational rows stay as observations for rule 2's floor to reclaim.
       await tx

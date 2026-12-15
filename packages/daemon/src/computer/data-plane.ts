@@ -12,7 +12,7 @@ export interface ComputerGrantSource {
   computerChannelGrant(payload: ComputerChannelGrantRequest, orgId?: string): Promise<ComputerChannelGrantResult>
 }
 
-/** One agent session's target Computer. */
+/** One agent session's target Computer; with `meetingId`, a channel whose token reaches only that meeting's tools (meeting-notetaker.md §4.1). */
 export interface ComputerTarget extends ComputerChannelGrantRequest {
   orgId?: string
 }

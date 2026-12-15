@@ -38,6 +38,7 @@ export default defineConfig({
       'test/assistant-widened.test.ts',
       'test/assistant-reminders.test.ts',
       'test/place-time-zones.test.ts',
+      'test/meeting-records.test.ts',
       'test/knowledge-suggestions-store.test.ts',
       'test/email-messages-store.test.ts',
       'test/session-metadata-last-reply.test.ts',

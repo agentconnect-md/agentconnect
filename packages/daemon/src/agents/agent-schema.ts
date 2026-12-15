@@ -5,6 +5,7 @@ import {
   AgentApiGateProjections,
   AgentComputerUse,
   AgentDecisionIds,
+  AgentMeetingsSpec,
   AgentModelSelection,
   CoordinatorModel,
   AgentRepositorySelector,
@@ -262,6 +263,8 @@ export const AgentSchema = z.object({
   assistantOnboarding: AssistantOnboarding.optional(),
   // Computer use (computer-use.md §4.1), replicated from the CP; absent ⇒ off.
   computerUse: AgentComputerUse.optional(),
+  // Meetings (meeting-notetaker.md §5), replicated from the CP; absent ⇒ no meeting tools.
+  meetings: AgentMeetingsSpec.optional(),
   // The instance every GitLab consumer here addresses (§24.4); absent ⇒ GitLab.com, the axis default.
   gitlabHost: z.string().optional(),
   // Its Gitea twin (gitea-integration.md §11); absent ⇒ gitea.com, the axis default.

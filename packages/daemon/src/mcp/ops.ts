@@ -182,6 +182,14 @@ import {
   type CapabilityRequestDeps
 } from './ops/capability-requests.js'
 import {
+  getMeeting,
+  joinMeeting,
+  JOIN_MEETING_ARGS,
+  leaveMeeting,
+  MEETING_REF_ARGS,
+  type MeetingToolDeps
+} from './ops/meetings.js'
+import {
   deleteSchedule,
   DELETE_SCHEDULE_ARGS,
   listSchedules,
@@ -261,6 +269,7 @@ export interface OpsDeps
     AssistantSubsessionDeps,
     TaskReadDeps,
     CapabilityRequestDeps,
+    MeetingToolDeps,
     AgentCronToolDeps,
     ArtifactToolDeps,
     NotesHistoryDeps {
@@ -384,6 +393,9 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ...ASSISTANT_SUBSESSION_HANDLERS,
   ['requestCapability', requestCapability],
   ['withdrawCapabilityRequest', withdrawCapabilityRequest],
+  ['joinMeeting', joinMeeting],
+  ['getMeeting', getMeeting],
+  ['leaveMeeting', leaveMeeting],
   ['listSchedules', listSchedules],
   ['saveSchedule', saveSchedule],
   ['deleteSchedule', deleteSchedule],
@@ -469,6 +481,9 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ...ASSISTANT_SUBSESSION_ARG_SCHEMAS,
   ['requestCapability', REQUEST_CAPABILITY_ARGS],
   ['withdrawCapabilityRequest', WITHDRAW_CAPABILITY_REQUEST_ARGS],
+  ['joinMeeting', JOIN_MEETING_ARGS],
+  ['getMeeting', MEETING_REF_ARGS],
+  ['leaveMeeting', MEETING_REF_ARGS],
   ['listSchedules', LIST_SCHEDULES_ARGS],
   ['saveSchedule', SAVE_SCHEDULE_ARGS],
   ['deleteSchedule', DELETE_SCHEDULE_ARGS],

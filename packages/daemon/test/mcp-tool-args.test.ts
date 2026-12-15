@@ -10,6 +10,7 @@ import { READ_TASK_TOOL, STOP_TASK_TOOL, UPDATE_TASK_TOOL } from '../src/mcp/ops
 import { GETTING_TO_KNOW_TOOL } from '../src/mcp/ops/getting-to-know.js'
 import { CODE_HOST_RESEARCH_TOOLS } from '../src/mcp/ops/code-host-research.js'
 import { CAPABILITY_REQUEST_TOOLS } from '../src/mcp/ops/capability-requests.js'
+import { MEETING_TOOLS } from '../src/mcp/ops/meetings.js'
 import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
 import {
   ARTIFACT_DELETE_TOOLS,
@@ -184,6 +185,7 @@ const advertised: ToolDescriptor[] = [
   STOP_TASK_TOOL,
   UPDATE_TASK_TOOL,
   ...CAPABILITY_REQUEST_TOOLS,
+  ...MEETING_TOOLS,
   ...AGENT_CRON_TOOLS,
   ...ARTIFACT_TOOLS,
   // One validator serves both share tools: links toward an older Control Plane, general access toward a newer one (D45).
