@@ -1,0 +1,185 @@
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { callerArgs, chromeArgs, chromeCandidates, findChrome, launchChrome, readDevtoolsUrl } from '../src/chrome.js'
+import { findXvfb, startXvfb, xvfbArgs } from '../src/xvfb.js'
+
+const posix = process.platform !== 'win32'
+const scratch = mkdtempSync(join(tmpdir(), 'ac-meeting-test-'))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+
+const alive = (pid: number | undefined): boolean => {
+  try {
+    process.kill(pid!, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe('chromeArgs', () => {
+  it('launches headful with the flags that joined, a fresh profile and a dynamic DevTools port', () => {
+    const args = chromeArgs({ profileDir: '/tmp/p', platform: 'linux' })
+    expect(args).toEqual(
+      expect.arrayContaining([
+        '--disable-gpu',
+        '--disable-blink-features=AutomationControlled',
+        '--use-fake-device-for-media-stream',
+        '--use-fake-ui-for-media-stream',
+        '--autoplay-policy=no-user-gesture-required',
+        '--window-size=1920,1080',
+        '--lang=en-US',
+        '--no-first-run',
+        '--ozone-platform=x11',
+        '--user-data-dir=/tmp/p',
+        '--remote-debugging-port=0'
+      ])
+    )
+    expect(args.at(-1)).toBe('about:blank')
+    expect(args.some((arg) => /headless|enable-automation|use-angle|swiftshader/.test(arg))).toBe(false)
+    expect(chromeArgs({ profileDir: '/tmp/p', platform: 'darwin' })).not.toContain('--ozone-platform=x11')
+  })
+
+  it("keeps a caller's switches but never the launcher's own", () => {
+    const extra = [
+      '--no-sandbox',
+      '--proxy-server=http://127.0.0.1:3128',
+      '--headless=new',
+      '--enable-automation',
+      '-remote-debugging-port=9222',
+      '--user-data-dir=/home/x',
+      '--disable-blink-features=Foo'
+    ]
+    expect(callerArgs(extra)).toEqual(['--no-sandbox', '--proxy-server=http://127.0.0.1:3128'])
+    const args = chromeArgs({ profileDir: '/tmp/p', extraArgs: extra })
+    expect(args).toContain('--no-sandbox')
+    expect(args.filter((arg) => arg.startsWith('--user-data-dir'))).toEqual(['--user-data-dir=/tmp/p'])
+  })
+})
+
+describe('findChrome', () => {
+  it('prefers Google Chrome stable, then Chromium and Edge, on PATH', () => {
+    const installed = new Set(['/usr/bin/chromium', '/opt/bin/google-chrome-stable', '/usr/bin/microsoft-edge'])
+    const env = { PATH: '/usr/bin:/opt/bin' }
+    expect(findChrome({ platform: 'linux', env, isExecutable: (path) => installed.has(path) })).toBe(
+      '/opt/bin/google-chrome-stable'
+    )
+    installed.delete('/opt/bin/google-chrome-stable')
+    expect(findChrome({ platform: 'linux', env, isExecutable: (path) => installed.has(path) })).toBe(
+      '/usr/bin/chromium'
+    )
+    expect(findChrome({ platform: 'linux', env, isExecutable: () => false })).toBeUndefined()
+  })
+
+  it('looks in the usual install places on macOS and Windows', () => {
+    expect(chromeCandidates('darwin', { HOME: '/Users/a' })[0]).toBe(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    )
+    expect(chromeCandidates('win32', { ProgramFiles: 'C:\\Program Files' })[0]).toBe(
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+    )
+  })
+})
+
+describe('readDevtoolsUrl', () => {
+  it('reads DevToolsActivePort once Chrome has written it', () => {
+    const dir = mkdtempSync(join(scratch, 'port-'))
+    expect(readDevtoolsUrl(dir)).toBeUndefined()
+    writeFileSync(join(dir, 'DevToolsActivePort'), '41234\n/devtools/browser/0b1d\n')
+    expect(readDevtoolsUrl(dir)).toBe('ws://127.0.0.1:41234/devtools/browser/0b1d')
+    writeFileSync(join(dir, 'DevToolsActivePort'), 'x\n/elsewhere\n')
+    expect(readDevtoolsUrl(dir)).toBeUndefined()
+  })
+})
+
+describe.skipIf(!posix)('launchChrome', () => {
+  // A stand-in browser: records how it was started, writes DevToolsActivePort and stays up until signalled.
+  const fake = join(scratch, 'fake-chrome')
+  writeFileSync(
+    fake,
+    `#!${process.execPath}
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+const profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length)
+fs.writeFileSync(process.env.FAKE_CHROME_LOG, JSON.stringify({ args, home: process.env.HOME, display: process.env.DISPLAY, sink: process.env.PULSE_SINK, asound: fs.existsSync(process.env.HOME + '/.asoundrc') }))
+if (process.env.FAKE_CHROME_EXIT) { console.error('cannot open display'); process.exit(1) }
+fs.writeFileSync(profile + '/DevToolsActivePort', '9222\\n/devtools/browser/fake\\n')
+setInterval(() => {}, 1000)
+`
+  )
+  chmodSync(fake, 0o755)
+
+  it('starts on a fresh profile and private HOME, passes the display and env, and cleans up on close', async () => {
+    const logs = [join(scratch, 'one.json'), join(scratch, 'two.json')]
+    const started = []
+    for (const log of logs)
+      started.push(
+        await launchChrome({
+          path: fake,
+          display: ':77',
+          env: { FAKE_CHROME_LOG: log, PULSE_SINK: 'meeting' },
+          extraArgs: ['--no-sandbox']
+        })
+      )
+    const [one, two] = logs.map((log) => JSON.parse(readFileSync(log, 'utf8')))
+    expect(started[0]!.devtoolsUrl).toBe('ws://127.0.0.1:9222/devtools/browser/fake')
+    expect(one.display).toBe(':77')
+    expect(one.sink).toBe('meeting')
+    expect(one.args).toContain('--no-sandbox')
+    const profile = (record: { args: string[] }) =>
+      record.args.find((arg) => arg.startsWith('--user-data-dir='))!.slice(16)
+    expect(profile(one)).not.toBe(profile(two))
+    expect(existsSync(profile(one))).toBe(true)
+    if (process.platform === 'linux') {
+      expect(one.home).not.toBe(process.env.HOME)
+      expect(one.asound).toBe(true)
+    }
+    for (const chrome of started) {
+      expect(alive(chrome.pid)).toBe(true)
+      await chrome.close()
+      expect(chrome.exited).toBe(true)
+      expect(alive(chrome.pid)).toBe(false)
+    }
+    expect(existsSync(profile(one))).toBe(false)
+    if (process.platform === 'linux') expect(existsSync(one.home)).toBe(false)
+  })
+
+  it('reports a browser that exits at start', async () => {
+    await expect(
+      launchChrome({ path: fake, env: { FAKE_CHROME_LOG: join(scratch, 'exit.json'), FAKE_CHROME_EXIT: '1' } })
+    ).rejects.toThrow(/Chrome exited at start: cannot open display/)
+  })
+})
+
+describe('Xvfb', () => {
+  it('asks Xvfb for a free display over -displayfd', () => {
+    expect(xvfbArgs({ width: 1280, height: 720 })).toEqual([
+      '-displayfd',
+      '3',
+      '-screen',
+      '0',
+      '1280x720x24',
+      '-nolisten',
+      'tcp',
+      '-noreset',
+      '-dpi',
+      '96'
+    ])
+  })
+
+  it.skipIf(!posix || !findXvfb())('starts on a display of its own and stops', async () => {
+    const xvfb = await startXvfb({ size: { width: 640, height: 480 } })
+    try {
+      expect(xvfb.display).toMatch(/^:\d+$/)
+      expect(alive(xvfb.pid)).toBe(true)
+    } finally {
+      await xvfb.stop()
+    }
+    expect(xvfb.exited).toBe(true)
+  })
+
+  it('fails as not installed without Xvfb', async () => {
+    await expect(startXvfb({ command: join(scratch, 'no-such-xvfb') })).rejects.toThrow()
+  })
+})

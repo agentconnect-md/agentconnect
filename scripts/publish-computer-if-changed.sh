@@ -33,7 +33,7 @@ case "$MODE" in
 esac
 
 # Everything esbuild inlines into the computer daemon bundle; the whole lockfile stands in for its resolved closure.
-COMPUTER_PATHS="packages/computer packages/protocol packages/connection tsconfig.base.json pnpm-lock.yaml"
+COMPUTER_PATHS="packages/computer packages/protocol packages/connection packages/meeting tsconfig.base.json pnpm-lock.yaml"
 
 if [ -n "$LAST_TAG" ] && git rev-parse -q --verify "${LAST_TAG}^{commit}" > /dev/null; then
   # Word-splitting COMPUTER_PATHS is deliberate: it is a list of pathspecs.

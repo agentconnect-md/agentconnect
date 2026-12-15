@@ -1,0 +1,38 @@
+// The Google Meet join module (meeting-notetaker.md §3, §4): run in process by the daemon or a Computer's desktop daemon.
+export {
+  JOIN_DEFAULTS,
+  UnsupportedError,
+  chromeLauncher,
+  joinMeeting,
+  type BrowserLauncher,
+  type BrowserSession,
+  type JoinMeetingOptions,
+  type MeetingJoin
+} from './join.js'
+export { DETAIL_MAX, isFinal, type JoinStatus, type MeetingFailureReason, type MeetingState } from './status.js'
+export { meetJoinUrl, meetUrl, parseMeetCode } from './meet-code.js'
+export {
+  chromeArgs,
+  chromeCandidates,
+  findChrome,
+  launchChrome,
+  type ChromeProcess,
+  type LaunchChromeOptions
+} from './chrome.js'
+export { DEFAULT_SCREEN, findXvfb, startXvfb, xvfbArgs, type ScreenSize, type XvfbHandle } from './xvfb.js'
+export {
+  HumanInput,
+  aimPoint,
+  moveDurationMs,
+  pointerPath,
+  systemClock,
+  type Clock,
+  type InputSink,
+  type KeyInput,
+  type MouseInput,
+  type Point,
+  type Rect,
+  type Rng
+} from './input.js'
+export { CdpConnection, CdpError } from './cdp.js'
+export { CdpMeetPage, type Control, type ControlHit, type MeetPage, type PageSnapshot } from './page.js'

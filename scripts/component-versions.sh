@@ -50,9 +50,9 @@ SETUP_PATHS="$CP_PATHS"
 WEB_PATHS="packages/web packages/protocol $COMMON"
 RELAY_PATHS="packages/relay packages/activation-policy packages/message packages/protocol packages/connection packages/observability $COMMON"
 MEM0_PATHS="packages/memory-plugin-mem0 packages/protocol $COMMON"
-DAEMON_PATHS="packages/daemon packages/activation-policy packages/message packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store $COMMON"
+DAEMON_PATHS="packages/daemon packages/activation-policy packages/message packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store packages/meeting $COMMON"
 # The computer image has its own Dockerfile under packages/computer; COMMON still covers the install inputs it copies.
-COMPUTER_PATHS="packages/computer packages/protocol packages/connection $COMMON"
+COMPUTER_PATHS="packages/computer packages/protocol packages/connection packages/meeting $COMMON"
 # The backend's application source is the immutable external context declared in
 # docker-bake.hcl. Changes to that pin, its owned Dockerfile, or this resolver
 # rebuild the image; unrelated app/package changes leave it on its effective tag.

@@ -148,6 +148,9 @@ importers:
       '@agentconnect.md/connection':
         specifier: workspace:*
         version: link:../connection
+      '@agentconnect.md/meeting':
+        specifier: workspace:*
+        version: link:../meeting
       '@agentconnect.md/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -370,6 +373,9 @@ importers:
       '@agentconnect.md/k8s-client':
         specifier: workspace:*
         version: link:../k8s-client
+      '@agentconnect.md/meeting':
+        specifier: workspace:*
+        version: link:../meeting
       '@agentconnect.md/message':
         specifier: workspace:*
         version: link:../message
@@ -570,6 +576,21 @@ importers:
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.1.7(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/meeting:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

@@ -1,0 +1,156 @@
+// The meeting page as the join sees it: DOM snapshots and hit tests over Runtime.evaluate, input over Input.*.
+import type { CdpConnection } from './cdp.js'
+import type { InputSink, KeyInput, MouseInput, Rect } from './input.js'
+
+/** A visible control: a button, or a field that takes text. */
+export interface Control {
+  role: 'button' | 'textbox'
+  // Its visible text, whitespace collapsed.
+  text: string
+  // aria-label, else placeholder, else title.
+  label: string
+  rect: Rect
+  disabled: boolean
+  // What a textbox holds.
+  value?: string
+}
+
+/** What one look at the page returns. */
+export interface PageSnapshot {
+  text: string
+  controls: Control[]
+  viewport: { width: number; height: number }
+}
+
+/** The control under a point, without its box. */
+export type ControlHit = Pick<Control, 'role' | 'text' | 'label'>
+
+/** The page the join drives; the fake page of the tests implements it too. */
+export interface MeetPage {
+  readonly input: InputSink
+  readonly closed: boolean
+  navigate(url: string): Promise<void>
+  // Null while the page cannot be read, e.g. mid-navigation.
+  snapshot(): Promise<PageSnapshot | null>
+  controlAt(x: number, y: number): Promise<ControlHit | null>
+}
+
+// Shared in-page helpers, as source text: a bundler's rewriting of a serialised function would break it in the page.
+const HELPERS = String.raw`
+const CONTROL = 'button, [role=button], input, textarea, [contenteditable=""], [contenteditable=true]';
+const squash = (s, n) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const describe = (el) => {
+  const tag = el.tagName.toLowerCase();
+  const textbox = tag === 'textarea' || el.isContentEditable ||
+    (tag === 'input' && ['', 'text', 'search', 'email'].includes((el.getAttribute('type') || '').toLowerCase()));
+  if (tag === 'input' && !textbox) return null;
+  return {
+    role: textbox ? 'textbox' : 'button',
+    text: textbox ? '' : squash(el.innerText || el.textContent, 200),
+    label: squash(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title'), 200),
+    disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+    ...(textbox ? { value: (tag === 'input' || tag === 'textarea' ? el.value : el.innerText || '').slice(0, 500) } : {})
+  };
+};
+`
+
+export const SNAPSHOT_SCRIPT = `(() => {${HELPERS}
+  const controls = [];
+  for (const el of document.querySelectorAll(CONTROL)) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') continue;
+    const d = describe(el);
+    if (d) controls.push({ ...d, rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
+    if (controls.length >= 400) break;
+  }
+  return { text: (document.body ? document.body.innerText : '').slice(0, 20000), controls, viewport: { width: innerWidth, height: innerHeight } };
+})()`
+
+export const controlAtScript = (x: number, y: number): string => `(() => {${HELPERS}
+  const hit = document.elementFromPoint(${x}, ${y});
+  const el = hit && hit.closest(CONTROL);
+  return el ? describe(el) : null;
+})()`
+
+interface EvaluateResult {
+  result?: { value?: unknown }
+  exceptionDetails?: unknown
+}
+
+/** What the page needs of a DevTools connection. */
+export type CdpTransport = Pick<CdpConnection, 'send' | 'on' | 'onClose' | 'closed'>
+
+/** A page target attached over a flat DevTools session; it never calls Runtime.enable. */
+export class CdpMeetPage implements MeetPage {
+  readonly input: InputSink
+  private lost = false
+
+  constructor(
+    private readonly connection: CdpTransport,
+    private readonly sessionId: string,
+    targetId: string
+  ) {
+    const send = (method: string, params: Record<string, unknown>): Promise<unknown> =>
+      this.connection.send(method, params, this.sessionId)
+    this.input = {
+      mouse: async (event: MouseInput) => void (await send('Input.dispatchMouseEvent', { ...event })),
+      key: async (event: KeyInput) => void (await send('Input.dispatchKeyEvent', { ...event })),
+      insertText: async (text: string) => void (await send('Input.insertText', { text }))
+    }
+    connection.on('Target.detachedFromTarget', (params) => {
+      if (params.sessionId === sessionId) this.lost = true
+    })
+    connection.on('Target.targetDestroyed', (params) => {
+      if (params.targetId === targetId) this.lost = true
+    })
+    connection.onClose(() => (this.lost = true))
+  }
+
+  /** Attaches to the browser's first page, opening one if it has none. */
+  static async attach(connection: CdpTransport): Promise<CdpMeetPage> {
+    await connection.send('Target.setDiscoverTargets', { discover: true })
+    const { targetInfos } = await connection.send<{ targetInfos: { targetId: string; type: string }[] }>(
+      'Target.getTargets'
+    )
+    let targetId = targetInfos.find((target) => target.type === 'page')?.targetId
+    if (!targetId)
+      targetId = (await connection.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' })).targetId
+    const { sessionId } = await connection.send<{ sessionId: string }>('Target.attachToTarget', {
+      targetId,
+      flatten: true
+    })
+    return new CdpMeetPage(connection, sessionId, targetId)
+  }
+
+  get closed(): boolean {
+    return this.lost || this.connection.closed
+  }
+
+  async navigate(url: string): Promise<void> {
+    const result = await this.connection.send<{ errorText?: string }>('Page.navigate', { url }, this.sessionId)
+    if (result.errorText) throw new Error(`navigation failed: ${result.errorText}`)
+  }
+
+  async snapshot(): Promise<PageSnapshot | null> {
+    return (await this.evaluate(SNAPSHOT_SCRIPT)) as PageSnapshot | null
+  }
+
+  async controlAt(x: number, y: number): Promise<ControlHit | null> {
+    return (await this.evaluate(controlAtScript(Math.round(x), Math.round(y)))) as ControlHit | null
+  }
+
+  private async evaluate(expression: string): Promise<unknown> {
+    try {
+      const reply = await this.connection.send<EvaluateResult>(
+        'Runtime.evaluate',
+        { expression, returnByValue: true },
+        this.sessionId
+      )
+      return reply.exceptionDetails ? null : (reply.result?.value ?? null)
+    } catch {
+      return null
+    }
+  }
+}
