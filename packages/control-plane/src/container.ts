@@ -134,6 +134,7 @@ import {
   PgMemoryConnectionWriter,
   PgAssignmentRepo,
   PgSessionRepo,
+  PgPersonRemarkRepo,
   PgSessionPullRequestFeedbackRepo,
   PgFollowUpWatchRepo,
   PgCapabilityRequestRepo,
@@ -707,6 +708,7 @@ export function buildContainer(
     agent: new PgAgentRepo(prisma),
     assignment: new PgAssignmentRepo(prisma),
     session: new PgSessionRepo(prisma, sessionPolicyOptions, pushTriggers),
+    personRemark: new PgPersonRemarkRepo(prisma),
     sessionPullRequestFeedback: new PgSessionPullRequestFeedbackRepo(prisma),
     followUpWatch: new PgFollowUpWatchRepo(prisma),
     capabilityRequest: new PgCapabilityRequestRepo(prisma, pushTriggers),
@@ -1634,6 +1636,7 @@ export function buildContainer(
     sender,
     repos.threadAffinity,
     repos.session,
+    repos.personRemark,
     {
       info: (o, m) => http.log.info(o, m),
       warn: (o, m) => http.log.warn(o, m),
@@ -1655,7 +1658,7 @@ export function buildContainer(
     botSecrets: repos.botSecret,
     platforms,
     specs: agentSpecs,
-    chatAuthority: repos.session,
+    envelope: { session: repos.session, personRemark: repos.personRemark },
     crons: repos.cron,
     // The `duty/fetch` bundle's MCP + external-memory projections (same seams the
     // reconcile roster below is given, same projector).
@@ -1704,7 +1707,7 @@ export function buildContainer(
     repos.integrationChannel,
     repos.bot,
     platforms,
-    repos.session,
+    { session: repos.session, personRemark: repos.personRemark },
     {
       registry: connReg,
       sender,
@@ -3044,6 +3047,7 @@ export function buildContainer(
       hookSecret: repos.hookSecret,
       relay: repos.relay,
       session: repos.session,
+      personRemark: repos.personRemark,
       artifact: repos.artifact,
       artifactFolder: repos.artifactFolder,
       sessionUsage: repos.sessionUsage,

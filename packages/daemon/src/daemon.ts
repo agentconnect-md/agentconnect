@@ -3698,8 +3698,8 @@ export class Daemon {
       connForIntegration: (integrationId) => this.anyConnForIntegration(integrationId),
       mattermostTransport: () => this.opts?.mattermostTransport,
       mattermostActionCallback: (agentId) => this.mattermostActionCallback(agentId),
-      emitSessionMetadataSnapshotsForDisplayName: (id) =>
-        this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id),
+      emitSessionMetadataSnapshotsForDisplayName: (id, transportScope) =>
+        this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id, transportScope),
       dispatch: (agentId, msg, integrationId, callMeta) =>
         this.dispatch(agentId, msg, integrationId, undefined, callMeta),
       handleStatusAction: (a) => this.commands.handleStatusAction(a),
@@ -5598,6 +5598,7 @@ export class Daemon {
           if (scope) await this.store.setProfileAvatar(scope, id, avatarUrl, Date.now())
         },
         transportScope: (source) => this.transportScopeForIntegrationIds(this.srcIntegrationIds(source)),
+        remarked: (source, id) => this.connections.remarkOf(source as PlatformConnection, id) !== undefined,
         log: this.log
       }
     )
@@ -5642,7 +5643,11 @@ export class Daemon {
       {
         warn: (m) => this.log.warn(m),
         onDecisionConfigApplied: (id, previous, next, modes) => this.onDecisionConfigApplied(id, previous, next, modes),
-        onExternalChannels: (id, next, added) => this.placeTrust.specApplied(id, next, added)
+        onExternalChannels: (id, next, added) => this.placeTrust.specApplied(id, next, added),
+        onPersonRemarks: (id, changed) =>
+          void this.connections
+            .refreshPersonNames(id, changed)
+            .catch((err: unknown) => this.log.warn(`person remarks: renaming failed: ${formatErr(err)}`))
       },
       () =>
         void this.reconcile().catch((err) =>

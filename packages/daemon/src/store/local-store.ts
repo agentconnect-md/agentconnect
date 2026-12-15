@@ -9467,6 +9467,14 @@ export class LocalStore {
       .run(id, name, updatedAt)
   }
 
+  /** Forget one bot's name for an id, only while it is still `name`; true when one was removed. */
+  async deleteScopedDisplayName(transportScope: string, id: string, name: string): Promise<boolean> {
+    const result = await this.db
+      .prepare(`DELETE FROM scoped_display_names WHERE transportScope = ? AND id = ? AND name = ?`)
+      .run(transportScope, id, name)
+    return Number(result.changes) > 0
+  }
+
   /** Display names for a set of platform ids, only the ids that have one; a transport scope adds that bot's own names over the shared ones. */
   async getDisplayNames(ids: string[], transportScope?: string | null): Promise<Map<string, string>> {
     const out = new Map<string, string>()

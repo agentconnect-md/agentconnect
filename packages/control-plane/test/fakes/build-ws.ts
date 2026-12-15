@@ -30,6 +30,7 @@ import {
   PgIntegrationChannelRepo,
   PgRuntimeProfileRepo,
   PgSessionRepo,
+  PgPersonRemarkRepo,
   PgSessionUsageRepo,
   PgOrgSessionPolicyRepo,
   PgLaunchRepo,
@@ -215,6 +216,7 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     integrationChannel: new PgIntegrationChannelRepo(prisma),
     runtimeProfile: new PgRuntimeProfileRepo(prisma),
     session: new PgSessionRepo(prisma),
+    personRemark: new PgPersonRemarkRepo(prisma),
     sessionUsage: new PgSessionUsageRepo(prisma),
     launch: new PgLaunchRepo(prisma),
     memoryPluginInstallation: new PgMemoryPluginInstallationRepo(prisma),
@@ -311,7 +313,7 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     repos.integrationChannel,
     repos.bot,
     PLATFORMS,
-    repos.session,
+    { session: repos.session, personRemark: repos.personRemark },
     {
       registry: connReg,
       sender,
@@ -424,7 +426,8 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
             bot: repos.bot,
             botSecret: repos.botSecret,
             integrationChannel: repos.integrationChannel,
-            session: repos.session
+            session: repos.session,
+            personRemark: repos.personRemark
           },
           agentDelivery: new AgentDelivery({ control: sender, specs, placement: placementResolver }),
           httpBot,

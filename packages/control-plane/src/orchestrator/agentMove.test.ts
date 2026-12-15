@@ -387,7 +387,7 @@ function make(
       get: async () => ({ botToken: 'xoxb-test', appToken: 'xapp-test' })
     } as unknown as ConstructorParameters<typeof AgentMoveService>[0]['botSecrets'],
     platforms: PLATFORMS,
-    chatAuthority: NO_SESSION_SYNC,
+    envelope: NO_SESSION_SYNC,
     // The real assembler over a fake store — exercises project()/secretsOf() as prod does.
     specs: new AgentSpecAssembler(
       {
@@ -1016,7 +1016,7 @@ describe('AgentMoveService.bundleFor — the duty/fetch install bundle', () => {
         typeof AgentMoveService
       >[0]['botSecrets'],
       platforms: PLATFORMS,
-      chatAuthority: NO_SESSION_SYNC,
+      envelope: NO_SESSION_SYNC,
       specs: new AgentSpecAssembler({
         get: async () => ({}),
         merge: async () => {},

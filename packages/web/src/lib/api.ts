@@ -3634,12 +3634,45 @@ export interface NotesSourceMessageDto {
   kind: string
   text?: string
   media?: NotesSourceMediaDto
+  /** The organization's remark for a human sender, shown in place of `senderName`, which stays the platform's. */
+  remark?: string
 }
 
 export interface NotesSourcePageDto {
   messages: NotesSourceMessageDto[]
+  /** The platform of the notes' bot, which keys its senders' remarks. */
+  platform: string
+  /** Whether the caller may set or clear a sender's remark: organization owners only. */
+  canEditRemarks: boolean
   nextCursor?: string
   gap?: { from: string; to: string }
+}
+
+/** The longest remark the Control Plane accepts, after trimming. */
+export const PERSON_REMARK_NAME_MAX = 64
+
+export interface PersonRemarkDto {
+  platform: string
+  personId: string
+  name: string
+}
+
+const personRemarkPath = (platform: string, personId: string, orgId?: string) =>
+  `${orgBase(orgId)}/person-remarks/${encodeURIComponent(platform)}/${encodeURIComponent(personId)}`
+
+/** Sets the name shown in place of the platform's for a person, for every bot of that platform; owners only (403 otherwise). */
+export function setPersonRemark(
+  platform: string,
+  personId: string,
+  name: string,
+  orgId?: string
+): Promise<PersonRemarkDto> {
+  return apiPut<PersonRemarkDto>(personRemarkPath(platform, personId, orgId), { name })
+}
+
+/** Clears a person's remark so the platform's name shows again; owners only (403 otherwise). */
+export function deletePersonRemark(platform: string, personId: string, orgId?: string): Promise<void> {
+  return apiDelete<void>(personRemarkPath(platform, personId, orgId))
 }
 
 /** One page of the notes the caller can view, most recently written first; 409 without artifacts. */

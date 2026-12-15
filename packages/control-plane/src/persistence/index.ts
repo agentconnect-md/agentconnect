@@ -51,6 +51,7 @@ export { PgSocialIdentityMutationGate } from './repositories/social-identity-mut
 export { PgGithubRepoIdentityStore } from './repositories/github-repo-identity.repo.js'
 export { PgAssignmentRepo } from './repositories/assignment.repo.js'
 export { PgSessionRepo } from './repositories/session.repo.js'
+export { PgPersonRemarkRepo } from './repositories/person-remark.repo.js'
 export { PgSessionPullRequestFeedbackRepo } from './repositories/session-pull-request-feedback.repo.js'
 export { PgFollowUpWatchRepo } from './repositories/follow-up-watch.repo.js'
 export { PgCapabilityRequestRepo } from './repositories/capability-request.repo.js'

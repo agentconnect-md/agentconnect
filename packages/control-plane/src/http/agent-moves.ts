@@ -15,7 +15,7 @@ export function buildAgentMoves(deps: HttpDeps, log: FastifyBaseLogger): AgentMo
     botSecrets: deps.repos.botSecret,
     platforms: deps.platforms,
     specs: deps.agentSpecs,
-    chatAuthority: deps.repos.session,
+    envelope: deps.repos,
     crons: deps.repos.cron,
     mcp: {
       providers: deps.repos.mcpProvider,

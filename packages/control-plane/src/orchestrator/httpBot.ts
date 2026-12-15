@@ -55,6 +55,7 @@ import type {
   AgentRecord,
   ThreadAffinityStore,
   SessionRepo,
+  PersonRemarkRepo,
   ChannelSessionMode,
   BotDecisionRoutingRecord,
   BotDecisionRoutingRepo,
@@ -265,6 +266,8 @@ export class HttpBotOrchestrator {
     private readonly control: ControlSender,
     private readonly threads: ThreadAffinityStore,
     private readonly sessions: SessionRepo,
+    /** The organization's remarks, which every send-only spec's envelope carries. */
+    private readonly personRemarks: Pick<PersonRemarkRepo, 'listForPlatform'>,
     private readonly log: HttpBotLog,
     /** §9 platform providers — the ONLY source of the `rc/bot-assign` credential
      *  and demux bags, and (through `httpIntegrationToSpec`) of a send-only
@@ -1845,7 +1848,15 @@ export class HttpBotOrchestrator {
     // per install, so filter by integrationId.
     for (const { integration, agent } of compiled.placed) {
       const channels = compiled.botChannels.filter((c) => c.integrationId === integration.id)
-      const spec = await httpIntegrationToSpec(this.platforms, this.sessions, integration, bot, secret, channels, agent)
+      const spec = await httpIntegrationToSpec(
+        this.platforms,
+        { session: this.sessions, personRemark: this.personRemarks },
+        integration,
+        bot,
+        secret,
+        channels,
+        agent
+      )
       // No deliverable spec ⇒ the provider's own credential for this bot is gone (a revoked or
       // swept grant). PULL the send-only bundle instead of leaving the daemon on the last good
       // one — the same teardown `revokeBot` performs for a credential the workspace revoked.

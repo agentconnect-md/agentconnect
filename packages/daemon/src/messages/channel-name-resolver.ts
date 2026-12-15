@@ -26,9 +26,16 @@ export interface ChannelInfoSource {
     /** That space's display name (the Discord server name). */
     spaceName?: string
   }>
-  getUserProfile(
-    user: string
-  ): Promise<{ id: string; name?: string; realName?: string; isBot?: boolean; avatarUrl?: string; timeZone?: string }>
+  getUserProfile(user: string): Promise<{
+    id: string
+    name?: string
+    realName?: string
+    isBot?: boolean
+    avatarUrl?: string
+    timeZone?: string
+    /** The name is the organization's remark for the person, not the platform's. */
+    remarked?: boolean
+  }>
 }
 
 /**
@@ -74,8 +81,15 @@ export interface ChannelNameResolverOpts {
   saveAvatar?: (source: ChannelInfoSource, id: string, avatarUrl: string) => void | Promise<void>
   /** The bot a source is, which keys what a source with per-organization person ids learns; undefined when it cannot be told. */
   transportScope?: (source: ChannelInfoSource) => string | undefined
+  /** Whether the organization set a remark for a person on a source, which a name the message carries never replaces. */
+  remarked?: (source: ChannelInfoSource, id: string) => boolean
   log?: Logger
   now?: () => number
+}
+
+/** A remark is one organization's, so it is kept only where names are kept per bot, never in the names every bot reads. */
+function keepable(profile: { remarked?: boolean }, scope: string | undefined): boolean {
+  return !profile.remarked || scope !== undefined
 }
 
 /** The scope a source's names and attempts are kept under: none where ids are unique across organizations, null when its bot cannot be told. */
@@ -99,6 +113,7 @@ export class ChannelNameResolver {
   private saveAvatar?: (source: ChannelInfoSource, id: string, avatarUrl: string) => void | Promise<void>
   private transportScope?: (source: ChannelInfoSource) => string | undefined
   private log?: Logger
+  private remarked?: (source: ChannelInfoSource, id: string) => boolean
   private now: () => number
 
   constructor(
@@ -109,6 +124,7 @@ export class ChannelNameResolver {
     this.saveAvatar = opts.saveAvatar
     this.transportScope = opts.transportScope
     this.log = opts.log
+    this.remarked = opts.remarked
     this.now = opts.now ?? Date.now
   }
 
@@ -127,7 +143,7 @@ export class ChannelNameResolver {
     if (scope === null) return
     void this.resolveChannel(src, scope, msg.channel, msg.sender.id)
     if (!msg.sender.isBot) {
-      if (msg.sender.name) {
+      if (msg.sender.name && !this.remarked?.(src, msg.sender.id)) {
         if (this.claim(attemptKey(scope, msg.sender.id), this.observedNameNextSaveAt))
           this.persist(this.save(msg.sender.id, msg.sender.name, scope))
       } else {
@@ -140,7 +156,15 @@ export class ChannelNameResolver {
   /** Lets the next note ask a source about an id at once, for a source whose answers changed. */
   forget(src: ChannelInfoSource, id: string): void {
     const scope = this.scopeOf(src)
-    if (scope !== null) this.nextAttemptAt.delete(attemptKey(scope, id))
+    if (scope === null) return
+    this.nextAttemptAt.delete(attemptKey(scope, id))
+    this.observedNameNextSaveAt.delete(attemptKey(scope, id))
+  }
+
+  /** Kick off (cached) resolution for one person, such as one whose remark changed. */
+  notePerson(src: ChannelInfoSource, user: string): void {
+    const scope = this.scopeOf(src)
+    if (scope !== null) void this.resolveUser(src, scope, user)
   }
 
   /** The zone a person's profile on a source named, waiting at most `waitMs` for the lookup their message started; never starts one. */
@@ -224,7 +248,7 @@ export class ChannelNameResolver {
       if (info.isIm && triggeredBy) {
         const p = await src.getUserProfile(triggeredBy)
         const name = p.realName || p.name
-        if (name) this.persist(this.save(channel, `@${name}`, scope))
+        if (name && keepable(p, scope)) this.persist(this.save(channel, `@${name}`, scope))
         if (p.avatarUrl) this.persist(this.saveAvatar?.(src, triggeredBy, p.avatarUrl))
       }
     } catch (err) {
@@ -251,7 +275,7 @@ export class ChannelNameResolver {
     try {
       const p = await src.getUserProfile(user)
       const name = p.realName || p.name
-      if (name) this.persist(this.save(user, name, scope))
+      if (name && keepable(p, scope)) this.persist(this.save(user, name, scope))
       if (p.avatarUrl) this.persist(this.saveAvatar?.(src, user, p.avatarUrl))
       this.zones.set(key, knownTimeZone(p.timeZone) ?? null)
     } catch (err) {

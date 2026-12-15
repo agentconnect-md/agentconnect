@@ -278,7 +278,9 @@ with it, and the agent's profile tool reads one for an account id it names,
 as it would read any member of a Slack workspace. A label built while a name
 could not be asked is provisional. Where the bot has an app credential, a person the archive has no name for, and every outside contact,
 is asked of WeCom instead (wecom-integration.md §6); without either the
-account id stands.
+account id stands. A remark an organization owner set for the person
+([notes.md](notes.md) §7.4) replaces whichever name these give, in every
+profile read and in the name cache below.
 
 **A person's name is kept for the bot that learned it.** A group's id is
 minted by WeCom, so a group's name is saved under it and read everywhere, as

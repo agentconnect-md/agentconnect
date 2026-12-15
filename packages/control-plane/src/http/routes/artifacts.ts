@@ -32,7 +32,7 @@ import {
   type SharedObjectRecord
 } from '../../artifacts/sharing.js'
 import { canView, canViewSession, externalScopeIsAllowed } from '../../authorization/policy.js'
-import { AgentId, DaemonId, SessionId } from '../../domain/ids.js'
+import { AgentId, DaemonId, IntegrationId, SessionId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { NOTES_SOURCE_MEDIA_FEATURE, NOTES_SOURCE_READS_FEATURE } from '@agentconnect.md/protocol'
 import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../notes-media.js'
@@ -983,7 +983,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Read a page of the notes’ source conversation',
           description:
-            'Returns one page of the archived conversation the notes were written from, newest first, for any caller who can view the notes (as `getArtifact` determines), read live through the daemon holding the bot’s connection and stored nowhere. Each message includes its sender, whether the sender is a member, an outside contact, or a bot, and its kind; only text messages carry text. `gap` is a span the archive reports it did not keep. Pass `nextCursor` back as `cursor` for older messages. Returns 404 for anyone else or for an artifact that is not notes, and 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the conversation cannot be read right now (`details.reason` says why).',
+            'Returns one page of the archived conversation the notes were written from, newest first, for any caller who can view the notes (as `getArtifact` determines), read live through the daemon holding the bot’s connection and stored nowhere. Each message includes its sender, whether the sender is a member, an outside contact, or a bot, and its kind; only text messages carry text. `senderName` is the platform’s name; `remark`, on a human sender, is the name an organization owner set for them on `platform` (see `setPersonRemark`), and `canEditRemarks` says whether the caller may set one. `gap` is a span the archive reports it did not keep. Pass `nextCursor` back as `cursor` for older messages. Returns 404 for anyone else or for an artifact that is not notes, and 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the conversation cannot be read right now (`details.reason` says why).',
           operationId: 'listNotesSourceMessages',
           params: ArtifactParams,
           querystring: NotesSourceQuery,
@@ -1008,7 +1008,25 @@ export function artifactRoutes(deps: HttpDeps) {
           throw err
         }
         if ('refused' in page) return reply.code(503).send(sourceUnavailable(page.refused))
-        return page
+        const integration = await deps.repos.integration.get(orgOf(req), IntegrationId(source.integrationId))
+        if (!integration) return reply.code(503).send(sourceUnavailable('no_connection'))
+        // The daemon names senders as the platform does; the remark comes from here, so a saved one shows at once.
+        const remarks = new Map(
+          (await deps.repos.personRemark.listForPlatform(orgOf(req), integration.platform)).map((row) => [
+            row.personId,
+            row.name
+          ])
+        )
+        const messages = page.messages.map((m) => {
+          const remark = m.senderKind === 'bot' ? undefined : remarks.get(m.senderId)
+          return remark ? { ...m, remark } : m
+        })
+        return {
+          ...page,
+          messages,
+          platform: integration.platform,
+          canEditRemarks: ctxOf(req).role === 'owner'
+        }
       }
     )
 

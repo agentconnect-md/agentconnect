@@ -28,6 +28,7 @@ import {
   PgIntegrationChannelRepo,
   PgRuntimeProfileRepo,
   PgSessionRepo,
+  PgPersonRemarkRepo,
   PgSessionUsageRepo
 } from '../../src/persistence/index.js'
 import { PgMemberSetRepo } from '../../src/persistence/repositories/member-set.repo.js'
@@ -116,6 +117,7 @@ export function buildDaemonApp(prisma: PrismaClient, opts: { wsConfig?: Partial<
     integrationChannel: new PgIntegrationChannelRepo(prisma),
     runtimeProfile: new PgRuntimeProfileRepo(prisma),
     session: new PgSessionRepo(prisma),
+    personRemark: new PgPersonRemarkRepo(prisma),
     sessionUsage: new PgSessionUsageRepo(prisma)
   }
 
@@ -144,7 +146,7 @@ export function buildDaemonApp(prisma: PrismaClient, opts: { wsConfig?: Partial<
     repos.integrationChannel,
     repos.bot,
     PLATFORMS,
-    repos.session
+    { session: repos.session, personRemark: repos.personRemark }
   )
   const connReg = new ConnectionRegistry()
   const placementResolver = new PlacementResolver({
