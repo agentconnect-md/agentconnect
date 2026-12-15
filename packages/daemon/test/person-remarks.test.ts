@@ -22,7 +22,7 @@ const integration = (id: string, personRemarks?: PersonRemark[]): Integration =>
     origin: 'cp',
     platform: 'wecom',
     core: { bindRules: [], ...(personRemarks ? { personRemarks } : {}) }
-  }) as Integration
+  }) as unknown as Integration
 
 /** A connection whose platform names `user-a` and knows nobody else; `bot-1` is a bot. */
 function connection(key = 'conn-1'): PlatformConnection & { key: string; asked: string[] } {
@@ -101,8 +101,8 @@ describe('overlayPersonRemarks', () => {
     const conn = connection()
     overlayPersonRemarks(conn, (_c, id) => (id === 'user-a' ? 'Alice (design)' : undefined))
     const messages = await notesMessages(conn as never, [
-      { ts: '2', sender: 'user-a', senderName: 'Inline A', text: 'hi' },
-      { ts: '1', sender: 'user-c', senderName: 'Inline C', text: 'hello' }
+      { ts: '2', sender: 'user-a', senderName: 'Inline A', text: 'hi', isBot: false },
+      { ts: '1', sender: 'user-c', senderName: 'Inline C', text: 'hello', isBot: false }
     ])
     expect(messages.map((m) => m.senderName)).toEqual(['Inline C', 'Alice (design)'])
   })
