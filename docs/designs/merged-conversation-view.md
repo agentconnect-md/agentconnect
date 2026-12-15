@@ -191,7 +191,7 @@ caller never contributes):
   conversations: [{
     key,                 // §5.1
     platform, channel, thread, channelName, threadUrl,
-    title,               // primary participant's title (webchat) / first session's (slack)
+    title,               // primary participant's title (webchat) / first session's (slack), or a rename of the session the page renames (session-concept.md §1.2)
     lastActivityAt,      // max over members
     activityState,       // any member active ⇒ active
     participants: [{ agentId, sessionId, name }]   // VISIBLE member sessions, roster order (webchat) / first-seen (slack)

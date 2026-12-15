@@ -140,12 +140,19 @@ separate value, `session_meta.manualTitle`, written only by
   model-choice evaluations, and the control-plane MCP tools that read through
   those routes. The daemon's later reports keep updating `title` underneath and
   never overwrite the rename.
+- **A conversation of several sessions.** Its page renames the session it is
+  shown by: the webchat primary's, else the earliest-started member's. That
+  session's rename titles the conversation's row in the grouped list, whichever
+  member acted last; a rename of another member titles only that member's own
+  rows. A push names the session it is about, by that session's title.
 - **Clearing restores the automatic title.** Saving an empty title clears
   `manualTitle`, and the latest automatic title shows again. A title holds at
   most 200 characters after trimming.
-- **Known limit: the console only.** The daemon is not told about a rename. The
-  chat thread's title on the platform, the agent's own work board and its task
-  titles keep the automatic title.
+- **Known limits.** The daemon is not told about a rename, so the chat thread's
+  title on the platform, the agent's own work board and its task titles keep the
+  automatic title. A rename stays on the session row it was written to: when an
+  agent's conversation moves to a newer session row, the conversation goes back
+  to its automatic title. A rename is not recorded in the audit log.
 
 On the session page a pencil beside the title, shown only with `canRename`, turns
 it into an input; Enter or leaving it saves, Escape cancels. On the phone the app

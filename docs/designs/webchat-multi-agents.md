@@ -811,7 +811,8 @@ recorded in the author's own session.
   `session_info` stream (the flow that renames a live `pg_` session today);
   other participants' `session_info` titles apply only to their own session
   rows. The sessions-list grouping shows the conversation title; per-agent
-  drill-down keeps per-session titles.
+  drill-down keeps per-session titles. A person's rename of the primary's
+  session (session-concept.md §1.2) titles the conversation the same way.
 - **Visibility**: all participant sessions are private to the owner, exactly
   the current webchat classification; publishing follows the existing
   session-visibility rules per session.

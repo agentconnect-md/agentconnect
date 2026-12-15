@@ -92,6 +92,11 @@ function normalizeSharedWith(ids: readonly string[]): string[] {
   return [...new Set(ids)].sort()
 }
 
+/** A conversation's earliest-started member, as the routes pick its representative outside webchat. */
+function earliestStarted<T extends Pick<SessionMeta, 'id' | 'startedAt'>>(rows: readonly T[]): T | undefined {
+  return [...rows].sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || a.id.localeCompare(b.id))[0]
+}
+
 /** The title a session is shown by: a person's rename when set, else the daemon's own (session-concept.md §1.2). */
 function presentedTitle(s: Pick<SessionMeta, 'title' | 'manualTitle'>): string | null {
   return s.manualTitle ?? s.title
@@ -1558,7 +1563,10 @@ export class PgSessionRepo implements SessionRepo {
     const titleOf = (c: (typeof collapsed)[number]): { title: string | null } | Record<string, never> => {
       const primary = c.rep.platform === 'webchat' && c.rep.channel ? primaries.get(c.rep.channel) : undefined
       const row = primary ? c.members.find((member) => member.agentId === primary) : undefined
-      return row ? { title: presentedTitle(row) } : {}
+      if (row) return { title: presentedTitle(row) }
+      // Elsewhere the conversation page renames its earliest-started member (the routes' representative), whose rename titles the row.
+      const first = c.members.length > 1 ? earliestStarted(c.members) : undefined
+      return first?.manualTitle ? { title: first.manualTitle } : {}
     }
     return {
       conversations: collapsed.map((c) => ({

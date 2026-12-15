@@ -139,6 +139,45 @@ describe('PUT /sessions/:id/title', () => {
     })
   })
 
+  it('titles a conversation of several sessions by the rename of the session its page renames', async () => {
+    const member = await makeUser('title-pair', 'collaborator')
+    const daemonId = await seedDaemon(prisma, randomUUID())
+    const firstAgent = await seedAgent(prisma, randomUUID(), { daemonId })
+    const secondAgent = await seedAgent(prisma, randomUUID(), { daemonId })
+    const thread = `T-${randomUUID()}`
+    const say = (agentId: string, sessionId: string, title: string) => {
+      const at = new Date().toISOString()
+      return report(daemonId, {
+        sessionId,
+        agentId,
+        phase: 'start',
+        platform: 'slack',
+        channel: 'C-TITLE',
+        thread,
+        transportScope: 'TEAM-1',
+        title,
+        lastActivityAt: at,
+        ts: at
+      })
+    }
+    const first = `s-title-first-${randomUUID()}`
+    const second = `s-title-second-${randomUUID()}`
+    await say(firstAgent, first, 'First agent title')
+    await say(secondAgent, second, 'Second agent title')
+    const row = async () => {
+      const grouped = (await appAs(member).app.inject({ method: 'GET', url: `${ORG}/sessions` })).json() as {
+        conversations: Array<{ title?: string | null; sessions: Array<{ sessionId: string }> }>
+      }
+      return grouped.conversations.find((c) => c.sessions.some((s) => s.sessionId === first))
+    }
+    expect((await row())?.title).toBeUndefined()
+
+    // The page renames the earliest-started member, and the row keeps that rename whoever acts last.
+    expect((await rename(member, first, 'Release review')).statusCode).toBe(200)
+    await say(secondAgent, second, 'A newer second agent title')
+    expect((await row())?.title).toBe('Release review')
+  })
+
   it('refuses a viewer with 403 and a caller who cannot see the session with 404', async () => {
     const reader = await makeUser('title-reader', 'viewer')
     const { sessionId } = await reportedSession('Automatic title')
