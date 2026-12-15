@@ -1,11 +1,17 @@
-// A meeting's audio on a Computer (meeting-notetaker.md §4.1, §4.3): a PulseAudio null sink per meeting, recorded into 10 s Ogg Opus chunks in memory.
+// A meeting's audio (meeting-notetaker.md §4.3): a PulseAudio null sink per meeting, recorded into 10 s Ogg Opus chunks in memory.
 import { spawn } from 'node:child_process'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
-import type { CaptionBatch } from '@agentconnect.md/meeting'
-import { MEETING_AUDIO_CHUNKS_MAX, MEETING_CAPTIONS_MAX, type MeetingCaption } from '@agentconnect.md/protocol/meetings'
+import {
+  MEETING_AUDIO_CHUNKS_MAX,
+  MEETING_CAPTIONS_MAX,
+  type MeetingAudio,
+  type MeetingCaption
+} from '@agentconnect.md/protocol/meetings'
+import type { CaptionBatch } from './captions.js'
+import { findExecutable } from './process.js'
 
 export const SAMPLE_RATE = 16_000
 // s16le mono: two bytes a sample.
@@ -23,6 +29,10 @@ const RUN_TIMEOUT_MS = 15_000
 
 /** The audio tools a meeting needs: the PulseAudio server and client, and the Opus encoder. */
 export const AUDIO_COMMANDS = ['pulseaudio', 'pactl', 'parec', 'opusenc'] as const
+
+/** The audio commands not on PATH. */
+export const missingAudioCommands = (env: NodeJS.ProcessEnv = process.env): string[] =>
+  AUDIO_COMMANDS.filter((command) => !findExecutable(command, env))
 
 /** A long-running child: its output, and a promise of its exit once its output is closed. */
 export interface RunningProcess {
@@ -235,15 +245,15 @@ export class Recorder {
   }
 }
 
-/** Where the desktop daemon's PulseAudio server keeps its socket: the data dir, else a short private dir when that path is too long. */
-export function pulseDir(dataDir: string): string {
+/** Where a daemon's PulseAudio server keeps its socket: the data dir, else a short private dir named by `fallback` when that path is too long. */
+export function pulseDir(dataDir: string, fallback = 'agentconnect-pulse'): string {
   const dir = join(dataDir, 'pulse')
   return join(dir, 'native').length <= 100 && !/\s/.test(dir)
     ? dir
-    : join(tmpdir(), `agentconnect-pulse-${process.getuid?.() ?? 'user'}`)
+    : join(tmpdir(), `${fallback}-${process.getuid?.() ?? 'user'}`)
 }
 
-/** A user-mode PulseAudio server of the desktop daemon's own on a private socket, started on first use (§4.3). */
+/** A user-mode PulseAudio server of the daemon's own on a private socket, started on first use (§4.3). */
 export class PulseServer {
   readonly address: string
   private child: RunningProcess | undefined
@@ -399,7 +409,7 @@ export class PulseServer {
   }
 }
 
-/** What one `meeting_audio` read returns before encoding: the chunks, the captions, and whether more are held. */
+/** What one audio read returns before encoding: the chunks, the captions, and whether more are held. */
 export interface AudioRead {
   chunks: AudioChunk[]
   captions: MeetingCaption[]
@@ -407,7 +417,7 @@ export interface AudioRead {
   more: boolean
 }
 
-/** One meeting's audio as the manager sees it. */
+/** One meeting's audio as its runner sees it. */
 export interface MeetingAudioSession {
   // The browser's environment: the server and the meeting's sink.
   readonly env: NodeJS.ProcessEnv
@@ -421,7 +431,7 @@ export interface MeetingAudioSession {
 }
 
 /** A meeting's null sink, its recorder and its captions. */
-export class MeetingAudio implements MeetingAudioSession {
+export class MeetingAudioCapture implements MeetingAudioSession {
   readonly sink: string
   readonly env: NodeJS.ProcessEnv
   readonly ready: Promise<void>
@@ -494,5 +504,22 @@ export class MeetingAudio implements MeetingAudioSession {
           .catch((error: Error) => this.options.log(`audio: sink ${this.sink} not removed: ${error.message}`))
     })()
     return this.closing
+  }
+}
+
+/** One audio read in the wire shape of `meeting_audio`; `final` once the meeting is over and nothing is held. */
+export function meetingAudioReply(meetingId: string, read: AudioRead | undefined, over: boolean): MeetingAudio {
+  return {
+    meetingId,
+    chunks: (read?.chunks ?? []).map((chunk) => ({
+      seq: chunk.seq,
+      startedAt: new Date(chunk.startedAt).toISOString(),
+      durationMs: chunk.durationMs,
+      mime: 'audio/ogg' as const,
+      data: chunk.data.toString('base64')
+    })),
+    captions: read?.captions ?? [],
+    ...(read?.captionsAfter ? { captionsAfter: read.captionsAfter } : {}),
+    final: over && !read?.more
   }
 }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,14 +6,16 @@ import {
   CHUNK_MS,
   ChunkStore,
   MAX_HELD_CHUNKS,
-  MeetingAudio,
+  MeetingAudioCapture,
   PulseServer,
   Recorder,
+  meetingAudioReply,
+  missingAudioCommands,
   opusenc,
   pulseDir,
   type AudioTools
-} from './audio.js'
-import { FakeProcess } from './testing.js'
+} from '../src/audio.js'
+import { FakeProcess } from './fakes.js'
 
 const T0 = Date.UTC(2026, 11, 15, 10)
 // s16le mono at 16 kHz: 32 bytes a millisecond.
@@ -189,7 +191,7 @@ const scratch = () => {
   return join(dir, 'pulse')
 }
 
-// POSIX paths and directory modes; a Computer records meetings on Linux only.
+// POSIX paths and directory modes; meetings are recorded on Linux only.
 describe.skipIf(process.platform === 'win32')('PulseServer', () => {
   it('starts a private user-mode server when none answers, then loads and unloads meeting sinks', async () => {
     const dir = scratch()
@@ -280,6 +282,15 @@ describe.skipIf(process.platform === 'win32')('PulseServer', () => {
   it('keeps the socket in the data dir unless that path is too long for one', () => {
     expect(pulseDir('/home/computer/.agentconnect/computer')).toBe('/home/computer/.agentconnect/computer/pulse')
     expect(pulseDir(`/home/${'x'.repeat(120)}`)).toMatch(/^.+agentconnect-pulse-/)
+    expect(pulseDir(`/home/${'x'.repeat(120)}`, 'agentconnect-daemon-pulse')).toMatch(/^.+agentconnect-daemon-pulse-/)
+  })
+
+  it('names the audio commands missing from PATH', () => {
+    const bin = scratch()
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'pactl'), '#!/bin/sh\n')
+    chmodSync(join(bin, 'pactl'), 0o755)
+    expect(missingAudioCommands({ PATH: bin })).toEqual(['pulseaudio', 'parec', 'opusenc'])
   })
 })
 
@@ -308,7 +319,7 @@ describe('opusenc', () => {
   })
 })
 
-describe('MeetingAudio', () => {
+describe('MeetingAudioCapture', () => {
   function meeting(options: { loadFails?: boolean } = {}) {
     const t = tools((args) => {
       if (args[2] === 'load-module') return options.loadFails ? new Error('Module initialization failed') : '31'
@@ -316,7 +327,7 @@ describe('MeetingAudio', () => {
     })
     const server = new PulseServer({ dir: scratch(), tools: t.fake, log: () => undefined })
     let now = T0
-    const audio = new MeetingAudio('0000aaaa-0000-4000-8000-00000000aaaa', {
+    const audio = new MeetingAudioCapture('0000aaaa-0000-4000-8000-00000000aaaa', {
       server,
       encode: async (piece) => Buffer.from(`ogg:${piece.length}`),
       log: () => undefined,
@@ -373,5 +384,38 @@ describe('MeetingAudio', () => {
     expect(second.captions).toEqual([{ at: at(200), speaker: 'Ada', text: 'line 200' }])
     expect(second).toMatchObject({ captionsAfter: at(300), more: false })
     expect(audio.read(0).captions).toEqual([])
+  })
+})
+
+describe('meetingAudioReply', () => {
+  it('encodes chunks for the wire and is final only once the meeting is over and nothing is held', () => {
+    const read = {
+      chunks: [{ seq: 4, startedAt: T0, durationMs: CHUNK_MS, data: Buffer.from('ogg') }],
+      captions: [{ at: new Date(T0).toISOString(), speaker: 'Ada', text: 'hi' }],
+      captionsAfter: new Date(T0 + 1000).toISOString(),
+      more: true
+    }
+    expect(meetingAudioReply('m-1', read, true)).toEqual({
+      meetingId: 'm-1',
+      chunks: [
+        {
+          seq: 4,
+          startedAt: new Date(T0).toISOString(),
+          durationMs: CHUNK_MS,
+          mime: 'audio/ogg',
+          data: Buffer.from('ogg').toString('base64')
+        }
+      ],
+      captions: read.captions,
+      captionsAfter: read.captionsAfter,
+      final: false
+    })
+    expect(meetingAudioReply('m-1', { ...read, more: false }, true).final).toBe(true)
+    expect(meetingAudioReply('m-1', undefined, false)).toEqual({
+      meetingId: 'm-1',
+      chunks: [],
+      captions: [],
+      final: false
+    })
   })
 })

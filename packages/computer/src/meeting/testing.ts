@@ -1,8 +1,14 @@
 // Test fakes for the meeting manager: a join the test drives instead of a browser, and audio without PulseAudio.
-import { PassThrough } from 'node:stream'
-import type { CaptionBatch, JoinMeetingOptions, JoinStatus, MeetingJoin } from '@agentconnect.md/meeting'
+import {
+  ChunkStore,
+  type AudioRead,
+  type CaptionBatch,
+  type JoinMeetingOptions,
+  type JoinStatus,
+  type MeetingAudioSession,
+  type MeetingJoin
+} from '@agentconnect.md/meeting'
 import type { AuditRecord } from '../audit.js'
-import { ChunkStore, type AudioRead, type MeetingAudioSession, type RunningProcess } from './audio.js'
 import { MeetingManager, type MeetingLaunch } from './manager.js'
 
 /** A join the test drives: `emit` reports a status, `leave` and `finish` end it. */
@@ -47,32 +53,6 @@ export class FakeJoin implements MeetingJoin {
     if (this.current.state !== 'ended' && this.current.state !== 'failed')
       this.finish({ state: 'ended', detail: 'left' })
     return this.ended
-  }
-}
-
-/** A child process the test feeds and ends. */
-export class FakeProcess implements RunningProcess {
-  readonly stdout = new PassThrough()
-  readonly exited: Promise<number | null>
-  killed = 0
-  private resolve!: (code: number | null) => void
-
-  constructor(readonly args: string[] = []) {
-    this.exited = new Promise((resolve) => (this.resolve = resolve))
-  }
-
-  write(data: Buffer): void {
-    this.stdout.emit('data', data)
-  }
-
-  exit(code: number | null): void {
-    this.stdout.end()
-    this.resolve(code)
-  }
-
-  kill(): void {
-    this.killed++
-    this.exit(null)
   }
 }
 

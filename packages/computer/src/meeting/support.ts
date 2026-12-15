@@ -1,8 +1,7 @@
 // Whether this Computer can join a meeting (meeting-notetaker.md §4.1): Linux with Chrome, Xvfb, PulseAudio and opusenc.
-import { findXvfb } from '@agentconnect.md/meeting'
+import { AUDIO_COMMANDS, findXvfb } from '@agentconnect.md/meeting'
 import { chosenBrowser, imageFlags } from '../browser/launcher.js'
 import { which } from '../linux/desktops-support.js'
-import { AUDIO_COMMANDS } from './audio.js'
 import type { MeetingLaunch } from './manager.js'
 
 /** The browser a meeting starts, as the launcher picks one, with the image's sandbox and egress flags; or why there is none. */
