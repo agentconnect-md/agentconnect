@@ -7,6 +7,12 @@
 > vendor documentation on the same date and are the part of this document most likely
 > to go stale.
 >
+> **Phase 1 (§6.2) is designed concretely in [meeting-notetaker.md](meeting-notetaker.md)**,
+> which decides it where the two differ: the daemon or a Computer runs the browser itself
+> (replacing §5.5 and §6.7's no-browser rule), text comes from audio rather than captions, the
+> result is Notes rather than the channel record (§5.3, §6.2 items 2 and 4), and owners and
+> attending members read a meeting. §6.6 and §9 still describe the later phases.
+>
 > **Scope:** daemon and protocol, a meeting runner the daemon dials, and one console
 > surface per phase. Google Meet is the first room by product priority (§6.2); every chat
 > platform the daemon owns is assessed too, and Zoom, Microsoft Teams and Slack huddles
