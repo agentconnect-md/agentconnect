@@ -4309,6 +4309,10 @@
           "invalid": "Use one line of up to 64 characters.",
           "save": "Save"
         },
+        "notes": {
+          "label": "Write notes in Notes after each meeting",
+          "hint": "{name} writes them from the transcript when the meeting ends."
+        },
         "send": {
           "title": "Send meeting link",
           "label": "Google Meet link for {name}",
@@ -9439,17 +9443,22 @@
     "list": {
       "kind": {
         "label": "Chat",
+        "labelWithMeetings": "Source",
         "all": "All",
         "group": "Groups",
-        "direct": "DMs"
+        "direct": "DMs",
+        "meeting": "Meetings"
       },
       "columns": {
         "title": "Conversation",
+        "titleWithMeetings": "Title",
         "kind": "Chat",
+        "kindWithMeetings": "Source",
         "agent": "Agent",
         "updated": "Updated"
       },
       "empty": "Notes on archived conversations appear here",
+      "emptyWithMeetings": "Notes on archived conversations and meetings appear here",
       "noMatches": "No notes match these filters",
       "clearFilters": "Clear filters",
       "loadFailed": "Couldn't load notes",
@@ -9460,13 +9469,15 @@
     },
     "kind": {
       "group": "Group",
-      "direct": "DM"
+      "direct": "DM",
+      "meeting": "Meeting"
     },
     "page": {
       "view": {
         "label": "Show",
         "notes": "Notes",
-        "conversation": "Conversation"
+        "conversation": "Conversation",
+        "transcript": "Transcript"
       }
     },
     "source": {
@@ -9493,6 +9504,16 @@
       "openImage": "Open image",
       "download": "Download {name}",
       "downloadFailed": "Couldn't download"
+    },
+    "transcript": {
+      "title": "Transcript",
+      "loadEarlier": "Load earlier",
+      "loadingEarlier": "Loading…",
+      "unknownSpeaker": "Unknown speaker",
+      "notTranscribed": "Not transcribed · {range}",
+      "unavailable": "Transcript unavailable",
+      "retry": "Retry",
+      "empty": "No transcript"
     }
   }
 }

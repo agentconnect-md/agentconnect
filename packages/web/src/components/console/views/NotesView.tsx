@@ -15,6 +15,7 @@ import { ARTIFACTS_NOT_ENABLED, artifactsContentDomain } from '@/lib/artifact'
 import { NOTES_PAGE_SIZE, notesFiltersQuery, readNotesFilters, type NotesFilters } from '@/lib/notes'
 import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
+import { featureFlagEnabled } from '@/lib/feature-flags'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 
@@ -24,7 +25,7 @@ export default function NotesView() {
   const params = useSearchParams()
   const router = useRouter()
   const { orgPath } = useOrgs()
-  const filters = readNotesFilters(params)
+  const filters = readNotesFilters(params, featureFlagEnabled('meetings'))
   const navigate = useCallback(
     (next: NotesFilters) => {
       const query = notesFiltersQuery(next)
@@ -83,15 +84,17 @@ function StateCard({
 
 function NotesFiltersBar({ filters, onFilters }: { filters: NotesFilters; onFilters: (next: NotesFilters) => void }) {
   const t = useTranslations('Notes.list')
+  const meetings = featureFlagEnabled('meetings')
   const kinds = [
     { v: null, label: t('kind.all') },
     { v: 'group' as const, label: t('kind.group') },
-    { v: 'direct' as const, label: t('kind.direct') }
+    { v: 'direct' as const, label: t('kind.direct') },
+    ...(meetings ? [{ v: 'meeting' as const, label: t('kind.meeting') }] : [])
   ]
   return (
     <div className="mb-4 flex flex-wrap items-center gap-[10px] max-desktop:mx-4" data-notes-filters="">
       <Segmented
-        ariaLabel={t('kind.label')}
+        ariaLabel={meetings ? t('kind.labelWithMeetings') : t('kind.label')}
         value={filters.kind ?? 'all'}
         onChange={(next) => onFilters({ ...filters, kind: next === 'all' ? null : next })}
         options={kinds.map(({ v, label }) => ({
@@ -131,6 +134,7 @@ function NotesList({ filters, onClear }: { filters: NotesFilters; onClear: () =>
   const last = pages.at(-1)
   const more = Boolean(last?.nextCursor && last.nextCursor !== last.cursor)
   const loadingMore = size > pages.length && !error
+  const meetings = featureFlagEnabled('meetings')
 
   if (error instanceof ApiError && error.code === ARTIFACTS_NOT_ENABLED) return <NotEnabled />
   if (isLoading && pages.length === 0)
@@ -155,15 +159,15 @@ function NotesList({ filters, onClear }: { filters: NotesFilters; onClear: () =>
         </Button>
       </StateCard>
     ) : (
-      <StateCard icon="notebook-text" title={t('empty')} state="empty" />
+      <StateCard icon="notebook-text" title={meetings ? t('emptyWithMeetings') : t('empty')} state="empty" />
     )
 
   return (
     <>
       <div className="card max-desktop:mx-4 max-desktop:overflow-hidden max-desktop:rounded-lg" data-notes-list="">
         <div className={`row h ${GRID} hidden desktop:grid`}>
-          <span>{t('columns.title')}</span>
-          <span>{t('columns.kind')}</span>
+          <span>{meetings ? t('columns.titleWithMeetings') : t('columns.title')}</span>
+          <span>{meetings ? t('columns.kindWithMeetings') : t('columns.kind')}</span>
           <span>{t('columns.agent')}</span>
           <span>{t('columns.updated')}</span>
         </div>
@@ -207,7 +211,7 @@ function NotesRow({ row, first }: { row: NotesDto; first: boolean }) {
   const { orgPath } = useOrgs()
   const { integrations, agents } = useConsoleData()
   const updated = useUpdatedLabel()
-  const platform = integrations.find((i) => i.id === row.integrationId)?.platform
+  const platform = row.integrationId ? integrations.find((i) => i.id === row.integrationId)?.platform : undefined
   // Two agents reading one archive each keep their own notes of a conversation, so a row says whose it is.
   const writer = agents.find((a) => a.id === row.agentId)
   const agent = writer ? agentLabel(writer) : ''
@@ -222,7 +226,9 @@ function NotesRow({ row, first }: { row: NotesDto; first: boolean }) {
     >
       <span className="flex min-w-0 items-center gap-[10px] max-desktop:flex-1">
         <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-sunken)">
-          {platform ? (
+          {row.kind === 'meeting' ? (
+            <Icon name="video" size={16} color="var(--text-tertiary)" />
+          ) : platform ? (
             <PlatformMark platform={platform} />
           ) : (
             <Icon name={row.kind === 'group' ? 'users' : 'user'} size={16} color="var(--text-tertiary)" />

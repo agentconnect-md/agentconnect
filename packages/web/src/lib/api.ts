@@ -67,7 +67,7 @@ import type {
   SkillSourceFailureCode
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
-import type { AgentMeetingsSetting } from '@agentconnect.md/protocol/meetings'
+import type { AgentMeetingsSetting, MeetingState } from '@agentconnect.md/protocol/meetings'
 import { isSubsessionCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import { isCoordinatorCoordinate } from '@agentconnect.md/protocol/append-coordinate'
 import {
@@ -3621,16 +3621,20 @@ export interface NotesSetting {
   quietMinutes: NotesQuietMinutes
 }
 
-export type NotesKind = 'group' | 'direct'
+export type NotesKind = 'group' | 'direct' | 'meeting'
 
-/** One set of notes: a source conversation, as one agent keeps them. */
+/** One set of notes: a source conversation or a meeting, as one agent keeps them. */
 export interface NotesDto {
   artifactId: string
   title: string
   agentId: string
-  integrationId: string
+  /** The bot's integration for an archived conversation; null for a meeting. */
+  integrationId: string | null
+  /** The archived conversation's id, or a meeting's `meetingId`. */
   conversationId: string
   kind: NotesKind
+  /** Meeting notes only (meeting-notetaker.md §6). */
+  meetingId?: string
   latestRevision: number
   writtenAt: string
 }
@@ -3723,6 +3727,39 @@ export function listNotesSourceMessages(
   const query = q.toString()
   return apiGet<NotesSourcePageDto>(
     `${orgBase(opts.orgId)}/notes/${encodeURIComponent(artifactId)}/source/messages${query ? `?${query}` : ''}`
+  )
+}
+
+/** One transcribed span of a meeting, with the caption speaker it overlapped most when there was one. */
+export interface NotesTranscriptSegmentDto {
+  seq: number
+  at: string
+  endAt: string
+  speaker?: string
+  text: string
+}
+
+export interface NotesTranscriptPageDto {
+  /** Newest first. */
+  segments: NotesTranscriptSegmentDto[]
+  nextCursor?: string
+  /** Spans of the meeting that were not transcribed. */
+  gaps?: { from: string; to: string }[]
+  state: MeetingState
+  title?: string
+}
+
+/** A page of a meeting's transcript, newest first, for whoever can view its notes (404 otherwise); 503 when unreadable now. */
+export function listNotesSourceTranscript(
+  artifactId: string,
+  opts: { cursor?: string; limit?: number; orgId?: string } = {}
+): Promise<NotesTranscriptPageDto> {
+  const q = new URLSearchParams()
+  if (opts.cursor) q.set('cursor', opts.cursor)
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  const query = q.toString()
+  return apiGet<NotesTranscriptPageDto>(
+    `${orgBase(opts.orgId)}/notes/${encodeURIComponent(artifactId)}/source/transcript${query ? `?${query}` : ''}`
   )
 }
 

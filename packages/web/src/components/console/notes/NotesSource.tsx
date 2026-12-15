@@ -47,6 +47,39 @@ export function useNotesSource(artifactId: string, enabled: boolean) {
 
 export type NotesSourceRead = ReturnType<typeof useNotesSource>
 
+type EarlierPagesRead = {
+  data?: readonly { nextCursor?: string; cursor: string }[]
+  size: number
+  setSize: (size: number) => unknown
+  error?: unknown
+}
+
+/** Opens a newest-first read at its newest item, and keeps what was on screen in place when an earlier page arrives. */
+export function useEarlierPages(read: EarlierPagesRead) {
+  const count = read.data?.length ?? 0
+  const last = read.data?.at(-1)
+  const more = Boolean(last?.nextCursor && last.nextCursor !== last.cursor)
+  const loadingEarlier = read.size > count && !read.error
+  const scroller = useRef<HTMLDivElement>(null)
+  const anchor = useRef<{ pages: number; fromBottom: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const kept = anchor.current
+    if (!kept) el.scrollTop = el.scrollHeight
+    else if (kept.pages !== count) el.scrollTop = el.scrollHeight - kept.fromBottom
+    anchor.current = { pages: count, fromBottom: el.scrollHeight - el.scrollTop }
+  }, [count])
+
+  const loadEarlier = () => {
+    const el = scroller.current
+    if (el) anchor.current = { pages: count, fromBottom: el.scrollHeight - el.scrollTop }
+    void read.setSize(read.size + 1)
+  }
+  return { more, loadingEarlier, scroller, loadEarlier }
+}
+
 /** Saves a sender's remark, or clears it for `''`; present for an organization owner only. */
 type SaveRemark = (personId: string, name: string) => Promise<void>
 
@@ -79,27 +112,7 @@ export function NotesSource({ read }: { read: NotesSourceRead }) {
       }
     : undefined
   const days = sourceTimeline(pages)
-  const last = pages.at(-1)
-  const more = Boolean(last?.nextCursor && last.nextCursor !== last.cursor)
-  const loadingEarlier = read.size > pages.length && !read.error
-  const scroller = useRef<HTMLDivElement>(null)
-  const anchor = useRef<{ pages: number; fromBottom: number } | null>(null)
-
-  // The first page opens at the newest message; an earlier page keeps what was on screen in place.
-  useLayoutEffect(() => {
-    const el = scroller.current
-    if (!el) return
-    const kept = anchor.current
-    if (!kept) el.scrollTop = el.scrollHeight
-    else if (kept.pages !== pages.length) el.scrollTop = el.scrollHeight - kept.fromBottom
-    anchor.current = { pages: pages.length, fromBottom: el.scrollHeight - el.scrollTop }
-  }, [pages.length])
-
-  const loadEarlier = () => {
-    const el = scroller.current
-    if (el) anchor.current = { pages: pages.length, fromBottom: el.scrollHeight - el.scrollTop }
-    void read.setSize(read.size + 1)
-  }
+  const { more, loadingEarlier, scroller, loadEarlier } = useEarlierPages(read)
 
   let body
   if (read.isLoading && pages.length === 0) body = <LoadingState size={22} padding={28} />

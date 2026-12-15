@@ -280,4 +280,33 @@ describe('AgentMeetingsCard', () => {
       meetings: { enabled: true, location: { kind: 'daemon' }, notes: true, displayName: 'Scribe' }
     })
   })
+
+  it('writes notes after each meeting by default, and saves turning that off with the setting', async () => {
+    mocks.agent = {
+      id: 'a1',
+      name: 'atlas',
+      meetings: { enabled: true, location: { kind: 'daemon' }, acknowledged: { userId: 'u1', at: 'x' } }
+    }
+    await render({ daemonFeatures: [MEETING_JOIN_FEATURE] })
+    const row = host.querySelector('[data-meetings-notes]')!
+    expect(row.getAttribute('data-meetings-notes')).toBe('on')
+    const notes = row.querySelector<HTMLButtonElement>('button[role="switch"]')!
+    expect(notes.getAttribute('aria-label')).toBe('Write notes in Notes after each meeting')
+    expect(notes.getAttribute('aria-checked')).toBe('true')
+    await act(async () => notes.click())
+    expect(mocks.updateAgent).toHaveBeenCalledWith('a1', {
+      meetings: { enabled: true, location: { kind: 'daemon' }, notes: false }
+    })
+  })
+
+  it('shows the Notes switch read only to someone who cannot edit the agent', async () => {
+    mocks.agent = {
+      id: 'a1',
+      name: 'atlas',
+      meetings: { enabled: true, location: { kind: 'daemon' }, notes: false, acknowledged: { userId: 'u1', at: 'x' } }
+    }
+    await render({ daemonFeatures: [MEETING_JOIN_FEATURE], canEdit: false })
+    const notes = host.querySelector<HTMLButtonElement>('[data-meetings-notes="off"] button[role="switch"]')!
+    expect(notes.disabled).toBe(true)
+  })
 })

@@ -127,8 +127,11 @@ export interface ArtifactDto {
   edit: ArtifactEdit
   /** The notes of an archived conversation (notes.md), shown with no remote image. */
   notes: boolean
-  /** Notes only: the agent that writes them, the integration whose archive holds the conversation, and its kind. */
-  notesSource?: { agentId: string; integrationId: string; kind: 'group' | 'direct' } | null
+  /** Notes only: the agent that writes them, the integration whose archive holds the conversation and its kind, or a meeting. */
+  notesSource?:
+    | { agentId: string; integrationId: string; kind: 'group' | 'direct' }
+    | { agentId: string; integrationId: null; kind: 'meeting'; meetingId: string }
+    | null
   revisions: ArtifactRevisionSummary[]
 }
 

@@ -4309,6 +4309,10 @@
           "invalid": "请使用一行、不超过 64 个字符。",
           "save": "保存"
         },
+        "notes": {
+          "label": "每场会议结束后在纪要中撰写会议纪要",
+          "hint": "会议结束时，{name} 根据转写内容撰写纪要。"
+        },
         "send": {
           "title": "发送会议链接",
           "label": "发给 {name} 的 Google Meet 链接",
@@ -9439,17 +9443,22 @@
     "list": {
       "kind": {
         "label": "会话",
+        "labelWithMeetings": "来源",
         "all": "全部",
         "group": "群聊",
-        "direct": "私信"
+        "direct": "私信",
+        "meeting": "会议"
       },
       "columns": {
         "title": "会话",
+        "titleWithMeetings": "标题",
         "kind": "类型",
+        "kindWithMeetings": "来源",
         "agent": "Agent",
         "updated": "更新时间"
       },
       "empty": "存档会话的纪要显示在这里",
+      "emptyWithMeetings": "存档会话和会议的纪要显示在这里",
       "noMatches": "没有符合筛选条件的纪要",
       "clearFilters": "清除筛选",
       "loadFailed": "无法加载纪要",
@@ -9460,13 +9469,15 @@
     },
     "kind": {
       "group": "群聊",
-      "direct": "私信"
+      "direct": "私信",
+      "meeting": "会议"
     },
     "page": {
       "view": {
         "label": "显示",
         "notes": "纪要",
-        "conversation": "会话"
+        "conversation": "会话",
+        "transcript": "转写"
       }
     },
     "source": {
@@ -9493,6 +9504,16 @@
       "openImage": "打开图片",
       "download": "下载 {name}",
       "downloadFailed": "无法下载"
+    },
+    "transcript": {
+      "title": "转写",
+      "loadEarlier": "加载更早的内容",
+      "loadingEarlier": "加载中…",
+      "unknownSpeaker": "未知发言人",
+      "notTranscribed": "未转写 · {range}",
+      "unavailable": "转写暂不可读",
+      "retry": "重试",
+      "empty": "没有转写内容"
     }
   }
 }
