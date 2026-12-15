@@ -511,6 +511,11 @@ organization of the evaluation using this precedence:
 A managed daemon never reads the organization key for a provider its gateway
 serves: the deployment's gateway is the only egress there, so an organization
 key applies to self-hosted daemons and to providers the gateway does not serve.
+Meeting transcription ([meeting-notetaker.md](meeting-notetaker.md) D3) counts as a
+provider of its own here: a managed daemon whose gateway serves OpenAI but not
+transcription reads the organization's `openai` key for transcription. No
+deployment gateway serves transcription today, so transcription always uses the
+organization key.
 Elsewhere, an invalid, exhausted, or temporarily unreadable organization key is still a
 configured key. Its failure must not silently start charging AC credits. The
 internal key store returns `null` only for an absent row and propagates decryption

@@ -492,6 +492,12 @@ desktop daemon ◀────────────────────�
   session together become the caller, the holder the CP's control lease names (§4.4), and a `view` token gets a server without
   the input and lease tools. The agent daemon's side is `packages/daemon/src/computer/data-plane.ts`, and the
   `computer_*` tools on it are `packages/daemon/src/computer/tools.ts` (§5).
+- **A grant for a meeting.** A meeting join ([meeting-notetaker.md](meeting-notetaker.md) §4.1) asks with the same
+  frame and an optional `meetingId`. The CP answers it only where the deployment has meetings on, for the Computer the
+  agent's Meetings setting picks and under the policy's `control` mode: a join drives its own browser, so a `view`
+  Computer refuses it. The token then also names the meeting, and it reaches that meeting's `computer-meeting-v1`
+  tools and nothing else; a token that names no meeting never reaches them. The `sessionId` is the session that
+  started the join.
 
 ### 3.8 Container form (Docker) [implemented]
 
