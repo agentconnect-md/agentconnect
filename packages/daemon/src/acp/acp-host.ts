@@ -630,6 +630,8 @@ export class AcpHost {
   private canUseAdditionalDirectories = false
   private canDelete = false
   private canClose = false
+  private canSetTitle = false
+  private canUseSystemPrompt = false
   // In-flight session/close requests, so a reload of the same id waits for the runtime to release it.
   private closing = new Map<string, Promise<void>>()
   // whether the agent advertised mid-turn steering (`_meta.steering.supported`) at initialize.
@@ -1019,6 +1021,8 @@ export class AcpHost {
       (init._meta?.codex as { sessionPermissionProfiles?: unknown } | undefined)?.sessionPermissionProfiles === true
     this.canDelete = init.agentCapabilities?.sessionCapabilities?.delete != null
     this.canClose = init.agentCapabilities?.sessionCapabilities?.close != null
+    this.canSetTitle = init.agentCapabilities?.sessionCapabilities?.title != null
+    this.canUseSystemPrompt = init.agentCapabilities?.sessionCapabilities?.systemPrompt != null
     this.promptCaps = init.agentCapabilities?.promptCapabilities ?? {}
     this.canSteer = steeringSupported(init._meta)
     const mcp =
@@ -1048,7 +1052,14 @@ export class AcpHost {
 
   /** Whether standing context has a native instruction channel instead of an inline user-prompt block. */
   usesMetaSystemPrompt(): boolean {
-    return this.isClaudeRuntime() || this.canUseCustomInstructions
+    return this.isClaudeRuntime() || this.canUseCustomInstructions || this.canUseSystemPrompt
+  }
+
+  /** ACP session/new and session/load `systemPrompt`, when the agent advertises that capability. */
+  private standardSystemPrompt(systemPrompt?: string, systemAppend?: string) {
+    if (!this.canUseSystemPrompt) return undefined
+    const text = [systemPrompt, systemAppend].filter(Boolean).join('\n\n')
+    return text ? { mode: 'append', content: [{ type: 'text' as const, text }] } : undefined
   }
 
   private async sessionMeta(
@@ -1063,8 +1074,8 @@ export class AcpHost {
     const claudeMeta = claudeSessionMeta(
       effortOverride ?? this.opts.configPrefs?.reasoningEffort,
       this.isClaudeRuntime(),
-      systemPrompt,
-      systemAppend,
+      this.canUseSystemPrompt ? undefined : systemPrompt,
+      this.canUseSystemPrompt ? undefined : systemAppend,
       this.opts.toolSandbox?.protectedCredentialRoots,
       this.opts.toolSandbox?.claudeProtectedSettings,
       this.opts.toolSandbox?.allowModelToolUnixSockets,
@@ -1076,7 +1087,10 @@ export class AcpHost {
       this.isClaudeRuntime() ? this.opts.claudeMcpRules?.(this.opts.configPrefs?.permissionMode) : undefined
     )
     const meta =
-      claudeMeta ?? (this.canUseCustomInstructions ? customInstructionsMeta(systemPrompt, systemAppend) : undefined)
+      claudeMeta ??
+      (!this.canUseSystemPrompt && this.canUseCustomInstructions
+        ? customInstructionsMeta(systemPrompt, systemAppend)
+        : undefined)
     const permissionProfiles = await this.opts.codexSessionPermissionProfiles?.(directories)
     if (!permissionProfiles) return meta
     if (!this.canUseCodexSessionProfiles)
@@ -1109,10 +1123,12 @@ export class AcpHost {
       [cwd, ...additionalDirectories]
     )
     const activeAdditionalDirectories = this.canUseAdditionalDirectories ? additionalDirectories : []
+    const systemPrompt = this.standardSystemPrompt(this.opts.configPrefs?.systemPrompt, systemAppend)
     const res = await this.conn!.agent.request(methods.agent.session.new, {
       cwd,
       ...(activeAdditionalDirectories.length > 0 ? { additionalDirectories: activeAdditionalDirectories } : {}),
       mcpServers: this.clampSessionMcpServers(mcpServers),
+      ...(systemPrompt ? { systemPrompt } : {}),
       ...(_meta ? { _meta } : {})
     })
     announce?.(res.sessionId)
@@ -1370,6 +1386,25 @@ export class AcpHost {
     return this.canClose
   }
 
+  /** Whether the agent advertised support for ACP session/set_title. */
+  titleSupported(): boolean {
+    return this.canSetTitle
+  }
+
+  /** Persist a title into the runtime's own session history; false when unsupported, unowned, blank, or rejected. */
+  async setSessionTitle(sessionId: string, title: string): Promise<boolean> {
+    if (!this.canSetTitle || !this.live.has(sessionId)) return false
+    const text = title.trim()
+    if (!text) return false
+    try {
+      await this.conn!.agent.request(methods.agent.session.setTitle, { sessionId, title: text })
+      return true
+    } catch (err) {
+      this.opts.log?.debug(`acp: session/set_title failed for ${sessionId}: ${turnFailureReason(err)}`)
+      return false
+    }
+  }
+
   /** Restore history and pass MCP servers and native instructions to the adapter; a failed load falls back to newSession. */
   async loadSession(
     sessionId: string,
@@ -1383,14 +1418,16 @@ export class AcpHost {
     this.loadingSessions.add(sessionId)
     try {
       await this.closing.get(sessionId)
+      const systemPromptText = systemAppend ?? this.opts.configPrefs?.systemPrompt
       const _meta = await this.sessionMeta(
         effortOverride,
-        systemAppend ?? this.opts.configPrefs?.systemPrompt,
+        systemPromptText,
         undefined,
         extraDisallowedTools,
         [cwd, ...additionalDirectories]
       )
       const activeAdditionalDirectories = this.canUseAdditionalDirectories ? additionalDirectories : []
+      const standardSystemPrompt = this.standardSystemPrompt(systemPromptText)
       // Native agy accepts an unknown ID at load and only reports the missing history on the next prompt.
       const hasLegacyHistory = await this.importLegacyHistory?.(sessionId)
       const res = await this.conn!.agent.request(methods.agent.session.load, {
@@ -1398,6 +1435,7 @@ export class AcpHost {
         cwd,
         ...(activeAdditionalDirectories.length > 0 ? { additionalDirectories: activeAdditionalDirectories } : {}),
         mcpServers: this.clampSessionMcpServers(mcpServers),
+        ...(standardSystemPrompt ? { systemPrompt: standardSystemPrompt } : {}),
         ...(_meta ? { _meta } : {})
       }).catch((cause: unknown) => {
         if (hasLegacyHistory)

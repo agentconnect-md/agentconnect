@@ -259,6 +259,9 @@ export async function openRuntimeSession(input: OpenRuntimeSessionInput): Promis
     }
     await store.upsertSession(rec)
     if (identity.initialTitle) await store.setSessionTitle(identity.key, identity.initialTitle)
+    // Inline standing context can fill the runtime's title window; seed the task-derived title into its history.
+    if (!input.usesMeta && identity.initialTitle && typeof host.setSessionTitle === 'function')
+      await Promise.resolve(host.setSessionTitle(acpSessionId, identity.initialTitle)).catch(() => false)
   } else if (recreate || host.hasSession?.(rec.acpSessionId) === false) {
     const persistedSessionId = rec.acpSessionId
     // Persisted, but unknown to THIS agent process (daemon restart / host eviction):
