@@ -185,7 +185,7 @@ export class CdpMeetPage implements MeetPage {
   private async evaluateIn(expression: string, contextId?: number): Promise<unknown> {
     const reply = await this.connection.send<EvaluateResult>(
       'Runtime.evaluate',
-      { expression, returnByValue: true, ...(contextId !== undefined ? { contextId } : {}) },
+      { expression, returnByValue: true, awaitPromise: true, ...(contextId !== undefined ? { contextId } : {}) },
       this.sessionId
     )
     return reply.exceptionDetails ? null : (reply.result?.value ?? null)

@@ -2,8 +2,18 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { callerArgs, chromeArgs, chromeCandidates, findChrome, launchChrome, readDevtoolsUrl } from '../src/chrome.js'
-import { chromeLauncher } from '../src/join.js'
+import {
+  callerArgs,
+  chromeArgs,
+  chromeCandidates,
+  findChrome,
+  launchChrome,
+  readDevtoolsUrl,
+  snapNameOf,
+  snapProfileRoot,
+  type SnapProbe
+} from '../src/chrome.js'
+import { chromeLauncher, desktopSession, meetingDisplay } from '../src/join.js'
 import { findXvfb, startXvfb, xvfbArgs } from '../src/xvfb.js'
 
 const posix = process.platform !== 'win32'
@@ -42,6 +52,24 @@ describe('chromeArgs', () => {
     expect(chromeArgs({ profileDir: '/tmp/p', platform: 'darwin' })).not.toContain('--ozone-platform=x11')
   })
 
+  it('mutes a browser whose call is recorded in the page, and keeps a desktop window unthrottled', () => {
+    const plain = chromeArgs({ profileDir: '/tmp/p', platform: 'linux' })
+    expect(plain).not.toContain('--mute-audio')
+    const muted = chromeArgs({ profileDir: '/tmp/p', platform: 'linux', muted: true })
+    expect(muted).toContain('--mute-audio')
+    expect(muted).not.toContain('--disable-backgrounding-occluded-windows')
+    const desktop = chromeArgs({ profileDir: '/tmp/p', platform: 'linux', desktop: true, ozone: 'wayland' })
+    expect(desktop).toEqual(
+      expect.arrayContaining([
+        '--mute-audio',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+        '--disable-background-timer-throttling',
+        '--ozone-platform=wayland'
+      ])
+    )
+  })
+
   it("keeps a caller's switches but never the launcher's own", () => {
     const extra = [
       '--no-sandbox',
@@ -77,9 +105,78 @@ describe('findChrome', () => {
     expect(chromeCandidates('darwin', { HOME: '/Users/a' })[0]).toBe(
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     )
-    expect(chromeCandidates('win32', { ProgramFiles: 'C:\\Program Files' })[0]).toBe(
-      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+    const windows = chromeCandidates('win32', { ProgramFiles: 'C:\\Program Files' })
+    expect(windows[0]).toBe('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe')
+    expect(windows).toContain('C:\\Program Files\\Chromium\\Application\\chrome.exe')
+  })
+
+  it("finds Ubuntu's snap Chromium even when a service's PATH lacks /snap/bin", () => {
+    expect(chromeCandidates('linux', { PATH: '/usr/bin' }).at(-1)).toBe('/snap/bin/chromium')
+    expect(
+      findChrome({ platform: 'linux', env: { PATH: '/usr/bin' }, isExecutable: (p) => p === '/snap/bin/chromium' })
+    ).toBe('/snap/bin/chromium')
+  })
+})
+
+describe('snap Chromium', () => {
+  const probe = (files: Record<string, { real?: string; head?: string }>): SnapProbe => ({
+    realpath: (path) => {
+      if (!(path in files)) throw new Error('ENOENT')
+      return files[path]!.real ?? path
+    },
+    head: (path) => Object.values(files).find((file) => (file.real ?? '') === path)?.head ?? files[path]?.head ?? ''
+  })
+
+  it('names the snap behind /snap/bin, a link to the snap launcher, or the wrapper script Ubuntu ships', () => {
+    expect(snapNameOf('/snap/bin/chromium', probe({}))).toBe('chromium')
+    expect(snapNameOf('/usr/local/bin/chromium', probe({ '/usr/local/bin/chromium': { real: '/usr/bin/snap' } }))).toBe(
+      'chromium'
     )
+    const wrapper = '#!/bin/sh\n# transitional package\nexec /snap/bin/chromium "$@"\n'
+    expect(snapNameOf('/usr/bin/chromium-browser', probe({ '/usr/bin/chromium-browser': { head: wrapper } }))).toBe(
+      'chromium'
+    )
+  })
+
+  it('takes a plain install, or a path it cannot read, for no snap', () => {
+    const elf = '\u007fELF\u0002\u0001'
+    expect(snapNameOf('/usr/bin/google-chrome-stable', probe({ '/usr/bin/google-chrome-stable': { head: elf } }))).toBe(
+      undefined
+    )
+    expect(snapNameOf('/usr/bin/chromium', probe({}))).toBeUndefined()
+  })
+
+  it("keeps a snap's profile under the snap's own directory in the real HOME", () => {
+    expect(snapProfileRoot('/snap/bin/chromium', { HOME: '/home/agent' }, probe({}))).toBe(
+      '/home/agent/snap/chromium/common'
+    )
+    expect(snapProfileRoot('/snap/bin/chromium', {}, probe({}))).toBeUndefined()
+    expect(snapProfileRoot('/opt/chrome/chrome', { HOME: '/home/agent' }, probe({}))).toBeUndefined()
+  })
+})
+
+describe('meetingDisplay', () => {
+  const bin = mkdtempSync(join(scratch, 'bin-'))
+  if (posix) {
+    writeFileSync(join(bin, 'Xvfb'), '#!/bin/sh\n')
+    chmodSync(join(bin, 'Xvfb'), 0o755)
+  }
+
+  it('uses a given display, else a private Xvfb when installed, else the desktop session', () => {
+    expect(meetingDisplay({ display: ':5', platform: 'linux', env: {} })).toBe('given')
+    if (posix) expect(meetingDisplay({ platform: 'linux', env: { PATH: bin, DISPLAY: ':0' } })).toBe('xvfb')
+    expect(meetingDisplay({ platform: 'linux', env: { PATH: '/nowhere', DISPLAY: ':0' } })).toBe('desktop')
+    expect(meetingDisplay({ platform: 'linux', env: { PATH: '/nowhere', WAYLAND_DISPLAY: 'wayland-0' } })).toBe(
+      'desktop'
+    )
+    expect(meetingDisplay({ platform: 'darwin', env: {} })).toBe('desktop')
+    expect(meetingDisplay({ platform: 'win32', env: {} })).toBe('desktop')
+  })
+
+  it('has nowhere to show on Linux with neither Xvfb nor a desktop session', () => {
+    expect(meetingDisplay({ platform: 'linux', env: { PATH: '/nowhere' } })).toBeUndefined()
+    expect(desktopSession('linux', {})).toBe(false)
+    expect(desktopSession('freebsd', { DISPLAY: ':0' })).toBe(false)
   })
 })
 
@@ -147,6 +244,25 @@ setInterval(() => {}, 1000)
     }
     expect(existsSync(profile(one))).toBe(false)
     if (process.platform === 'linux') expect(existsSync(one.home)).toBe(false)
+  })
+
+  it('records in the page without a null ALSA device, and on a desktop keeps the HOME and display it was given', async () => {
+    const page = join(scratch, 'page.json')
+    const one = await launchChrome({ path: fake, display: ':77', pageAudio: true, env: { FAKE_CHROME_LOG: page } })
+    const record = JSON.parse(readFileSync(page, 'utf8'))
+    await one.close()
+    expect(record.args).toContain('--mute-audio')
+    if (process.platform === 'linux') {
+      expect(record.home).not.toBe(process.env.HOME)
+      expect(record.asound).toBe(false)
+    }
+    const desk = join(scratch, 'desktop.json')
+    const two = await launchChrome({ path: fake, desktop: true, pageAudio: true, env: { FAKE_CHROME_LOG: desk } })
+    const onDesktop = JSON.parse(readFileSync(desk, 'utf8'))
+    await two.close()
+    expect(onDesktop.home).toBe(process.env.HOME)
+    expect(onDesktop.display).toBe(process.env.DISPLAY)
+    expect(onDesktop.args).toEqual(expect.arrayContaining(['--mute-audio', '--disable-renderer-backgrounding']))
   })
 
   it('tells the caller each display and browser it starts', async () => {
