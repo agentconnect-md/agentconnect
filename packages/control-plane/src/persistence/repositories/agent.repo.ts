@@ -1243,7 +1243,7 @@ export class PgAgentRepo implements AgentRepo {
       // Org fence: a cross-org id throws the same P2025 as a missing row.
       const existing = await tx.agent.findUniqueOrThrow({
         where: { id: agentId, orgId },
-        select: { orgId: true, visibility: true }
+        select: { orgId: true, visibility: true, chatAccess: true }
       })
       const memberships = await lockResourceWriteMemberships(tx, {
         orgId: existing.orgId,
@@ -1274,7 +1274,10 @@ export class PgAgentRepo implements AgentRepo {
         data: {
           visibility: sharing.visibility,
           sharedWith: memberships.sharedWith ?? [],
-          ...(sharing.chatAccess !== undefined ? { chatAccess: sharing.chatAccess } : {}),
+          // chatAccess rides the spec, so a change joins the configRevision domain the daemon fences on.
+          ...(sharing.chatAccess !== undefined && sharing.chatAccess !== existing.chatAccess
+            ? { chatAccess: sharing.chatAccess, configRevision: { increment: 1 } }
+            : {}),
           lastModifiedAt: new Date(),
           ...(byUserId ? { lastModifiedByUserId: byUserId } : {})
         },

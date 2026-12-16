@@ -275,7 +275,7 @@ describe('agent sharing — who the agent answers in chat (§14.11)', () => {
     expect(await prisma.agent.findUniqueOrThrow({ where: { id: R } })).toMatchObject({ chatAccess: 'restricted' })
   })
 
-  it('pushes the agent spec to its daemon when the value changes, and not otherwise', async () => {
+  it('advances the config revision and pushes the spec only when the value changes', async () => {
     const daemon = randomUUID()
     await seedDaemon(prisma, daemon, { capabilities: CAPS })
     const R = randomUUID()
@@ -285,11 +285,29 @@ describe('agent sharing — who the agent answers in chat (§14.11)', () => {
     const control = { agentUpsert: async (_daemonId: string, u: AgentUpsert) => void upserts.push(u) }
     const app = buildHttpApp(prisma, undefined, undefined, control as unknown as ControlSender)
     opened.push(app)
+    const revision = async () => (await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision
+    const before = await revision()
 
-    expect((await share(app, R)).statusCode).toBe(200)
+    expect((await share(app, R)).statusCode).toBe(200) // omitted
+    const audienceOnly = await app.app.inject({
+      method: 'PUT',
+      url: `${ORG}/agents/${R}/sharing`,
+      payload: { visibility: 'restricted', sharedWith: [DEFAULT_OWNER_ID] }
+    })
+    expect(audienceOnly.statusCode).toBe(200)
     expect(upserts).toHaveLength(0)
+    expect(await revision()).toBe(before)
+
     expect((await share(app, R, 'conversation')).statusCode).toBe(200)
-    expect(upserts.map((u) => [u.agentId, u.spec.chatAccess])).toEqual([[R, 'conversation']])
+    expect(await revision()).toBe(before + 1n)
+    expect(upserts.map((u) => [u.agentId, u.spec.chatAccess, u.spec.configRevision])).toEqual([
+      [R, 'conversation', String(before + 1n)]
+    ])
+    expect(BigInt(upserts[0]!.spec.configRevision!)).toBeGreaterThan(before)
+
+    expect((await share(app, R, 'conversation')).statusCode).toBe(200) // the same value
+    expect(upserts).toHaveLength(1)
+    expect(await revision()).toBe(before + 1n)
   })
 })
 
