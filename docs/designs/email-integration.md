@@ -275,8 +275,13 @@ other:
   setting on it never counts, and neither does a SAML connector, whose
   assertion carries no such mark.
 
-An address two members of the organization both hold names neither of them,
-and the mail is refused. An invited or directory-provisioned account nobody has
+An address two or more members of the organization hold names one of them:
+the member active most recently, read as the latest session they read in the
+Console or the app, then the newest account, since nothing records a sign-in
+time. Linked addresses are not unique, so this happens when one person has two
+accounts, for example one whose sign-in address is another's linked work
+address. The member chosen is the sender for every later check: whether they
+may use the agent, who may write, and whose request a message is. An invited or directory-provisioned account nobody has
 signed in to, a service account and a suspended membership never match. The evidence is read from the
 identity service each time a Control Plane process first resolves the account's
 sign-in, and again at a sign-in through a connector new to that process;
@@ -306,8 +311,8 @@ integration card opens; the card states both in one line under the address:
   speaking for someone. Under Anyone a member is still a member: one a
   restricted agent's list leaves off is admitted like any sender, into their
   own session, since the address takes mail from people with less standing
-  than them. An address that several members hold names nobody (§4) and stays
-  refused, never read as an outsider's, and a member whose address no sign-in
+  than them. An address that several members hold names the one active most
+  recently (§4), never an outsider, and a member whose address no sign-in
   method stands behind reads as an outsider.
 - **Outside senders' sessions**: visible to the **people who can edit this
   agent** (the default), to the **organization**, or private to **one member**
@@ -536,8 +541,9 @@ participant's call.
 In the Console a message reads as from the member whose verified sign-in email
 sent it, as "You" for that member and by name and photo for anyone else, as a
 linked chat account reads on other platforms. The provider's `senderMember`
-answers by the rule `dmOwnerMember` reads, so an address several members hold,
-or none, reads as the address.
+answers by the rule `dmOwnerMember` reads, so an address several members hold
+reads as the one step 3 chooses, and an address none holds reads as the
+address.
 
 ### 5.4 What the agent reads
 

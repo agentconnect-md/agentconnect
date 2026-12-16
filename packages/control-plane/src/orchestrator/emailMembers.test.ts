@@ -76,7 +76,7 @@ describe('resolveEmailMembers (email-integration.md §4 step 3)', () => {
       d,
       ORG
     )
-    // Bob is a member the restricted agent's list leaves out; an owner sees every agent; two holders name neither.
+    // Bob is a member the restricted agent's list leaves out; an owner sees every agent; a shared address names its first holder, whom the list leaves out.
     expect(answer.members).toEqual([
       { address: 'alice@corp.example.test', consoleUserId: 'user-alice' },
       { address: 'owner@corp.example.test', consoleUserId: 'user-owner' }
@@ -84,6 +84,35 @@ describe('resolveEmailMembers (email-integration.md §4 step 3)', () => {
     expect(answer.outsiders).toEqual(['stranger@other.example.test'])
     expect(answer.outsideSenders).toBe('refused')
     expect(d.users.verifiedEmailHolders).toHaveBeenCalledTimes(5)
+  })
+
+  it('names the most recently active of several holders, who is the sender for every check, and keeps one holder and none as they were', async () => {
+    const d = deps(
+      {},
+      {
+        'shared@corp.example.test': [member('user-recent'), member('user-older', 'owner')],
+        'alice@corp.example.test': member('user-alice')
+      }
+    )
+    const question = ask(['shared@corp.example.test', 'alice@corp.example.test', 'stranger@other.example.test'])
+    expect(await resolveEmailMembers(question, d, ORG)).toEqual({
+      members: [
+        { address: 'shared@corp.example.test', consoleUserId: 'user-recent' },
+        { address: 'alice@corp.example.test', consoleUserId: 'user-alice' }
+      ],
+      outsiders: ['stranger@other.example.test'],
+      outsideSenders: 'refused'
+    })
+    // The chosen holder alone is checked against the agent's list: the other holder, an owner, is never a fallback.
+    const restricted = deps(
+      { visibility: 'restricted', sharedWith: [] },
+      { 'shared@corp.example.test': [member('user-recent'), member('user-older', 'owner')] }
+    )
+    expect(await resolveEmailMembers(ask(['shared@corp.example.test']), restricted, ORG)).toEqual({
+      members: [],
+      outsiders: [],
+      outsideSenders: 'refused'
+    })
   })
 
   it('under Anyone admits outsiders while their sessions have somewhere to go, and recognizes every member', async () => {
@@ -141,7 +170,7 @@ describe('resolveEmailMembers (email-integration.md §4 step 3)', () => {
 })
 
 describe('resolveEmailAttendees (meeting-notetaker.md §6)', () => {
-  it('names the one member each address names, once, and nobody for a shared, unknown or malformed address', async () => {
+  it('names the member each address names, once, the most recently active for a shared one, and nobody for an unknown or malformed address', async () => {
     const d = deps(
       {},
       {
@@ -158,7 +187,7 @@ describe('resolveEmailAttendees (meeting-notetaker.md §6)', () => {
       'stranger@other.example.test',
       'Alice Example'
     ]
-    expect(await resolveEmailAttendees(ORG, attendees, d.users)).toEqual(['user-alice', 'user-bob'])
+    expect(await resolveEmailAttendees(ORG, attendees, d.users)).toEqual(['user-alice', 'user-bob', 'user-carol'])
     // Each address is asked once, and a malformed one never.
     expect(d.users.verifiedEmailHolders).toHaveBeenCalledTimes(4)
     expect(await resolveEmailAttendees('org-b', attendees, d.users)).toEqual([])

@@ -278,8 +278,9 @@ the second Notes source and reuses the rest of Notes.
 - **Who reads.** Organization owners, plus the members who attended, read only; sharing stays
   an owner's act (Notes D5). Attending members are:
   - for a join from a calendar invite, the invite's attendee addresses (organizer included)
-    that are each a verified address of exactly one member, by the rule of
-    [email-integration.md](email-integration.md) §4 step 3; nothing else is matched;
+    that are each a verified address of a member, the one active most recently where several
+    hold it, by the rule of [email-integration.md](email-integration.md) §4 step 3; nothing
+    else is matched;
   - the requester (§5), the one person who started the join. A later `joinMeeting` for the
     same meeting adds no one.
 

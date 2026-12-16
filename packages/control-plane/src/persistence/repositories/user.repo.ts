@@ -837,9 +837,8 @@ export class PgUserRepo implements UserRepo {
   }
 
   async memberByVerifiedEmail(orgId: string, email: string): Promise<OrgMemberRecord | null> {
-    // Linked addresses are not unique, so an address two members both hold names neither of them.
-    const owners = await this.verifiedEmailHolders(orgId, email)
-    return owners.length === 1 ? owners[0]! : null
+    // Linked addresses are not unique, so an address several members hold names the one active most recently.
+    return (await this.verifiedEmailHolders(orgId, email))[0] ?? null
   }
 
   async activeMember(orgId: string, userId: string): Promise<OrgMemberRecord | null> {
@@ -888,7 +887,23 @@ export class PgUserRepo implements UserRepo {
         (domainVerified && user.tenantEmails.includes(address))
       )
     }
-    return rows.filter(owns).map(toMemberRecord)
+    const held = rows.filter(owns)
+    if (held.length < 2) return held.map(toMemberRecord)
+    // No sign-in time is recorded, so the latest session read stands for it, then the newest account.
+    const reads = await this.db.sessionReadState.groupBy({
+      by: ['userId'],
+      where: { userId: { in: held.map((row) => row.userId) } },
+      _max: { readAt: true }
+    })
+    const lastRead = new Map(reads.map((read) => [read.userId, read._max.readAt?.getTime() ?? 0]))
+    return held
+      .sort(
+        (a, b) =>
+          (lastRead.get(b.userId) ?? 0) - (lastRead.get(a.userId) ?? 0) ||
+          b.user.createdAt.getTime() - a.user.createdAt.getTime() ||
+          a.userId.localeCompare(b.userId)
+      )
+      .map(toMemberRecord)
   }
 
   async setMemberRole(

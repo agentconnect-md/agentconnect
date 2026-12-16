@@ -135,17 +135,35 @@ describe('PgUserRepo verified address', () => {
     expect(await matches(DEFAULT_ORG_ID, 'primary@example.test')).toBe(false)
   })
 
-  it('names nobody when two members both hold the address', async () => {
+  it('names the member who read a session most recently when several hold the address, then the newest account', async () => {
     const first = await member('first@example.test')
-    const second = await member('second@example.test')
     await repo().recordEmailEvidence(first, social('shared@example.test'), AT)
-    expect(await matches(DEFAULT_ORG_ID, 'shared@example.test')).toBe(true)
+    expect(await repo().memberByVerifiedEmail(DEFAULT_ORG_ID, 'shared@example.test')).toMatchObject({ userId: first })
 
+    // With no session read by either, the newer account is named.
+    const second = await member('second@example.test')
     await repo().recordEmailEvidence(second, social('shared@example.test'), AT)
-    expect(await matches(DEFAULT_ORG_ID, 'shared@example.test')).toBe(false)
-    // Both still hold it, which tells an address nobody holds from one several do.
-    const holders = await repo().verifiedEmailHolders(DEFAULT_ORG_ID, 'shared@example.test')
-    expect(holders.map((holder) => holder.userId).sort()).toEqual([first, second].sort())
+    const holders = async () =>
+      (await repo().verifiedEmailHolders(DEFAULT_ORG_ID, 'shared@example.test')).map((h) => h.userId)
+    expect(await holders()).toEqual([second, first])
+    expect(await repo().memberByVerifiedEmail(DEFAULT_ORG_ID, 'shared@example.test')).toMatchObject({ userId: second })
+
+    // A session read stands for the latest sign-in, which nothing records.
+    const daemonId = randomUUID()
+    const agentId = randomUUID()
+    await seedDaemon(prisma, daemonId)
+    await seedAgent(prisma, agentId, { daemonId })
+    const sessionId = await seedSessionMeta(prisma, `s-holder-${randomUUID()}`, agentId)
+    const read = (userId: string, readAt: Date) =>
+      prisma.sessionReadState.upsert({
+        where: { userId_sessionId: { userId, sessionId } },
+        create: { userId, sessionId, readAt },
+        update: { readAt }
+      })
+    await read(first, new Date('2026-03-01T00:00:00Z'))
+    expect(await holders()).toEqual([first, second])
+    await read(second, new Date('2026-03-02T00:00:00Z'))
+    expect(await holders()).toEqual([second, first])
     expect(await repo().verifiedEmailHolders(DEFAULT_ORG_ID, 'nobody@example.test')).toEqual([])
   })
 

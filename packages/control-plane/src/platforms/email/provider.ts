@@ -126,7 +126,7 @@ export function createEmailCpProvider(deps: EmailCpProviderDeps = {}): CpPlatfor
     const address = served(bot)
     return address && (await included(bot.orgId)) ? address : undefined
   }
-  // The one member an address is a verified sign-in email of; an address several members hold names none.
+  // The member an address is a verified sign-in email of; several holders name the one active most recently.
   const memberByAddress = async (orgId: string, sender: string): Promise<string | null> => {
     const address = canonicalEmailAddress(sender)
     if (!address || !deps.memberByVerifiedEmail) return null
