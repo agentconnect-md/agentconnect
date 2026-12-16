@@ -549,6 +549,9 @@ describe('agent-initiated post frames', () => {
     const posts = getLiveSteps('s1').filter((s) => s.postId === 'post-9')
     expect(posts).toHaveLength(1)
     expect(posts[0]).toMatchObject({ kind: 'done', agentId: 'agent-2', text: 'hi from B' })
+    // A root post waits for its own row: a root refresh may read nothing and still report its start.
+    act(() => reconcileLiveSteps('s1', [], 'agent-1', { readStartedAtMs: Date.now() + 1 }))
+    expect(getLiveSteps('s1').filter((s) => s.postId === 'post-9')).toHaveLength(1)
   })
 
   it('retires a thread post on its thread’s next read, even when that read’s page lacks its row', async () => {
