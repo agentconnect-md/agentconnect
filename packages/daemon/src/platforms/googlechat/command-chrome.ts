@@ -1,5 +1,6 @@
 // Google Chat's command chrome surface (§7.4): a control reply is a plain Markdown message in the reply thread.
 import type { CommandChromeContext, CommandChromeSurface } from '../command-chrome.js'
+import { tellGoogleChatPrivately } from './approval-card.js'
 
 /** The status fields Google Chat renders — the shared subset every platform's status line uses. */
 export interface GoogleChatStatusInfo {
@@ -63,5 +64,9 @@ export const googleChatCommandChrome: CommandChromeSurface<unknown, GoogleChatSt
   async notice(conn: unknown, channel: string, thread: string | undefined, text: string): Promise<void> {
     const replyThread = thread === undefined ? undefined : googleChatReplyThread({ channel, replyThread: thread })
     await (conn as GoogleChatChromePort).postChrome(channel, replyThread, text)
+  },
+
+  async tellPrivately(conn, channel, thread, userId, text): Promise<void> {
+    await tellGoogleChatPrivately(conn, channel, thread, userId, text)
   }
 }

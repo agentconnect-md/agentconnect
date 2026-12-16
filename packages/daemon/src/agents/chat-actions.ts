@@ -1,4 +1,4 @@
-import type { ChatActions } from '@agentconnect.md/protocol'
+import type { AgentChatAccess, ChatActions } from '@agentconnect.md/protocol'
 import type { Integration } from './agent-schema.js'
 import { conversationAdmitted, conversationTrustLevel, integrationRouting } from '../router/routing-rule.js'
 
@@ -14,6 +14,11 @@ export function chatSettingsAllowed(agent: ChatActionsHolder): boolean {
   return agent?.chatActions === 'settings'
 }
 
+/** Whether the agent answers only people with access to it, in every conversation on every platform (resource-visibility.md §14.11). */
+export function chatRestricted(agent: { readonly chatAccess?: AgentChatAccess } | null | undefined): boolean {
+  return agent?.chatAccess === 'restricted'
+}
+
 /** How a chat approval card reads for everyone once approving in chat is turned off: still open, for an editor. */
 export const CHAT_APPROVALS_OFF = 'Approving in chat was turned off. An Agent editor can answer it in the console.'
 
@@ -27,12 +32,22 @@ export const CHAT_LINK_HINT =
 /** Why an approval answer was refused: the level or the conversation closed it, else who the person is where permissions are synced. */
 export type ApprovalRefusal = Exclude<ChatActorVerdict, 'allowed'> | 'closed'
 
+/** Why a person's identity was not judged, said before what that means where they asked. */
+const WHO_UNCHECKED = "Who you are can't be checked right now"
+
 /** A synced platform's approval refusals carry no console link: the console shows that conversation only to the same people. */
 const SYNCED_APPROVAL_REFUSALS: Record<Exclude<ApprovalRefusal, 'closed'>, string> = {
   'not-editor': 'Only an Agent editor can answer this request.',
   unlinked:
     'Only an Agent editor can answer this request, from a chat account linked to their console account. If that is you, link this account under Sign-in methods in your console Profile and try again.',
-  unavailable: "Who you are can't be checked right now, so this request can't be answered here. Try again in a moment."
+  unavailable: `${WHO_UNCHECKED}, so this request can't be answered here. Try again in a moment.`
+}
+
+/** What a person refused by an agent that answers only people with access is told, by why (resource-visibility.md §14.11). */
+export function chatAccessRefusalText(why: Exclude<ChatActorVerdict, 'allowed'>): string {
+  if (why === 'unavailable') return `${WHO_UNCHECKED}, so this agent can't answer you here. Try again in a moment.`
+  const text = 'You don’t have access to this agent.'
+  return why === 'unlinked' ? `${text}\n${CHAT_LINK_HINT}` : text
 }
 
 /** What only the person whose approval answer was refused is told, within `limit` characters; only a closed conversation points to the console. */

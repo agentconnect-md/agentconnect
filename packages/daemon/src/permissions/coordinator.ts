@@ -133,7 +133,9 @@ import {
   approvalRefusalText,
   computerApprovalRefusalText,
   CHAT_APPROVALS_OFF,
+  chatAccessRefusalText,
   chatApprovalsAllowed,
+  chatRestricted,
   type ApprovalRefusal,
   type ChatActorVerdict,
   type ChatSurface
@@ -389,7 +391,7 @@ type TurnElicitCard = PendingElicitSurface & {
   url?: { elicitationId: string; url: string }
   /** The card's transcript row (#1794), rewritten in place when it settles; absent on an approval, recorded in `permission_requests`. */
   row?: ElicitRow
-  /** An approval card's conversation, rechecked when it is clicked. */
+  /** The card's conversation: an approval's is rechecked when it is clicked, and any card's names the bot a restricted agent judges its answerer on. */
   place?: ChatPlace
 }
 
@@ -3241,7 +3243,7 @@ export class PermissionCoordinator {
       kind: inputs || url ? 'text' : (target?.kind ?? 'text'),
       ...(inputs && form ? { form } : {}),
       ...(url ? { url } : {}),
-      ...(isApproval ? { place: { integrationId: p.plan.integrationId, channel: p.plan.channel } } : {}),
+      place: { integrationId: p.plan.integrationId, channel: p.plan.channel },
       surface: 'chat',
       facet,
       conn: p.conn ?? p.egress,
@@ -3693,6 +3695,12 @@ export class PermissionCoordinator {
       // A one-tap card has no form of its own; its single field is re-derived from its params (#1815).
       const form = card.form ? this.cardForm(rec) : elicitForm(rec.params, surfaceOf(card))
       if (!form) continue
+      // Someone without access never fills a restricted agent's card: their words go on to routing, which refuses them (§14.11).
+      if (chatRestricted(this.host.agents().get(rec.agentId))) {
+        const actor = reply.actor
+        if (!actor || actor.isBot) continue
+        if ((await this.host.chatActor(rec.agentId, card.place?.integrationId, actor)) !== 'allowed') continue
+      }
       const claimed = card.facet.claimReply(card, { requestId, params: rec.params, form }, reply)
       if (!claimed) continue
       // `pending` still claims the words: they filled a field the reader has yet to Confirm.
@@ -3795,7 +3803,7 @@ export class PermissionCoordinator {
     await this.handleElicitChoice({
       requestId: a.requestId,
       value,
-      ...(card.surface === 'webchat' ? { webchatConversationId: a.webchatConversationId } : {}),
+      ...(card.surface === 'webchat' ? { webchatConversationId: a.webchatConversationId } : { consoleEditor: true }),
       onSettled: () => {
         settled = true
       }
@@ -3813,6 +3821,8 @@ export class PermissionCoordinator {
      *  card nor another conversation's. Kept alongside the unguessable request id rather than
      *  replaced by it: an id is a secret, and a scope is a rule. */
     webchatConversationId?: string
+    /** Set only for an Agent editor's answer from the console, which the control plane authorized. */
+    consoleEditor?: true
     onSettled?: () => void
   }): Promise<string | undefined> {
     const rec = this.pendingApprovals.get(a.requestId)
@@ -3835,6 +3845,25 @@ export class PermissionCoordinator {
     }
     if (!hasCard(rec)) return
     const card = rec.card
+    // An agent that answers only people with access takes a chat answer to any of its cards from them alone (resource-visibility.md §14.11).
+    if (
+      card.surface === 'chat' &&
+      rec.kind !== 'elicitation' &&
+      !a.consoleEditor &&
+      chatRestricted(this.host.agents().get(rec.agentId))
+    ) {
+      const verdict = a.actor?.isBot
+        ? 'not-editor'
+        : await this.host.chatActor(rec.agentId, card.place?.integrationId, a.actor)
+      if (verdict !== 'allowed') {
+        this.host.logSessionAction('permission:elicit (refused)', rec.sessionId, a.actor)
+        if (!a.actor) return
+        const text = chatAccessRefusalText(verdict)
+        if (!card.facet.tellPrivately) return text
+        card.facet.tellPrivately(card, a.actor.userId, text)
+        return
+      }
+    }
     // A URL consent card has no field to validate — it takes its own URL back, or Dismiss.
     if (card.url) {
       await this.handleUrlElicitConsent(a.requestId, rec, card.url, a)

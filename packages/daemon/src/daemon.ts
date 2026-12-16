@@ -158,6 +158,7 @@ import {
   WEBCHAT_NEW_SESSION_FEATURE,
   CONTINUATION_THREADS_FEATURE,
   SESSION_THREAD_READS_FEATURE,
+  CHAT_ACCESS_V1_FEATURE,
   NOTES_SOURCE_READS_FEATURE,
   NOTES_SOURCE_MEDIA_FEATURE,
   coordinatorConversationId,
@@ -356,7 +357,9 @@ import { discoverAgentsTolerant, type LoadedAgent } from './agents/load-agents.j
 import { agentChildEnv } from './agents/agent-env.js'
 import { cpRuntimeEnv } from './agents/cp-overlay.js'
 import {
+  chatAccessRefusalText,
   chatApprovalsAllowed,
+  chatRestricted,
   chatSettingsAllowed,
   chatSurfaceOf,
   type ChatActorVerdict,
@@ -3703,7 +3706,8 @@ export class Daemon {
           rec.agentId,
           this.integrationIdForSessionTransport(rec.agentId, rec.platform, rec.transportScope),
           actor
-        )
+        ),
+      chatAccessAdmits: (agentId, integrationId, msg) => this.chatAccessAdmits(agentId, integrationId, msg)
     }
   }
 
@@ -4314,7 +4318,8 @@ export class Daemon {
     if (!target) return false
     await this.commands.handleCommand(command, msg, target, [integrationId], {
       reply,
-      sessionThread: sessionThreadOf(msg)
+      sessionThread: sessionThreadOf(msg),
+      console: true
     })
     return true
   }
@@ -11160,6 +11165,8 @@ export class Daemon {
       ...(this.cfg.features.autoSessionMode ? [CONTINUATION_THREADS_FEATURE] : []),
       // Answers the `roots` view and `session/thread` from the channel record (webchat-threads.md §8); static.
       SESSION_THREAD_READS_FEATURE,
+      // Answers only people with access for an agent whose chat access is restricted (resource-visibility.md §14.11); static.
+      CHAT_ACCESS_V1_FEATURE,
       // Reads a notes page's source conversation through the bot's connection (notes.md §7.3); static.
       NOTES_SOURCE_READS_FEATURE,
       // Lists a source message's held media and serves its bytes in slices (notes.md §7.3); static.
@@ -12152,7 +12159,8 @@ export class Daemon {
           now: this.clock.now()
         })
       },
-      admitsAsker: (agentId, integrationId, channel, isDm) => this.admitsAsker(agentId, integrationId, channel, isDm)
+      admitsAsker: (agentId, integrationId, channel, isDm) => this.admitsAsker(agentId, integrationId, channel, isDm),
+      hasChatAccess: async (agentId, integrationId, actor) => await this.hasChatAccess(agentId, integrationId, actor)
     })
     return this.assistantDraftService
   }
@@ -12184,19 +12192,21 @@ export class Daemon {
     return chatSurfaceOf(int, channel, externallyShared)
   }
 
-  /** Whether chat actions on this integration are taken only from the agent's editors: its organization syncs the platform's permissions. */
+  /** Whether chat actions on this integration are taken only from the agent's editors: its organization syncs the platform's permissions, or the agent answers only people with access. */
   private chatEditorsOnly(agentId: string, integrationId: string | undefined): boolean {
-    const int = integrationId ? this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId) : undefined
-    return int !== undefined && integrationCore(int).chatAuthority === 'editors'
+    const agent = this.agents.get(agentId)
+    const int = integrationId ? agent?.integrations.find((i) => i.id === integrationId) : undefined
+    return int !== undefined && (integrationCore(int).chatAuthority === 'editors' || chatRestricted(agent))
   }
 
-  /** Whether this person may act in chat past the level and the conversation: anyone, or where permissions are synced only a linked Agent editor; fails closed. */
+  /** Whether this person may act in chat past the level and the conversation: anyone, or where permissions are synced or the agent is restricted only a linked Agent editor; fails closed. */
   private async chatActor(
     agentId: string,
     integrationId: string | undefined,
     actor: InteractionActor | undefined
   ): Promise<ChatActorVerdict> {
-    if (!integrationId || !this.chatEditorsOnly(agentId, integrationId)) return 'allowed'
+    if (!integrationId || !this.chatEditorsOnly(agentId, integrationId))
+      return chatRestricted(this.agents.get(agentId)) ? 'unavailable' : 'allowed'
     if (!actor || actor.isBot) return 'unavailable'
     // A platform that matches people by a cross-app id refuses an action that carries none.
     const key = this.chatMemberKeyOf(agentId, integrationId, actor)
@@ -12209,6 +12219,50 @@ export class Daemon {
     const platform = this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId)?.platform
     const memberKey = platform ? this.platformModules.get(platform)?.chatMemberKey : undefined
     return !platform ? undefined : memberKey ? memberKey(actor) : actor.userId
+  }
+
+  /** Whether an agent's chat access governs this message: a person's or another bot's own message on a chat platform, not mail or the console (§14.11). */
+  private chatAccessGoverns(msg: NormalizedMessage): boolean {
+    return (
+      msg.source === 'user' &&
+      originKindOf(msg.platform) === 'chat' &&
+      this.platformModules.get(msg.platform)?.admitsSendersItself !== true
+    )
+  }
+
+  /** A chat message's sender under the agent's chat access: allowed at once unless it answers only people with access, else their editor verdict; fails closed (§14.11). */
+  private chatAccessVerdict(
+    agentId: string,
+    integrationId: string | undefined,
+    msg: NormalizedMessage
+  ): ChatActorVerdict | Promise<ChatActorVerdict> {
+    if (!chatRestricted(this.agents.get(agentId)) || !this.chatAccessGoverns(msg)) return 'allowed'
+    // A bot that is no verified agent is nobody with access.
+    if (msg.sender.isBot) return 'not-editor'
+    return this.chatActor(agentId, integrationId, senderActor(msg))
+  }
+
+  /** The one chat-access check a person's message takes before it reaches an agent; synchronous unless the agent is restricted, and a refused message that addressed it is answered once. */
+  private chatAccessAdmits(
+    agentId: string,
+    integrationId: string | undefined,
+    msg: NormalizedMessage
+  ): true | Promise<boolean> {
+    const verdict = this.chatAccessVerdict(agentId, integrationId, msg)
+    if (verdict === 'allowed') return true
+    return (async () => {
+      const judged = await verdict
+      if (judged === 'allowed') return true
+      this.log.info(`chat access: ${msg.msgId} from ${msg.sender.id} refused for agent "${agentId}" (${judged})`)
+      if (integrationId) this.tellChatAccessRefused(agentId, integrationId, msg, judged)
+      return false
+    })()
+  }
+
+  /** Whether a card's clicker has access to an agent that answers only people with access; true for any other agent (§14.11). */
+  private async hasChatAccess(agentId: string, integrationId: string, actor: InteractionActor): Promise<boolean> {
+    if (!chatRestricted(this.agents.get(agentId))) return true
+    return !actor.isBot && (await this.chatActor(agentId, integrationId, actor)) === 'allowed'
   }
 
   /** Whether a chat member is one of a Computer's allowed members, by their linked identity (computer-use.md §4.2); fails closed. */
@@ -14552,6 +14606,7 @@ export class Daemon {
       cards: () => this.store.capabilityCards,
       routeDm: (agentId, requestId, consoleUserId) => this.routeCapabilityDm(agentId, requestId, consoleUserId),
       admitsAsker: (agentId, integrationId, channel, isDm) => this.admitsAsker(agentId, integrationId, channel, isDm),
+      hasChatAccess: async (agentId, integrationId, actor) => await this.hasChatAccess(agentId, integrationId, actor),
       forgetSession: (agentId, key) => this.forgetCapabilitySession(agentId, key),
       dispatchWake: (req, text, askers) => this.dispatchCapabilityWake(req, text, askers),
       serves: (ask) => {
@@ -15159,7 +15214,7 @@ export class Daemon {
   private async routePermissionChoice(a: {
     requestId: string
     optionId: string
-    actor?: { userId: string; name?: string }
+    actor?: InteractionActor
     srcIntegrationIds?: readonly string[]
   }): Promise<void> {
     // A capability card's Decline (capability-requests.md §4.4.4) carries its own option; its checks authorize the click.
@@ -15172,17 +15227,23 @@ export class Daemon {
   private async declineCapabilityCard(a: {
     generation: number
     cardId: string
-    actor: { userId: string; name?: string }
+    actor: InteractionActor
     agentId?: string
     integrationId?: string
     srcIntegrationIds?: readonly string[]
   }): Promise<void> {
     const row = await this.store.capabilityCards.get(a.cardId).catch(() => undefined)
     if (!row) return
+    const { userId, name, memberId, isBot } = a.actor
     await this.capabilities.decline({
       requestId: row.requestId,
       optionId: capabilityDeclineOption(a.generation, a.cardId),
-      actor: { userId: a.actor.userId, ...(a.actor.name ? { name: a.actor.name } : {}) },
+      actor: {
+        userId,
+        ...(name ? { name } : {}),
+        ...(memberId ? { memberId } : {}),
+        ...(isBot !== undefined ? { isBot } : {})
+      },
       ...(a.agentId !== undefined ? { agentId: a.agentId } : {}),
       ...(a.integrationId !== undefined ? { integrationId: a.integrationId } : {}),
       ...(a.srcIntegrationIds ? { srcIntegrationIds: a.srcIntegrationIds } : {})
@@ -15198,7 +15259,7 @@ export class Daemon {
       (card) => card.platform === msg.platform && (!srcIntegrationIds || srcIntegrationIds.includes(card.integrationId))
     )
     if (!row) return false
-    const actor = { userId: msg.sender.id, ...(msg.sender.name ? { name: msg.sender.name } : {}) }
+    const actor = senderActor(msg)
     await this.capabilities
       .decline({
         requestId: row.requestId,
@@ -19039,7 +19100,8 @@ export class Daemon {
         conversation: transcriptChannelKey(msg.channel, msg.transportScope),
         ...(msg.replyTo !== undefined ? { replyTo: msg.replyTo } : {}),
         text: msg.text,
-        actor: { userId: msg.sender.id }
+        // Whole, so an agent that answers only people with access can judge who typed it (§14.11).
+        actor: senderActor(msg)
       }))
     ) {
       this.log.debug(`routing: ${msg.msgId} answered an elicitation card`)
@@ -19133,6 +19195,9 @@ export class Daemon {
     if (result.via === 'mention') targetMsg.trigger = 'mention'
     else delete targetMsg.trigger
     const via: 'mention' | 'implicit' = result.via === 'mention' ? 'mention' : 'implicit'
+    // An agent that answers only people with access takes nobody else's message, before a Decision is asked (§14.11).
+    const access = this.chatAccessAdmits(result.agentId, result.integrationId, targetMsg)
+    if (access !== true && !(await access)) return dispatchedPeer ?? { kind: 'rejected', reason: 'gated' }
     const decision = await this.decisionCandidate(result.integrationId, result.agentId, targetMsg, {
       record,
       delivery: { origin: 'direct', primary: true, via, integrationId: result.integrationId, msg: targetMsg }
@@ -19162,6 +19227,12 @@ export class Daemon {
     gate?: GateDispatchOptions
   ): Promise<{ kind: 'rejected'; reason: DeliveryRejectionReason } | { kind: 'dispatched'; handle: DeliveryHandle }> {
     const { agentId, integrationId, msg: targetMsg, via, primary } = target
+    // Step 6's own chat-access fence, which a Decision's later release also passes (§14.11).
+    const access = this.chatAccessAdmits(agentId, integrationId, targetMsg)
+    if (access !== true && !(await access)) {
+      gate?.onRefused?.('rejected')
+      return { kind: 'rejected', reason: 'gated' }
+    }
     await this.keySession(agentId, integrationId, targetMsg)
     // Agent-scoped drain: the agent is being reclaimed, so new turns drop while in-flight ones finish.
     if (this.drainingAgents.has(agentId)) {
@@ -19317,6 +19388,12 @@ export class Daemon {
       const targetMsg = { ...msg }
       if (via === 'mention') targetMsg.trigger = 'mention'
       else delete targetMsg.trigger
+      // Each peer is judged on its own chat access (§14.11).
+      const access = this.chatAccessAdmits(agentId, rule.integrationId, targetMsg)
+      if (access !== true && !(await access)) {
+        outcomes.push({ kind: 'rejected', reason: 'gated' })
+        continue
+      }
       // Fan-out cannot bypass a gate (decisions.md §10.3): each peer is its own candidate.
       const decision = await this.decisionCandidate(rule.integrationId, agentId, targetMsg, {
         record,
@@ -19850,6 +19927,9 @@ export class Daemon {
       }
       return await this.admitRelayCommand(command, msg, normalized, target, trace)
     }
+    // Refused as an Off conversation is when the agent answers only people with access, before a Decision is asked (§14.11).
+    const access = this.chatAccessAdmits(msg.agentId, msg.integrationId, normalized)
+    if (access !== true && !(await access)) return imRejected(msg.msgId, true, 'rejected', false)
     // The ACK follows the durable reservation (decisions.md §8.3); a record the gate cannot use is retried.
     const { searchActionToken: _searchActionToken, ...rd } = msg
     const decision = await this.decisionCandidate(msg.integrationId, msg.agentId, normalized, {
@@ -19940,6 +20020,12 @@ export class Daemon {
     // while muted, implicit routing (thread affinity / keyword / auto / dm) never
     // dispatches — only an explicit @mention does, and it clears the mute. Muted traffic is
     // already in the channel record (step 1), with no admission.
+    // Step 6's own chat-access fence at the last hop, which a Decision's or a router's release also passes (§14.11).
+    const access = this.chatAccessAdmits(msg.agentId, msg.integrationId, normalized)
+    if (access !== true && !(await access)) {
+      gate?.onRefused?.('rejected')
+      return imRejected(msg.msgId, true, 'rejected', false)
+    }
     // Pre-addressed to exactly one agent, so the coordinate resolves for it here — the
     // relay path never reaches the per-target fan-out that resolves it for direct ingress.
     await this.keySession(msg.agentId, msg.integrationId, normalized)
@@ -24023,6 +24109,15 @@ export class Daemon {
   ): Promise<string | null> {
     if (integrationId !== undefined) {
       msg.transportScope ??= this.transportScopeForIntegrationIds([integrationId])
+    }
+    // Chat-access backstop for every path a person's own chat message takes here, above its admission row; judged at arrival, so a replay is not asked again (§14.11).
+    if (!webchat && callMeta === undefined && !opts?.replay && !opts?.fromInboxReplay) {
+      const access = this.chatAccessVerdict(agentId, integrationId, msg)
+      if (access !== 'allowed' && (await access) !== 'allowed') {
+        this.log.info(`dispatch: skipped ${msg.msgId} for agent "${agentId}" (no chat access)`)
+        await opts?.onAdmission?.({ accepted: false, reason: 'rejected' })
+        return null
+      }
     }
     // A sub-session never speaks on the platform, whichever turn wakes it (assistant-mode.md §5.7); a coordinator speaks only through its outcomes (auto-session-mode.md §4.2).
     if (isSubsessionCoordinate(sessionThreadOf(msg)) || isCoordinatorCoordinate(sessionThreadOf(msg)))
@@ -31975,24 +32070,70 @@ export class Daemon {
       const text =
         '🔒 This agent isn’t enabled in this conversation. Ask an admin to enable it in the AgentConnect console.'
       const thread = isDm ? undefined : (msg.replyThread ?? msg.thread)
-      const conn = this.connForIntegration(integrationId)
-      // Chrome-marked so peer daemons' thread backfill never re-ingests the notice.
-      const post = !conn
-        ? this.chromeNotice(msg.platform, this.anyConnForIntegration(integrationId), msg, thread, text)
-        : conn instanceof SlackConnection
-          ? conn.postMessage(msg.channel, text, thread, { chrome: true })
-          : conn.postChrome(msg.channel, text, { threadTs: thread })
+      const post = this.conversationNotice(integrationId, msg, thread, text)
       if (!post) return
-      // Held from the post on so the message's other copy posts nothing; a failed post releases it.
-      this.gatedNoticesSent.add(latch)
-      if (this.gatedNoticesSent.size > GATED_NOTICE_LATCH_LIMIT)
-        this.gatedNoticesSent.delete(this.gatedNoticesSent.values().next().value!)
-      void post.catch((err: unknown) => {
-        this.gatedNoticesSent.delete(latch)
-        this.log.warn(`gating: notice post failed in ch=${msg.channel}: ${(err as Error).message}`)
-      })
+      this.holdNoticeLatch(latch, post, `gating: notice post failed in ch=${msg.channel}`)
       return // one notice per message even when several integrations share the socket
     }
+  }
+
+  /** Core's out-of-turn text in the message's conversation on one integration's connection; undefined when it has none. */
+  private conversationNotice(
+    integrationId: string,
+    msg: NormalizedMessage,
+    thread: string | undefined,
+    text: string
+  ): Promise<unknown> | undefined {
+    const conn = this.connForIntegration(integrationId)
+    // Chrome-marked so peer daemons' thread backfill never re-ingests the notice.
+    return !conn
+      ? this.chromeNotice(msg.platform, this.anyConnForIntegration(integrationId), msg, thread, text)
+      : conn instanceof SlackConnection
+        ? conn.postMessage(msg.channel, text, thread, { chrome: true })
+        : conn.postChrome(msg.channel, text, { threadTs: thread })
+  }
+
+  /** Hold a once-per-message notice's latch from its post on, so another copy of the message posts nothing; a failed post releases it. */
+  private holdNoticeLatch(latch: string, post: Promise<unknown>, failure: string): void {
+    this.gatedNoticesSent.add(latch)
+    if (this.gatedNoticesSent.size > GATED_NOTICE_LATCH_LIMIT)
+      this.gatedNoticesSent.delete(this.gatedNoticesSent.values().next().value!)
+    void post.catch((err: unknown) => {
+      this.gatedNoticesSent.delete(latch)
+      this.log.warn(`${failure}: ${(err as Error).message}`)
+    })
+  }
+
+  /** Tell a person a restricted agent refused that they have no access, once per message and only when they addressed it (§14.11): privately where the platform can, else where a reply would go. */
+  private tellChatAccessRefused(
+    agentId: string,
+    integrationId: string,
+    msg: NormalizedMessage,
+    verdict: Exclude<ChatActorVerdict, 'allowed'>
+  ): void {
+    if (msg.sender.isBot || msg.source !== 'user') return
+    const int = this.integrationConfigById(integrationId)
+    if (!int || int.platform !== msg.platform) return
+    const isDm = msg.isDm || manifestFor(msg.platform).dmChannelPattern?.test(msg.channel) === true
+    const botUserId = this.botUserIds[integrationId] ?? integrationRouting(int).staticBotUserId ?? ''
+    const addressed = isDm || msg.trigger === 'mention' || (botUserId !== '' && msg.mentionedBots.includes(botUserId))
+    if (!addressed) return
+    const latch = `access:${integrationId}:${msg.msgId}`
+    if (this.gatedNoticesSent.has(latch)) return
+    const text = chatAccessRefusalText(verdict)
+    const thread = isDm ? undefined : (msg.replyThread ?? msg.thread)
+    const surface = this.commandChrome.for(msg.platform)
+    const conn = this.anyConnForIntegration(integrationId)
+    // A DM is already private; elsewhere only a platform with a message one member sees keeps it to the sender.
+    const post =
+      !isDm && conn && surface.platform === msg.platform && surface.tellPrivately
+        ? surface.tellPrivately(conn, msg.channel, thread, msg.sender.id, text)
+        : this.conversationNotice(integrationId, msg, thread, text)
+    if (!post) {
+      this.log.debug(`chat access: no connection to tell ${msg.sender.id} in ch=${msg.channel} (agent "${agentId}")`)
+      return
+    }
+    this.holdNoticeLatch(latch, post, `chat access: refusal post failed in ch=${msg.channel}`)
   }
 
   /** Core's out-of-turn notice through the command-chrome surface of a platform whose connection is not a reply connection (§7.4). */

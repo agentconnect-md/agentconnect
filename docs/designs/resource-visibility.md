@@ -1439,16 +1439,16 @@ it is not recognized as being in an owned room and is refused as before.
 
 ### 14.11 Answering only people with access
 
-**Status:** Control Plane and wire contract implemented; daemon enforcement pending.
+**Status:** Implemented: Control Plane, wire contract and daemon enforcement (`chat-access-v1`).
 
 **Rule.** An agent has one setting, shown in the console as **In chat**, for who it
 answers in a conversation it is turned on in:
 
 - **Everyone in the conversation** (`conversation`, the default). Today's behavior: the
   place is authorized, and so is everyone in it (§14.2).
-- **Only people with access** (`restricted`). In any channel or group chat, the agent
-  answers only people who have access to it. Anyone else who addresses it is told they do
-  not have access, and no turn starts.
+- **Only people with access** (`restricted`). In any channel, group chat or direct message,
+  the agent answers only people who have access to it. Anyone else who addresses it is told
+  they do not have access, and no turn starts.
 
 The setting is the agent's. It is not a conversation's or an integration's, and it reads the
 same on every platform and bot the agent is installed on.
@@ -1481,4 +1481,48 @@ agent from any daemon without it: in the roster, live upserts, activation and a 
 `duty/fetch`. An agent no daemon serves yet is accepted. Setting `conversation` is always
 accepted.
 
-**Enforcement** at the daemon is specified with the daemon change.
+**Enforcement.** The invariant: for a `restricted` agent, no message a person wrote on a chat
+platform starts a turn, is admitted to one of its sessions, steers or queues into a running
+turn, runs an in-conversation command, or answers one of its cards, unless that person's
+verdict is `allowed`. The daemon advertises `chat-access-v1` only with this in place. One check,
+`chatAccessAdmits`, asks it, and every path a person's message takes passes it:
+
+- **Step 6 of message intake** ([message-intake.md](message-intake.md) §5): the routing
+  ladder's target before its Decision is asked, each thread participant on its own, and the
+  shared step-6 tail (`admitLadderTarget`) that a Decision's later release also passes.
+- **The relay's last hop**: a pre-addressed message before its Decision, and its step-6 tail
+  (`admitRelayImTarget`), which routed forwards and a decision router's local targets reach.
+  A refusal is acknowledged as consumed and rejected, as an Off conversation is.
+- **Commands**: `!stop`, `!queue` and the rest, after their target resolves.
+- **Dispatch itself**, as a backstop above the message's admission row, for any path to a turn
+  the list above might miss. Steering, queueing, coalescing and batching all happen inside
+  dispatch, so each message is judged for its own sender before it can join anything. It judges
+  at arrival: a replay of an admitted row is not asked again, and a refused message never has a
+  row to replay.
+- **Cards and chat actions**: `chatActor` treats a `restricted` agent as editors-only whatever
+  the integration's `chatAuthority`, so approvals, settings changes, the Stop and output
+  controls, and a new chat started from a platform's own control take only an editor. A
+  question card's answer, typed or tapped, an assistant-mode proposal's approval in its place,
+  and a capability card's Decline in a conversation are judged the same way. A typed reply from
+  someone without access is not claimed as a card's answer: it goes on to routing, which refuses
+  it.
+
+The check reuses the chat-member verification and its cache (`ChatActors`: an allow is reused
+for 120 s, a refusal for 30 s) and asks nothing new of the Control Plane. A change to the
+agent's spec drops its cached verdicts. For a `conversation` agent the check returns at once:
+no Control Plane call and no added await. It fails closed: a sender the platform names no
+member key for, a bot that is no verified AgentConnect agent, an unanswered or unavailable
+Control Plane, and a card without a known integration are all refused.
+
+A refused message that addressed the agent, by a mention of its bot or a direct message, gets
+one reply per message on that bot: privately where the platform's command chrome can tell one
+member something alone (`tellPrivately`: Slack, Google Chat, Mattermost), in the direct message
+itself, and otherwise where a notice to that conversation goes. The wording follows the
+`unlinked` and `unavailable` refusals chat actions use. An unaddressed message gets nothing.
+The refused message stays in the channel record (step 1) and may be read as context, as any
+observation is, including by a running turn's final context check.
+
+Exempt, because no person's chat message starts them or another authority judges them: a
+verified agent's message (it carries call metadata and takes the call policy), the console,
+webchat and the chat API, schedules, hooks, tasks, reminders and other daemon-originated turns,
+and Email, whose module admits each sender by its own setting (`admitsSendersItself`).

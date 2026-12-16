@@ -519,6 +519,23 @@ describe('writeAgentSpec — merge (agent.json exists)', () => {
     expect(readJson(file).chatActions).toBe('approve')
   })
 
+  it('persists who the agent answers in chat, and reads an agent.json without it as everyone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ac-write-agent-'))
+    const file = seedAgent(dir, 'bot-a', {
+      id: 'bot-a',
+      name: 'bot-a',
+      status: 'active',
+      runtime: 'claude',
+      workspace: { mode: 'from-scratch', path: './workspace' }
+    })
+    expect(AgentSchema.parse(readJson(file)).chatAccess).toBe('conversation')
+    writeAgentSpec(dir, 'bot-a', baseSpec({ chatAccess: 'restricted' }), deps)
+    expect(AgentSchema.parse(readJson(file)).chatAccess).toBe('restricted')
+    // Absent leaves the written setting alone.
+    writeAgentSpec(dir, 'bot-a', baseSpec({ chatAccess: undefined }), deps)
+    expect(readJson(file).chatAccess).toBe('restricted')
+  })
+
   it('leaves runtimeOverrides.model alone when the spec omits model (absent ≠ clear)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ac-write-agent-'))
     const file = seedAgent(dir, 'bot-a', {

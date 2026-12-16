@@ -82,6 +82,8 @@ export interface CapabilityRequestsHost {
   routeDm(agentId: string, requestId: string, consoleUserId?: string): Promise<CapabilityDmTarget | undefined>
   /** Whether a person's own message in this conversation would start a turn of the agent; fails closed. */
   admitsAsker(agentId: string, integrationId: string, channel: string, isDm: boolean): boolean
+  /** Whether this person has access to an agent that answers only people with access; true for any other agent (resource-visibility.md §14.11). */
+  hasChatAccess?(agentId: string, integrationId: string, actor: CapabilityClickActor): Promise<boolean>
   /** Make the session's next turn re-attach with `session/load` (§4.8). */
   forgetSession(agentId: string, sessionKey: string): Promise<void>
   /** Enqueue the durable reminder into the origin session, speaking for `askers` (§4.7.2). */
@@ -91,6 +93,9 @@ export interface CapabilityRequestsHost {
     askers: CapabilityAskers
   ): Promise<SessionCapabilitySettledResult>
 }
+
+/** Who clicked or typed a Decline, as the platform reported them. */
+export type CapabilityClickActor = { userId: string; name?: string; memberId?: string; isBot?: boolean }
 
 /** The session the tool was called from, as the daemon resolved it from the trusted session context. */
 export interface CapabilityOrigin {
@@ -260,7 +265,7 @@ export class CapabilityRequests {
   async decline(click: {
     requestId: string
     optionId: string
-    actor?: { userId: string; name?: string }
+    actor?: CapabilityClickActor
     integrationId?: string
     agentId?: string
     srcIntegrationIds?: readonly string[]
@@ -281,7 +286,7 @@ export class CapabilityRequests {
     if (!facet || !conn || !actor?.userId) return true
     const handle = { conn, channel: row.channel, ...(row.thread ? { thread: row.thread } : {}) }
     const tell = (text: string) => void facet.tellPrivately(handle, actor.userId, text).catch(() => undefined)
-    if (!(await this.mayDecline(row, facet, conn, actor.userId))) {
+    if (!(await this.mayDecline(row, facet, conn, actor))) {
       tell(`Only someone who can ask ${row.view.agentName} here can decline this request.`)
       return true
     }
@@ -523,12 +528,15 @@ export class CapabilityRequests {
     row: CapabilityCardRow,
     facet: CapabilityCardFacet,
     conn: unknown,
-    userId: string
+    actor: CapabilityClickActor
   ): Promise<boolean> {
+    const { userId } = actor
     const dmWith = await facet.directMessageWith(conn, row.channel).catch(() => undefined)
     if (dmWith === undefined) return false
     if (dmWith !== null) return dmWith === userId
     if (!this.host.admitsAsker(row.agentId, row.integrationId, row.channel, false)) return false
+    // Whoever can ask the agent here is only someone with access where it answers no one else (§14.11).
+    if (this.host.hasChatAccess && !(await this.host.hasChatAccess(row.agentId, row.integrationId, actor))) return false
     return await facet.isPerson(conn, userId).catch(() => false)
   }
 }

@@ -115,7 +115,12 @@ export interface AssistantDraftsHost {
   observe?(agentId: string, taskKey: string, text: string): Promise<void>
   /** Whether a person's own message in this conversation would start a turn of the agent right now; fails closed. */
   admitsAsker?(agentId: string, integrationId: string, channel: string, isDm: boolean): boolean
+  /** Whether this person has access to an agent that answers only people with access; true for any other agent (resource-visibility.md §14.11). */
+  hasChatAccess?(agentId: string, integrationId: string, actor: DraftClickActor): Promise<boolean>
 }
+
+/** Who clicked a card, as the click reports them. */
+export type DraftClickActor = { userId: string; name?: string; memberId?: string; isBot?: boolean }
 
 /** How an approved task's start went: running, refused for the sub-session limit, lost to another decision, or failed for good. */
 export type TaskStart =
@@ -258,7 +263,7 @@ export class AssistantDrafts {
   async handleChoice(input: {
     requestId: string
     optionId: string
-    actor?: { userId: string; name?: string }
+    actor?: DraftClickActor
     integrationId?: string
     agentId?: string
   }): Promise<boolean> {
@@ -621,12 +626,15 @@ export class AssistantDrafts {
   private async authorized(
     draft: AssistantDraft,
     approver: AssistantDraftApprover,
-    actor: { userId: string } | undefined
+    actor: DraftClickActor | undefined
   ): Promise<boolean> {
     if (!actor?.userId) return false
     if (approver.kind === 'place') {
       const askers = await this.askers(draft.agentId, approver)
       if (!askers || (askers.dmWith !== null && askers.dmWith !== actor.userId)) return false
+      // Whoever could ask the agent there is only someone with access where it answers no one else.
+      if (this.host.hasChatAccess && !(await this.host.hasChatAccess(draft.agentId, approver.integrationId, actor)))
+        return false
       const port = this.host.cardPortFor(approver.integrationId)
       return (await port?.isPerson?.(actor.userId).catch(() => false)) === true
     }
