@@ -15,7 +15,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { agentLabel, platName } from '@/lib/data'
 import { chatRoomSigil } from '@/lib/platform-labels'
 import { creatorLabel, fetchCronRuns, fmtDate, runCronNow } from '@/lib/api'
-import { cronEnded, cronHuman, cronNext, cronUpdateInput, fmtNextRun, zonedDay } from '@/lib/cron'
+import { cronEditable, cronEnded, cronHuman, cronNext, cronUpdateInput, fmtNextRun, zonedDay } from '@/lib/cron'
 import { useScheduleTimeZone } from '@/lib/schedule-timezone'
 import { useConsoleData } from '@/lib/data-context'
 import { displayRow } from '@/components/console/IntegrationChannelList'
@@ -110,6 +110,7 @@ export default function ScheduleDetailView() {
   }
 
   const owner = agents.find((a) => a.id === c.agentId)
+  const editable = cronEditable(c, agents)
   const agentName = owner ? agentLabel(owner) : c.agentId ? c.agentId.slice(0, 8) : '—'
   const agentRuntime = owner?.runtime || owner?.model || ''
   // The expression is never converted, so its reading names the zone it is interpreted in.
@@ -211,18 +212,22 @@ export default function ScheduleDetailView() {
               <ZoneSwitch clock={clock} scheduleZone={c.timezone} />
             </div>
           </div>
-          <span className={`inline-flex flex-none ${busy ? 'opacity-60' : ''}`}>
-            <Toggle checked={c.enabled} onChange={(nextOn) => void toggle(nextOn)} />
-          </span>
-          {/* Single Edit affordance, at the top-right corner (opens the schedule editor). */}
-          <button
-            onClick={() => openModal('cron', c)}
-            aria-label={t('editSchedule')}
-            title={t('editSchedule')}
-            className="iconbtn flex-none"
-          >
-            <Icon name="pencil" size={15} />
-          </button>
+          {editable && (
+            <>
+              <span className={`inline-flex flex-none ${busy ? 'opacity-60' : ''}`}>
+                <Toggle checked={c.enabled} onChange={(nextOn) => void toggle(nextOn)} />
+              </span>
+              {/* Single Edit affordance, at the top-right corner (opens the schedule editor). */}
+              <button
+                onClick={() => openModal('cron', c)}
+                aria-label={t('editSchedule')}
+                title={t('editSchedule')}
+                className="iconbtn flex-none"
+              >
+                <Icon name="pencil" size={15} />
+              </button>
+            </>
+          )}
         </div>
 
         <div className="flex flex-col gap-4 p-4">
@@ -460,9 +465,11 @@ export default function ScheduleDetailView() {
           </div>
         </div>
         <div className="flex flex-none items-center gap-2">
-          <span className={`inline-flex ${busy ? 'opacity-60' : ''}`}>
-            <Toggle checked={c.enabled} onChange={(nextOn) => void toggle(nextOn)} />
-          </span>
+          {editable && (
+            <span className={`inline-flex ${busy ? 'opacity-60' : ''}`}>
+              <Toggle checked={c.enabled} onChange={(nextOn) => void toggle(nextOn)} />
+            </span>
+          )}
           <Button size="sm" onClick={() => void runNow()} className={busy ? 'opacity-60' : undefined}>
             <Icon name="play" size={14} />
             {t('runNow')}
@@ -480,17 +487,21 @@ export default function ScheduleDetailView() {
               <>
                 <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
                 <div ref={menuRef} className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    className="dmi"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      openModal('cron', c)
-                    }}
-                  >
-                    <Icon name="pencil" size={14} />
-                    {t('edit')}
-                  </button>
-                  <div className="dmsep" />
+                  {editable && (
+                    <>
+                      <button
+                        className="dmi"
+                        onClick={() => {
+                          setMenuOpen(false)
+                          openModal('cron', c)
+                        }}
+                      >
+                        <Icon name="pencil" size={14} />
+                        {t('edit')}
+                      </button>
+                      <div className="dmsep" />
+                    </>
+                  )}
                   <button className="dmi danger" onClick={() => void remove()}>
                     <Icon name="trash" size={14} />
                     {t('delete')}

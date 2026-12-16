@@ -65,10 +65,16 @@ export class PgDirectoryMemberRepo implements DirectoryMemberRepo {
 
     const holder = await tx.user.findUnique({ where: { email: input.email } })
     if (holder && holder.kind !== 'human') return { outcome: 'conflict' }
+    const here =
+      holder &&
+      (await tx.membership.findUnique({
+        where: { orgId_userId: { orgId, userId: holder.id } },
+        include: { user: true }
+      }))
+    // A simultaneous request for this id can commit after the lookup above: its membership is the repeat.
+    if (here?.directoryExternalId === input.externalId) return { outcome: 'unchanged', member: toRecord(here) }
     // The person may already be here by invitation, or under another directory id: neither is this command's to take over.
-    if (holder && (await tx.membership.findUnique({ where: { orgId_userId: { orgId, userId: holder.id } } }))) {
-      return { outcome: 'conflict' }
-    }
+    if (here) return { outcome: 'conflict' }
     // An address that already has an account gains a membership only: accounts are never created twice or merged here.
     const user =
       holder ??

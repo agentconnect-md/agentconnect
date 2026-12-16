@@ -104,6 +104,8 @@ const agent = {
   visibility: 'org',
   sharedWith: [],
   chatAccess: 'conversation',
+  chatOnly: [],
+  orgAccess: 'edit',
   callableBy: 'all',
   allowedCallerAgentIds: [],
   canCall: 'all',
@@ -140,6 +142,8 @@ async function openEditor(dto: Record<string, unknown>, prefill?: ComponentProps
     visibility: 'org',
     sharedWith: [],
     chatAccess: 'conversation',
+    chatOnly: [],
+    orgAccess: 'edit',
     ...dto
   }
   host = document.createElement('div')
@@ -341,6 +345,8 @@ it('removes a live secret only after its removal is confirmed, and sends it as n
     visibility: 'org',
     sharedWith: [],
     chatAccess: 'conversation',
+    chatOnly: [],
+    orgAccess: 'edit',
     // Only the detail read carries live secrets; the list projection the prop comes from omits them.
     liveSecrets: [
       { name: 'GRAFANA_TOKEN', description: 'Grafana API token' },

@@ -274,7 +274,9 @@ export default function AddAgentModal({
   const [sharing, setSharing] = useState<AgentSharingValue>({
     visibility: 'org',
     sharedWith: [],
-    chatAccess: 'conversation'
+    chatAccess: 'conversation',
+    chatOnly: [],
+    orgAccess: 'edit'
   })
   // The org default seeds both directions; this form can still override either one.
   const [callPolicy, setCallPolicy] = useState<AgentCallPolicy>(defaultAgentVisibility)
@@ -967,6 +969,8 @@ export default function AddAgentModal({
           : {}),
         // In chat is stored with the create, so a refusal leaves nothing half-saved.
         ...(sharing.chatAccess !== 'conversation' ? { chatAccess: sharing.chatAccess } : {}),
+        chatOnly: sharing.chatOnly.filter((id) => sharing.sharedWith.includes(id)),
+        orgAccess: sharing.orgAccess,
         // Preserve the choices shown in this form even if the organization default
         // changes concurrently. The CP intersects selected lists with visible peers.
         callPolicy,

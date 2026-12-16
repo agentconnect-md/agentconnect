@@ -5,7 +5,6 @@ import { useId, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { Spinner } from '@/components/marks'
 import { Dialog } from '@/components/ui/Dialog'
 import { ShareAddPeople } from '@/components/console/ShareAddPeople'
 import { ShareFooter } from '@/components/console/ShareFooter'
@@ -14,50 +13,81 @@ import { GroupMark } from '@/components/console/artifact/ArtifactShareAdd'
 import { ShareMenu } from '@/components/console/artifact/ArtifactShareMenu'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
-import { memberDisplayName, type AgentChatAccess, type AgentSharingInput, type MemberDto } from '@/lib/api'
+import {
+  memberDisplayName,
+  type AgentChatAccess,
+  type AgentOrgAccess,
+  type AgentSharingInput,
+  type MemberDto
+} from '@/lib/api'
 import { agentLabel, type Agent, type ResourceVisibility } from '@/lib/data'
 
 export interface AgentSharingValue {
   visibility: ResourceVisibility
   sharedWith: string[]
   chatAccess: AgentChatAccess
+  /** The listed people who can chat but not edit. */
+  chatOnly: string[]
+  /** What everyone in the organization gets while the agent is shared with them. */
+  orgAccess: AgentOrgAccess
 }
 
-export function agentSharingOf(agent: Pick<Agent, 'visibility' | 'sharedWith' | 'chatAccess'>): AgentSharingValue {
-  return { visibility: agent.visibility, sharedWith: agent.sharedWith, chatAccess: agent.chatAccess }
+export function agentSharingOf(
+  agent: Pick<Agent, 'visibility' | 'sharedWith' | 'chatAccess' | 'chatOnly' | 'orgAccess'>
+): AgentSharingValue {
+  return {
+    visibility: agent.visibility,
+    sharedWith: agent.sharedWith,
+    chatAccess: agent.chatAccess,
+    chatOnly: agent.chatOnly,
+    orgAccess: agent.orgAccess
+  }
 }
 
-/** Order-insensitive equality of the people, plus both settings. */
+const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id))
+
+/** Order-insensitive equality of the people and their roles, plus every setting. */
 export function sameAgentSharing(a: AgentSharingValue, b: AgentSharingValue): boolean {
   return (
     a.visibility === b.visibility &&
     a.chatAccess === b.chatAccess &&
-    a.sharedWith.length === b.sharedWith.length &&
-    a.sharedWith.every((id) => b.sharedWith.includes(id))
+    a.orgAccess === b.orgAccess &&
+    sameIds(a.sharedWith, b.sharedWith) &&
+    sameIds(a.chatOnly, b.chatOnly)
   )
 }
 
-/** The sharing body for a change from `from` to `to`; In chat goes only when it changed, since omitted means unchanged. */
+/** Whether a person's role changed: someone on both sides moved between Can edit and Can chat, or was added as Can chat. */
+function rolesChanged(from: AgentSharingValue, to: AgentSharingValue): boolean {
+  return to.sharedWith.some((id) =>
+    from.sharedWith.includes(id) ? from.chatOnly.includes(id) !== to.chatOnly.includes(id) : to.chatOnly.includes(id)
+  )
+}
+
+/** The sharing body for a change from `from` to `to`; each role and In chat goes only when it changed, so a stale form keeps the stored one. */
 export function agentSharingBody(from: AgentSharingValue, to: AgentSharingValue): AgentSharingInput {
   return {
     visibility: to.visibility,
     sharedWith: to.sharedWith,
+    ...(rolesChanged(from, to) ? { chatOnly: to.chatOnly.filter((id) => to.sharedWith.includes(id)) } : {}),
+    ...(to.orgAccess !== from.orgAccess ? { orgAccess: to.orgAccess } : {}),
     ...(to.chatAccess !== from.chatAccess ? { chatAccess: to.chatAccess } : {})
   }
 }
 
 /** What a change touched, so the row that made it can show the save: a person, General access or In chat. */
-export type AgentSharingChange = { kind: 'add' | 'remove'; userId: string } | { kind: 'access' } | { kind: 'chat' }
+export type AgentSharingChange =
+  { kind: 'add' | 'remove' | 'role'; userId: string } | { kind: 'access' } | { kind: 'orgRole' } | { kind: 'chat' }
 type Section = 'people' | 'access' | 'chat'
 const sectionOf = (change: AgentSharingChange): Section =>
-  change.kind === 'add' || change.kind === 'remove' ? 'people' : change.kind
-const keyOf = (change: AgentSharingChange): string =>
-  change.kind === 'add' || change.kind === 'remove' ? change.userId : change.kind
+  'userId' in change ? 'people' : change.kind === 'orgRole' ? 'access' : change.kind
+const keyOf = (change: AgentSharingChange): string => ('userId' in change ? change.userId : change.kind)
 
 const SECTION_TITLE = 'font-sans text-[14px] font-semibold leading-normal text-(--text-primary)'
 const ERROR = 'font-sans text-[12px] font-normal leading-normal text-(--status-error)'
 const DETAIL = 'block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)'
 const VALUE = 'truncate font-sans text-[14px] font-semibold leading-normal text-(--text-primary)'
+const ROLE_TEXT = 'flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)'
 
 export function useOrgName(): string {
   const { activeOrg } = useOrgs()
@@ -74,13 +104,12 @@ export function AgentSharingFields({
 }: {
   value: AgentSharingValue
   editable: boolean
-  /** The key of the row whose save is running: a member's id, `access` or `chat`. */
+  /** The key of the row whose save is running: a member's id, `access`, `orgRole` or `chat`. */
   busy?: string | null
   error?: { section: Section; message: string } | null
   onChange: (next: AgentSharingValue, change: AgentSharingChange) => void
 }) {
   const t = useTranslations('Agents.share')
-  const tc = useTranslations('Common.visibility')
   const peopleId = useId()
   const accessId = useId()
   const chatId = useId()
@@ -123,6 +152,12 @@ export function AgentSharingFields({
     { value: 'conversation' as const, label: t('chat.conversation') },
     { value: 'restricted' as const, label: t('chat.restricted') }
   ]
+  const roleChoices = [
+    { value: 'edit' as const, label: t('role.edit') },
+    { value: 'chat' as const, label: t('role.chat') }
+  ]
+  const roleLabel = (role: AgentOrgAccess) => roleChoices.find((c) => c.value === role)!.label
+  const roleOf = (userId: string): AgentOrgAccess => (value.chatOnly.includes(userId) ? 'chat' : 'edit')
   const accessLabel = accessChoices.find((c) => c.value === value.visibility)!.label
   const chatLabel = chatChoices.find((c) => c.value === value.chatAccess)!.label
 
@@ -145,12 +180,10 @@ export function AgentSharingFields({
         <ul className="m-0 flex list-none flex-col p-0" aria-labelledby={peopleId}>
           <li data-share-person="owners" className="flex min-h-11 items-center gap-3 py-[6px]">
             <GroupMark icon="shield" size={32} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
-                {t('orgOwners')}
-              </span>
-              <span className={DETAIL}>{t('alwaysHaveAccess')}</span>
+            <span className="min-w-0 flex-1 truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+              {t('orgOwners')}
             </span>
+            <span className={ROLE_TEXT}>{t('alwaysHaveAccess')}</span>
           </li>
           {listed.map((m) => (
             <li key={m.userId} data-share-person={m.userId} className="flex min-h-11 items-center gap-3 py-[6px]">
@@ -161,27 +194,48 @@ export function AgentSharingFields({
                 </span>
                 {m.email ? <span className={DETAIL}>{m.email}</span> : null}
               </span>
-              {busy === m.userId ? (
-                <span className="flex h-7 w-7 flex-none items-center justify-center" aria-busy="true">
-                  <Spinner size={14} />
-                </span>
-              ) : editable ? (
-                <button
-                  type="button"
-                  className="iconbtn h-7 w-7 flex-none focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-default disabled:opacity-60"
-                  aria-label={t('remove', { name: memberDisplayName(m) })}
-                  title={lastMember ? tc('removeLastMember') : t('remove', { name: memberDisplayName(m) })}
-                  disabled={saving || lastMember}
-                  onClick={() =>
+              {editable ? (
+                <ShareMenu
+                  label={t('roleOf', { name: memberDisplayName(m) })}
+                  value={roleOf(m.userId)}
+                  choices={roleChoices}
+                  // A restricted agent keeps its last member, so that row offers no Remove.
+                  actions={
+                    lastMember
+                      ? []
+                      : [
+                          {
+                            key: 'remove',
+                            label: t('remove'),
+                            danger: true,
+                            onSelect: () =>
+                              change(
+                                {
+                                  sharedWith: value.sharedWith.filter((id) => id !== m.userId),
+                                  chatOnly: value.chatOnly.filter((id) => id !== m.userId)
+                                },
+                                { kind: 'remove', userId: m.userId }
+                              )
+                          }
+                        ]
+                  }
+                  busy={busy === m.userId}
+                  testId="role"
+                  onPick={(role) =>
                     change(
-                      { sharedWith: value.sharedWith.filter((id) => id !== m.userId) },
-                      { kind: 'remove', userId: m.userId }
+                      {
+                        chatOnly:
+                          role === 'chat'
+                            ? [...value.chatOnly, m.userId]
+                            : value.chatOnly.filter((id) => id !== m.userId)
+                      },
+                      { kind: 'role', userId: m.userId }
                     )
                   }
-                >
-                  <Icon name="x" size={14} />
-                </button>
-              ) : null}
+                />
+              ) : (
+                <span className={ROLE_TEXT}>{roleLabel(roleOf(m.userId))}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -210,6 +264,18 @@ export function AgentSharingFields({
               <div className={VALUE}>{accessLabel}</div>
             )}
           </div>
+          {restricted ? null : editable ? (
+            <ShareMenu
+              label={t('orgRole')}
+              value={value.orgAccess}
+              choices={roleChoices}
+              busy={busy === 'orgRole'}
+              testId="org-role"
+              onPick={(orgAccess) => change({ orgAccess }, { kind: 'orgRole' })}
+            />
+          ) : (
+            <span className={ROLE_TEXT}>{roleLabel(value.orgAccess)}</span>
+          )}
         </div>
         {errorAt('access')}
       </section>
@@ -294,7 +360,7 @@ function AgentShareDialogContent({ agent, onClose }: { agent: Agent; onClose: ()
   const { orgPath } = useOrgs()
   const [manualLink, setManualLink] = useState(false)
   const stored = agentSharingOf(agent)
-  const storedKey = [stored.visibility, stored.chatAccess, ...stored.sharedWith].join('\n')
+  const storedKey = JSON.stringify(stored)
   const [value, setValue] = useState(stored)
   const [seen, setSeen] = useState(storedKey)
   const [busy, setBusy] = useState<string | null>(null)

@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { CopyButton } from '@/components/ui/CopyButton'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
+import { Field } from '@/components/ui/Field'
 import {
   ApiError,
   prepareOrgSsoConnection,
@@ -41,7 +42,7 @@ const NAME_ATTRIBUTES = [
 const INPUT =
   'min-w-0 flex-1 border-0 bg-transparent font-[inherit] text-[length:inherit] outline-none placeholder:text-(--text-disabled)'
 
-function Field({
+function TextField({
   label,
   value,
   onChange,
@@ -62,31 +63,33 @@ function Field({
 }) {
   const listId = useId()
   return (
-    <label className="fld min-w-0">
-      <span className="fldlbl">{label}</span>
-      <div className={mono ? 'inp mn' : 'inp'}>
-        <input
-          className={INPUT}
-          type={secret ? 'password' : 'text'}
-          autoComplete={secret ? 'new-password' : 'off'}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          autoFocus={autoFocus}
-          value={value}
-          placeholder={placeholder}
-          list={suggestions ? listId : undefined}
-          onChange={(event) => onChange(event.target.value)}
-        />
-        {suggestions && (
-          <datalist id={listId}>
-            {suggestions.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-        )}
-      </div>
-    </label>
+    <Field label={label} className="min-w-0">
+      {(control) => (
+        <div className={mono ? 'inp mn' : 'inp'}>
+          <input
+            {...control}
+            className={INPUT}
+            type={secret ? 'password' : 'text'}
+            autoComplete={secret ? 'new-password' : 'off'}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoFocus={autoFocus}
+            value={value}
+            placeholder={placeholder}
+            list={suggestions ? listId : undefined}
+            onChange={(event) => onChange(event.target.value)}
+          />
+          {suggestions && (
+            <datalist id={listId}>
+              {suggestions.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          )}
+        </div>
+      )}
+    </Field>
   )
 }
 
@@ -270,7 +273,7 @@ export default function OrgSsoConnectionModal({
     )
   } else {
     secretField = (
-      <Field
+      <TextField
         label={t('clientSecret')}
         value={clientSecret}
         onChange={setClientSecret}
@@ -309,7 +312,7 @@ export default function OrgSsoConnectionModal({
           />
           {protocol === 'oidc' ? (
             <>
-              <Field
+              <TextField
                 label={t('issuer')}
                 value={issuer}
                 onChange={setIssuer}
@@ -317,10 +320,16 @@ export default function OrgSsoConnectionModal({
                 mono
               />
               <div className="grid grid-cols-1 gap-3 desktop:grid-cols-2">
-                <Field label={t('clientId')} value={clientId} onChange={setClientId} placeholder={t('clientId')} mono />
+                <TextField
+                  label={t('clientId')}
+                  value={clientId}
+                  onChange={setClientId}
+                  placeholder={t('clientId')}
+                  mono
+                />
                 {secretField}
               </div>
-              <Field label={t('scopes')} value={scope} onChange={setScope} mono />
+              <TextField label={t('scopes')} value={scope} onChange={setScope} mono />
               <CopyField
                 label={t('callbackUrl')}
                 value={serviceProvider && 'redirectUri' in serviceProvider ? serviceProvider.redirectUri : null}
@@ -365,14 +374,14 @@ export default function OrgSsoConnectionModal({
                 )}
               </div>
               <div className="grid grid-cols-1 gap-3 desktop:grid-cols-2">
-                <Field
+                <TextField
                   label={t('emailAttribute')}
                   value={emailAttribute}
                   onChange={setEmailAttribute}
                   mono
                   suggestions={EMAIL_ATTRIBUTES}
                 />
-                <Field
+                <TextField
                   label={t('nameAttribute')}
                   value={nameAttribute}
                   onChange={setNameAttribute}

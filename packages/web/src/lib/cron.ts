@@ -109,6 +109,15 @@ export function isValidCron(expr: string): boolean {
 }
 
 /** Whether a schedule's end has passed: it no longer runs by itself, and stays until someone deletes it. */
+/** Whether to offer a schedule's toggle and Edit: its agent can be edited, or the console does not know that agent. */
+export function cronEditable(
+  cron: Pick<CronDto, 'agentId'>,
+  agents: readonly { id: string; canEdit: boolean }[]
+): boolean {
+  const agent = agents.find((a) => a.id === cron.agentId)
+  return !agent || agent.canEdit
+}
+
 export function cronEnded(cron: { until: string | null }, now: number = Date.now()): boolean {
   return cron.until !== null && new Date(cron.until).getTime() < now
 }

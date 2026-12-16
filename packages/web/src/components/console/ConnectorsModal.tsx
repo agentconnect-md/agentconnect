@@ -9,6 +9,7 @@
 // connections — it never shows or manages existing ones.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Field } from '@/components/ui/Field'
 import { useTranslations } from 'next-intl'
 import {
   fetchConnectorCatalog,
@@ -412,19 +413,21 @@ function ConnectionForm({
 
   return (
     <div className="flex flex-col gap-[14px]">
-      <label className="fld">
-        <span className="fldlbl">{t('connectionName')}</span>
-        <input
-          className="inp"
-          value={connectionName}
-          placeholder={t('connectionNamePlaceholder')}
-          maxLength={32}
-          onChange={(e) => setConnectionName(e.target.value)}
-        />
-        <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-          {t.rich('connectionNameHint', { underscore: () => <code>_</code>, hyphen: () => <code>-</code> })}
-        </span>
-      </label>
+      <Field
+        label={t('connectionName')}
+        hint={t.rich('connectionNameHint', { underscore: () => <code>_</code>, hyphen: () => <code>-</code> })}
+      >
+        {(control) => (
+          <input
+            {...control}
+            className="inp"
+            value={connectionName}
+            placeholder={t('connectionNamePlaceholder')}
+            maxLength={32}
+            onChange={(e) => setConnectionName(e.target.value)}
+          />
+        )}
+      </Field>
 
       {auth.type === 'oauth2' ? (
         <div className="flex items-start gap-[9px] rounded-md border border-(--border-subtle) bg-(--surface-sunken) px-3 py-[11px]">
@@ -468,7 +471,8 @@ function ConnectionForm({
   )
 }
 
-function CredentialInput({
+/** One credential field of a connector's form, its description linked as a hint. */
+export function CredentialInput({
   field,
   value,
   onChange
@@ -478,31 +482,29 @@ function CredentialInput({
   onChange: (value: string) => void
 }) {
   return (
-    <label className="fld">
-      <span className="fldlbl">{field.label}</span>
-      {field.inputType === 'textarea' || field.inputType === 'json' ? (
-        <textarea
-          className="inp mn min-h-24 resize-y text-xs leading-relaxed"
-          value={value}
-          placeholder={field.placeholder}
-          onChange={(e) => onChange(e.target.value)}
-          spellCheck={false}
-        />
-      ) : (
-        <input
-          className="inp"
-          type={field.secret ? 'password' : 'text'}
-          placeholder={field.placeholder}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      )}
-      {field.description && (
-        <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-          {field.description}
-        </span>
-      )}
-    </label>
+    <Field label={field.label} hint={field.description}>
+      {(control) =>
+        field.inputType === 'textarea' || field.inputType === 'json' ? (
+          <textarea
+            {...control}
+            className="inp mn min-h-24 resize-y text-xs leading-relaxed"
+            value={value}
+            placeholder={field.placeholder}
+            onChange={(e) => onChange(e.target.value)}
+            spellCheck={false}
+          />
+        ) : (
+          <input
+            {...control}
+            className="inp"
+            type={field.secret ? 'password' : 'text'}
+            placeholder={field.placeholder}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )
+      }
+    </Field>
   )
 }
 

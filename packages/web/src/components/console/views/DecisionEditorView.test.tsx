@@ -209,9 +209,11 @@ describe('DecisionEditorView', () => {
     )!
     expect([...(name.labels ?? [])].map((label) => label.textContent)).toEqual(['Name'])
     expect([...instructions.labels].map((label) => label.textContent)).toEqual(['Instructions'])
-    expect(document.getElementById(instructions.getAttribute('aria-describedby')!)?.textContent).toContain(
-      'Earlier messages are included automatically.'
-    )
+    const described = instructions
+      .getAttribute('aria-describedby')!
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent)
+    expect(described[0]).toContain('Earlier messages are included automatically.')
     expect(document.body.querySelector('label button')).toBeNull()
   })
 
