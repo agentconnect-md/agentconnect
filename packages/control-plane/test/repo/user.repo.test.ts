@@ -513,6 +513,44 @@ describe('PgUserRepo.provisionOidcUser — signup creates no organization', () =
     ])
   })
 
+  it('keeps an agent role through a merge: chat-only only when neither identity could edit (§14.12)', async () => {
+    const mergeOnce = async (invitedChats: boolean, canonicalNamed: 'edit' | 'chat' | 'none') => {
+      const subject = `sub-role-merge-${randomUUID()}`
+      const email = `role-merge-${randomUUID()}@acme.com`
+      const { userId: canonical } = await repo().provisionOidcUser({ oidcSubject: subject })
+      await repo().addMember(DEFAULT_ORG_ID, canonical, 'collaborator')
+      const invited = await repo().addMemberByEmail(DEFAULT_ORG_ID, email, 'collaborator')
+      const agentId = randomUUID()
+      await seedAgent(prisma, agentId, {
+        visibility: 'restricted',
+        sharedWith: [invited.userId, ...(canonicalNamed === 'none' ? [] : [canonical])]
+      })
+      const chatOnly = [...(invitedChats ? [invited.userId] : []), ...(canonicalNamed === 'chat' ? [canonical] : [])]
+      await prisma.agent.update({ where: { id: agentId }, data: { chatOnly } })
+      await repo().provisionOidcUser({ oidcSubject: subject, email, emailVerified: true })
+      return { canonical, row: await prisma.agent.findUniqueOrThrow({ where: { id: agentId } }) }
+    }
+    const chatOnlyBoth = await mergeOnce(true, 'chat')
+    expect(chatOnlyBoth.row.chatOnly).toEqual([chatOnlyBoth.canonical])
+    const chatOnlyAlone = await mergeOnce(true, 'none')
+    expect(chatOnlyAlone.row.chatOnly).toEqual([chatOnlyAlone.canonical])
+    expect((await mergeOnce(true, 'edit')).row.chatOnly).toEqual([])
+    expect((await mergeOnce(false, 'chat')).row.chatOnly).toEqual([])
+  })
+
+  it('drops a removed member from an agent’s chat-only list with the audience (§14.12)', async () => {
+    const leaving = await repo().addMemberByEmail(DEFAULT_ORG_ID, `role-leave-${randomUUID()}@acme.com`, 'collaborator')
+    const staying = await repo().addMemberByEmail(DEFAULT_ORG_ID, `role-stay-${randomUUID()}@acme.com`, 'collaborator')
+    const agentId = randomUUID()
+    await seedAgent(prisma, agentId, { visibility: 'restricted', sharedWith: [leaving.userId, staying.userId] })
+    await prisma.agent.update({ where: { id: agentId }, data: { chatOnly: [leaving.userId, staying.userId] } })
+    await repo().removeMember(DEFAULT_ORG_ID, leaving.userId, DEFAULT_OWNER_ID)
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id: agentId } })).toMatchObject({
+      sharedWith: [staying.userId],
+      chatOnly: [staying.userId]
+    })
+  })
+
   it('IGNORES an unverified email everywhere: no claim, no storage, no upgrade', async () => {
     // An owner pre-invites the victim…
     await repo().addMemberByEmail(DEFAULT_ORG_ID, 'victim@corp.com', 'owner')

@@ -119,6 +119,29 @@ function mergeResourceAudienceSql(table: (typeof RESOURCE_AUDIENCE_TABLES)[numbe
   `
 }
 
+/** Run before {@link mergeResourceAudienceSql}: the merged identity is chat-only on an agent only when neither identity could edit it there (§14.12). */
+function mergeAgentChatOnlySql(from: string, to: string) {
+  return Prisma.sql`
+    UPDATE "agent"
+    SET "chatOnly" = array_remove(array_remove("chatOnly", ${from}), ${to}) || CASE
+      WHEN (${from} = ANY("sharedWith") AND NOT ${from} = ANY("chatOnly"))
+        OR (${to} = ANY("sharedWith") AND NOT ${to} = ANY("chatOnly"))
+      THEN ARRAY[]::TEXT[]
+      ELSE ARRAY[${to}]::TEXT[]
+    END
+    WHERE ${from} = ANY("sharedWith")
+  `
+}
+
+/** Keep an agent's chat-only list within its audience after a removal rewrote it (§14.12). */
+function pruneAgentChatOnlySql(orgId: string) {
+  return Prisma.sql`
+    UPDATE "agent"
+    SET "chatOnly" = ARRAY(SELECT shared.user_id FROM unnest("chatOnly") AS shared(user_id) WHERE shared.user_id = ANY("sharedWith"))
+    WHERE "orgId" = ${orgId} AND NOT ("chatOnly" <@ "sharedWith")
+  `
+}
+
 /** The same replacement in session member lists, through the partial GIN index on non-empty lists. */
 function mergeSessionListsSql(from: string, to: string) {
   return Prisma.sql`
@@ -355,6 +378,7 @@ async function removeMembershipTx(
   for (const table of RESOURCE_AUDIENCE_TABLES) {
     await tx.$executeRaw(removeMemberFromResourceAudiencesSql(table, orgId, userId, replacementUserId))
   }
+  await tx.$executeRaw(pruneAgentChatOnlySql(orgId))
   // A session's owner always keeps it, so a departing member only leaves its list (session-visibility.md §3).
   await tx.$executeRaw(Prisma.sql`
     UPDATE "session_meta"
@@ -767,6 +791,7 @@ export class PgUserRepo implements UserRepo {
 
         // sharedWith has no FK, so deleting the invited row alone would strand
         // a stale audience id. Preserve first-seen order while de-duplicating.
+        await tx.$executeRaw(mergeAgentChatOnlySql(holder.id, userId))
         for (const table of RESOURCE_AUDIENCE_TABLES) {
           await tx.$executeRaw(mergeResourceAudienceSql(table, holder.id, userId))
         }

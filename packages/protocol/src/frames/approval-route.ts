@@ -69,6 +69,8 @@ export const AgentApprovalRouted = z.object({
   allowed: z.boolean().optional(),
   displayName: z.string().min(1).optional(),
   // A refused anonymous verify: whether the pair is linked to any organization member, when the CP could tell.
-  linked: z.boolean().optional()
+  linked: z.boolean().optional(),
+  // An anonymous verify: whether the pair is linked to a member who can view the agent, in either role (resource-visibility.md §14.12), when the CP could tell.
+  access: z.boolean().optional()
 })
 export type AgentApprovalRouted = z.infer<typeof AgentApprovalRouted>

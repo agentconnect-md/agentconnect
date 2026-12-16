@@ -504,6 +504,8 @@ function toDto(
     visibility: a.visibility,
     sharedWith: a.sharedWith,
     chatAccess: a.chatAccess,
+    chatOnly: a.chatOnly,
+    orgAccess: a.orgAccess,
     canEdit: canEdit(a, ctx),
     canManageSharing: canManageSharing(a, ctx),
     callPolicy: a.callPolicy,
@@ -2100,7 +2102,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Create an agent',
           description:
-            'Mint a new agent definition scoped to the caller’s org; the CP assigns its UUID. With ?connect=true, also provisions a daemon connect token and start command for onboarding; a request authenticated by an API key cannot use it. A managed memory binding is stored with its resolved home: an agent placed on a group or the managed pool keeps its memory in the Control Plane (an explicit daemon home there is refused with 409); anywhere else the given home or daemon. `execution` names the strategy sessions run in and is checked against the strategies the placement reports: one it does not offer, or offers but cannot run now, is refused with 409 and the reason; absent, it is `host` where the placement runs it, else the first available sandbox. `repositorySelector` names the Decision provider and model the per-session repository selector asks; one that does not answer Choice questions is refused with 400. Placement on the managed pool is refused with 402 (`ORG_SUSPENDED`, the key server’s message) when the organization may not start Cloud compute, and 503 (`ORG_STANDING_UNAVAILABLE`) when that cannot be confirmed. `autoPublishKnowledge: true` lets the agent’s knowledge suggestions be published without review and is refused with 403 unless the caller is an organization owner. `chatAccess` sets who the agent answers in chat, as on the sharing route (absent ⇒ `conversation`); `restricted` answers 409 `CHAT_ACCESS_UNSUPPORTED` when the daemon it is created on, or any ready member of the target set, does not enforce it.',
+            'Mint a new agent definition scoped to the caller’s org; the CP assigns its UUID. With ?connect=true, also provisions a daemon connect token and start command for onboarding; a request authenticated by an API key cannot use it. A managed memory binding is stored with its resolved home: an agent placed on a group or the managed pool keeps its memory in the Control Plane (an explicit daemon home there is refused with 409); anywhere else the given home or daemon. `execution` names the strategy sessions run in and is checked against the strategies the placement reports: one it does not offer, or offers but cannot run now, is refused with 409 and the reason; absent, it is `host` where the placement runs it, else the first available sandbox. `repositorySelector` names the Decision provider and model the per-session repository selector asks; one that does not answer Choice questions is refused with 400. Placement on the managed pool is refused with 402 (`ORG_SUSPENDED`, the key server’s message) when the organization may not start Cloud compute, and 503 (`ORG_STANDING_UNAVAILABLE`) when that cannot be confirmed. `autoPublishKnowledge: true` lets the agent’s knowledge suggestions be published without review and is refused with 403 unless the caller is an organization owner. `chatAccess` sets who the agent answers in chat, as on the sharing route (absent ⇒ `conversation`), and `chatOnly` and `orgAccess` set roles as there (absent ⇒ everyone on the list can edit, and `edit`); `restricted` answers 409 `CHAT_ACCESS_UNSUPPORTED` when the daemon it is created on, or any ready member of the target set, does not enforce it.',
           operationId: 'createAgent',
           body: CreateAgentBody,
           querystring: z.object({ connect: z.stringbool().default(false) }),
@@ -2385,6 +2387,8 @@ export function agentRoutes(deps: HttpDeps) {
                   ...(req.body.visibility ? { visibility: req.body.visibility } : {}),
                   ...(initialSharedWith ? { sharedWith: initialSharedWith } : {}),
                   ...(req.body.chatAccess !== undefined ? { chatAccess: req.body.chatAccess } : {}),
+                  ...(req.body.chatOnly !== undefined ? { chatOnly: req.body.chatOnly } : {}),
+                  ...(req.body.orgAccess !== undefined ? { orgAccess: req.body.orgAccess } : {}),
                   callPolicy,
                   allowedCallerAgentIds: initialAllowedCallers ?? [],
                   outboundPolicy,
@@ -3977,7 +3981,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Set agent sharing',
           description:
-            'Set an agent’s visibility (Everyone vs Selected) and complete Selected audience, and optionally who it answers in chat. Requires edit rights; Selected must retain at least one current organization member, and sharedWith is intersected with current membership. `chatAccess` `conversation` lets the agent answer anyone in a conversation it is turned on in; `restricted` makes it answer only people with access to it in channels and group chats, recognized by the chat account they linked, and tell anyone else they do not have access. Omitting `chatAccess` leaves it unchanged. Setting `restricted` answers 409 `CHAT_ACCESS_UNSUPPORTED` while a daemon serving the agent does not enforce it; an agent no daemon serves yet is accepted, and is then sent to no daemon that does not.',
+            'Set an agent’s visibility (Everyone vs Selected) and complete Selected audience, and optionally who it answers in chat. Requires edit rights; Selected must retain at least one current organization member, and sharedWith is intersected with current membership. `chatAccess` `conversation` lets the agent answer anyone in a conversation it is turned on in; `restricted` makes it answer only people with access to it in channels and group chats, recognized by the chat account they linked, and tell anyone else they do not have access. Omitting `chatAccess` leaves it unchanged. Each person keeps a role: `chatOnly` lists the people on the list who can only chat (see and talk to the agent, not change it) while everyone else on it can edit; ids outside the resulting `sharedWith` are dropped, and omitting it keeps the stored role of everyone who stays while people newly added can edit. `orgAccess` is what everyone in the organization gets while the agent is visible to all, `edit` or `chat`; omitted, it is unchanged. A person named with edit rights can edit even when `orgAccess` is `chat`. Role changes take effect at the control plane and push nothing to daemons. Setting `restricted` answers 409 `CHAT_ACCESS_UNSUPPORTED` while a daemon serving the agent does not enforce it; an agent no daemon serves yet is accepted, and is then sent to no daemon that does not.',
           operationId: 'setAgentSharing',
           params: IdParam,
           body: SetAgentSharingBody,
@@ -4015,7 +4019,9 @@ export function agentRoutes(deps: HttpDeps) {
             {
               visibility: req.body.visibility,
               sharedWith,
-              ...(req.body.chatAccess !== undefined ? { chatAccess: req.body.chatAccess } : {})
+              ...(req.body.chatAccess !== undefined ? { chatAccess: req.body.chatAccess } : {}),
+              ...(req.body.chatOnly !== undefined ? { chatOnly: req.body.chatOnly } : {}),
+              ...(req.body.orgAccess !== undefined ? { orgAccess: req.body.orgAccess } : {})
             },
             req.principal?.userId
           )

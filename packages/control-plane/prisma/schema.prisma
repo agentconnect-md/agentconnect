@@ -424,6 +424,12 @@ enum AgentChatAccess {
   restricted
 }
 
+// What "Everyone in the organization" grants on an org-visible agent (resource-visibility.md §14.12).
+enum AgentOrgAccess {
+  edit
+  chat
+}
+
 model Membership {
   id                  String            @id @default(cuid())
   orgId               String
@@ -1193,6 +1199,8 @@ model Agent {
   visibility                   ResourceVisibility   @default(org) // 'org' = all members; 'restricted' = the complete sharedWith audience
   sharedWith                   String[]             @default([]) // complete app_user.id audience when visibility='restricted'
   chatAccess                   AgentChatAccess      @default(conversation) // 'restricted' ⇒ in chat it answers only people with access (§14.11)
+  chatOnly                     String[]             @default([]) // members of sharedWith who may view and chat but not edit (§14.12)
+  orgAccess                    AgentOrgAccess       @default(edit) // what visibility='org' grants every member (§14.12)
   // ── inbound agent-call policy (UI: Agent visibility) ──
   callPolicy                   AgentCallPolicy      @default(all) // 'all' = any org peer agent may call this as a sub-agent
   allowedCallerAgentIds        String[]             @default([]) // agent.id set used when callPolicy='selected'

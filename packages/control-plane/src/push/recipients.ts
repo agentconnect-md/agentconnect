@@ -4,7 +4,10 @@ import { chatApprovalsAllowed } from '../domain/chat-actions.js'
 import type { AgentRecord } from '../persistence/ports.js'
 import type { PgPushRepo, PushMemberRow, PushSessionRow } from '../persistence/repositories/push.repo.js'
 
-export type PushAgent = Pick<AgentRecord, 'visibility' | 'sharedWith' | 'createdByUserId' | 'chatActions'>
+export type PushAgent = Pick<
+  AgentRecord,
+  'visibility' | 'sharedWith' | 'chatOnly' | 'orgAccess' | 'createdByUserId' | 'chatActions'
+>
 
 /** The console user a `user:<id>` owner identity names. */
 export function ownerUserId(ownerIdentity: string | null): string | null {

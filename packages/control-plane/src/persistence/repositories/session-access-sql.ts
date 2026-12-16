@@ -32,7 +32,10 @@ function editorsArm(viewer: NonNullable<SessionFilterQuery['viewer']>, s: Prisma
   const editable =
     viewer.role === 'owner'
       ? Prisma.empty
-      : Prisma.sql`AND (agent."visibility" = 'org'::"ResourceVisibility" OR ${viewer.userId} = ANY(agent."sharedWith"))`
+      : Prisma.sql`AND (
+          (agent."visibility" = 'org'::"ResourceVisibility" AND agent."orgAccess" <> 'chat'::"AgentOrgAccess")
+          OR (${viewer.userId} = ANY(agent."sharedWith") AND NOT ${viewer.userId} = ANY(agent."chatOnly"))
+        )`
   return Prisma.sql`
     OR (
       ${s}."externalProvider" IS NULL

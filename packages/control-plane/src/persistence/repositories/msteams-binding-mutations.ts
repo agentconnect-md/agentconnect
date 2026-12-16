@@ -37,7 +37,7 @@ export class PgMsTeamsBindingMutations implements MsTeamsBindingMutations {
         SELECT role FROM membership WHERE "orgId" = ${replacement.orgId} AND "userId" = ${input.userId} AND "suspendedAt" IS NULL FOR SHARE`
       if (!members[0] || members[0].role === 'viewer') throw msTeamsRecoveryChanged()
       const agents = await tx.$queryRaw<Shareable[]>`
-        SELECT visibility, "sharedWith" FROM agent WHERE id = ${input.agentId}::uuid AND "orgId" = ${replacement.orgId} FOR SHARE`
+        SELECT visibility, "sharedWith", "chatOnly", "orgAccess" FROM agent WHERE id = ${input.agentId}::uuid AND "orgId" = ${replacement.orgId} FOR SHARE`
       if (!agents[0] || !canEdit(agents[0], { userId: input.userId, role: members[0].role }))
         throw msTeamsRecoveryChanged()
       await tx.$queryRaw`SELECT id FROM bot WHERE platform = 'msteams' AND "externalTenantId" = ${tenantId} ORDER BY id FOR UPDATE`

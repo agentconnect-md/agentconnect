@@ -76,6 +76,69 @@ describe('canEdit', () => {
   })
 })
 
+describe('agent access roles (resource-visibility.md §14.12)', () => {
+  const roles: OrgMemberRole[] = ['owner', 'collaborator', 'viewer']
+  const namings = ['edit', 'chat', 'none'] as const
+  const orgAccesses = ['edit', 'chat'] as const
+  const agent = (
+    visibility: Shareable['visibility'],
+    naming: (typeof namings)[number],
+    orgAccess: (typeof orgAccesses)[number]
+  ): Shareable => ({
+    visibility,
+    sharedWith: naming === 'none' ? [OTHER] : [GRANTEE, OTHER],
+    chatOnly: naming === 'chat' ? [GRANTEE] : [],
+    orgAccess
+  })
+  const expected = (
+    role: OrgMemberRole,
+    visibility: Shareable['visibility'],
+    naming: (typeof namings)[number],
+    orgAccess: (typeof orgAccesses)[number]
+  ) => {
+    const view = role === 'owner' || visibility === 'org' || naming !== 'none'
+    if (role === 'viewer') return { view, edit: false }
+    if (role === 'owner') return { view, edit: true }
+    return { view, edit: naming === 'edit' || (visibility === 'org' && orgAccess === 'edit') }
+  }
+
+  for (const role of roles)
+    for (const visibility of ['restricted', 'org'] as const)
+      for (const naming of namings)
+        for (const orgAccess of orgAccesses) {
+          const want = expected(role, visibility, naming, orgAccess)
+          it(`${role}, ${visibility}, named ${naming}, everyone ${orgAccess}: view ${want.view}, edit ${want.edit}`, () => {
+            const resource = agent(visibility, naming, orgAccess)
+            const principal = ctx(GRANTEE, role)
+            expect(canView(resource, principal)).toBe(want.view)
+            expect(canEdit(resource, principal)).toBe(want.edit)
+            expect(canManageSharing(resource, principal)).toBe(want.edit)
+            expect(editableAgentIdsOf([{ ...resource, id: 'a' }], principal).has('a')).toBe(want.edit)
+          })
+        }
+
+  it('a named editor wins over an organization-wide chat, and an organization-wide edit over a named chat', () => {
+    const member = ctx(GRANTEE, 'collaborator')
+    expect(canEdit({ visibility: 'org', sharedWith: [GRANTEE], chatOnly: [], orgAccess: 'chat' }, member)).toBe(true)
+    expect(canEdit({ visibility: 'org', sharedWith: [GRANTEE], chatOnly: [GRANTEE], orgAccess: 'edit' }, member)).toBe(
+      true
+    )
+    expect(canEdit({ visibility: 'org', sharedWith: [GRANTEE], chatOnly: [GRANTEE], orgAccess: 'chat' }, member)).toBe(
+      false
+    )
+  })
+
+  it('leaves a resource without roles exactly as before', () => {
+    for (const role of roles) {
+      const principal = ctx(GRANTEE, role)
+      expect(canEdit(orgVisible, principal)).toBe(role !== 'viewer')
+      expect(canEdit(restricted, principal)).toBe(role !== 'viewer')
+      expect(canEdit(emptyRestricted, principal)).toBe(role === 'owner')
+      expect(canView(restricted, principal)).toBe(true)
+    }
+  })
+})
+
 describe('canManageSharing (§13.3)', () => {
   it('is identical to canEdit', () => {
     const resources = [orgVisible, restricted]

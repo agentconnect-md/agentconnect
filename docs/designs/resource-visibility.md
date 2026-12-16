@@ -1458,9 +1458,9 @@ answers in a conversation it is turned on in:
 The setting is the agent's. It is not a conversation's or an integration's, and it reads the
 same on every platform and bot the agent is installed on.
 
-**Who has access.** The people who can edit the agent (`canEdit`, §4): organization owners,
-members of an org-visible agent, and the members on a restricted agent's `sharedWith`, never
-an organization Viewer. In chat a person is recognized by the chat account they linked, through
+**Who has access.** Anyone the agent's sharing gives access to, in either role (§14.12):
+organization owners, members of an org-visible agent, and the members on a restricted agent's
+`sharedWith`. In chat a person is recognized by the chat account they linked, through
 the chat-member verification approvals already use ([slack-approval-dm.md](slack-approval-dm.md)
 §4.2, `chat-actor-v1`). Someone who cannot be recognized, because they linked no account or the
 answer cannot be had, is treated as having no access. That verification does not read the
@@ -1489,3 +1489,40 @@ agent from any daemon without it: in the roster, live upserts, activation and a 
 accepted.
 
 **Enforcement** at the daemon is specified with the daemon change.
+
+### 14.12 Access roles
+
+**Status:** Control Plane and wire contract implemented; the daemon reads `access` in its own
+change.
+
+**Rule.** Each person on an agent's list has a role, and so does "Everyone in the
+organization" while the agent is visible to everyone:
+
+- **Can edit.** Sees the agent, talks to it, and changes its configuration and sharing.
+- **Can chat.** Sees the agent and talks to it, but changes neither.
+
+An agent is editable by a member when all of these hold: they are not an organization Viewer;
+they can see it; and they are an organization owner, or they are on `sharedWith` and not on
+`chatOnly`, or the agent is visible to everyone and `orgAccess` is not `chat`. A person named
+Can edit can therefore edit an agent everyone else may only chat with, and an organization-wide
+Can edit outranks a named Can chat. `canManageSharing` follows `canEdit`. A Can chat person is
+in the state an organization Viewer is in on an agent visible to everyone, so `canView` and
+`visibilityWhere` are unchanged, and webchat gives them a non-editor's role as it does a
+Viewer. Roles are the agent's only; other resources set neither field and keep §4's rule.
+
+**Storage and API.** `agent.chatOnly` (the members of `sharedWith` who can only chat, always a
+subset of it) and `agent.orgAccess` (enum `AgentOrgAccess`, `edit` or `chat`, default `edit`).
+`PUT /agents/:id/sharing` takes both, optional, and decides them inside its locked write:
+`chatOnly` is intersected with the resulting `sharedWith`; omitted, the people who stay keep
+their stored role and people newly added can edit; an omitted `orgAccess` is unchanged.
+`POST /agents` takes both, absent meaning no Can chat people and `edit`. The agent DTO always
+carries both, and its `canEdit` and `canManageSharing` reflect them. Removing a member drops
+them from `chatOnly` with the audience, and merging two identities of one person keeps them
+Can chat only when neither identity could edit. A role change touches no config revision and
+pushes nothing to daemons: roles are read at the Control Plane when a daemon asks.
+
+**The `access` reply.** The anonymous chat-member verify (`chat-actor-v1`) also answers
+`access`: whether the chat member is linked to an organization member who can see the agent,
+in either role. `allowed` still means an editor, and `linked` is unchanged. `access` follows
+the same lookup as `linked` and is left unsaid where `linked` is. An agent that answers only
+people with access (§14.11) admits a person in chat by `access`.

@@ -29,7 +29,7 @@ export class PgGoogleChatBindingMutations implements GoogleChatBindingMutations 
         throw recoveryExpired()
       const agents = await tx.$queryRaw<
         Shareable[]
-      >`SELECT visibility, "sharedWith" FROM agent WHERE id = ${input.agentId}::uuid AND "orgId" = ${replacement.orgId} FOR SHARE`
+      >`SELECT visibility, "sharedWith", "chatOnly", "orgAccess" FROM agent WHERE id = ${input.agentId}::uuid AND "orgId" = ${replacement.orgId} FOR SHARE`
       if (!agents[0] || !canEdit(agents[0], { userId: input.userId, role: members[0].role })) throw recoveryExpired()
       await tx.$queryRaw(
         Prisma.sql`SELECT id FROM bot WHERE id IN (${Prisma.join(held.map((row) => row.id))}) ORDER BY id FOR UPDATE`

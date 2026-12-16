@@ -50,7 +50,7 @@ import { LogtoApiError } from '../../github/logto-identity.js'
 import { AgentId, OrgId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { orgOf, denyViewerWrite, denyNonOwner, ctxOf } from '../rbac.js'
-import { canView } from '../../authorization/policy.js'
+import { canEdit, canView } from '../../authorization/policy.js'
 import { decisionMaterializeRefusal } from '../repository-selection.js'
 import { codeHostsOf } from '../../codehost/registry.js'
 import { Tag } from '../plugins/openapi.js'
@@ -106,6 +106,9 @@ export function agentRepoRoutes(deps: HttpDeps) {
 
     // Same no-oracle rule as `GET /agents/:agentId/hooks`: cross-org, unknown,
     // and not-viewable agents all read 404.
+    // A repository grant changes the agent's configuration, so a person who can only chat with it is refused (§14.12).
+    const cannotEdit = (reply: FastifyReply) =>
+      reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
     const getViewableAgent = async (req: FastifyRequest, agentId: string): Promise<AgentRecord | null> => {
       const agent = await deps.repos.agent.get(orgOf(req), AgentId(agentId))
       if (!agent || !canView(agent, ctxOf(req))) return null
@@ -491,6 +494,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
         if (denyViewerWrite(req, reply)) return
         const agent = await getViewableAgent(req, req.params.agentId)
         if (!agent) return agentNotFound(reply)
+        if (!canEdit(agent, ctxOf(req))) return cannotEdit(reply)
         if (await refuseDecisionMaterialize(reply, agent, req.body.materialize)) return
         if (req.body.provider === 'gitlab') return authorizeGitlabProject(req, reply, agent, req.body)
         if (req.body.provider === 'gitea') return authorizeGiteaRepository(req, reply, agent, req.body)
@@ -674,6 +678,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
         if (denyViewerWrite(req, reply)) return
         const agent = await getViewableAgent(req, req.params.agentId)
         if (!agent) return agentNotFound(reply)
+        if (!canEdit(agent, ctxOf(req))) return cannotEdit(reply)
         const row = await deps.repos.agentRepoAuth.get(req.params.repoAuthId)
         if (!row || row.agentId !== agent.id) {
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'authorization not found' })
@@ -756,6 +761,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
         if (denyViewerWrite(req, reply)) return
         const agent = await getViewableAgent(req, req.params.agentId)
         if (!agent) return agentNotFound(reply)
+        if (!canEdit(agent, ctxOf(req))) return cannotEdit(reply)
         const row = await deps.repos.agentRepoAuth.get(req.params.repoAuthId)
         if (!row || row.agentId !== agent.id) {
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'authorization not found' })
