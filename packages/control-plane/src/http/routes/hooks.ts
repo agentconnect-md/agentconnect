@@ -12,7 +12,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { gitRepoLabel, isCodeHostHookKind, type CodeHostProvider } from '@agentconnect.md/protocol'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
@@ -36,7 +36,7 @@ import { GitCredDeniedError, type ResolvedAgentRepoAuthorization } from '../../g
 import { AgentId, HookId, IntegrationId, OrgId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { orgOf, denyViewerWrite, ctxOf } from '../rbac.js'
-import { canView } from '../../authorization/policy.js'
+import { canEdit, canView } from '../../authorization/policy.js'
 import { toDbPlatform, type DbPlatform } from '../../persistence/platform.js'
 import { AgentWorkspaceIntegrationConflict, GiteaBindingUnavailable } from '../../persistence/errors.js'
 import { isCanonicalGithubAddress } from '../../domain/git-host.js'
@@ -136,6 +136,14 @@ export function hookRoutes(deps: HttpDeps) {
       if (!agent || !canView(agent, ctxOf(req))) return null
       return hook
     }
+
+    // Whether the caller may edit the agent a hook belongs to (resource-visibility.md §14.12).
+    const hookAgentEditable = async (req: FastifyRequest, hook: HookRecord): Promise<boolean> => {
+      const agent = hook.agentId ? await deps.repos.agent.get(orgOf(req), hook.agentId) : null
+      return agent !== null && canEdit(agent, ctxOf(req))
+    }
+    const cannotEditAgent = (reply: FastifyReply) =>
+      reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
 
     // The ingress lives on the relay pool: without a configured public origin
     // AND at least one live relay, a hook could never fire — refuse creation
@@ -765,6 +773,7 @@ export function hookRoutes(deps: HttpDeps) {
         if (!agent || !canView(agent, ctxOf(req))) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: 'unknown agentId' })
         }
+        if (!canEdit(agent, ctxOf(req))) return cannotEditAgent(reply)
         const target = await resolveTarget(orgId, agent.id, req.body)
         if (!target.ok) {
           return reply.code(400).send({
@@ -1143,13 +1152,12 @@ export function hookRoutes(deps: HttpDeps) {
       async (req, reply) => {
         if (denyViewerWrite(req, reply)) return
         const orgId = orgOf(req)
-        // getOrgHook already gated on the owning agent's visibility, and
-        // denyViewerWrite blocked viewer-role callers — that IS edit authorization
-        // for an agent-subordinate resource (no separate per-hook canEdit).
+        // A hook is its agent's: seeing that agent finds it, and editing it needs edit rights on the agent it leaves and the one it targets (§14.12).
         const existing = await getOrgHook(req, req.params.id)
         if (!existing) {
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'hook not found' })
         }
+        if (!(await hookAgentEditable(req, existing))) return cannotEditAgent(reply)
         if (req.body.kind !== existing.kind) {
           return reply.code(400).send({
             error: 'Bad Request',
@@ -1161,6 +1169,7 @@ export function hookRoutes(deps: HttpDeps) {
         if (!agent || !canView(agent, ctxOf(req))) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: 'unknown agentId' })
         }
+        if (!canEdit(agent, ctxOf(req))) return cannotEditAgent(reply)
         const target = await resolveTarget(orgId, agent.id, req.body)
         if (!target.ok) {
           return reply.code(400).send({
@@ -1704,6 +1713,7 @@ export function hookRoutes(deps: HttpDeps) {
         if (!existing) {
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'hook not found' })
         }
+        if (!(await hookAgentEditable(req, existing))) return cannotEditAgent(reply)
         const resumed = await deps.hookPause.resume(orgOf(req), existing.id, req.principal?.userId)
         if (!resumed) return toDto(existing, deps.config.PUBLIC_RELAY_URL)
         void deps.repos.audit

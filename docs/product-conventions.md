@@ -73,7 +73,8 @@ organization owner only where the audience would otherwise become empty.
 
 An Agent's sharing also gives each person a role, **Can edit** or **Can chat**, and
 **Everyone** has one too. Can chat means the person sees the agent and talks to it but
-changes neither its configuration nor its sharing. A person named Can edit can edit even
+changes neither its configuration nor its sharing, and cannot create or change its scheduled
+tasks or hooks, in the console or from chat. A person named Can edit can edit even
 when Everyone can only chat. Owners can always edit.
 
 This convention governs human Console access only. The independently configured

@@ -1509,6 +1509,9 @@ Can edit outranks a named Can chat. `canManageSharing` follows `canEdit`. A Can 
 in the state an organization Viewer is in on an agent visible to everyone, so `canView` and
 `visibilityWhere` are unchanged, and webchat gives them a non-editor's role as it does a
 Viewer. Roles are the agent's only; other resources set neither field and keep §4's rule.
+Beyond the agent's own settings, Can edit is also what it takes to create or change a
+scheduled task or a hook that targets the agent, in the console or from chat, and to add or
+remove its chat APIs and its repository grants; reading, deleting and running stay as they were.
 
 **Storage and API.** `agent.chatOnly` (the members of `sharedWith` who can only chat, always a
 subset of it) and `agent.orgAccess` (enum `AgentOrgAccess`, `edit` or `chat`, default `edit`).
