@@ -1,5 +1,10 @@
 // One meeting's transcript as it arrives (meeting-notetaker.md §4.3): chunks transcribed in order, speakers from captions, gaps recorded.
-import { MEETING_TRANSCRIPT_TEXT_MAX, type MeetingAudio, type ProviderCredential } from '@agentconnect.md/protocol'
+import {
+  MEETING_TRANSCRIPT_TEXT_MAX,
+  type MeetingAudio,
+  type MeetingAudioChunk,
+  type ProviderCredential
+} from '@agentconnect.md/protocol'
 import type { MeetingTranscriptRow } from '../store/meetings.js'
 import { TranscriptionError } from './transcription.js'
 
@@ -22,7 +27,7 @@ export interface TranscriberDeps {
   append(row: MeetingTranscriptRow): Promise<void>
   /** The organization's `openai` connection; `fresh` asks again past any cache; null when no key is configured. */
   credentials(fresh: boolean): Promise<ProviderCredential | null>
-  transcribe(credentials: ProviderCredential, audio: Buffer, signal: AbortSignal): Promise<string>
+  transcribe(credentials: ProviderCredential, audio: TranscribedAudio, signal: AbortSignal): Promise<string>
   /** When the agent entered the call, the start of a gap before the first chunk. */
   joinedAt(): number | null
   /** Transcription cannot go on: no key, or the key or endpoint refuses it. */
@@ -32,11 +37,18 @@ export interface TranscriberDeps {
   log: { warn(message: string): void }
 }
 
+/** One chunk's file and its type, as the desktop sent it. */
+export interface TranscribedAudio {
+  data: Buffer
+  mime: MeetingAudioChunk['mime']
+}
+
 interface Chunk {
   seq: number
   startedAt: number
   endedAt: number
   data: string
+  mime: MeetingAudioChunk['mime']
 }
 
 interface Caption {
@@ -105,7 +117,13 @@ export class MeetingTranscriber {
     for (const raw of [...audio.chunks].sort((a, b) => a.seq - b.seq)) {
       if (raw.seq <= this.received) continue
       const startedAt = Date.parse(raw.startedAt)
-      const chunk: Chunk = { seq: raw.seq, startedAt, endedAt: startedAt + raw.durationMs, data: raw.data }
+      const chunk: Chunk = {
+        seq: raw.seq,
+        startedAt,
+        endedAt: startedAt + raw.durationMs,
+        data: raw.data,
+        mime: raw.mime
+      }
       // Seqs the desktop skipped are audio it lost: a gap from the last chunk's end to this one's start.
       if (raw.seq > this.received + 1) this.gap(this.received + 1, this.lastEnd ?? this.deps.joinedAt(), startedAt)
       this.received = raw.seq
@@ -193,7 +211,7 @@ export class MeetingTranscriber {
 
   // One chunk's text, retried with backoff while the failure is transient; undefined when given up.
   private async transcribe(chunk: Chunk): Promise<string | undefined> {
-    const audio = Buffer.from(chunk.data, 'base64')
+    const audio = { data: Buffer.from(chunk.data, 'base64'), mime: chunk.mime }
     let refreshed = false
     for (let attempt = 0; ; attempt++) {
       if (this.stopped) return undefined

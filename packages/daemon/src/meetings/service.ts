@@ -22,7 +22,7 @@ import {
 } from '../store/meetings.js'
 import { ComputerMeetingSource, type MeetingComputerPort } from './computer-source.js'
 import type { MeetingSource, SourceReply } from './source.js'
-import { MeetingTranscriber } from './transcript.js'
+import { MeetingTranscriber, type TranscribedAudio } from './transcript.js'
 
 export type { MeetingComputerPort, MeetingConnection } from './computer-source.js'
 
@@ -60,7 +60,7 @@ export interface MeetingTranscriptionPort {
   credentials(agentId: string): Promise<ProviderCredential | null>
   transcribe(
     credentials: ProviderCredential,
-    audio: Buffer,
+    audio: TranscribedAudio,
     prompt: string | undefined,
     signal: AbortSignal
   ): Promise<string>

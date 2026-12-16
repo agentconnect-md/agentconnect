@@ -45,6 +45,23 @@ describe('one chunk to OpenAI', () => {
     expect(form.get('prompt')).toBe('Names: Ada.')
   })
 
+  it("posts a daemon's in-page chunk as webm", async () => {
+    const seen: Request[] = []
+    const fetcher = async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push(new Request(url, init))
+      return Response.json({ text: 'hi' })
+    }
+    await transcribeChunk({
+      credentials: KEY,
+      model: 'gpt-transcribe',
+      audio: Buffer.from('webm-bytes'),
+      mime: 'audio/webm',
+      fetcher: fetcher as unknown as typeof fetch
+    })
+    const file = (await seen[0]!.formData()).get('file') as File
+    expect([file.type, file.name]).toEqual(['audio/webm', 'chunk.webm'])
+  })
+
   it("uses the connection's own endpoint", async () => {
     const urls: string[] = []
     const fetcher = async (url: string | URL | Request) => {
@@ -132,7 +149,7 @@ function transcriber(overrides: Partial<TranscriberDeps> = {}) {
       rows.push(row)
     },
     credentials: async () => KEY,
-    transcribe: async (_credentials, audio) => `said ${audio.toString()}`,
+    transcribe: async (_credentials, audio) => `said ${audio.data.toString()}`,
     joinedAt: () => T0,
     fatal: (detail) => fatal.push(detail),
     now: () => clock.now,
@@ -182,6 +199,19 @@ describe('a meeting transcript', () => {
     expect(rows[3]).toMatchObject({ seq: 4, speaker: 'Bob', text: 'said chunk-4' })
   })
 
+  it('hands each chunk over with the type the desktop sent', async () => {
+    const types: string[] = []
+    const { t, rows } = transcriber({
+      transcribe: async (_c, audio) => {
+        types.push(audio.mime)
+        return `said ${audio.data.toString()}`
+      }
+    })
+    t.receive(reply({ chunks: [chunk(1, 30), { ...chunk(2, 40), mime: 'audio/webm' }] }))
+    await vi.waitFor(() => expect(rows.length).toBe(2))
+    expect(types).toEqual(['audio/ogg', 'audio/webm'])
+  })
+
   it('does not wait for names where captions are not observed, and starts a gap at the join', async () => {
     const { t, rows } = transcriber()
     t.receive(reply({ chunks: [chunk(2, 30)] }))
@@ -216,7 +246,7 @@ describe('a meeting transcript', () => {
       },
       transcribe: async (_c, audio) => {
         calls += 1
-        const text = audio.toString()
+        const text = audio.data.toString()
         if (text === 'silence') return ''
         if (text === 'flaky' && calls < 4) throw new TranscriptionError('transient', 'busy')
         if (text === 'broken') throw new TranscriptionError('transient', 'down')
@@ -273,7 +303,7 @@ describe('a meeting transcript', () => {
     const { t, rows } = transcriber({
       transcribe: async (_c, audio, signal) =>
         await new Promise<string>((resolve, reject) => {
-          release = () => resolve(`said ${audio.toString()}`)
+          release = () => resolve(`said ${audio.data.toString()}`)
           signal.addEventListener('abort', () => reject(new Error('aborted')))
         })
     })

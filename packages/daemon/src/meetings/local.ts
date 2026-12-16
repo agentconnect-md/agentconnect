@@ -1,21 +1,18 @@
-// Meetings joined from this daemon (meeting-notetaker.md §4.2, §4.3, §5): its own Chrome on a private Xvfb, outside the agent's sandbox, recorded from a sink of its own.
+// Meetings joined from this daemon (meeting-notetaker.md §4.2, §4.3, §5): its own Chrome on Xvfb or the desktop, outside the agent's sandbox, recorded in the page.
+import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import {
-  MeetingAudioCapture,
-  PulseServer,
+  PageAudioSession,
   findChrome,
-  findXvfb,
   joinMeeting,
   meetingAudioReply,
-  missingAudioCommands,
-  opusenc,
-  pulseDir,
-  systemTools,
+  meetingDisplay,
   type JoinMeetingOptions,
   type JoinStatus,
   type MeetingAudioSession,
-  type MeetingJoin
+  type MeetingJoin,
+  type PageAudioChunk
 } from '@agentconnect.md/meeting'
 import {
   MEETING_DETAIL_MAX,
@@ -27,13 +24,13 @@ import type { MeetingRecord } from '../store/meetings.js'
 import type { MeetingLocalPort } from './service.js'
 import type { MeetingSource, SourceReply } from './source.js'
 
-/** Meetings this daemon runs at once, each with its own Chrome and Xvfb; the Computer's cap. */
+/** Meetings this daemon runs at once, each with its own Chrome; the Computer's cap. */
 export const MAX_LOCAL_MEETINGS = 4
 
 /** Whether this daemon can join meetings itself (§4.2): the browser it starts, or why it cannot. */
 export type LocalMeetingSupport = { chrome: string; missing?: undefined } | { missing: string }
 
-/** Linux outside the pool, with Chrome (or Chromium or Edge), Xvfb, the PulseAudio tools and opusenc. */
+/** Outside the pool, on Linux, macOS or Windows, with Chrome (or Chromium or Edge) and Xvfb or a desktop session. */
 export function localMeetingSupport(options: {
   pool: boolean
   platform?: NodeJS.Platform
@@ -41,19 +38,23 @@ export function localMeetingSupport(options: {
 }): LocalMeetingSupport {
   if (options.pool) return { missing: 'a daemon of the managed pool joins from a Computer' }
   const platform = options.platform ?? process.platform
-  if (platform !== 'linux') return { missing: 'it joins meetings on Linux only' }
+  if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32')
+    return { missing: 'it joins meetings on Linux, macOS and Windows only' }
   const env = options.env ?? process.env
   const chrome = findChrome({ platform, env })
+  const display = meetingDisplay({ platform, env })
   const lacking = [
-    ...(chrome ? [] : ['Chrome or Chromium']),
-    ...(findXvfb(env) ? [] : ['Xvfb']),
-    ...missingAudioCommands(env)
+    ...(chrome ? [] : ['no Chrome or Chromium is installed']),
+    ...(display ? [] : ['neither Xvfb nor a desktop session is available'])
   ]
-  if (!chrome || lacking.length)
-    return {
-      missing: `${lacking.join(', ')} ${lacking.length > 1 ? 'are' : 'is'} not installed (packages: google-chrome-stable or chromium, xvfb, pulseaudio, pulseaudio-utils, opus-tools)`
-    }
+  const packages = platform === 'linux' ? ' (packages: google-chrome-stable or chromium, xvfb)' : ''
+  if (!chrome || !display) return { missing: `${lacking.join(', and ')}${packages}` }
   return { chrome }
+}
+
+/** A meeting's audio as this daemon holds it: chunks the join records in the page, and the captions. */
+export type LocalMeetingAudio = Pick<MeetingAudioSession, 'addCaptions' | 'read' | 'close'> & {
+  addChunk(chunk: PageAudioChunk): void
 }
 
 /** The processes a meeting started, so a daemon that died before them can stop them at its next start. */
@@ -65,33 +66,82 @@ export interface ChildLedgerEntry {
   start: string
 }
 
-/** Reading and stopping processes by pid (Linux `/proc`); tests pass fakes. */
+/** Reading and stopping processes by pid; tests pass fakes. */
 export interface ProcessPort {
-  startTime(pid: number): string | undefined
-  killGroup(pid: number): void
+  // When the process started, so a reused pid is never taken for it; undefined once it is gone.
+  startTime(pid: number): Promise<string | undefined>
+  // Stops the process and everything it started: its group on POSIX, its tree on Windows.
+  killGroup(pid: number): Promise<void>
 }
 
-export const procPort: ProcessPort = {
-  startTime: (pid) => {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-      // Field 22 (starttime), counted after the command name, which may hold spaces and parentheses.
-      return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
-    } catch {
-      return undefined
-    }
-  },
-  killGroup: (pid) => {
-    try {
-      process.kill(-pid, 'SIGKILL')
-    } catch {
-      // Already gone.
-    }
+/** Runs a short command and answers its output. */
+export type RunText = (file: string, args: readonly string[]) => Promise<string>
+
+const runText: RunText = (file, args) =>
+  new Promise((resolve, reject) =>
+    execFile(file, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) =>
+      error ? reject(error) : resolve(String(stdout))
+    )
+  )
+
+const killPosixGroup = async (pid: number): Promise<void> => {
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch {
+    // Already gone.
   }
 }
 
+const procStartTime = (pid: number): string | undefined => {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    // Field 22 (starttime), counted after the command name, which may hold spaces and parentheses.
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+  } catch {
+    return undefined
+  }
+}
+
+/** The process port of a platform: `/proc` on Linux, `ps` on macOS, PowerShell and `taskkill /T` on Windows. */
+export function processPort(
+  platform: NodeJS.Platform = process.platform,
+  run: RunText = runText,
+  env: NodeJS.ProcessEnv = process.env
+): ProcessPort {
+  const answer = (output: Promise<string>) =>
+    output.then(
+      (text) => text.trim() || undefined,
+      () => undefined
+    )
+  if (platform === 'win32') {
+    const system = win32.join(env.SystemRoot ?? env.windir ?? 'C:\\Windows', 'System32')
+    return {
+      startTime: (pid) =>
+        answer(
+          run(win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`
+          ])
+        ),
+      killGroup: (pid) =>
+        run(win32.join(system, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F']).then(
+          () => undefined,
+          () => undefined
+        )
+    }
+  }
+  if (platform === 'darwin')
+    return {
+      startTime: (pid) => answer(run('/bin/ps', ['-o', 'lstart=', '-p', String(pid)])),
+      killGroup: killPosixGroup
+    }
+  return { startTime: async (pid) => procStartTime(pid), killGroup: killPosixGroup }
+}
+
 export interface LocalMeetingsDeps {
-  /** The daemon's data dir: the audio server's socket and the ledger of the processes meetings started. */
+  /** The daemon's data dir: the ledger of the processes meetings started. */
   dataDir(): string
   pool(): boolean
   log: { info(message: string): void; warn(message: string): void; debug(message: string): void }
@@ -100,7 +150,7 @@ export interface LocalMeetingsDeps {
   max?: number
   // Test seams.
   join?: (options: JoinMeetingOptions) => MeetingJoin
-  audio?: (meetingId: string) => MeetingAudioSession
+  audio?: (meetingId: string) => LocalMeetingAudio
   proc?: ProcessPort
   now?: () => number
 }
@@ -108,7 +158,7 @@ export interface LocalMeetingsDeps {
 interface Entry {
   meetingId: string
   join?: MeetingJoin
-  audio?: MeetingAudioSession
+  audio?: LocalMeetingAudio
   settled?: Promise<void>
   // Set once the browser, display and audio are closed, or when it was refused before any started.
   final?: JoinStatus
@@ -117,12 +167,12 @@ interface Entry {
 
 const clip = (text: string): string => text.slice(0, MEETING_DETAIL_MAX)
 
-/** The meetings this daemon joins itself: one browser, display and sink each, and one audio server for all. */
+/** The meetings this daemon joins itself: one browser each, on a private Xvfb or the desktop. */
 export class LocalMeetings implements MeetingLocalPort {
   private support: LocalMeetingSupport | undefined
-  private pulse: PulseServer | undefined
   private readonly entries = new Map<string, Entry>()
   private ledger: ChildLedgerEntry[] = []
+  private port: ProcessPort | undefined
 
   constructor(private readonly deps: LocalMeetingsDeps) {}
 
@@ -153,17 +203,18 @@ export class LocalMeetings implements MeetingLocalPort {
   }
 
   /** Startup: stop the browsers and displays of meetings a daemon that died left behind (§5 "Lifetime"). */
-  sweep(): void {
+  async sweep(): Promise<void> {
     let leftovers: ChildLedgerEntry[]
     try {
       leftovers = JSON.parse(readFileSync(this.ledgerPath(), 'utf8')) as ChildLedgerEntry[]
     } catch {
       return
     }
-    const proc = this.deps.proc ?? procPort
+    const proc = this.proc()
     for (const child of Array.isArray(leftovers) ? leftovers : []) {
-      if (typeof child?.pid !== 'number' || proc.startTime(child.pid) !== child.start) continue
-      proc.killGroup(child.pid)
+      if (!Number.isSafeInteger(child?.pid) || child.pid <= 0) continue
+      if ((await proc.startTime(child.pid)) !== child.start) continue
+      await proc.killGroup(child.pid)
       this.deps.log.warn(`meetings: stopped the ${child.kind} a stopped daemon left for meeting ${child.meetingId}`)
     }
     this.ledger = []
@@ -182,18 +233,12 @@ export class LocalMeetings implements MeetingLocalPort {
     if (cannot !== undefined) return this.refuse(entry, `this daemon cannot join meetings: ${cannot}`)
     if (busy) return this.refuse(entry, `this daemon already runs ${max} meetings`)
     const log = (line: string) => this.deps.log.info(`meetings: ${args.meetingId} ${line}`)
-    const audio =
-      this.deps.audio?.(args.meetingId) ??
-      new MeetingAudioCapture(args.meetingId, { server: this.server(), encode: opusenc(systemTools), log })
+    const audio = this.deps.audio?.(args.meetingId) ?? new PageAudioSession()
     entry.audio = audio
     const support = this.support as { chrome: string }
     const join = (this.deps.join ?? joinMeeting)({
       chrome: support.chrome,
-      env: audio.env,
-      beforeLaunch: () =>
-        audio.ready.catch((error: Error) => {
-          throw new Error(`the meeting's audio could not be set up: ${error.message}`)
-        }),
+      onAudio: (chunk) => audio.addChunk(chunk),
       onCaptions: (batch) => audio.addCaptions(batch),
       onChild: (child) => this.track(args.meetingId, child),
       code: args.code,
@@ -203,7 +248,7 @@ export class LocalMeetings implements MeetingLocalPort {
         this.deps.log.debug(`meetings: ${args.meetingId} ${event} ${JSON.stringify(fields ?? {})}`)
     })
     entry.join = join
-    // The sink and capture go on every end path before the meeting reads as over.
+    // The audio is closed on every end path before the meeting reads as over.
     entry.settled = join.ended.then(async (status) => {
       await audio.close().catch((error: Error) => log(`audio not closed: ${error.message}`))
       this.untrack(args.meetingId)
@@ -224,7 +269,7 @@ export class LocalMeetings implements MeetingLocalPort {
     return meetingAudioReply(meetingId, entry.audio?.read(after), !!entry.final)
   }
 
-  /** Leave; resolves once the browser, display and audio are closed. */
+  /** Leave; resolves once the browser, any display and the audio are closed. */
   async leave(meetingId: string): Promise<MeetingStatus> {
     const entry = this.entries.get(meetingId)
     if (!entry) return unknown(meetingId)
@@ -241,7 +286,7 @@ export class LocalMeetings implements MeetingLocalPort {
     this.entries.delete(meetingId)
   }
 
-  /** The daemon is stopping: leave what is still live, then stop the audio server. */
+  /** The daemon is stopping: leave what is still live. */
   async close(waitMs = 10_000): Promise<void> {
     let timer: NodeJS.Timeout | undefined
     await Promise.race([
@@ -249,15 +294,6 @@ export class LocalMeetings implements MeetingLocalPort {
       new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))
     ])
     clearTimeout(timer)
-    await this.pulse?.close().catch((error: Error) => this.deps.log.warn(`meetings: audio server: ${error.message}`))
-  }
-
-  private server(): PulseServer {
-    this.pulse ??= new PulseServer({
-      dir: pulseDir(join(this.deps.dataDir(), 'meetings'), 'agentconnect-daemon-pulse'),
-      log: (line) => this.deps.log.info(`meetings: ${line}`)
-    })
-    return this.pulse
   }
 
   private refuse(entry: Entry, detail: string): MeetingStatus {
@@ -273,7 +309,6 @@ export class LocalMeetings implements MeetingLocalPort {
 
   private onStatus(entry: Entry, status: JoinStatus, chatLine: string | undefined): void {
     this.deps.log.info(`meetings: ${entry.meetingId} ${status.state}${status.reason ? ` (${status.reason})` : ''}`)
-    if (status.state === 'in_call') entry.audio?.startCapture()
     if (status.state !== 'in_call' || !chatLine || entry.chatSent || !entry.join) return
     entry.chatSent = true
     entry.join.sendChat(chatLine).catch((error: unknown) => {
@@ -287,10 +322,20 @@ export class LocalMeetings implements MeetingLocalPort {
   }
 
   private track(meetingId: string, child: { kind: 'display' | 'browser'; pid: number }): void {
-    const start = (this.deps.proc ?? procPort).startTime(child.pid)
-    if (start === undefined) return
-    this.ledger.push({ meetingId, ...child, start })
-    this.writeLedger()
+    void this.proc()
+      .startTime(child.pid)
+      .then((start) => {
+        // A meeting that ended meanwhile has taken its entries out already.
+        const entry = this.entries.get(meetingId)
+        if (start === undefined || !entry || entry.final) return
+        this.ledger.push({ meetingId, ...child, start })
+        this.writeLedger()
+      })
+  }
+
+  private proc(): ProcessPort {
+    this.port ??= this.deps.proc ?? processPort(this.deps.platform ?? process.platform)
+    return this.port
   }
 
   private untrack(meetingId: string): void {
