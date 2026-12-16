@@ -1,0 +1,280 @@
+// A Google Calendar invite mailed to the agent (meeting-notetaker.md §7): admitted, scheduled without a turn, and joined a minute before its start.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { FakeClock } from '@agentconnect.md/connection'
+import {
+  EMAIL_MEMBERS_V1_FEATURE,
+  MEETINGS_FEATURE,
+  type AgentMeetingsSpec,
+  type WireEmailAdapterExt
+} from '@agentconnect.md/protocol'
+import { Daemon } from '../src/daemon.js'
+
+const AGENT = 'mail-bot'
+const INTEGRATION = 'int-email'
+const BOT = '8f0a1c62-9a0f-4c6e-8b2b-7d3f5a1c0003'
+const ADDRESS = 'helper@mail.example.test'
+const ALICE = 'alice@corp.example.test'
+const COMPUTER = '11111111-1111-4111-8111-111111111111'
+const UID = '0a1b2c3d4e5f6a7b8c9d0e1f2a@google.com'
+const SPEC: AgentMeetingsSpec = {
+  location: { kind: 'computer', computerId: COMPUTER },
+  displayName: 'Notetaker',
+  notes: true
+}
+// 11:10 in Singapore (UTC+8), as the event's own zone gives it.
+const START = Date.parse('2026-12-17T03:10:00Z')
+
+// Google Calendar's invite part as postal-mime hands it over: LF line endings, long lines folded with a space.
+const GOOGLE_INVITE = [
+  'BEGIN:VCALENDAR',
+  'PRODID:-//Google Inc//Google Calendar 70.9054//EN',
+  'VERSION:2.0',
+  'CALSCALE:GREGORIAN',
+  'METHOD:REQUEST',
+  'BEGIN:VTIMEZONE',
+  'TZID:Asia/Singapore',
+  'X-LIC-LOCATION:Asia/Singapore',
+  'BEGIN:STANDARD',
+  'TZOFFSETFROM:+0800',
+  'TZOFFSETTO:+0800',
+  'TZNAME:GMT+08:00',
+  'DTSTART:19700101T000000',
+  'END:STANDARD',
+  'END:VTIMEZONE',
+  'BEGIN:VEVENT',
+  'DTSTART;TZID=Asia/Singapore:20261217T111000',
+  'DTEND;TZID=Asia/Singapore:20261217T114000',
+  'DTSTAMP:20261216T120000Z',
+  'ORGANIZER;CN=Alice Example:mailto:alice@corp.example.test',
+  `UID:${UID}`,
+  'ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Alice Exa',
+  ' mple;X-NUM-GUESTS=0:mailto:alice@corp.example.test',
+  'ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=',
+  ' TRUE;CN=helper@mail.example.test;X-NUM-GUESTS=0:mailto:helper@mail.example.',
+  ' test',
+  'ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=',
+  ' TRUE;CN=bob@corp.example.test;X-NUM-GUESTS=0:mailto:bob@corp.example.test',
+  'X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij',
+  'CREATED:20261216T115900Z',
+  'DESCRIPTION:-::~:~::~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:',
+  ' ~:~:~:~::~:~::-\\nJoin with Google Meet: https://meet.google.com/abc-de',
+  ' fg-hij\\nOr dial: (US) +1 555-0100 PIN: 000000000#\\n\\nLearn more about Meet',
+  '  at: https://support.google.com/a/users/answer/9282720\\n\\n-::~:~::~:~:~:~:~',
+  ' :~:~:~:~::-',
+  'LAST-MODIFIED:20261216T120000Z',
+  'LOCATION:',
+  'SEQUENCE:0',
+  'STATUS:CONFIRMED',
+  'SUMMARY:Release planning',
+  'TRANSP:OPAQUE',
+  'END:VEVENT',
+  'END:VCALENDAR',
+  ''
+].join('\n')
+
+function scaffold(): string {
+  const root = mkdtempSync(join(tmpdir(), 'ac-email-invite-'))
+  writeFileSync(
+    join(root, 'config.json'),
+    JSON.stringify({
+      version: 1,
+      controlPlane: { enabled: false },
+      runtimes: { claude: { command: 'node', args: ['unused'] } }
+    })
+  )
+  const adir = join(root, 'agents', AGENT)
+  mkdirSync(adir, { recursive: true })
+  writeFileSync(
+    join(adir, 'agent.json'),
+    JSON.stringify({
+      id: AGENT,
+      name: AGENT,
+      displayName: 'Mail Bot',
+      status: 'active',
+      runtime: 'claude',
+      workspace: { mode: 'from-scratch', path: join(adir, 'workspace') },
+      integrations: [
+        {
+          id: INTEGRATION,
+          platform: 'email',
+          core: { mode: 'shared', bindRules: [{ match: { kind: 'dm' } }, { match: { kind: 'mention' } }] },
+          config: { address: ADDRESS, egress: 'relay', botId: BOT }
+        }
+      ],
+      output: { mode: 'low' }
+    })
+  )
+  return root
+}
+
+const fakeHost = () => ({
+  __started: true,
+  start: vi.fn(async () => {}),
+  newSession: vi.fn(async () => 'acp-1'),
+  prompt: vi.fn(async () => 'end_turn'),
+  cancel: vi.fn(),
+  stop: vi.fn()
+})
+
+let daemons: Daemon[] = []
+afterEach(async () => {
+  for (const daemon of daemons) await daemon.stop()
+  daemons = []
+})
+
+async function boot(opts: { pool?: { holds: () => boolean } } = {}) {
+  const clock = new FakeClock(START - 5 * 60_000)
+  const prompts: unknown[] = []
+  const daemon = new Daemon({
+    root: scaffold(),
+    clock,
+    hostFactory: () => {
+      const host = fakeHost()
+      host.prompt.mockImplementation(async (...args: unknown[]) => {
+        prompts.push(args)
+        return 'end_turn'
+      })
+      return host as any
+    }
+  })
+  daemons.push(daemon)
+  await daemon.start()
+  const d = daemon as any
+  await d.connections.reconcileEmailConnections()
+  d.cpClient = new Proxy({} as Record<string, unknown>, {
+    get: (_t, prop) => {
+      if (prop === 'supportsServerFeature')
+        return (feature: string) => feature === EMAIL_MEMBERS_V1_FEATURE || feature === MEETINGS_FEATURE
+      if (prop === 'emailMembers')
+        return async ({ addresses }: { addresses: string[] }) => ({
+          members: addresses.filter((a) => a === ALICE).map((address) => ({ address, consoleUserId: 'user-alice' }))
+        })
+      if (prop === 'requestProviderCredentials') return async () => ({ credentials: { apiKey: 'sk-example' } })
+      return () => undefined
+    }
+  })
+  d.agents.get(AGENT).meetings = SPEC
+  if (opts.pool) {
+    d.dutyCoordinator.dutyEnforced = () => true
+    d.duties.holdsAgent = () => opts.pool!.holds()
+  }
+  // Where the join reaches the Computer: recorded with the time it was asked, then refused so the run ends here.
+  const wakes: { at: number; computerId: string; agentId: string }[] = []
+  d.computerTools.wake = vi.fn(async (target: { agentId: string }, computerId: string) => {
+    wakes.push({ at: clock.now(), computerId, agentId: target.agentId })
+    throw new Error('example Computer stays asleep')
+  })
+  const dispatches: unknown[] = []
+  const realDispatch = d.dispatch.bind(d)
+  d.dispatch = (...args: unknown[]) => {
+    dispatches.push(args[1])
+    return realDispatch(...args)
+  }
+  const scheduler = d.meetingInvites
+  // Advance by the sweep's own timer, once it is armed, until `until`.
+  const runTo = async (until: number) => {
+    while (clock.now() < until) {
+      await vi.waitFor(() => expect(scheduler.timer).toBeDefined())
+      clock.advance(Math.min(60_000, until - clock.now()))
+      await vi.waitFor(() => expect(scheduler.sweeping).toBeUndefined())
+    }
+  }
+  return { daemon, d, clock, wakes, dispatches, prompts, runTo, store: d.store }
+}
+
+function delivery() {
+  const email: WireEmailAdapterExt = {
+    from: { address: ALICE, name: 'Alice Example' },
+    to: [{ address: ADDRESS }],
+    cc: [],
+    subject: 'Invitation: Release planning @ Thu Dec 17, 2026 11:10am - 11:40am (GMT+8) (helper@mail.example.test)',
+    messageId: 'calendar-0a1b2c3d@google.example.test',
+    references: [],
+    attachments: [],
+    calendar: { method: 'REQUEST', text: GOOGLE_INVITE }
+  }
+  const msgId = `email:${ADDRESS}:${email.messageId}`
+  return {
+    source: 'im' as const,
+    agentId: AGENT,
+    botId: BOT,
+    integrationId: INTEGRATION,
+    sessionKey: `dm:${ALICE}`,
+    msgId,
+    payload: {
+      msgId,
+      traceId: msgId,
+      source: 'user' as const,
+      platform: 'email',
+      channel: `dm:${ALICE}`,
+      thread: email.messageId,
+      sender: { id: ALICE, isBot: false, name: 'Alice Example' },
+      text: 'You have been invited to the following event.',
+      mentionedBots: [],
+      isDm: true,
+      trigger: 'dm' as const,
+      adapterExt: { email }
+    }
+  }
+}
+
+const im = async (daemon: Daemon, msg: unknown) => await (daemon as any).handleRelayIm(msg)
+
+describe('a Google Calendar invite mailed to the agent', () => {
+  it('is acked as admitted, scheduled without a turn, and joined from the Computer a minute before its start', async () => {
+    const { daemon, clock, wakes, dispatches, store, runTo } = await boot()
+    const ack = await im(daemon, delivery())
+    expect(ack).toEqual({ msgId: delivery().msgId, accepted: true, routeAdmission: 'admitted' })
+    expect(dispatches).toEqual([])
+    const row = await store.meetingInvites.get(AGENT, UID)
+    expect(row).toMatchObject({
+      code: 'abc-defg-hij',
+      startAt: START,
+      endAt: START + 30 * 60_000,
+      title: 'Release planning',
+      organizer: ALICE,
+      attendees: [ALICE, ADDRESS, 'bob@corp.example.test'],
+      requester: { kind: 'console', userId: 'user-alice' },
+      state: 'scheduled'
+    })
+    expect(await store.emailMessages.get(ADDRESS, 'calendar-0a1b2c3d@google.example.test')).toMatchObject({
+      direction: 'received'
+    })
+    // A redelivery of the same mail is admitted again and schedules nothing new.
+    expect((await im(daemon, delivery())).routeAdmission).toBe('admitted')
+    expect(dispatches).toEqual([])
+    await runTo(START - 61_000)
+    expect(wakes).toEqual([])
+    await runTo(START - 60_000)
+    await vi.waitFor(() => expect(wakes).toHaveLength(1))
+    expect(wakes[0]).toEqual({ at: START - 60_000, computerId: COMPUTER, agentId: AGENT })
+    expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('joined')
+    expect(clock.now()).toBe(START - 60_000)
+  })
+
+  it('is joined on time by the pool member holding the agent, and by one taking it over within a minute', async () => {
+    let holds = false
+    const { daemon, wakes, store, runTo } = await boot({ pool: { holds: () => holds } })
+    // The relay forwards to the duty holder; while this member does not hold it, the sweep leaves the row alone.
+    expect((await im(daemon, delivery())).routeAdmission).toBe('admitted')
+    await runTo(START - 60_000)
+    expect(wakes).toEqual([])
+    expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('scheduled')
+    holds = true
+    await runTo(START)
+    await vi.waitFor(() => expect(wakes).toHaveLength(1))
+    expect(wakes[0]!.at).toBe(START)
+    expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('joined')
+  })
+
+  it('is joined by a pool member that holds the agent a minute before its start', async () => {
+    const { daemon, wakes, runTo } = await boot({ pool: { holds: () => true } })
+    expect((await im(daemon, delivery())).routeAdmission).toBe('admitted')
+    await runTo(START - 60_000)
+    await vi.waitFor(() => expect(wakes).toHaveLength(1))
+    expect(wakes[0]!.at).toBe(START - 60_000)
+  })
+})

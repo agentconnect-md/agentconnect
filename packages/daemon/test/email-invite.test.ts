@@ -51,14 +51,20 @@ function ingress(invite: (mail: EmailInvite) => Promise<'consumed' | 'ordinary'>
     }),
     now: () => 0
   })
-  const record = vi.fn(async () => true)
+  const rows = new Map<string, { direction: string }>()
+  const record = vi.fn(async (row: { messageId: string; direction: string }) => {
+    if (rows.has(row.messageId)) return false
+    rows.set(row.messageId, row)
+    return true
+  })
+  const get = vi.fn(async (_address: string, messageId: string) => rows.get(messageId))
   const received = vi.fn(invite)
   const strategy = emailRelayIngress({
     connection: () => conn,
     members,
     placeExternal: () => {},
     whoMayWrite: () => 'anyone',
-    store: () => ({ emailMessages: { record } as never }),
+    store: () => ({ emailMessages: { record, get } as never }),
     invite: received,
     now: () => 5,
     warn: () => {}
@@ -67,11 +73,11 @@ function ingress(invite: (mail: EmailInvite) => Promise<'consumed' | 'ordinary'>
 }
 
 describe('an invite in an admitted mail', () => {
-  it('is consumed without a turn once the meetings path takes it, its row kept without the calendar text', async () => {
+  it('is consumed without a turn and acked as admitted once the meetings path takes it, its row kept without the calendar text', async () => {
     const { strategy, record, received } = ingress(async () => 'consumed')
     const { msg, normalized } = delivery(mail())
     const trace = { stage: '' }
-    expect(await strategy.prepare(msg, normalized, trace)).toBe('settled')
+    expect(await strategy.prepare(msg, normalized, trace)).toBe('admitted')
     expect(trace.stage).toBe('email:invite')
     expect(received).toHaveBeenCalledWith({
       agentId: AGENT_ID,
@@ -92,8 +98,18 @@ describe('an invite in an admitted mail', () => {
   it('asks as no one for a sender outside the organization', async () => {
     const { strategy, received } = ingress(async () => 'consumed')
     const { msg, normalized } = delivery(mail({ outsider: true }))
-    expect(await strategy.prepare(msg, normalized, { stage: '' })).toBe('settled')
+    expect(await strategy.prepare(msg, normalized, { stage: '' })).toBe('admitted')
     expect(received.mock.calls[0]![0]).toMatchObject({ requester: null, requesterName: undefined })
+  })
+
+  it('is acked as admitted again on a redelivery of the same Message-ID, without being read a second time', async () => {
+    const { strategy, record, received } = ingress(async () => 'consumed')
+    const first = delivery(mail())
+    expect(await strategy.prepare(first.msg, first.normalized, { stage: '' })).toBe('admitted')
+    const again = delivery(mail())
+    expect(await strategy.prepare(again.msg, again.normalized, { stage: '' })).toBe('admitted')
+    expect(received).toHaveBeenCalledTimes(1)
+    expect(record).toHaveBeenCalledTimes(1)
   })
 
   it('goes to the agent as ordinary mail when the meetings path leaves it, or when there is no calendar part', async () => {

@@ -322,7 +322,10 @@ calendar is read. The address accepts authenticated mail from members by default
 set to Anyone (§4.1 there). Settled when it was built:
 
 - An invite that schedules, updates or cancels a join is consumed: it starts no agent turn and
-  sends no reply mail; the join itself and its notes link are the answer.
+  sends no reply mail; the join itself and its notes link are the answer. It is still accepted
+  as an admitted mail, so the sender's server gets no bounce and the relay settles a redelivery
+  of the same `Message-ID`; a redelivery that reaches the daemon finds the mail's index row and
+  is accepted without being read again.
 - Recurring invites are not scheduled in this phase.
 - Cancelling an invite cancels a join still to come; it does not end a live meeting.
 

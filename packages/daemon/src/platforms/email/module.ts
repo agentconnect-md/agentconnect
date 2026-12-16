@@ -228,6 +228,8 @@ export function emailRelayIngress(host: EmailModuleHost): RelayIngressStrategy {
       if (ext && calendar && host.invite) {
         trace.stage = 'email:invite'
         try {
+          // A redelivery of a mail already indexed was handled then, so it is acked as admitted without being read again.
+          if (await indexedBefore(host, msg, ext.messageId)) return 'admitted'
           // A member's invite asks as their console user; someone outside asks as no one (§7).
           const member = ext.outsider ? undefined : await host.members.consoleUser(msg.agentId, ext.from.address)
           const requester: ReadAsker | null = member ? { kind: 'console', userId: member } : null
@@ -239,10 +241,10 @@ export function emailRelayIngress(host: EmailModuleHost): RelayIngressStrategy {
             requester,
             requesterName: requester ? ext.from.name : undefined
           })
-          // A consumed invite starts no turn and sends no reply; its row lets the join's notices answer it.
+          // A consumed invite starts no turn and sends no reply, and is acked as admitted; its row lets the join's notices answer it.
           if (handled === 'consumed') {
             await recordReceived(host, msg, normalized)
-            return 'settled'
+            return 'admitted'
           }
         } catch (err) {
           host.warn(`email: reading a calendar invite failed (${(err as Error).message}); it is retried`)
@@ -258,6 +260,13 @@ export function emailRelayIngress(host: EmailModuleHost): RelayIngressStrategy {
     requireDurable: true,
     receiptId: emailDeliveryReceiptId
   }
+}
+
+// Whether this mail's received index row exists already, as it does once its first delivery was handled.
+async function indexedBefore(host: EmailModuleHost, msg: RdMsgIm, messageId: string): Promise<boolean> {
+  const conn = host.connection(msg.integrationId)
+  if (!conn) return false
+  return (await host.store().emailMessages.get(conn.address, messageId))?.direction === 'received'
 }
 
 // The received mail's index row, which placement and a reply read.
