@@ -461,6 +461,8 @@ export interface AgentDto {
   canEdit: boolean // whether the caller may change non-sharing agent settings
   canManageSharing: boolean // whether the caller may change this resource's sharing
   chatAccess: AgentChatAccess // who the agent answers in a channel or chat it is added to
+  chatOnly: string[] // the members of sharedWith who can chat with the agent but not edit it
+  orgAccess: AgentOrgAccess // what "Everyone in the organization" grants
   callPolicy: AgentCallPolicy // which peer agents may call this agent as a sub-agent
   allowedCallerAgentIds: string[] // agent.id set, meaningful when callPolicy='selected'
   outboundPolicy: AgentCallPolicy // which peer agents this agent may discover/call
@@ -499,9 +501,14 @@ export interface SharingInput {
 /** Who an agent answers in a conversation: everyone in it, or only the people with access to the agent. */
 export type AgentChatAccess = 'conversation' | 'restricted'
 
-/** The `PUT /agents/:id/sharing` body; an omitted `chatAccess` leaves it unchanged. */
+/** What a role on an agent grants: editing it, or only seeing it and talking to it. */
+export type AgentOrgAccess = 'edit' | 'chat'
+
+/** The `PUT /agents/:id/sharing` body; an omitted optional field leaves it unchanged. */
 export interface AgentSharingInput extends SharingInput {
   chatAccess?: AgentChatAccess
+  chatOnly?: string[]
+  orgAccess?: AgentOrgAccess
 }
 
 /** `PUT /agents/:id/call-policy` request body. */
@@ -1572,6 +1579,9 @@ export interface CreateAgentInput {
   sharedWith?: string[]
   /** Who it answers in a conversation (absent ⇒ 'conversation'); a 409 CHAT_ACCESS_UNSUPPORTED creates nothing. */
   chatAccess?: AgentChatAccess
+  /** Members of sharedWith who can only chat (absent ⇒ none), and what everyone in the organization gets (absent ⇒ edit). */
+  chatOnly?: string[]
+  orgAccess?: AgentOrgAccess
   /** Initial agent-call policy (absent ⇒ the organization's default); allowedCallerAgentIds is
    *  intersected with visible same-org peers and only bites when 'selected'. */
   callPolicy?: AgentCallPolicy
@@ -2401,6 +2411,8 @@ export function agentFromDto(d: AgentDto): Agent {
     canEdit: d.canEdit,
     canManageSharing: d.canManageSharing,
     chatAccess: d.chatAccess,
+    chatOnly: d.chatOnly,
+    orgAccess: d.orgAccess,
     callPolicy: d.callPolicy ?? 'all',
     allowedCallerAgentIds: d.allowedCallerAgentIds ?? [],
     outboundPolicy: d.outboundPolicy ?? 'all',

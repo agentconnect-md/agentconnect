@@ -4449,7 +4449,7 @@
       "orgOwners": "Organization owners",
       "alwaysHaveAccess": "Always have access",
       "you": "{name} (you)",
-      "remove": "Remove {name}",
+      "remove": "Remove",
       "generalAccess": "General access",
       "restricted": "Restricted",
       "everyoneIn": "Everyone in {org}",
@@ -4464,7 +4464,13 @@
       "copyLink": "Copy link",
       "copied": "Copied",
       "copyFailed": "Couldn't copy. Select the link and copy it manually.",
-      "done": "Done"
+      "done": "Done",
+      "roleOf": "Role for {name}",
+      "orgRole": "Role for general access",
+      "role": {
+        "edit": "Can edit",
+        "chat": "Can chat"
+      }
     }
   },
   "Tools": {

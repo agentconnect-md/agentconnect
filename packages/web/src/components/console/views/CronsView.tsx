@@ -10,7 +10,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { agentLabel } from '@/lib/data'
 import type { CronDto } from '@/lib/api'
-import { cronEnded, cronHuman, cronNext, cronUpdateInput, fmtNextRun } from '@/lib/cron'
+import { cronEditable, cronEnded, cronHuman, cronNext, cronUpdateInput, fmtNextRun } from '@/lib/cron'
 import { useScheduleTimeZone } from '@/lib/schedule-timezone'
 import { useConsoleData } from '@/lib/data-context'
 import { useModal } from '@/components/console/ModalProvider'
@@ -163,6 +163,7 @@ function CronRow({ c }: { c: CronDto }) {
   const [busy, setBusy] = useState(false)
 
   const owner = agents.find((a) => a.id === c.agentId)
+  const editable = cronEditable(c, agents)
   const agentName = owner ? agentLabel(owner) : c.agentId ? c.agentId.slice(0, 8) : '—'
   const clock = useScheduleTimeZone()
   // The expression is never converted, so its reading names the zone it is interpreted in.
@@ -239,9 +240,13 @@ function CronRow({ c }: { c: CronDto }) {
       <span className={`mono text-[12px] ${next === '—' ? 'text-(--text-tertiary)' : 'text-(--text-primary)'}`}>
         {next}
       </span>
-      <span className={`inline-flex ${busy ? 'opacity-60' : ''}`} onClick={(e) => e.stopPropagation()}>
-        <Toggle checked={c.enabled} onChange={(nextOn) => void toggle(nextOn)} />
-      </span>
+      {editable ? (
+        <span className={`inline-flex ${busy ? 'opacity-60' : ''}`} onClick={(e) => e.stopPropagation()}>
+          <Toggle checked={c.enabled} onChange={(nextOn) => void toggle(nextOn)} />
+        </span>
+      ) : (
+        <span />
+      )}
     </div>
   )
 }
@@ -259,6 +264,7 @@ function MobileCronRow({ c, i }: { c: CronDto; i: number }) {
   const [busy, setBusy] = useState(false)
 
   const owner = agents.find((a) => a.id === c.agentId)
+  const editable = cronEditable(c, agents)
   const agentName = owner ? agentLabel(owner) : c.agentId ? c.agentId.slice(0, 8) : '—'
   const clock = useScheduleTimeZone()
   const human = cronHuman(c.schedule, locale)
@@ -296,24 +302,36 @@ function MobileCronRow({ c, i }: { c: CronDto; i: number }) {
         i === 0 ? '' : 'border-t border-(--border-subtle)'
       } ${c.enabled ? '' : 'opacity-55'}`}
     >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation()
-          void toggle()
-        }}
-        disabled={!c.agentId || busy}
-        aria-pressed={c.enabled}
-        aria-label={c.enabled ? t('disable') : t('enable')}
-        title={!c.agentId ? t('reassignFirst') : c.enabled ? t('tapToDisable') : t('tapToEnable')}
-        className={`flex h-10 w-10 flex-none items-center justify-center rounded-md border active:opacity-70 ${
-          c.enabled
-            ? 'border-(--brand-soft) bg-(--brand-soft) text-(--brand)'
-            : 'border-(--border-subtle) bg-(--surface-sunken) text-(--text-tertiary)'
-        } ${busy ? 'opacity-60' : ''} ${c.agentId ? 'cursor-pointer' : 'cursor-default'}`}
-      >
-        <Icon name={c.enabled ? 'alarm-clock' : 'alarm-clock-off'} size={20} />
-      </button>
+      {editable ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            void toggle()
+          }}
+          disabled={!c.agentId || busy}
+          aria-pressed={c.enabled}
+          aria-label={c.enabled ? t('disable') : t('enable')}
+          title={!c.agentId ? t('reassignFirst') : c.enabled ? t('tapToDisable') : t('tapToEnable')}
+          className={`flex h-10 w-10 flex-none items-center justify-center rounded-md border active:opacity-70 ${
+            c.enabled
+              ? 'border-(--brand-soft) bg-(--brand-soft) text-(--brand)'
+              : 'border-(--border-subtle) bg-(--surface-sunken) text-(--text-tertiary)'
+          } ${busy ? 'opacity-60' : ''} ${c.agentId ? 'cursor-pointer' : 'cursor-default'}`}
+        >
+          <Icon name={c.enabled ? 'alarm-clock' : 'alarm-clock-off'} size={20} />
+        </button>
+      ) : (
+        <span
+          className={`flex h-10 w-10 flex-none items-center justify-center rounded-md border ${
+            c.enabled
+              ? 'border-(--brand-soft) bg-(--brand-soft) text-(--brand)'
+              : 'border-(--border-subtle) bg-(--surface-sunken) text-(--text-tertiary)'
+          }`}
+        >
+          <Icon name={c.enabled ? 'alarm-clock' : 'alarm-clock-off'} size={20} />
+        </span>
+      )}
       <span className="flex min-w-0 flex-1 flex-col gap-[2px]">
         <span className="flex min-w-0 items-center gap-2">
           <span

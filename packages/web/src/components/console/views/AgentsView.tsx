@@ -736,7 +736,7 @@ export default function AgentsView() {
                 <div className="min-w-0 pr-3">
                   {totalIntegrations > 0 ? (
                     <IntegrationMarks integrations={markInts} hookKinds={hookKinds} />
-                  ) : (
+                  ) : a.canEdit ? (
                     <span
                       className="addchip"
                       onClick={(e) => {
@@ -748,7 +748,7 @@ export default function AgentsView() {
                       <Icon name="plus" size={13} />
                       {t('add')}
                     </span>
-                  )}
+                  ) : null}
                 </div>
                 <span className="mono text-[13px] text-(--text-primary)">{sessionCount.toLocaleString('en-US')}</span>
                 {/* Live 24h rollup when the CP has usage for this agent; else the
