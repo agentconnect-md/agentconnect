@@ -3,7 +3,9 @@ export {
   JOIN_DEFAULTS,
   UnsupportedError,
   chromeLauncher,
+  desktopSession,
   joinMeeting,
+  meetingDisplay,
   type BrowserLauncher,
   type BrowserSession,
   type JoinMeetingOptions,
@@ -17,6 +19,9 @@ export {
   pulseGiven,
   findChrome,
   launchChrome,
+  snapNameOf,
+  snapProfileRoot,
+  type SnapProbe,
   type ChromeProcess,
   type LaunchChromeOptions
 } from './chrome.js'
@@ -52,6 +57,7 @@ export {
   AUDIO_COMMANDS,
   CHUNK_MS,
   ChunkStore,
+  HeldCaptions,
   MAX_HELD_CHUNKS,
   MeetingAudioCapture,
   PulseServer,
@@ -68,3 +74,12 @@ export {
   type MeetingAudioSession,
   type RunningProcess
 } from './audio.js'
+export {
+  PAGE_AUDIO_MIME,
+  PAGE_AUDIO_SCRIPT,
+  PageAudioSession,
+  PageAudioWatch,
+  pageAudioTake,
+  readAudioTaken,
+  type PageAudioChunk
+} from './page-audio.js'

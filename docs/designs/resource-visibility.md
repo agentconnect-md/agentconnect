@@ -1138,6 +1138,11 @@ remains forbidden for gated agents.
 - **assistant mode on / off:** gating does not change; every integration of the
   agent is re-projected for its session modes only, and no row is reset.
 
+Whether a sharing write re-converges is decided from the row that write locks, not from a
+read taken before it, so an overlapping save cannot cause the route to skip convergence
+based on a stale read. The lock covers that decision only: the pushes follow the commit, and
+this does not order their delivery.
+
 ### 14.5 Rollout / migration
 
 Existing integrations already attached to restricted agents follow the same

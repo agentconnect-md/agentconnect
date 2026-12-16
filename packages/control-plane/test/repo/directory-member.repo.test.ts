@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp } from '../fakes/build-http.js'
 import { MemberDirectoryManaged } from '../../src/persistence/errors.js'
+import type { PrismaClient } from '../../src/persistence/prisma.js'
 import { PgDirectoryMemberRepo } from '../../src/persistence/repositories/directory-member.repo.js'
 import { PgOrgRepo } from '../../src/persistence/repositories/org.repo.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
@@ -16,6 +17,13 @@ const org = () => new PgOrgRepo(prisma)
 const address = (label: string) => `${label}-${randomUUID()}@acme.dev`
 const provision = (externalId: string, email: string, role: 'owner' | 'collaborator' | 'viewer' = 'collaborator') =>
   directory().provision(DEFAULT_ORG_ID, CONNECTION, { externalId, email, role })
+function barrier() {
+  let release!: () => void
+  const promise = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { promise, release }
+}
 const memberAudit = async (userId: string) =>
   (await prisma.auditEvent.findMany({ where: { kind: 'member_change' }, orderBy: { id: 'asc' } }))
     .filter((event) => (event.details as { userId?: string }).userId === userId)
@@ -61,6 +69,34 @@ describe('provision', () => {
     expect(await prisma.membership.count({ where: { orgId: DEFAULT_ORG_ID, directoryExternalId: 'ext-twice' } })).toBe(
       1
     )
+  })
+
+  it('answers unchanged to a request the other one overtook between its two lookups', async () => {
+    const email = address('late')
+    const reached = barrier()
+    const overtaken = barrier()
+    // Holds one request after its lookup by directory id, until the other has committed.
+    const held = prisma.$extends({
+      query: {
+        user: {
+          async findUnique({ args, query }) {
+            reached.release()
+            await overtaken.promise
+            return query(args)
+          }
+        }
+      }
+    }) as unknown as PrismaClient
+    const late = new PgDirectoryMemberRepo(held).provision(DEFAULT_ORG_ID, CONNECTION, {
+      externalId: 'ext-late',
+      email,
+      role: 'collaborator'
+    })
+    await reached.promise
+    const first = await provision('ext-late', email).finally(() => overtaken.release())
+    if (first.outcome !== 'changed') throw new Error('unreachable')
+    expect(await late).toEqual({ outcome: 'unchanged', member: first.member })
+    expect(await memberAudit(first.member.userId)).toHaveLength(1)
   })
 
   it('gives an address that already has an account a membership only', async () => {
