@@ -380,6 +380,26 @@ describe('agent sharing — who the agent answers in chat (§14.11)', () => {
     expect((await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision).toBe(before + 1n)
   })
 
+  it('reports a visibility change and the replaced audience from the row the write locked', async () => {
+    const member = await makeUser('ca-repo-member', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R)
+    const repo = new PgAgentRepo(prisma)
+    const write = (visibility: 'org' | 'restricted', sharedWith: string[]) =>
+      repo.setSharing(OrgId(DEFAULT_ORG_ID), AgentId(R), { visibility, sharedWith })
+
+    expect(await write('org', [])).toMatchObject({ visibilityChanged: false, previousSharedWith: [] })
+    expect(await write('restricted', [member])).toMatchObject({ visibilityChanged: true, previousSharedWith: [] })
+    expect(await write('restricted', [member, DEFAULT_OWNER_ID])).toMatchObject({
+      visibilityChanged: false,
+      previousSharedWith: [member]
+    })
+    expect(await write('org', [])).toMatchObject({
+      visibilityChanged: true,
+      previousSharedWith: [member, DEFAULT_OWNER_ID]
+    })
+  })
+
   it('pushes a save whose value matches the route snapshot but not the row an overlapping save left', async () => {
     const daemon = randomUUID()
     const features = [CHAT_ACCESS_V1_FEATURE]

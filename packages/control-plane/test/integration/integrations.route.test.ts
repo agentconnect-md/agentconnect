@@ -20,7 +20,7 @@ import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { ControlSender } from '../../src/orchestrator/outbound.js'
 import type { IntegrationUpsert, IntegrationRemove } from '@agentconnect.md/protocol'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
-import { BotId, OrgId } from '../../src/domain/ids.js'
+import { AgentId, BotId, OrgId } from '../../src/domain/ids.js'
 import type { SlackConfigApi } from '../../src/http/slack-config-api.js'
 import { SLACK_BOT_EVENTS, SLACK_BOT_SCOPES } from '../../src/http/slack-manifest.js'
 import type { RelayChannel } from '../../src/ws/relay-registry.js'
@@ -1933,6 +1933,39 @@ describe('integration updates follow the duty holder', () => {
     expect(held).toBeDefined()
     // A holder still admitting on the ungated defaults would serve conversations
     // the agent's new visibility forbids.
+    expect(held!.u.core.gated).toBe(true)
+  })
+
+  it('re-converges gating from the write itself when an overlapping save outdated the route snapshot', async () => {
+    const { agentId, app } = await installedWithHolder()
+    const spy = app.deps.control as unknown as SpyControl
+    const restrict = () =>
+      app.app.inject({
+        method: 'PUT',
+        url: `${ORG}/agents/${agentId}/sharing`,
+        payload: { visibility: 'restricted', sharedWith: [DEFAULT_OWNER_ID] }
+      })
+    expect((await restrict()).statusCode).toBe(200)
+    spy.upserts.length = 0
+    // Another save stores Everyone between this route's snapshot (restricted) and its write; the audience lookup sits there.
+    const users = app.deps.repos.user
+    const listMembers = users.listMembers.bind(users)
+    let overlapped = false
+    users.listMembers = async (orgId) => {
+      if (!overlapped) {
+        overlapped = true
+        await app.deps.repos.agent.setSharing(OrgId(DEFAULT_ORG_ID), AgentId(agentId), {
+          visibility: 'org',
+          sharedWith: []
+        })
+      }
+      return listMembers(orgId)
+    }
+
+    expect((await restrict()).statusCode).toBe(200)
+    expect(overlapped).toBe(true)
+    const held = spy.upserts.find((u) => u.daemonId === HOLDER)
+    expect(held).toBeDefined()
     expect(held!.u.core.gated).toBe(true)
   })
 
