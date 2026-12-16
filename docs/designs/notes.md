@@ -68,8 +68,9 @@ Not goals of this design:
 
 ### 4.1 When it runs
 
-The daemon that holds a bot's connection watches that bot's archive. Every five minutes it
-asks the server for the conversations active since its last look, which the contract
+The daemon that holds a bot's connection watches that bot's archive. Its first look lists
+every conversation the archive holds; every five minutes after that it asks the server for
+the conversations active since its last look, which the contract
 already answers with each one's last activity time
 ([wecom-conversation-archive.md](wecom-conversation-archive.md) §5). A conversation is
 **due** when both hold:
@@ -79,8 +80,12 @@ already answers with each one's last activity time
 
 A due conversation gets one run. Further rules:
 
-- **No backfill.** Watching starts when Notes first come on for the bot. A conversation
-  that was last active before then gets no notes until someone writes in it again.
+- **Backfill.** A conversation the archive held before Notes came on is due like any other
+  once quiet, so every archived conversation gets notes, not only those someone writes in
+  after. The first look lists at most ten pages of a hundred, most recently active first.
+- **First notes cover the whole conversation and are always published.** A conversation
+  without notes is read from its start, within the bounds of §4.2, not from when watching
+  began; a first run that publishes nothing counts as a failed run (below).
 - **One run at a time per agent,** the conversation that has been quiet longest first. A
   burst of due conversations is worked through in order; none is skipped.
 - **A run that fails is tried again at a later look,** up to three times for the same
@@ -108,7 +113,7 @@ owner, and a turn no person is behind reads none
 change that: **the agent never reads the archive itself in a notes run. The daemon does,**
 for the history read too (§4.3). Through the bot's own
 connection, as it reads names, it reads the conversation's messages after what the notes
-cover, up to the activity the run is for: at most 400 messages and 200,000 characters, the
+cover, or from its start when it has none yet, up to the activity the run is for: at most 400 messages and 200,000 characters, the
 oldest dropped first and said so. It starts the run with a prompt holding what to do, the
 conversation's name and kind, any span the archive reports it did not keep, and the
 messages as quoted data, one JSON line each (time, sender's name where known, member, outside
@@ -170,7 +175,8 @@ Plane refuses anything else. The run fetches the current document when there is 
 the whole document again and publishes it; the artifact keeps every earlier revision. Since
 the document never starts over, the run keeps it short and current: open action items stay,
 done ones go, and older material is condensed into a few lines.
-A run that finds nothing worth changing publishes nothing. New notes are titled with the
+A run on existing notes that finds nothing worth changing publishes nothing; a first run
+always publishes. New notes are titled with the
 conversation's name, which the daemon asks the connection for: a group's own name, else its
 people by name with bots left out; with nothing readable, the kind and the key's last four
 characters. A later revision keeps the title the notes have, so a person's rename (§7.3)
@@ -385,8 +391,9 @@ its own before it is built.
   session per run accumulates in the daemon's store, the Control Plane's session rows and
   owners' session lists, with no bound of its own beyond that retention.
 - **Cost.** Every active conversation costs a run each time it goes quiet. The interval
-  (§6), one run at a time per agent (§4.1) and no backfill bound it; the agent's model
-  decides the rest.
+  (§6) and one run at a time per agent (§4.1) bound it. When Notes come on, every
+  conversation the archive holds gets a first run, so the first day costs a run per archived
+  conversation, read from its start; the agent's model decides the rest.
 - **Notes outlive the source.** The archive keeps a message for as long as its server is set
   to, and an artifact's latest revision is kept until deleted. Notes are a summary an owner
   may share, so they follow the artifact's rules and not the archive's. One running document

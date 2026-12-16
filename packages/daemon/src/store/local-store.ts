@@ -1481,7 +1481,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 95
+export const SCHEMA_VERSION = 96
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2348,6 +2348,12 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
   async (db, store) => {
     await addColumn(db, store.postgres, 'meeting', 'title', 'TEXT')
     await addColumn(db, store.postgres, 'meeting', 'attendeesJson', 'TEXT')
+  },
+  // v96 lists each watched archive whole again and reopens conversations left without notes, which first notes now cover from their start (notes.md §4.1).
+  async (db, store) => {
+    if (await tableExists(db, store.postgres, 'notes_watch')) await db.exec('UPDATE notes_watch SET lookedAt = 0')
+    if (await tableExists(db, store.postgres, 'notes_conversation'))
+      await db.exec('UPDATE notes_conversation SET coveredAt = 0, attempts = 0 WHERE artifactId IS NULL')
   }
 ]
 
