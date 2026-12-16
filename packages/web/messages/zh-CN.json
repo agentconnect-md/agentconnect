@@ -4306,7 +4306,7 @@
           "none": "请选择加入位置，选择前无法加入会议。",
           "daemon": "Agent 所在的 Daemon",
           "daemonReady": "在 Agent 运行的机器上启动独立的浏览器。",
-          "daemonMissing": "需要装有 Chrome、Xvfb 和音频服务的 Linux Daemon。",
+          "daemonMissing": "需要 Chrome 或 Chromium，以及 Xvfb 或桌面会话。",
           "daemonCloud": "云端 Agent 需通过电脑加入会议。",
           "notLinux": "仅 Linux 电脑可以加入会议。",
           "updateComputer": "请更新此电脑以加入会议；它需要 Chrome、Xvfb 和音频服务。",
