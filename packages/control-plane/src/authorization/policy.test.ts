@@ -128,6 +128,13 @@ describe('agent access roles (resource-visibility.md §14.12)', () => {
     )
   })
 
+  it('decides an org-wide grant without reading the audience, so a partial org-visible resource does not throw', () => {
+    const partial = { visibility: 'org' } as unknown as Shareable
+    expect(() => canEdit(partial, ctx(GRANTEE, 'collaborator'))).not.toThrow()
+    expect(canEdit(partial, ctx(GRANTEE, 'collaborator'))).toBe(true)
+    expect(canManageSharing(partial, ctx(GRANTEE, 'collaborator'))).toBe(true)
+  })
+
   it('leaves a resource without roles exactly as before', () => {
     for (const role of roles) {
       const principal = ctx(GRANTEE, role)

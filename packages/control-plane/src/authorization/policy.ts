@@ -101,12 +101,12 @@ function resourceIsVisible(resource: Shareable, principal: ViewCtx): boolean {
   return principal.role === 'owner' || resource.visibility === 'org' || resource.sharedWith.includes(principal.userId)
 }
 
-// An agent's roles (§14.12) narrow edit to the grants that carry it; other resources set neither field and edit wherever they are visible.
+// An agent's roles (§14.12) narrow edit to the grants that carry it; the org-wide grant is read first, so a resource without roles is judged as before.
 function resourceIsEditable(resource: Shareable, principal: ViewCtx): boolean {
   if (principal.role === 'viewer' || !resourceIsVisible(resource, principal)) return false
   if (principal.role === 'owner') return true
-  const named = resource.sharedWith.includes(principal.userId) && !resource.chatOnly?.includes(principal.userId)
-  return named || (resource.visibility === 'org' && resource.orgAccess !== 'chat')
+  if (resource.visibility === 'org' && resource.orgAccess !== 'chat') return true
+  return resource.sharedWith.includes(principal.userId) && !resource.chatOnly?.includes(principal.userId)
 }
 
 /** An agent's own background work, in assistant mode or not, takes its owning session's audience, so none of its viewers may change it. */
