@@ -43,11 +43,15 @@ const SYNCED_APPROVAL_REFUSALS: Record<Exclude<ApprovalRefusal, 'closed'>, strin
   unavailable: `${WHO_UNCHECKED}, so this request can't be answered here. Try again in a moment.`
 }
 
+/** What a chat account linked to no console account is told when an agent that answers only people with access refuses it: access in either role counts, not only editing. */
+export const CHAT_ACCESS_LINK_HINT =
+  'If you have been given access, link this account under Sign-in methods in your console Profile and try again. Otherwise, ask an Agent editor.'
+
 /** What a person refused by an agent that answers only people with access is told, by why (resource-visibility.md §14.11). */
 export function chatAccessRefusalText(why: Exclude<ChatActorVerdict, 'allowed'>): string {
   if (why === 'unavailable') return `${WHO_UNCHECKED}, so this agent can't answer you here. Try again in a moment.`
   const text = 'You don’t have access to this agent.'
-  return why === 'unlinked' ? `${text}\n${CHAT_LINK_HINT}` : text
+  return why === 'unlinked' ? `${text}\n${CHAT_ACCESS_LINK_HINT}` : text
 }
 
 /** What only the person whose approval answer was refused is told, within `limit` characters; only a closed conversation points to the console. */

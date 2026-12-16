@@ -21,7 +21,7 @@ const STRANGER = 'U-STRANGER'
 const CHATTER = 'U-CHATTER'
 
 const NO_ACCESS = 'You don’t have access to this agent.'
-const UNLINKED = `${NO_ACCESS}\n${CHAT_LINK_HINT}`
+const UNLINKED = `${NO_ACCESS}\nIf you have been given access, link this account under Sign-in methods in your console Profile and try again. Otherwise, ask an Agent editor.`
 const UNAVAILABLE =
   "Who you are can't be checked right now, so this agent can't answer you here. Try again in a moment."
 
@@ -592,9 +592,14 @@ describe('a person the agent’s sharing lets only chat', () => {
 })
 
 describe('the refusal text', () => {
-  it('reuses the chat-action wording for each verdict', () => {
+  it('says each verdict, telling an unlinked person with access, not only an editor, to link', () => {
     expect(chatAccessRefusalText('not-editor')).toBe(NO_ACCESS)
     expect(chatAccessRefusalText('unlinked')).toBe(UNLINKED)
     expect(chatAccessRefusalText('unavailable')).toBe(UNAVAILABLE)
+    // A chat action, which only an editor takes, keeps its own editor's hint.
+    expect(chatAccessRefusalText('unlinked')).not.toContain(CHAT_LINK_HINT)
+    expect(CHAT_LINK_HINT).toBe(
+      'If you are an Agent editor, link this account under Sign-in methods in your console Profile and try again. Otherwise, ask an Agent editor.'
+    )
   })
 })

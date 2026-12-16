@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import type { CreateElicitationRequest, RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable'
 import { CHAT_ACTOR_V1_FEATURE } from '@agentconnect.md/protocol'
+import { CHAT_LINK_HINT } from '../src/agents/chat-actions.js'
 import { FakeClock } from '@agentconnect.md/connection'
 import { Daemon } from '../src/daemon.js'
 import { WorkBoundary } from '../src/messages/message-boundary.js'
@@ -31,6 +32,8 @@ const permission = {
 
 /** Linked to someone the agent's sharing lets only chat. */
 const CHATTER = 'U-CHATTER'
+/** A chat account linked to no console account. */
+const UNLINKED_USER = 'U-UNLINKED'
 
 /** A control plane that knows one editor and one chat-only person; every other member is linked but has no access. */
 function controlPlane() {
@@ -40,7 +43,12 @@ function controlPlane() {
     if (userId) asked.push(userId)
     return userId === EDITOR
       ? { requestId: payload.requestId, allowed: true, displayName: 'Ed', access: true }
-      : { requestId: payload.requestId, allowed: false, linked: true, access: userId === CHATTER }
+      : {
+          requestId: payload.requestId,
+          allowed: false,
+          linked: userId !== UNLINKED_USER,
+          access: userId === CHATTER
+        }
   })
   return {
     asked,
@@ -328,6 +336,11 @@ describe('a person a restricted agent’s sharing lets only chat', () => {
     const id = w.onlyRequest()
     await w.click(id, CHATTER)
     expect(w.told(CHATTER)).toEqual(['Only an Agent editor can answer this request.'])
+    // An unlinked person refused an approval keeps the approval's own wording.
+    await w.click(id, UNLINKED_USER)
+    expect(w.told(UNLINKED_USER)).toEqual([
+      'Only an Agent editor can answer this request, from a chat account linked to their console account. If that is you, link this account under Sign-in methods in your console Profile and try again.'
+    ])
     expect(decided).not.toHaveBeenCalled()
     await w.click(id, EDITOR)
     await vi.waitFor(() => expect(decided).toHaveBeenCalled())
@@ -352,6 +365,11 @@ describe('a person a restricted agent’s sharing lets only chat', () => {
     expect(setModel).not.toHaveBeenCalled()
     expect(await act('set-model', EDITOR)).toBeUndefined()
     expect(setModel).toHaveBeenCalledTimes(1)
+    // An unlinked person is told to link if they have access when refused a Stop, and keeps the editor's hint for a setting.
+    expect(await act('cancel', UNLINKED_USER)).toMatchObject({
+      text: 'You don’t have access to this agent.\nIf you have been given access, link this account under Sign-in methods in your console Profile and try again. Otherwise, ask an Agent editor.'
+    })
+    expect(await act('set-model', UNLINKED_USER)).toMatchObject({ text: expect.stringContaining(CHAT_LINK_HINT) })
     await w.store.close()
   })
 
