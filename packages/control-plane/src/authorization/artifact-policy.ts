@@ -20,6 +20,21 @@ export function artifactNotesSourceOf(agentId: string, source: SessionNotesSourc
     : { agentId, integrationId: source.integrationId, conversationId: source.conversationId, kind: source.kind }
 }
 
+/** The folders the product keeps, one of each per organization, which notes are filed into and which can only be viewed (notes.md D12). */
+export const NOTES_FOLDER_KINDS = ['notes', 'meeting-notes'] as const
+export type NotesFolderKind = (typeof NOTES_FOLDER_KINDS)[number]
+
+/** Each notes folder's name, made with its first notes (meeting-notetaker.md §6). */
+export const NOTES_FOLDER_NAMES: Record<NotesFolderKind, string> = { notes: 'Notes', 'meeting-notes': 'Meeting Notes' }
+
+/** Whether a folder's `kind` marks a folder the product keeps. */
+export const isNotesFolderKind = (kind: string | null | undefined): kind is NotesFolderKind =>
+  (NOTES_FOLDER_KINDS as readonly (string | null | undefined)[]).includes(kind)
+
+/** The folder notes from `source` are filed into: meeting notes in Meeting Notes, archive notes in Notes. */
+export const notesFolderKindOf = (source: ArtifactNotesSource): NotesFolderKind =>
+  source.kind === 'meeting' ? 'meeting-notes' : 'notes'
+
 /** Whether two notes sources name the same agent and conversation or meeting. */
 export function sameNotesSource(a: ArtifactNotesSource, b: ArtifactNotesSource): boolean {
   if (a.agentId !== b.agentId) return false

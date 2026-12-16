@@ -262,6 +262,168 @@ describe('meeting notes in the Notes list and on the notes page', () => {
   })
 })
 
+describe('the Meeting Notes folder', () => {
+  const folderOf = async (kind: string) => prisma.artifactFolder.findFirst({ where: { orgId: DEFAULT_ORG_ID, kind } })
+  const folderIdOf = async (artifactId: string) =>
+    (await prisma.artifact.findUniqueOrThrow({ where: { id: artifactId } })).folderId
+
+  it('is made with the first meeting notes only, and holds every meeting’s notes while archive notes stay in Notes', async () => {
+    const h = harness()
+    const { agent, agentId } = await agentAndSession()
+    const archive = await publish(h, agent, await archiveRun(agentId), { manifest: notesDoc('# Archive') })
+    // A meeting run that files nothing, and archive notes, make no Meeting Notes folder.
+    await meetingRun(agentId, randomUUID())
+    expect(await folderOf('meeting-notes')).toBeNull()
+
+    const meeting = await publish(h, agent, await meetingRun(agentId, randomUUID()), { manifest: notesDoc() })
+    const folder = await folderOf('meeting-notes')
+    expect(folder).toMatchObject({
+      name: 'Meeting Notes',
+      ownerIdentity: null,
+      parentId: null,
+      generalAccess: 'restricted'
+    })
+    expect(await folderIdOf(meeting.artifactId)).toBe(folder!.id)
+    expect(await folderIdOf(archive.artifactId)).toBe((await folderOf('notes'))!.id)
+
+    const other = await publish(h, agent, await meetingRun(agentId, randomUUID()), { manifest: notesDoc() })
+    expect(await folderIdOf(other.artifactId)).toBe(folder!.id)
+    expect(await prisma.artifactFolder.count({ where: { orgId: DEFAULT_ORG_ID } })).toBe(2)
+  })
+
+  it('is kept by the product like Notes: owners view it, nobody changes it, and the notes in it stay', async () => {
+    const alice = await makeUser(`meeting-folder-${randomUUID()}`, 'collaborator')
+    const { h, meeting } = await seed([alice])
+    const { agent, sessionId } = await agentAndSession()
+    const ordinary = await publish(h, agent, sessionId)
+    const folder = (await folderOf('meeting-notes'))!
+    const owner = appAs(DEFAULT_OWNER_ID, h)
+    const at = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) =>
+      owner.inject({ method, url: `${ORG}${url}`, ...(payload ? { payload } : {}) })
+
+    const mine = (await at('GET', '/artifact-folders?place=mine&parentId=root')).json() as {
+      folders: Array<{ id: string; name: string; kind: string | null }>
+    }
+    expect(mine.folders).toContainEqual(expect.objectContaining({ id: folder.id, name: 'Meeting Notes' }))
+    expect((await at('GET', `/artifact-folders/${folder.id}`)).json()).toMatchObject({
+      kind: 'meeting-notes',
+      permissions: {
+        addTo: false,
+        rename: false,
+        share: false,
+        move: false,
+        transferOwnership: false,
+        setEditorsCanShare: false,
+        delete: false
+      }
+    })
+    const listed = (await at('GET', `/artifacts?folderId=${folder.id}`)).json() as {
+      artifacts: Array<{ id: string; permissions: { move: boolean } }>
+    }
+    expect(listed.artifacts).toEqual([
+      expect.objectContaining({ id: meeting.artifactId, permissions: expect.objectContaining({ move: false }) })
+    ])
+
+    expect((await at('DELETE', `/artifact-folders/${folder.id}`)).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_DELETE_FORBIDDEN'
+    })
+    expect((await at('PATCH', `/artifact-folders/${folder.id}`, { name: 'Renamed' })).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_UPDATE_FORBIDDEN'
+    })
+    expect(
+      (await at('PUT', `/artifact-folders/${folder.id}/general-access`, { tier: 'organization' })).statusCode
+    ).toBe(403)
+    expect(
+      (
+        await at('PUT', `/artifact-folders/${folder.id}/access`, {
+          principal: { kind: 'identity', identity: `user:${alice}` },
+          role: 'viewer'
+        })
+      ).statusCode
+    ).toBe(403)
+    const elsewhere = (await at('POST', '/artifact-folders', { name: 'Elsewhere' })).json() as { id: string }
+    expect((await at('POST', `/artifact-folders/${folder.id}/move`, { parentId: elsewhere.id })).statusCode).toBe(403)
+    expect((await at('POST', '/artifact-folders', { name: 'Inside', parentId: folder.id })).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_ADD_FORBIDDEN'
+    })
+    expect((await at('POST', `/artifacts/${ordinary.artifactId}/move`, { folderId: folder.id })).statusCode).toBe(403)
+    expect((await at('POST', `/artifacts/${meeting.artifactId}/move`, { folderId: null })).json()).toMatchObject({
+      code: 'ARTIFACT_NOTES_NOT_MOVABLE'
+    })
+    expect(await prisma.artifactFolder.findUniqueOrThrow({ where: { id: folder.id } })).toMatchObject({
+      name: 'Meeting Notes',
+      parentId: null,
+      generalAccess: 'restricted'
+    })
+    expect(await prisma.artifactAccess.count({ where: { folderId: folder.id } })).toBe(0)
+    expect(await folderIdOf(meeting.artifactId)).toBe(folder.id)
+
+    // The listed member reads the notes and not the folder above them.
+    const asAlice = appAs(alice, h)
+    expect((await asAlice.inject({ method: 'GET', url: `${ORG}/artifact-folders/${folder.id}` })).statusCode).toBe(404)
+    const read = (await asAlice.inject({ method: 'GET', url: `${ORG}/artifacts/${meeting.artifactId}` })).json()
+    expect(read).toMatchObject({ folder: null })
+  })
+})
+
+describe('the Meeting Notes folder migration', () => {
+  it('moves meeting notes out of each organization’s Notes folder into a Meeting Notes folder made for it', async () => {
+    const otherOrg = `org-${randomUUID()}`
+    await prisma.org.create({ data: { id: otherOrg, slug: `other-${otherOrg.slice(4, 12)}` } })
+    const notesFolder = async (orgId: string) => {
+      const id = randomUUID()
+      await prisma.artifactFolder.create({ data: { id, orgId, name: 'Notes', kind: 'notes' } })
+      await prisma.artifactFolderPath.create({ data: { ancestorId: id, descendantId: id, depth: 0 } })
+      return id
+    }
+    const notes = async (orgId: string, notesKind: string, folderId: string | null) => {
+      const id = randomUUID()
+      await prisma.artifact.create({
+        data: {
+          id,
+          orgId,
+          title: 'Notes',
+          visibility: 'private',
+          folderId,
+          notesAgentId: randomUUID(),
+          notesIntegrationId: notesKind === 'meeting' ? null : INTEGRATION,
+          notesConversationId: randomUUID(),
+          notesKind
+        }
+      })
+      return id
+    }
+    const notesHere = await notesFolder(DEFAULT_ORG_ID)
+    const meeting = await notes(DEFAULT_ORG_ID, 'meeting', notesHere)
+    const archive = await notes(DEFAULT_ORG_ID, 'group', notesHere)
+    const movedOut = await notes(DEFAULT_ORG_ID, 'meeting', null)
+    const notesThere = await notesFolder(otherOrg)
+    const archiveThere = await notes(otherOrg, 'direct', notesThere)
+
+    await prisma.$executeRawUnsafe(
+      await readFile(
+        fileURLToPath(
+          new URL('../../prisma/migrations/20270320000000_artifact_meeting_notes_folder/migration.sql', import.meta.url)
+        ),
+        'utf8'
+      )
+    )
+
+    const made = await prisma.artifactFolder.findMany({ where: { kind: 'meeting-notes' } })
+    expect(made).toEqual([
+      expect.objectContaining({ orgId: DEFAULT_ORG_ID, name: 'Meeting Notes', ownerIdentity: null, parentId: null })
+    ])
+    expect(await prisma.artifactFolderPath.findMany({ where: { descendantId: made[0]!.id } })).toEqual([
+      { ancestorId: made[0]!.id, descendantId: made[0]!.id, depth: 0 }
+    ])
+    const folderIdOf = async (id: string) => (await prisma.artifact.findUniqueOrThrow({ where: { id } })).folderId
+    expect(await folderIdOf(meeting)).toBe(made[0]!.id)
+    expect(await folderIdOf(archive)).toBe(notesHere)
+    expect(await folderIdOf(movedOut)).toBeNull()
+    expect(await folderIdOf(archiveThere)).toBe(notesThere)
+  })
+})
+
 describe('the meeting transcript read', () => {
   const url = (artifactId: string, query = '') => `${ORG}/notes/${artifactId}/source/transcript${query}`
   const unavailable = (res: { statusCode: number; json: () => unknown }, reason: string) => {

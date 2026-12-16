@@ -978,7 +978,10 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(api.listArtifactFolders.mock.calls.length).toBeGreaterThan(calls)
   })
 
-  it('offers only Open and Copy link on the Notes folder (notes.md D12)', async () => {
+  it.each([
+    ['Notes', 'notes'],
+    ['Meeting Notes', 'meeting-notes']
+  ] as const)('offers only Open and Copy link on the %s folder (notes.md D12)', async (name, kind) => {
     const locked = {
       addTo: false,
       rename: false,
@@ -991,8 +994,8 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     api.listArtifactFolders.mockResolvedValue({
       folders: [
         folder(1, {
-          name: 'Notes',
-          kind: 'notes',
+          name,
+          kind,
           owner: null,
           viewerIsOwner: false,
           role: 'owner',

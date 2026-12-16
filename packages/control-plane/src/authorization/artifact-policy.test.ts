@@ -7,7 +7,9 @@ import {
   canRevokeArtifactShare,
   canViewArtifact,
   isArtifactOwner,
+  isNotesFolderKind,
   isNotesOfRun,
+  notesFolderKindOf,
   type ArtifactAudience,
   type ArtifactInitiator,
   type ArtifactOriginSession,
@@ -452,6 +454,16 @@ describe('notes (notes.md §5)', () => {
     expect(agentCanReachArtifact(notes, run({ notesSource: { ...source, conversationId: 'other' } }))).toBe(false)
     expect(agentCanReachArtifact(audience({}), run())).toBe(false)
     expect(isNotesOfRun(notes, run({ notesSource: null }))).toBe(false)
+  })
+})
+
+describe('notes folders (notes.md D12, meeting-notetaker.md §6)', () => {
+  it('files meeting notes in Meeting Notes and archive notes in Notes, and keeps exactly those two kinds', () => {
+    expect(notesFolderKindOf({ agentId: A1, kind: 'meeting', meetingId: 'm-1' })).toBe('meeting-notes')
+    expect(notesFolderKindOf({ agentId: A1, integrationId: A2, conversationId: 'c-1', kind: 'group' })).toBe('notes')
+    expect(notesFolderKindOf({ agentId: A1, integrationId: A2, conversationId: 'c-1', kind: 'direct' })).toBe('notes')
+    expect(['notes', 'meeting-notes'].every(isNotesFolderKind)).toBe(true)
+    expect([null, undefined, '', 'meeting', 'Notes'].some(isNotesFolderKind)).toBe(false)
   })
 })
 
