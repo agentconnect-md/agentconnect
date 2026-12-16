@@ -551,23 +551,23 @@ Mattermost onboarding tiles in the Console wizard are gated by `FEATURE_FLAGS=ma
 (`packages/web/src/lib/feature-flags.ts`, `charts/agentconnect/values.yaml` `features.mattermost: false`
 by default; existing configured bots remain manageable in Settings). Gateway `HTTPRoute`
 (`charts/agentconnect/templates/httproute.yaml`) explicitly routes `/mattermost/actions` to the
-Relay pool so interactive card clicks never 404 at the ingress gateway. The dial policy is one
-`mattermost` values block (`allowPrivateNetwork`, `internalAllowedHosts`) that the chart renders
+Relay pool so interactive card clicks never 404 at the ingress gateway. The dial policy is two
+values (`mattermost.allowPrivateNetwork` and the top-level `internalAllowedHosts`) that the chart renders
 into both the Control Plane and the daemon pool, because a bot installs through one and connects
 through the other; stating either variable in `extraEnv` is refused. The remaining knobs below
 have no chart values and go through `extraEnv`.
 
-| Knob / setting                                   | Component(s)                                | Default / value                                   | Purpose                                                                                    |
-| ------------------------------------------------ | ------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `FEATURE_FLAGS` / `features.mattermost`          | `web`, Helm `web.yaml`                      | `false` (off)                                     | Enables Mattermost install entry points in the Console.                                    |
-| `/mattermost/actions` (`MATTERMOST_ACTION_PATH`) | `relay`, Helm `httproute.yaml`              | Mounted on Relay HTTP server                      | Receives Mattermost interactive attachment button callbacks.                               |
-| `MATTERMOST_ACTION_SECRET`                       | `control-plane`, `relay`, `daemon`          | Derived from the token signing secret             | Master HMAC secret for `mm1` button callback tokens (`>= 32` chars).                       |
-| `MATTERMOST_ALLOW_PRIVATE_NETWORK`               | `control-plane`, `daemon`, `compose.yaml`   | `false` in prod / `k8s`; `true` in dev / Compose  | Allows dialing private/loopback `serverUrl` targets (link-local/IMDS remain blocked).      |
-| `AGENTCONNECT_INTERNAL_ALLOWED_HOSTS`            | `control-plane`, `daemon`, `compose.yaml`   | Empty                                             | Comma-separated internal Mattermost/OAuth hostnames allowed when private networks are off. |
-| `MATTERMOST_ALLOWED_HOSTS`                       | `daemon`                                    | Empty                                             | Daemon-only additions to the internal host list for Mattermost servers.                    |
-| `MATTERMOST_OAUTH_SERVER_URL`                    | `control-plane`, `compose.yaml`             | From Setup `logto.mattermostConnector.serverUrl`  | Binds the Mattermost OAuth realm key (`mm-<16-hex>`) for `MattermostSessionAccessService`. |
-| `LOGTO_SSRF_ALLOWED_ADDRESSES`                   | `compose.logto.yaml` / Logto                | Defaults to `AGENTCONNECT_INTERNAL_ALLOWED_HOSTS` | Permits Logto container to reach intranet Mattermost OAuth/user endpoints.                 |
-| `NODE_EXTRA_CA_CERTS`                            | `setup`, `control-plane`, `daemon`, `logto` | Unset                                             | Custom internal CA bundle path for self-signed Mattermost HTTPS certificates.              |
+| Knob / setting                                   | Component(s)                                | Default / value                                   | Purpose                                                                                                                             |
+| ------------------------------------------------ | ------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `FEATURE_FLAGS` / `features.mattermost`          | `web`, Helm `web.yaml`                      | `false` (off)                                     | Enables Mattermost install entry points in the Console.                                                                             |
+| `/mattermost/actions` (`MATTERMOST_ACTION_PATH`) | `relay`, Helm `httproute.yaml`              | Mounted on Relay HTTP server                      | Receives Mattermost interactive attachment button callbacks.                                                                        |
+| `MATTERMOST_ACTION_SECRET`                       | `control-plane`, `relay`, `daemon`          | Derived from the token signing secret             | Master HMAC secret for `mm1` button callback tokens (`>= 32` chars).                                                                |
+| `MATTERMOST_ALLOW_PRIVATE_NETWORK`               | `control-plane`, `daemon`, `compose.yaml`   | `false` in prod / `k8s`; `true` in dev / Compose  | Allows dialing private/loopback `serverUrl` targets (link-local/IMDS remain blocked).                                               |
+| `AGENTCONNECT_INTERNAL_ALLOWED_HOSTS`            | `control-plane`, `daemon`, `compose.yaml`   | Empty                                             | Comma-separated internal hostnames allowed when private networks are off (Mattermost, OAuth, other administrator-supplied servers). |
+| `MATTERMOST_ALLOWED_HOSTS`                       | `daemon`                                    | Empty                                             | Daemon-only additions to the internal host list for Mattermost servers.                                                             |
+| `MATTERMOST_OAUTH_SERVER_URL`                    | `control-plane`, `compose.yaml`             | From Setup `logto.mattermostConnector.serverUrl`  | Binds the Mattermost OAuth realm key (`mm-<16-hex>`) for `MattermostSessionAccessService`.                                          |
+| `LOGTO_SSRF_ALLOWED_ADDRESSES`                   | `compose.logto.yaml` / Logto                | Defaults to `AGENTCONNECT_INTERNAL_ALLOWED_HOSTS` | Permits Logto container to reach intranet Mattermost OAuth/user endpoints.                                                          |
+| `NODE_EXTRA_CA_CERTS`                            | `setup`, `control-plane`, `daemon`, `logto` | Unset                                             | Custom internal CA bundle path for self-signed Mattermost HTTPS certificates.                                                       |
 
 ## 9. Validation and test matrix
 
