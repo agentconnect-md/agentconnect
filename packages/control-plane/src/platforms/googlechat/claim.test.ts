@@ -203,7 +203,15 @@ async function harness(
     repos: {
       presetAgent: { get: async () => (opts.preset === false ? null : { agentId: PRESET }) },
       agent: {
-        get: async (_org: OrgId, id: AgentId) => ({ id, orgId: ORG, name: 'agentconnect', visibility: 'org' })
+        get: async (_org: OrgId, id: AgentId) => ({
+          id,
+          orgId: ORG,
+          name: 'agentconnect',
+          visibility: 'org',
+          sharedWith: [],
+          chatOnly: [],
+          orgAccess: 'edit'
+        })
       },
       user: {
         getGoogleAccountId: async () => (opts.recorded === undefined ? null : opts.recorded),
