@@ -17,6 +17,8 @@ const EDITOR = 'U-EDITOR'
 const MEMBER = 'U-MEMBER'
 /** Linked to no console account. */
 const STRANGER = 'U-STRANGER'
+/** Linked to someone the agent's sharing lets only chat. */
+const CHATTER = 'U-CHATTER'
 
 const NO_ACCESS = 'You don’t have access to this agent.'
 const UNLINKED = `${NO_ACCESS}\n${CHAT_LINK_HINT}`
@@ -97,7 +99,8 @@ function recordingHost() {
   }
 }
 
-type CpMode = 'up' | 'down'
+// 'legacy' is a control plane that predates the `access` reply.
+type CpMode = 'up' | 'down' | 'legacy'
 
 /** A started daemon with bot-a (restricted unless told otherwise) and bot-b on one Slack app, and a control plane that knows who edits bot-a. */
 async function world(opts: { access?: 'conversation' | 'restricted' } = {}) {
@@ -138,9 +141,10 @@ async function world(opts: { access?: 'conversation' | 'restricted' } = {}) {
     const userId = payload.verify!.userId
     asked.push(userId)
     if (mode === 'down') throw new Error('control plane unreachable')
+    const access = mode === 'legacy' ? {} : { access: editors.has(userId) || userId === CHATTER }
     return editors.has(userId)
-      ? { requestId: payload.requestId, allowed: true }
-      : { requestId: payload.requestId, allowed: false, linked: userId !== STRANGER }
+      ? { requestId: payload.requestId, allowed: true, ...access }
+      : { requestId: payload.requestId, allowed: false, linked: userId !== STRANGER, ...access }
   })
   // Every other control-plane call the ingress makes is a no-op here.
   daemon.cpClient = new Proxy(
@@ -161,6 +165,7 @@ async function world(opts: { access?: 'conversation' | 'restricted' } = {}) {
     told,
     said,
     cpDown: () => (mode = 'down'),
+    cpLegacy: () => (mode = 'legacy'),
     stop: async () => await daemon.stop()
   }
 }
@@ -331,8 +336,13 @@ describe('an agent that answers only people with access', () => {
     const w = await world()
     const plan = { agentId: 'bot-a', platform: 'slack', channel: 'C1', integrationId: 'int-a' }
     const row = (sender: string, ts: string) => ({ channel: 'C1', ts, sender, text: 'hi' })
-    const kept = await w.daemon.chatAccessContext(plan, [row(MEMBER, '1.1'), row(EDITOR, '1.2'), row('bot-b', '1.3')])
-    expect(kept.map((r: { sender: string }) => r.sender)).toEqual([EDITOR, 'bot-b'])
+    const kept = await w.daemon.chatAccessContext(plan, [
+      row(MEMBER, '1.1'),
+      row(EDITOR, '1.2'),
+      row('bot-b', '1.3'),
+      row(CHATTER, '1.6')
+    ])
+    expect(kept.map((r: { sender: string }) => r.sender)).toEqual([EDITOR, 'bot-b', CHATTER])
     // A platform that matches people by a cross-app id holds none on the row.
     const lark = await w.daemon.chatAccessContext({ ...plan, platform: 'feishu' }, [row(EDITOR, '1.4')])
     expect(lark).toEqual([])
@@ -496,6 +506,87 @@ describe('an agent that answers only people with access', () => {
     const call = { callFrom: 'bot-b', hopCount: 1, deliveryId: 'd-1', platformOrigin: true }
     void w.daemon.dispatch('bot-a', slack('UBOTB', 'from a peer agent', { bot: true }), 'int-a', undefined, call)
     await vi.waitFor(() => expect(w.host.saw('bot-a', 'from a peer agent')).toBe(true), WAIT)
+    await w.stop()
+  })
+})
+
+describe('a person the agent’s sharing lets only chat', () => {
+  it('is answered on a mention and in a direct message', async () => {
+    const w = await world()
+    await w.daemon.onInboundOutcome(slack(CHATTER, '<@UBOTA> a chat-only ask', { mention: ['UBOTA'] }), ['int-a'])
+    await w.daemon.onInboundOutcome(slack(CHATTER, 'a chat-only DM', { dm: true }), ['int-a'])
+    await vi.waitFor(() => expect(w.host.saw('bot-a', 'a chat-only ask')).toBe(true), WAIT)
+    await vi.waitFor(() => expect(w.host.saw('bot-a', 'a chat-only DM')).toBe(true), WAIT)
+    expect(w.conn.postEphemeral).not.toHaveBeenCalled()
+    expect(w.said()).toEqual([])
+    // One answer serves every check for that person.
+    expect(w.asked).toEqual([CHATTER])
+    await w.stop()
+  })
+
+  it('steers a running turn, and its thread message is kept by the turn’s refresh', async () => {
+    const w = await world()
+    w.host.steering = true
+    const release = w.host.hold()
+    const opener = slack(EDITOR, '<@UBOTA> long job', { mention: ['UBOTA'] })
+    await w.daemon.onInboundOutcome(opener, ['int-a'])
+    await vi.waitFor(() => expect(w.host.saw('bot-a', 'long job')).toBe(true), WAIT)
+    await w.daemon.onInboundOutcome(
+      slack(CHATTER, '<@UBOTA> chat-only steer', { mention: ['UBOTA'], thread: opener.thread }),
+      ['int-a']
+    )
+    await vi.waitFor(() => expect(w.host.steered.some((t) => t.includes('chat-only steer'))).toBe(true), WAIT)
+    release()
+    await w.stop()
+  })
+
+  it('queues behind a running turn and its message reaches the replacement prompt', async () => {
+    const w = await world()
+    const release = w.host.hold()
+    const opener = slack(EDITOR, '<@UBOTA> long job', { mention: ['UBOTA'] })
+    await w.daemon.onInboundOutcome(opener, ['int-a'])
+    await vi.waitFor(() => expect(w.host.saw('bot-a', 'long job')).toBe(true), WAIT)
+    await w.daemon.onInboundOutcome(
+      slack(CHATTER, '<@UBOTA> chat-only follow-up', { mention: ['UBOTA'], thread: opener.thread }),
+      ['int-a']
+    )
+    release()
+    await vi.waitFor(() => expect(w.host.saw('bot-a', 'chat-only follow-up')).toBe(true), WAIT)
+    await settle()
+    expect(w.host.prompts[1]!.text).toContain('(new thread messages)')
+    expect(w.conn.postEphemeral).not.toHaveBeenCalled()
+    await w.stop()
+  })
+
+  it('may `!stop` the agent', async () => {
+    const w = await world()
+    const release = w.host.hold()
+    await w.daemon.onInboundOutcome(slack(EDITOR, 'a long private job', { dm: true, thread: 'T8' }), ['int-a'])
+    await vi.waitFor(() => expect(w.host.saw('bot-a', 'a long private job')).toBe(true), WAIT)
+    await w.daemon.onInboundOutcome(slack(CHATTER, '!stop', { dm: true, thread: 'T8' }), ['int-a'])
+    await vi.waitFor(
+      () =>
+        expect(w.conn.postMessage).toHaveBeenCalledWith(
+          'D1',
+          expect.stringContaining('Stopped'),
+          'T8',
+          expect.anything()
+        ),
+      WAIT
+    )
+    expect(w.said()).toEqual([])
+    release()
+    await w.stop()
+  })
+
+  it('is refused by a control plane that predates the access reply, which keeps editors only', async () => {
+    const w = await world()
+    w.cpLegacy()
+    await w.daemon.onInboundOutcome(slack(CHATTER, '<@UBOTA> before the roles', { mention: ['UBOTA'] }), ['int-a'])
+    await vi.waitFor(() => expect(w.told(CHATTER)).toEqual([NO_ACCESS]), WAIT)
+    await w.daemon.onInboundOutcome(slack(EDITOR, '<@UBOTA> an editor still', { mention: ['UBOTA'] }), ['int-a'])
+    await vi.waitFor(() => expect(w.host.saw('bot-a', 'an editor still')).toBe(true), WAIT)
+    expect(w.host.saw('bot-a', 'before the roles')).toBe(false)
     await w.stop()
   })
 })

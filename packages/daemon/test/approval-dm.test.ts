@@ -121,6 +121,7 @@ async function world(over?: {
     placeExternal: () => false,
     chatEditorsOnly: () => false,
     chatActor: async () => 'allowed' as const,
+    chatAccessActor: async () => 'allowed' as const,
     servesComputerApprovers: () => over?.computers === true,
     computerActor: async () => 'unavailable' as const
   }

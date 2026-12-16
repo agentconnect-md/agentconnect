@@ -196,6 +196,12 @@ export interface PermissionCoreHost {
     integrationId: string | undefined,
     actor: InteractionActor | undefined
   ): Promise<ChatActorVerdict>
+  /** Whether this person may talk to an agent that answers only people with access: either role, by the same cached answer (§14.12). */
+  chatAccessActor(
+    agentId: string,
+    integrationId: string | undefined,
+    actor: InteractionActor | undefined
+  ): Promise<ChatActorVerdict>
   /** Whether the CP answers approval routes by a Computer's allowed members (`computer-approvers-v1`). */
   servesComputerApprovers(): boolean
   /** Whether this chat member is one of the Computer's allowed members, by their linked identity; fails closed. */
@@ -3695,18 +3701,26 @@ export class PermissionCoordinator {
     const card = rec.card
     if (card.surface !== 'chat' || !chatRestricted(this.host.agents().get(rec.agentId))) return undefined
     return (async () => {
-      const verdict = actor?.isBot
-        ? 'not-editor'
-        : await this.host.chatActor(rec.agentId, card.place?.integrationId, actor)
+      const verdict = actor?.isBot ? 'not-editor' : await this.cardAnswererVerdict(rec, actor)
       if (verdict === 'allowed') return undefined
       this.host.logSessionAction('permission:elicit (refused)', rec.sessionId, actor)
       if (!actor) return { handBack: undefined }
-      const text = chatAccessRefusalText(verdict)
+      // An approval keeps its own refusal; a question refuses someone without access to the agent.
+      const text =
+        rec.kind === 'elicitation' ? this.chatRefusal(rec, verdict, card.facet) : chatAccessRefusalText(verdict)
       // A surface that cannot reach the tapper from the card hands the words back to the tap's own ingress.
       if (!card.facet.tellPrivately) return { handBack: text }
       card.facet.tellPrivately(card, actor.userId, text)
       return { handBack: undefined }
     })()
+  }
+
+  /** Who may answer a restricted agent's card: an approval only an editor, a question anyone with access in either role (§14.12). */
+  private async cardAnswererVerdict(rec: CardRequest, actor: InteractionActor | undefined): Promise<ChatActorVerdict> {
+    const integrationId = rec.card.place?.integrationId
+    return rec.kind === 'elicitation'
+      ? await this.host.chatActor(rec.agentId, integrationId, actor)
+      : await this.host.chatAccessActor(rec.agentId, integrationId, actor)
   }
 
   /** Offer a typed reply to its conversation's live cards (per card, anyone who sees it); true ⇒ it was an answer, never a prompt. */
@@ -3725,7 +3739,7 @@ export class PermissionCoordinator {
       if (chatRestricted(this.host.agents().get(rec.agentId))) {
         const actor = reply.actor
         if (!actor || actor.isBot) continue
-        if ((await this.host.chatActor(rec.agentId, card.place?.integrationId, actor)) !== 'allowed') continue
+        if ((await this.cardAnswererVerdict(rec, actor)) !== 'allowed') continue
       }
       const claimed = card.facet.claimReply(card, { requestId, params: rec.params, form }, reply)
       if (!claimed) continue

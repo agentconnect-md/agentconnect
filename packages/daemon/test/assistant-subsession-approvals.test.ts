@@ -188,6 +188,7 @@ async function world(
     chatEditorsOnly: () => over.editors !== undefined,
     chatActor: async (_agentId, _integrationId, actor) =>
       !over.editors || over.editors.includes(actor?.userId ?? '') ? 'allowed' : 'not-editor',
+    chatAccessActor: async () => 'allowed' as const,
     servesComputerApprovers: () => over.computers === true,
     computerActor: async () => 'unavailable' as const
   }

@@ -144,8 +144,9 @@ An agent's sharing sets who it answers in a conversation it is turned on in, und
 
 - **Everyone in the conversation** (the default): anyone who can post there, as the
   conversation's trigger allows.
-- **Only people with access**: only the people who can edit the agent, recognized by the chat
-  account they linked under Sign-in methods in their console Profile. This holds in every
+- **Only people with access**: only the people the agent's sharing gives access to, whether they
+  can edit it or only chat with it, recognized by the chat account they linked under Sign-in
+  methods in their console Profile. This holds in every
   conversation on every platform: channels, group chats and direct messages, whether or not the
   organization syncs that platform's permissions.
 
@@ -160,7 +161,7 @@ where the reply would have gone; a direct message is answered in it:
 
 | Why                                                                                                           | They are told                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Their linked account cannot edit the agent                                                                    | "You don’t have access to this agent."                                                                           |
+| Their linked account has no access to the agent                                                               | "You don’t have access to this agent."                                                                           |
 | Their chat account is linked to no console account                                                            | The same, then how to link it, as a refused chat action says.                                                    |
 | Who they are cannot be checked (the Control Plane is out of reach, or the platform does not say who they are) | That who they are can't be checked right now, so the agent can't answer them here, and to try again in a moment. |
 
@@ -216,9 +217,10 @@ Who counts as "people" depends on whether the product can tell who someone is:
   sync changes who may act from then on; settings already changed from chat stay.
 - **A platform without that sync**: anyone who can talk to the agent in that conversation.
 - **An agent set to answer only people with access** ("Who an agent answers in chat"), on every
-  platform, synced or not: only its editors, recognized and refused exactly as on a synced
-  platform. Its approvals, settings changes, proposal answers, capability declines, Stop and output
-  controls, and answers to its questions are all taken from them alone.
+  platform, synced or not, people are recognized and refused exactly as on a synced platform.
+  Talking to it, stopping it, its output control, answers to its questions, proposal answers and
+  capability declines are taken from anyone with access, whether they can edit it or only chat
+  with it. Its approvals, settings changes and schedule changes are taken only from its editors.
 - **Webchat** always knows who someone is: the agent's editors, and at the second and third
   levels also the conversation's owner, even one whose role only lets them view. The owner
   answers the conversation's approvals in the conversation, each at the agent turn that asked
@@ -233,9 +235,10 @@ The agent's scheduled tasks, the console's Schedules, are settings in this sense
 Only a person's own message can have the agent change one, so a turn no person is behind,
 such as a schedule's run, a hook, another agent's message or a task's report, changes none, and
 every person whose message the turn answers must be allowed. Where the product can tell who someone
-is, on a synced platform and in webchat, changing or deleting an existing scheduled task also needs
-the console's own permission to edit it, so one shared with Selected people changes only for them;
-creating one needs only the level. A refused change says who may change scheduled tasks and that
+is, on a synced platform and in webchat, each such person must also be able to edit the agent, to
+create a scheduled task as to change one, and changing or deleting an existing scheduled task also
+needs the console's own permission to edit it, so one shared with Selected people changes only for
+them. A refused change says who may change scheduled tasks and that
 they can in the console's Schedules, and tells someone linked to no console account how to link one.
 Below the third level the agent only lists its scheduled tasks, and tells people to change them in
 the console.
@@ -286,10 +289,10 @@ Three things are outside this setting:
 
 - A proposal from an assistant-mode follow-up's check. Approving it is the same as asking the agent
   there, so whoever could ask there may approve it ("Assistant-mode proposals"); for an agent that
-  answers only people with access, that is only them.
+  answers only people with access, that is anyone with access, in either role.
 - Stopping a turn, which follows the `!stop` sender rule. Stopping a delegated task is the
   decision of the conversation that delegated it ("Tasks"). An agent that answers only people with
-  access takes a stop from them alone.
+  access takes a stop from anyone with access, in either role.
 - Letting the bot join a public channel, which only a person behind the turn answers ("Joining a
   public channel").
 
