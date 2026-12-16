@@ -1570,6 +1570,8 @@ export interface CreateAgentInput {
   /** Initial visibility (absent ⇒ 'org'); sharedWith is intersected with org members. */
   visibility?: ResourceVisibility
   sharedWith?: string[]
+  /** Who it answers in a conversation (absent ⇒ 'conversation'); a 409 CHAT_ACCESS_UNSUPPORTED creates nothing. */
+  chatAccess?: AgentChatAccess
   /** Initial agent-call policy (absent ⇒ the organization's default); allowedCallerAgentIds is
    *  intersected with visible same-org peers and only bites when 'selected'. */
   callPolicy?: AgentCallPolicy
@@ -5585,6 +5587,9 @@ export async function moveAgent(
 
 // Set an agent's visibility + share set (PUT /agents/:id/sharing). Separate from the
 // content PATCH; gated server-side by canManageSharing.
+/** The create refusal when the chosen daemon cannot restrict who the agent answers in chat. */
+export const CHAT_ACCESS_UNSUPPORTED = 'CHAT_ACCESS_UNSUPPORTED'
+
 export async function updateAgentSharing(agentId: string, body: AgentSharingInput): Promise<Agent> {
   return agentFromDto(await apiPut<AgentDto>(`${orgBase()}/agents/${encodeURIComponent(agentId)}/sharing`, body))
 }

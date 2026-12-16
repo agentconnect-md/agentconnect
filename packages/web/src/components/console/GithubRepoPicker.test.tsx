@@ -32,6 +32,7 @@ vi.mock('@/lib/data-context', () => ({
     daemons: [],
     agents: [],
     members: [],
+    serviceAccounts: [],
     memberSets: [],
     orgSetIds: new Set<string>()
   })

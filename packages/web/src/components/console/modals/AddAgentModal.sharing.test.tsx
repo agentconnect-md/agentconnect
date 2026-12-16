@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  createAgent: vi.fn(async (_input: Record<string, unknown>) => 'agent-new'),
+  createAgent: vi.fn(async (_input: Record<string, unknown>): Promise<string> => 'agent-new'),
+  onClose: vi.fn(),
   saveAgentSharing: vi.fn(async (_id: string, _body: Record<string, unknown>) => undefined),
   daemon: {
     daemonId: 'd1',
@@ -47,6 +48,7 @@ vi.stubGlobal(
 )
 
 const AddAgentModal = (await import('./AddAgentModal')).default
+const { ApiError } = await import('@/lib/api')
 
 let root: Root | undefined
 let host: HTMLDivElement | undefined
@@ -57,13 +59,14 @@ afterEach(async () => {
   root = undefined
   mocks.createAgent.mockClear()
   mocks.saveAgentSharing.mockReset()
+  mocks.onClose.mockReset()
 })
 
 async function open() {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  await act(async () => root!.render(<AddAgentModal onClose={() => undefined} />))
+  await act(async () => root!.render(<AddAgentModal onClose={mocks.onClose} />))
   const name = host.querySelector<HTMLInputElement>('input.inp.mn')!
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
   await act(async () => {
@@ -86,40 +89,44 @@ it('draws the sharing controls inline in one bordered block, with no Copy link',
   expect(host!.textContent).not.toContain('Copy link')
 })
 
-it('creates the agent and saves nothing more while In chat keeps its default', async () => {
+const pickOnlyPeopleWithAccess = async () => {
+  await act(async () => block().querySelector<HTMLButtonElement>('[data-share-menu="chat"]')!.click())
+  await frame()
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-share-choice="restricted"]')!.click())
+}
+
+it('leaves In chat out of the create body while it keeps its default', async () => {
   await open()
   await act(async () => create().click())
-  await vi.waitFor(() => expect(mocks.createAgent).toHaveBeenCalled())
+  await vi.waitFor(() => expect(mocks.onClose).toHaveBeenCalled())
   expect(mocks.createAgent.mock.calls[0]![0]).not.toHaveProperty('chatAccess')
   expect(mocks.saveAgentSharing).not.toHaveBeenCalled()
 })
 
-it('creates the agent, then sends In chat through the sharing endpoint', async () => {
+it('sends In chat in the create body, with no second call', async () => {
   await open()
-  await act(async () => block().querySelector<HTMLButtonElement>('[data-share-menu="chat"]')!.click())
-  await frame()
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-share-choice="restricted"]')!.click())
-  expect(mocks.saveAgentSharing).not.toHaveBeenCalled()
+  await pickOnlyPeopleWithAccess()
   await act(async () => create().click())
-  await vi.waitFor(() => expect(mocks.saveAgentSharing).toHaveBeenCalled())
-  expect(mocks.saveAgentSharing).toHaveBeenCalledWith('agent-new', {
-    visibility: 'org',
-    sharedWith: [],
-    chatAccess: 'restricted'
-  })
+  await vi.waitFor(() => expect(mocks.onClose).toHaveBeenCalled())
+  expect(mocks.createAgent).toHaveBeenCalledOnce()
+  expect(mocks.createAgent.mock.calls[0]![0]).toMatchObject({ chatAccess: 'restricted' })
+  expect(mocks.saveAgentSharing).not.toHaveBeenCalled()
 })
 
-it('keeps the created agent when In chat is refused, and retries only that on Create', async () => {
-  mocks.saveAgentSharing.mockRejectedValueOnce(new Error('In chat restriction is not available for this agent yet.'))
+it('shows a 409 refusal of In chat on create and keeps the form as it was', async () => {
+  const message = 'Only people with access is not available on this daemon yet.'
+  mocks.createAgent.mockRejectedValueOnce(new ApiError(message, 409, 'CHAT_ACCESS_UNSUPPORTED'))
   await open()
-  await act(async () => block().querySelector<HTMLButtonElement>('[data-share-menu="chat"]')!.click())
-  await frame()
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-share-choice="restricted"]')!.click())
+  await pickOnlyPeopleWithAccess()
   await act(async () => create().click())
-  await vi.waitFor(() =>
-    expect(host!.textContent).toContain('In chat restriction is not available for this agent yet.')
-  )
+  await vi.waitFor(() => expect(host!.textContent).toContain(message))
+  expect(mocks.onClose).not.toHaveBeenCalled()
+  expect(mocks.saveAgentSharing).not.toHaveBeenCalled()
+  expect(block().querySelector('[data-share-menu="chat"]')?.textContent).toBe('Only people with access')
+  expect(host!.querySelector<HTMLInputElement>('input.inp.mn')!.value).toBe('example-agent')
+  // Create again sends the whole form again.
   await act(async () => create().click())
-  await vi.waitFor(() => expect(mocks.saveAgentSharing).toHaveBeenCalledTimes(2))
-  expect(mocks.createAgent).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(mocks.onClose).toHaveBeenCalled())
+  expect(mocks.createAgent).toHaveBeenCalledTimes(2)
+  expect(mocks.createAgent.mock.calls[1]![0]).toMatchObject({ name: 'example-agent', chatAccess: 'restricted' })
 })

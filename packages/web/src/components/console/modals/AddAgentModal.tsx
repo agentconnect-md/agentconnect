@@ -48,6 +48,8 @@ import { addAgentDaemonChoice } from './add-agent-daemon-choice'
 import { addAgentDraftSeed } from './add-agent-draft'
 import type { AgentSetupDraft } from '@agentconnect.md/protocol/mcp-app'
 import {
+  ApiError,
+  CHAT_ACCESS_UNSUPPORTED,
   fetchGithubBranches,
   fetchGithubInstallations,
   fetchGithubInstallUrl,
@@ -170,7 +172,7 @@ export default function AddAgentModal({
 }) {
   const fid = useId()
   const t = useTranslations('Agents.dialog')
-  const { createAgent, saveAgentSharing, daemons, agents, memberSets } = useConsoleData()
+  const { createAgent, daemons, agents, memberSets } = useConsoleData()
   // Read once: a draft is the form's starting point, and re-seeding on a later render would undo
   // whatever the reader had already typed over it.
   const [seed] = useState(() => addAgentDraftSeed(draft))
@@ -285,8 +287,6 @@ export default function AddAgentModal({
   const [secretRows, setSecretRows] = useState<SecretDraft[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  // An agent created whose In chat setting did not save yet; submitting again retries only that.
-  const [created, setCreated] = useState<string | null>(null)
   const [activeSection, setActiveSection] = useState<SectionId>('basics')
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sectionRefs = useRef(new Map<SectionId, HTMLElement>())
@@ -773,28 +773,7 @@ export default function AddAgentModal({
     picked?.installationId
   ])
 
-  // In chat is set on the sharing endpoint, after the create.
-  const saveChatAccess = (id: string) =>
-    saveAgentSharing(id, {
-      visibility: sharing.visibility,
-      sharedWith: sharing.sharedWith,
-      chatAccess: sharing.chatAccess
-    })
-
   const submit = async () => {
-    if (created) {
-      if (busy) return
-      setBusy(true)
-      setErr(null)
-      try {
-        await saveChatAccess(created)
-        onClose()
-      } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e))
-        setBusy(false)
-      }
-      return
-    }
     // The name input sanitizes as you type, so finalize only trims a trailing
     // hyphen. An empty name falls back to a slug derived from the display name
     // ("Deploy Bot" → deploy-bot) — a non-latin display name derives nothing,
@@ -986,6 +965,8 @@ export default function AddAgentModal({
         ...(sharing.visibility === 'restricted' || sharing.sharedWith.length > 0
           ? { visibility: sharing.visibility, sharedWith: sharing.sharedWith }
           : {}),
+        // In chat is stored with the create, so a refusal leaves nothing half-saved.
+        ...(sharing.chatAccess !== 'conversation' ? { chatAccess: sharing.chatAccess } : {}),
         // Preserve the choices shown in this form even if the organization default
         // changes concurrently. The CP intersects selected lists with visible peers.
         callPolicy,
@@ -994,21 +975,12 @@ export default function AddAgentModal({
         allowedTargetAgentIds: outboundPolicy === 'selected' ? allowedTargets : []
       })
       onCreated?.({ id, name: slug })
-      if (sharing.chatAccess !== 'conversation') {
-        try {
-          await saveChatAccess(id)
-        } catch (e) {
-          setCreated(id)
-          setErr(e instanceof Error ? e.message : String(e))
-          setBusy(false)
-          return
-        }
-      }
       onClose()
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      // The CP replies 409 when (org, name) is already taken.
-      const reason = msg.includes('409') ? t('errors.nameExists', { name: slug }) : msg
+      // The CP replies 409 when (org, name) is already taken; a chat access refusal says why itself.
+      const chatRefused = e instanceof ApiError && e.code === CHAT_ACCESS_UNSUPPORTED
+      const reason = !chatRefused && msg.includes('409') ? t('errors.nameExists', { name: slug }) : msg
       setErr(reason)
       onFailed?.(reason)
       setBusy(false)
