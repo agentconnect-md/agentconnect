@@ -116,7 +116,7 @@ async function render(): Promise<HTMLDivElement> {
   return host
 }
 
-const PAUSED_TEXT = 'Paused: the agent could not start a session'
+const PAUSED_TEXT = 'Paused: the agent couldn’t start a session'
 // The strip carries when it was paused as its tooltip.
 const notices = (scope: HTMLElement) =>
   [...scope.querySelectorAll<HTMLElement>('[title^="Paused "]')].filter((el) => el.textContent?.includes(PAUSED_TEXT))
