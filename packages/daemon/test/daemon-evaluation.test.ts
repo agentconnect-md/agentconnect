@@ -811,6 +811,22 @@ describe('managed memory auto-distillation runtime support (#653)', () => {
     }
   })
 
+  it("keeps a qwen-code extraction session in plan, which its launch's --allowed-tools lets the bridge tools through", async () => {
+    const { host, daemon } = distillHost({
+      usesMetaSystemPrompt: false,
+      modes: ['plan', 'default', 'auto-edit', 'auto', 'yolo', 'bubble'],
+      runtimeArgs: ['@qwen-code/qwen-code@0.30.3', '--acp']
+    })
+    await daemon.start()
+    try {
+      await expect((daemon as any).runMemoryExtraction(AGENT_ID, 'DISTILL THIS')).resolves.toBe('{"memories":[]}')
+      expect(host.setSessionPermissionMode).toHaveBeenCalledWith('distill-session-1', 'plan')
+      expect(host.setSessionPermissionMode).toHaveBeenCalledTimes(1)
+    } finally {
+      await daemon.stop()
+    }
+  })
+
   it('releases the bridge token when creation fails before a session exists', async () => {
     const { host, daemon } = distillHost({ usesMetaSystemPrompt: false })
     host.newSession.mockRejectedValueOnce(new Error('session creation failed'))

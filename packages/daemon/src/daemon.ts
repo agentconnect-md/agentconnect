@@ -743,6 +743,7 @@ import { isNotesCoordinate, notesPermissionMode, notesTools } from './notes/scop
 import { NotesWatch, notesServed } from './notes/watch.js'
 import { NotesRuns } from './notes/run.js'
 import { applyOpenCodeReadOnlyMode } from './runtime-defs/opencode-runtime.js'
+import { withQwenPlanPassTools } from './runtime-defs/qwen-runtime.js'
 import {
   DREAM_MODEL_READABLE_CREDENTIALS_REASON,
   DreamRunner,
@@ -10839,7 +10840,8 @@ export class Daemon {
         }
       }
       launch = assembled.launch
-      launchRuntime = assembled.runtime
+      // qwen-code's plan mode refuses a tool that would ask before ACP sees it, so a qwen launch pre-allows the daemon's own by name.
+      launchRuntime = withQwenPlanPassTools(target, assembled.runtime)
       if (this.credentialProxy && !localProxyRoute && (proxied || guestCodehost)) {
         const cli = codeHostCliLaunch({
           hosts: this.credentialProxyHosts(agent.id),
