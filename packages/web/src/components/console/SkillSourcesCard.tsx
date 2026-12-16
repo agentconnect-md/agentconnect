@@ -3,6 +3,7 @@
 // Skills library card: Git sources (shared-skills.md; GitHub, Git URL or skills.sh import) and managed bundles, with "private" and "trusted by URL" badges.
 
 import { useId, useRef, useState } from 'react'
+import { Field } from '@/components/ui/Field'
 import useSWR, { useSWRConfig } from 'swr'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
@@ -372,22 +373,18 @@ export function CreateSkillSourceModal({
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
-          <div className="fld">
-            <label className="fldlbl" htmlFor={`${fid}-source`}>
-              {t('source')}
-            </label>
-            <input
-              id={`${fid}-source`}
-              className="inp mn"
-              placeholder={formT('sourcePlaceholder')}
-              value={source}
-              onChange={(e) => setSource(e.target.value)}
-              autoFocus
-            />
-            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-              {t('sourceHint')}
-            </span>
-          </div>
+          <Field label={t('source')} hint={t('sourceHint')}>
+            {(control) => (
+              <input
+                {...control}
+                className="inp mn"
+                placeholder={formT('sourcePlaceholder')}
+                value={source}
+                onChange={(e) => setSource(e.target.value)}
+                autoFocus
+              />
+            )}
+          </Field>
           <div className="fld">
             <label className="fldlbl" htmlFor={`${fid}-name`}>
               {t('name')}
@@ -775,15 +772,11 @@ function EditSkillSourceModal({ source: s, onClose }: { source: SkillSourceDto; 
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
-          <div className="fld">
-            <label className="fldlbl" htmlFor={`${fid}-source`}>
-              {t('source')}
-            </label>
-            <input id={`${fid}-source`} className="inp mn" value={source} onChange={(e) => setSource(e.target.value)} />
-            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-              {t('nameLocked')}
-            </span>
-          </div>
+          <Field label={t('source')} hint={t('nameLocked')}>
+            {(control) => (
+              <input {...control} className="inp mn" value={source} onChange={(e) => setSource(e.target.value)} />
+            )}
+          </Field>
           <div className="grid grid-cols-2 gap-[14px]">
             <div className="fld">
               <label className="fldlbl" htmlFor={`${fid}-ref`}>

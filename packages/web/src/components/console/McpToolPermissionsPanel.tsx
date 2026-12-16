@@ -1,7 +1,7 @@
 'use client'
 
 import { Segmented } from '@/components/ui/Segmented'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
 import {
   deleteAgentMcpToolPolicy,
@@ -545,6 +545,7 @@ function ManualTools({
   const t = useTranslations('Agents.detail.toolPermissions')
   const [draft, setDraft] = useState('')
   const [err, setErr] = useState<string | null>(null)
+  const errId = useId()
   const add = () => {
     const name = draft.trim()
     if (!name) return
@@ -605,6 +606,8 @@ function ManualTools({
             value={draft}
             placeholder={t('manualPlaceholder')}
             aria-label={t('manualTitle')}
+            aria-describedby={err ? errId : undefined}
+            aria-invalid={err ? true : undefined}
             disabled={disabled}
             onChange={(event) => {
               setDraft(event.target.value)
@@ -616,7 +619,11 @@ function ManualTools({
           </Button>
         </form>
       )}
-      {err && <span className="font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</span>}
+      {err && (
+        <span id={errId} className="font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+          {err}
+        </span>
+      )}
     </div>
   )
 }

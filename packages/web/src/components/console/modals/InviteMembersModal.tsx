@@ -6,7 +6,8 @@
 // time they sign in with SSO; an existing user gains access immediately.
 
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
-import { useId, useState } from 'react'
+import { Field } from '@/components/ui/Field'
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { addMember, ApiError, type MemberRole } from '@/lib/api'
@@ -19,7 +20,6 @@ const dotOff =
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function InviteMembersModal({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
-  const fid = useId()
   const t = useTranslations('Settings.members.inviteDialog')
   const [role, setRole] = useState<MemberRole>('collaborator')
   const [raw, setRaw] = useState('')
@@ -72,23 +72,19 @@ export default function InviteMembersModal({ onClose, onAdded }: { onClose: () =
         {t('title')}
       </DialogHeader>
       <div className="modalbody">
-        <div className="fld">
-          <label className="fldlbl" htmlFor={`${fid}-email-addresses`}>
-            {t('emailAddresses')}
-          </label>
-          <div className="inp">
-            <input
-              id={`${fid}-email-addresses`}
-              className="mono min-w-0 flex-1 border-0 bg-transparent font-[inherit] normal-nums text-[12.5px] outline-none"
-              value={raw}
-              onChange={(e) => setRaw(e.target.value)}
-              placeholder={t('emailPlaceholder')}
-            />
-          </div>
-          <span className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-            {t('emailHelp')}
-          </span>
-        </div>
+        <Field label={t('emailAddresses')} hint={t('emailHelp')}>
+          {(control) => (
+            <div className="inp">
+              <input
+                {...control}
+                className="mono min-w-0 flex-1 border-0 bg-transparent font-[inherit] normal-nums text-[12.5px] outline-none"
+                value={raw}
+                onChange={(e) => setRaw(e.target.value)}
+                placeholder={t('emailPlaceholder')}
+              />
+            </div>
+          )}
+        </Field>
         <div className="fldlbl mx-0 mt-[18px] mb-2">{t('role')}</div>
         <RadioGroup value={role} aria-label={t('role')} className="flex flex-col gap-[10px]">
           {roleTiles.map((tile) => {

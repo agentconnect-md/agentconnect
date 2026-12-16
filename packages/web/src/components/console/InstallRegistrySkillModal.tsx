@@ -14,6 +14,7 @@
 // persists anything — the create at the end is the only write.
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Field } from '@/components/ui/Field'
 import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import { useProfile } from '@/lib/profile'
@@ -188,25 +189,24 @@ export function InstallRegistrySkillModal({
                 {t('change')}
               </button>
             </div>
-            <div className="fld">
-              <label className="fldlbl" htmlFor={`${fid}-name-in-library`}>
-                {t('nameInLibrary')}
-              </label>
-              <input
-                id={`${fid}-name-in-library`}
-                className="inp mn"
-                value={name}
-                maxLength={64}
-                onChange={(e) => setName(e.target.value)}
-              />
-              <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-                {t.rich('installHint', {
-                  command: () => (
-                    <span className="mono">{t('installCommand', { source: picked.source, skill: picked.name })}</span>
-                  )
-                })}
-              </span>
-            </div>
+            <Field
+              label={t('nameInLibrary')}
+              hint={t.rich('installHint', {
+                command: () => (
+                  <span className="mono">{t('installCommand', { source: picked.source, skill: picked.name })}</span>
+                )
+              })}
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  className="inp mn"
+                  value={name}
+                  maxLength={64}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              )}
+            </Field>
             <VisibilityField value={sharing} onChange={setSharing} />
           </div>
         ) : (

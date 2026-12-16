@@ -1,6 +1,7 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
 import { useEffect, useState } from 'react'
+import { Field } from '@/components/ui/Field'
 import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import { getDaemonLifecycleOp, type DaemonLifecycleOpDto } from '@/lib/api'
@@ -162,32 +163,38 @@ export default function DaemonLifecycleModal({
                   })}
                 </div>
               ) : (
-                <div className="fld">
-                  <span className="fldlbl">{t('targetVersion')}</span>
-                  <div className="inp relative">
-                    <span className="mono truncate text-[12.5px] text-(--text-primary)">{version}</span>
-                    <Icon name="chevron-down" size={15} color="var(--text-tertiary)" className="ml-auto" />
-                    <select
-                      value={version}
-                      onChange={(e) => setVersion(e.target.value)}
-                      className="absolute inset-0 cursor-pointer opacity-0"
-                      aria-label={t('targetVersion')}
-                    >
-                      {options.map((v) => (
-                        <option key={v} value={v}>
-                          {v}
-                          {v === daemon.latestVersion ? ` (latest ${daemon.releaseChannel})` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {disablesAutoUpgrade && (
-                    <span className="mt-2 flex items-start gap-[6px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-secondary)">
-                      <Icon name="info" size={13} color="var(--text-tertiary)" className="mt-[2px] flex-none" />
-                      {t('downgradeDisablesAutoUpgrade')}
-                    </span>
+                <Field
+                  label={t('targetVersion')}
+                  hint={
+                    disablesAutoUpgrade && (
+                      <span className="inline-flex items-start gap-[6px]">
+                        <Icon name="info" size={13} className="mt-[1px] flex-none" />
+                        {t('downgradeDisablesAutoUpgrade')}
+                      </span>
+                    )
+                  }
+                >
+                  {(control) => (
+                    <div className="inp relative">
+                      <span className="mono truncate text-[12.5px] text-(--text-primary)">{version}</span>
+                      <Icon name="chevron-down" size={15} color="var(--text-tertiary)" className="ml-auto" />
+                      <select
+                        {...control}
+                        value={version}
+                        onChange={(e) => setVersion(e.target.value)}
+                        className="absolute inset-0 cursor-pointer opacity-0"
+                        aria-label={t('targetVersion')}
+                      >
+                        {options.map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                            {v === daemon.latestVersion ? ` (latest ${daemon.releaseChannel})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
-                </div>
+                </Field>
               ))}
           </>
         ) : (

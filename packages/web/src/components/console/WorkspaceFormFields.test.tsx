@@ -11,6 +11,7 @@ import {
   GithubRepositoryOption,
   GitUrlTileFields,
   RepositoryAccessField,
+  WorkingSubdirectoryField,
   WorkspaceModeField
 } from './WorkspaceFormFields'
 
@@ -74,6 +75,18 @@ describe('WorkspaceFormFields', () => {
     expect([...(input.labels ?? [])].map((label) => label.textContent)).toEqual(['Clone URL'])
     expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toBe(
       'Enter a full https:// or ssh:// clone URL.'
+    )
+  })
+
+  it('describes the working subdirectory with its error and marks it invalid', async () => {
+    await render(
+      <WorkingSubdirectoryField value="../outside" error="Stay inside the repository." onChange={() => undefined} />
+    )
+
+    const input = container!.querySelector('input')!
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toBe(
+      'Stay inside the repository.'
     )
   })
 

@@ -10,7 +10,8 @@
 // Lives OUTSIDE the (app) route group, so it renders bare — the console shell needs
 // an active org, which is exactly what the visitor does not have yet.
 
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Field } from '@/components/ui/Field'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -24,7 +25,6 @@ import { ACCOUNT_PATH, cacheCreatedOrg, orgUrlPrefix } from '@/lib/org-context'
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 
 export default function OrgOnboarding() {
-  const fid = useId()
   const router = useRouter()
   const t = useTranslations('Onboarding.organization')
   const [ready, setReady] = useState(false)
@@ -148,47 +148,39 @@ export default function OrgOnboarding() {
                 {t('description')}
               </p>
               <div className="mt-7 grid grid-cols-1 items-start gap-4 desktop:grid-cols-2">
-                <div className="fld">
-                  <label className="fldlbl" htmlFor={`${fid}-slug`}>
-                    {t('slug')}
-                  </label>
-                  <div className={`inp justify-start gap-0 ${err ? 'border-(--status-error)' : ''}`}>
-                    <span className="flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-                      {orgUrlPrefix()}
-                    </span>
-                    <input
-                      id={`${fid}-slug`}
-                      autoFocus
-                      className="mono min-w-0 flex-1 border-0 bg-transparent text-[12.5px] normal-nums outline-0 [font-family:inherit]"
-                      value={slug}
-                      onChange={(e) => {
-                        setSlug(e.target.value.toLowerCase())
-                        setErr(null)
-                      }}
-                      placeholder={t('slugPlaceholder')}
-                    />
-                  </div>
-                  <span className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-                    {t('slugHelp')}
-                  </span>
-                </div>
-                <div className="fld">
-                  <label className="fldlbl" htmlFor={`${fid}-display-name`}>
-                    {t('displayName')}
-                  </label>
-                  <div className="inp">
-                    <input
-                      id={`${fid}-display-name`}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder={t('optional')}
-                      className="min-w-0 flex-1 border-0 bg-transparent outline-0 [font:inherit]"
-                    />
-                  </div>
-                  <span className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-                    {t('displayNameHelp')}
-                  </span>
-                </div>
+                <Field label={t('slug')} hint={t('slugHelp')}>
+                  {(control) => (
+                    <div className={`inp justify-start gap-0 ${err ? 'border-(--status-error)' : ''}`}>
+                      <span className="flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+                        {orgUrlPrefix()}
+                      </span>
+                      <input
+                        {...control}
+                        autoFocus
+                        className="mono min-w-0 flex-1 border-0 bg-transparent text-[12.5px] normal-nums outline-0 [font-family:inherit]"
+                        value={slug}
+                        onChange={(e) => {
+                          setSlug(e.target.value.toLowerCase())
+                          setErr(null)
+                        }}
+                        placeholder={t('slugPlaceholder')}
+                      />
+                    </div>
+                  )}
+                </Field>
+                <Field label={t('displayName')} hint={t('displayNameHelp')}>
+                  {(control) => (
+                    <div className="inp">
+                      <input
+                        {...control}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder={t('optional')}
+                        className="min-w-0 flex-1 border-0 bg-transparent outline-0 [font:inherit]"
+                      />
+                    </div>
+                  )}
+                </Field>
               </div>
               {err && (
                 <div className="mt-3 font-sans text-[12px] font-normal leading-normal text-(--status-error)">
