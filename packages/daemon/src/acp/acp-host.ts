@@ -390,8 +390,9 @@ export function planConfigSelection(
   if (category === 'model_config' && (desired === 'on' || desired === 'off')) {
     const speed = fastModeSelect(configOptions ?? [])
     if (!speed) return { skip: 'runtime advertises no fast toggle' }
-    const value = desired === 'on' ? speed.enabled : 'off'
-    return speed.opt.currentValue === value ? { current: true } : { configId: speed.opt.id, value }
+    const on = desired === 'on'
+    if (speed.current === on) return { current: true }
+    return { configId: speed.configId, value: on ? speed.enabled : 'off' }
   }
   const opt = configOptions?.find((o) => o.category === category && o.type === 'select')
   if (!opt || opt.type !== 'select') return { skip: `runtime advertises no ${category} selector` }
@@ -610,8 +611,7 @@ export function permissionModeOptionsFrom(
 
 export function fastOptionFrom(configOptions: SessionConfigOption[] | null | undefined): FastModeOption | null {
   const speed = fastModeSelect(configOptions ?? [])
-  if (!speed) return null
-  return { current: speed.opt.currentValue === speed.enabled || speed.opt.currentValue === 'ultrafast' }
+  return speed ? { current: speed.current } : null
 }
 
 export class AcpHost {

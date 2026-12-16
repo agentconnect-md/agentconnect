@@ -71,7 +71,8 @@ export function fastModeSelect(options: SessionConfigOption[]) {
   const values = flatValues(opt).map((o) => o.value)
   const enabled = values.includes('fast') ? 'fast' : 'on'
   if (!values.includes(enabled) || !values.includes('off')) return undefined
-  return { opt, enabled }
+  const current = opt.currentValue === enabled || opt.currentValue === 'ultrafast'
+  return { configId: opt.id, enabled, current }
 }
 
 /** Report-time Claude augmentation over EffortOption entries: appends the
