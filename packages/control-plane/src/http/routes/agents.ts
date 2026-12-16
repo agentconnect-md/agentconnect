@@ -4009,7 +4009,7 @@ export function agentRoutes(deps: HttpDeps) {
             if (refuseUnsupportedChatAccess(reply, req.body.chatAccess, daemons)) return reply
           }
           const sharedWith = await resolveShareSet(deps.repos.user, orgOf(req), req.body.sharedWith)
-          const agent = await deps.repos.agent.setSharing(
+          const { agent, chatAccessChanged } = await deps.repos.agent.setSharing(
             orgOf(req),
             AgentId(req.params.id),
             {
@@ -4019,7 +4019,7 @@ export function agentRoutes(deps: HttpDeps) {
             },
             req.principal?.userId
           )
-          if (agent.chatAccess !== existing.chatAccess) await replicateUpsert(agent)
+          if (chatAccessChanged) await replicateUpsert(agent)
           if (agent.visibility !== existing.visibility) {
             await convergeIntegrationGating(deps, agent, req.log)
           }

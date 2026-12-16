@@ -2376,13 +2376,14 @@ export interface AgentRepo {
    *  separate from content `update`). An org→restricted transition atomically
    *  closes known direct-conversation rows. Stamps the last-modified audit;
    *  `byUserId` is the editing WebUI principal (absent under devAuth).
+   *  `chatAccessChanged` says this write changed the stored chatAccess, and so advanced configRevision.
    *  Org-fenced: a cross-org id surfaces as the missing-row error. */
   setSharing(
     orgId: OrgId,
     agentId: AgentId,
     sharing: { visibility: ResourceVisibility; sharedWith: string[]; chatAccess?: AgentChatAccess },
     byUserId?: string
-  ): Promise<AgentRecord>
+  ): Promise<{ agent: AgentRecord; chatAccessChanged: boolean }>
   /** Set both directions of the agent-call policy. Stamps last-modified audit
    *  because it is a human configuration edit. Org-fenced: a cross-org id
    *  surfaces as the missing-row error. */

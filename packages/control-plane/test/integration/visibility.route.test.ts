@@ -12,6 +12,8 @@ import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
+import { PgAgentRepo } from '../../src/persistence/repositories/agent.repo.js'
+import { AgentId, OrgId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { SYNTHETIC_EMAIL_SUFFIX, type OrgMemberRole } from '../../src/persistence/ports.js'
 import { CHAT_ACCESS_V1_FEATURE, type AgentUpsert } from '@agentconnect.md/protocol'
@@ -355,6 +357,66 @@ describe('agent sharing — who the agent answers in chat (§14.11)', () => {
     expect(res.statusCode).toBe(201)
     const { id } = res.json() as { id: string }
     expect(await prisma.agent.findUniqueOrThrow({ where: { id } })).toMatchObject({ chatAccess: 'conversation' })
+  })
+
+  it('reports a chat access change only when the stored value changes, judged inside the write', async () => {
+    const R = randomUUID()
+    await seedAgent(prisma, R)
+    const repo = new PgAgentRepo(prisma)
+    const write = (chatAccess?: 'conversation' | 'restricted') =>
+      repo.setSharing(OrgId(DEFAULT_ORG_ID), AgentId(R), {
+        visibility: 'org',
+        sharedWith: [],
+        ...(chatAccess ? { chatAccess } : {})
+      })
+    const before = (await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision
+
+    expect((await write()).chatAccessChanged).toBe(false)
+    expect((await write('conversation')).chatAccessChanged).toBe(false)
+    const changed = await write('restricted')
+    expect(changed.chatAccessChanged).toBe(true)
+    expect(changed.agent).toMatchObject({ chatAccess: 'restricted', configRevision: before + 1n })
+    expect((await write('restricted')).chatAccessChanged).toBe(false)
+    expect((await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision).toBe(before + 1n)
+  })
+
+  it('pushes a save whose value matches the route snapshot but not the row an overlapping save left', async () => {
+    const daemon = randomUUID()
+    const features = [CHAT_ACCESS_V1_FEATURE]
+    await seedDaemon(prisma, daemon, { capabilities: { ...CAPS, features } })
+    const R = randomUUID()
+    await seedAgent(prisma, R, { daemonId: daemon })
+    await prisma.agent.update({ where: { id: R }, data: { chatAccess: 'restricted' } })
+    const upserts: AgentUpsert[] = []
+    const control = { agentUpsert: async (_daemonId: string, u: AgentUpsert) => void upserts.push(u) }
+    const app = buildHttpApp(prisma, undefined, undefined, control as unknown as ControlSender, {
+      daemonFeatures: () => features
+    })
+    opened.push(app)
+    // Another save lands between this route's snapshot and its write: the daemon lookup sits exactly there.
+    const registry = app.deps.registry
+    const getAvailable = registry.getAvailable.bind(registry)
+    let overlapped = false
+    registry.getAvailable = async (orgId, daemonId) => {
+      if (!overlapped) {
+        overlapped = true
+        await app.deps.repos.agent.setSharing(OrgId(DEFAULT_ORG_ID), AgentId(R), {
+          visibility: 'org',
+          sharedWith: [],
+          chatAccess: 'conversation'
+        })
+      }
+      return getAvailable(orgId, daemonId)
+    }
+    const overlapping = (await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision + 1n
+
+    expect((await share(app, R, 'restricted')).statusCode).toBe(200)
+    expect(overlapped).toBe(true)
+    const stored = await prisma.agent.findUniqueOrThrow({ where: { id: R } })
+    expect(stored).toMatchObject({ chatAccess: 'restricted', configRevision: overlapping + 1n })
+    expect(upserts.map((u) => [u.spec.chatAccess, u.spec.configRevision])).toEqual([
+      ['restricted', String(overlapping + 1n)]
+    ])
   })
 })
 
