@@ -385,7 +385,7 @@ describe('the process port of each platform', () => {
       browser.kill('SIGKILL')
       unrelated.kill('SIGKILL')
     }
-  }, 30_000)
+  })
 })
 
 describe('the service over a local join', () => {
