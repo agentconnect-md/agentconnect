@@ -1,8 +1,8 @@
 // The footer every Share dialog draws, so the session and artifact dialogs keep one layout.
-import { useEffect, useState } from 'react'
 import { Button, Icon } from '@/components/ui'
+import { useCopy } from '@/lib/use-copy'
 
-/** Copy link on the left, reading Copied for two seconds, and Done on the right; a null `link` disables Copy link. */
+/** Copy link on the left, reading Copied for a moment, and Done on the right; a null `link` disables Copy link. */
 export function ShareFooter({
   link,
   labels,
@@ -15,27 +15,14 @@ export function ShareFooter({
   onCopyFailed: () => void
   onDone: () => void
 }) {
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 2000)
-    return () => clearTimeout(timer)
-  }, [copied])
-  const copy = async (address: string) => {
-    try {
-      await navigator.clipboard.writeText(address)
-      setCopied(true)
-    } catch {
-      onCopyFailed()
-    }
-  }
+  const { copied, copy } = useCopy()
   return (
     <div className="modalfoot">
       <Button
         variant="secondary"
         disabled={!link}
         className="flex-none"
-        onClick={() => (link ? void copy(link) : undefined)}
+        onClick={() => link && void copy(link).then((ok) => ok || onCopyFailed())}
       >
         <Icon name={copied ? 'check' : 'link'} size={15} />
         {copied ? labels.copied : labels.copyLink}

@@ -8,7 +8,7 @@ import type { WebBotSettingsFragments } from '../contract'
 import { useDeploymentConfig } from '../deployment-config'
 import { msTeamsApi } from './api'
 import { AppPackageActions } from './app-package'
-import { CopyField } from './fields'
+import { CopyField } from '@/components/console/CopyField'
 import { msTeamsErrorMessage, msTeamsMessagesUrl } from './setup'
 import { Button } from '@/components/ui'
 

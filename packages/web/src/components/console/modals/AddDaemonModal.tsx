@@ -6,6 +6,7 @@ import { useProfile } from '@/lib/profile'
 import type { DaemonConnectDto } from '@/lib/api'
 import { daemonCommands } from '@/lib/daemon-commands'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { Spinner } from '@/components/marks'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import {
@@ -29,29 +30,12 @@ interface CommandTab {
   command: string | null
 }
 
-/** A copy-pasteable terminal block whose header is a tab strip: the operator
- *  toggles between the foreground `run` command and the service-install `login`
- *  command, and the copy button copies whichever tab is active. Copy feedback is
- *  keyed by tab so switching tabs resets the transient "copied" state. */
+/** A terminal block whose tab strip switches between the `run` and `login` commands; Copy copies the active tab's. */
 function CommandBox({ tabs, placeholder }: { tabs: CommandTab[]; placeholder: ReactNode }) {
   const t = useTranslations('Daemons.dialog')
   const [active, setActive] = useState(0)
-  const [copied, setCopied] = useState(false)
   const command = tabs[active]?.command ?? null
-  const select = (i: number) => {
-    setActive(i)
-    setCopied(false)
-  }
-  const copy = async () => {
-    if (!command) return
-    try {
-      await navigator.clipboard.writeText(command)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable (insecure context) — user can still select the text */
-    }
-  }
+  const select = (i: number) => setActive(i)
   return (
     <div className="overflow-hidden rounded-[9px] border border-(--gray-800) bg-(--gray-1000)">
       <div className="flex items-stretch border-b border-(--gray-800)">
@@ -71,15 +55,14 @@ function CommandBox({ tabs, placeholder }: { tabs: CommandTab[]; placeholder: Re
             {tab.label}
           </button>
         ))}
-        <button
-          type="button"
-          onClick={copy}
-          disabled={!command}
+        <CopyButton
+          key={active}
+          text={command}
+          label={t('copy')}
+          copiedLabel={t('copied')}
+          iconSize={12}
           className="ml-auto inline-flex cursor-pointer items-center gap-[5px] border-0 bg-transparent px-[13px] py-[9px] font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim) disabled:cursor-default disabled:opacity-50"
-        >
-          <Icon name={copied ? 'check' : 'copy'} size={12} />
-          {copied ? t('copied') : t('copy')}
-        </button>
+        />
       </div>
       <div className="break-all px-[14px] py-[13px] font-mono text-[12px] leading-[1.7] text-[#cdd6e0]">
         {command ? (

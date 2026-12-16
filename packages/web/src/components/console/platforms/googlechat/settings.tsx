@@ -8,7 +8,7 @@ import { useConsoleData } from '@/lib/data-context'
 import type { WebBotSettingsFragments } from '../contract'
 import { useDeploymentConfig } from '../deployment-config'
 import { googleChatApi } from './api'
-import { CopyField } from './fields'
+import { CopyField } from '@/components/console/CopyField'
 import { googleChatCallbackUrl, googleChatErrorMessage, parseServiceAccountKey } from './setup'
 
 /** A Google Chat app's expanded row: its identity, the endpoint Google must call, its key's state and rotation, and its scope. */

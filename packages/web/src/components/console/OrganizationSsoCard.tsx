@@ -9,6 +9,7 @@ import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { LoadingState } from '@/components/marks'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import OrgSsoConnectionModal from '@/components/console/modals/OrgSsoConnectionModal'
@@ -58,27 +59,7 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 
 function CopyValue({ value }: { value: string }) {
   const t = useTranslations('Settings.sso')
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable: the value stays selectable */
-    }
-  }
-  return (
-    <button
-      type="button"
-      className="iconbtn h-7 w-7 border-transparent bg-transparent"
-      title={t('copy')}
-      aria-label={t('copy')}
-      onClick={() => void copy()}
-    >
-      <Icon name={copied ? 'check' : 'copy'} size={14} />
-    </button>
-  )
+  return <CopyButton text={value} ariaLabel={t('copy')} className="iconbtn h-7 w-7 border-transparent bg-transparent" />
 }
 
 /** The DNS record that proves control of a domain. */

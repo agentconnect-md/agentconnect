@@ -233,6 +233,14 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     - There is no testing-library: a test checks a field's name through
       `input.labels` or `getAttribute('aria-label')`.
 
+23. **A copy button is `CopyButton`.** `components/ui/CopyButton.tsx` owns the
+    clipboard write, the check icon, the Copied label, how long it shows and
+    the screen-reader announcement; pass the button's look as `className`, a
+    `label` for a text button or an `ariaLabel` for an icon button. A value
+    shown in a field with a copy button beside it is `CopyField`. When the
+    trigger has to be a `<Button>`, use `useCopy()` from `lib/use-copy.ts`
+    instead. Do not call `navigator.clipboard` with your own Copied state.
+
 ## Worked example
 
 ```tsx

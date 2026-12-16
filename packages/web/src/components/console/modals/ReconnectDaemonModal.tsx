@@ -7,6 +7,7 @@ import type { DaemonRow } from '@/lib/data'
 import type { MintedKeyDto } from '@/lib/api'
 import { daemonCommands } from '@/lib/daemon-commands'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { Spinner } from '@/components/marks'
 import { DialogHeader } from '@/components/ui/Dialog'
 
@@ -18,7 +19,6 @@ export default function ReconnectDaemonModal({ daemon, onClose }: { daemon: Daem
   const { reconnectDaemon, daemons, refresh } = useConsoleData()
   const [minted, setMinted] = useState<MintedKeyDto | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
   const started = useRef(false)
 
   // Mint exactly one key when the modal opens; the ref guard dedupes StrictMode's
@@ -44,17 +44,6 @@ export default function ReconnectDaemonModal({ daemon, onClose }: { daemon: Daem
   // minted command, rewritten to the unified CLI.
   const runCommand = minted ? daemonCommands(minted.command).run : null
 
-  const copy = async () => {
-    if (!runCommand) return
-    try {
-      await navigator.clipboard.writeText(runCommand)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable (insecure context) — user can still select the text */
-    }
-  }
-
   return (
     <>
       <DialogHeader icon="refresh-cw" tone="neutral" onClose={onClose}>
@@ -73,15 +62,13 @@ export default function ReconnectDaemonModal({ daemon, onClose }: { daemon: Daem
             <span className="font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim)">
               {t('terminal', { daemon: daemon.name })}
             </span>
-            <button
-              type="button"
-              onClick={copy}
-              disabled={!minted}
+            <CopyButton
+              text={runCommand}
+              label={t('copy')}
+              copiedLabel={t('copied')}
+              iconSize={12}
               className="ml-auto inline-flex cursor-pointer items-center gap-[5px] border-0 bg-transparent font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim) disabled:cursor-default disabled:opacity-50"
-            >
-              <Icon name={copied ? 'check' : 'copy'} size={12} />
-              {copied ? t('copied') : t('copy')}
-            </button>
+            />
           </div>
           <div className="break-all px-[14px] py-[13px] font-mono text-[12px] leading-[1.7] text-[#cdd6e0]">
             {runCommand ? (

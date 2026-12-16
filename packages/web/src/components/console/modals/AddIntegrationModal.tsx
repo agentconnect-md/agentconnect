@@ -8,6 +8,7 @@ import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/prot
 import type { LarkFeishuTarget } from '@/components/LarkFeishuSwitcher'
 import { ApiProtocolMark, GithubMark, LoadingState, MarkSlot, PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { EscapeLayer } from '@/components/console/Scrim'
 import { pickerTrigger, roveSearchList } from '@/lib/menu-keys'
 import { AgentPicker } from '@/components/console/AgentPicker'
@@ -551,7 +552,6 @@ export default function AddIntegrationModal({
   const [hookHmac, setHookHmac] = useState(false)
   const [hookInstructions, setHookInstructions] = useState('')
   const [createdHook, setCreatedHook] = useState<CreatedHookDto | null>(null)
-  const [copiedHook, setCopiedHook] = useState<'url' | 'secret' | 'curl' | null>(null)
   const [hookTestMessage, setHookTestMessage] = useState(DEFAULT_HOOK_TEST_MESSAGE)
   const hookMessageRef = useRef<HTMLTextAreaElement | null>(null)
   // The real signature for the test-delivery snippet, computed client-side from
@@ -1592,16 +1592,6 @@ export default function AddIntegrationModal({
     }
   }
 
-  const copyHookField = async (which: 'url' | 'secret' | 'curl', value: string) => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopiedHook(which)
-      setTimeout(() => setCopiedHook(null), 1600)
-    } catch {
-      /* clipboard unavailable — the value is visible to select manually */
-    }
-  }
-
   // The footer primary. The webhook path is two-step: create (mints a URL and
   // optional secret) → reveal → Done. Reuse is platform-free — the label and the
   // "a bot is selected" enablement are the same everywhere. Everything else is
@@ -1821,13 +1811,7 @@ export default function AddIntegrationModal({
                 {t('methodPost')}
               </span>
               <span className="mono min-w-0 flex-1 truncate text-[12.5px]">{createdHook.url ?? '—'}</span>
-              <button
-                className="iconbtn flex-none"
-                title={t('copyUrl')}
-                onClick={() => createdHook.url && void copyHookField('url', createdHook.url)}
-              >
-                <Icon name={copiedHook === 'url' ? 'check' : 'copy'} size={14} />
-              </button>
+              <CopyButton text={createdHook.url} ariaLabel={t('copyUrl')} />
             </div>
             <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
               {t('postJson', { field: 'message' })}
@@ -1840,13 +1824,7 @@ export default function AddIntegrationModal({
                 </div>
                 <div className="flex items-center gap-2 rounded-[9px] border border-(--border-default) bg-(--surface-card) py-[6px] pr-[6px] pl-3">
                   <span className="mono min-w-0 flex-1 truncate text-[12.5px]">{createdHook.hmacSecret}</span>
-                  <button
-                    className="iconbtn flex-none"
-                    title={t('copySecret')}
-                    onClick={() => void copyHookField('secret', createdHook.hmacSecret!)}
-                  >
-                    <Icon name={copiedHook === 'secret' ? 'check' : 'copy'} size={14} />
-                  </button>
+                  <CopyButton text={createdHook.hmacSecret} ariaLabel={t('copySecret')} />
                 </div>
                 <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
                   {t('hmacDescription', { header: 'X-AC-Signature: sha256=&lt;hmac&gt;' })}{' '}
@@ -1893,16 +1871,16 @@ export default function AddIntegrationModal({
                           <span>{'"}\''}</span>
                         </div>
                       </div>
-                      <button
+                      <CopyButton
+                        text={curl}
+                        disabled={!canCopyCurl}
+                        ariaLabel={t('copyCommand')}
+                        iconSize={13}
+                        iconColor="#cdd6e0"
                         className={`absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-white/5 ${
                           canCopyCurl ? 'cursor-pointer' : 'cursor-default opacity-50'
                         }`}
-                        title={t('copyCommand')}
-                        disabled={!canCopyCurl}
-                        onClick={() => canCopyCurl && void copyHookField('curl', curl)}
-                      >
-                        <Icon name={copiedHook === 'curl' ? 'check' : 'copy'} size={13} color="#cdd6e0" />
-                      </button>
+                      />
                     </div>
                   )
                 })()}

@@ -8,6 +8,7 @@ import { useId, useState } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { MOCK_MODE, agentLabel, type Agent } from '@/lib/data'
 import { AgentIconView } from '@/components/marks'
 import { FieldSelect } from '@/components/console/FieldSelect'
@@ -321,16 +322,6 @@ export default function ApiKeysCard({
 // ── the one-time plaintext reveal, shared by create and regenerate ──────────
 function KeyReveal({ apiKey }: { apiKey: string }) {
   const t = useTranslations('Profile')
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(apiKey)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable (insecure context) — user can still select the text */
-    }
-  }
   return (
     <>
       <div className="mb-[14px] flex items-start gap-[9px] rounded-md border border-(--amber-500) bg-(--status-paused-soft) px-3 py-[11px]">
@@ -345,14 +336,13 @@ function KeyReveal({ apiKey }: { apiKey: string }) {
           <span className="font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim)">
             {t('apiKeys.apiKey')}
           </span>
-          <button
-            type="button"
-            onClick={() => void copy()}
+          <CopyButton
+            text={apiKey}
+            label={t('apiKeys.copy')}
+            copiedLabel={t('apiKeys.copied')}
+            iconSize={12}
             className="ml-auto inline-flex cursor-pointer items-center gap-[5px] border-0 bg-transparent font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim)"
-          >
-            <Icon name={copied ? 'check' : 'copy'} size={12} />
-            {copied ? t('apiKeys.copied') : t('apiKeys.copy')}
-          </button>
+          />
         </div>
         <div className="break-all px-[14px] py-[13px] font-mono text-[12px] leading-[1.7] text-[#cdd6e0]">{apiKey}</div>
       </div>

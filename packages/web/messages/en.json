@@ -120,7 +120,9 @@
       "delete": "Delete",
       "loading": "Loading…",
       "retry": "Retry",
-      "close": "Close"
+      "close": "Close",
+      "copy": "Copy",
+      "copied": "Copied"
     },
     "attachedList": {
       "add": "Add"
@@ -7838,9 +7840,7 @@
         "visibility": "Visibility",
         "visibilityValue": "The people and groups who can use the app",
         "commands": "Commands",
-        "commandsValue": "A /help slash command described as “Show how to use this app” with command ID 1 (or any unused ID)",
-        "copy": "Copy",
-        "copied": "Copied"
+        "commandsValue": "A /help slash command described as “Show how to use this app” with command ID 1 (or any unused ID)"
       },
       "credentials": {
         "title": "Paste the app’s credentials",
@@ -7982,8 +7982,6 @@
       },
       "checking": "Checking this deployment…",
       "relayRequired": "Microsoft Teams requires a public HTTPS callback endpoint. Ask an administrator to configure one, then connect a bot here.",
-      "copy": "Copy",
-      "copied": "Copied",
       "register": {
         "title": "Register a bot",
         "open": "Open Teams Developer Portal",
@@ -8357,8 +8355,6 @@
       "done": "Done",
       "created": "Emails sent to this address from a member’s sign-in email will reach this agent.",
       "createdAnyone": "Emails sent to this address from anyone will reach this agent.",
-      "copy": "Copy",
-      "copied": "Copied",
       "copyAddress": "Copy address",
       "remove": "<name></name> will be removed and its address permanently retired. It can never be issued again.",
       "retired": "This address will be permanently retired and can never be issued again.",

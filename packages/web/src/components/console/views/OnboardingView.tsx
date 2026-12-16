@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { KubernetesMark, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import { isAuthConfigured } from '@/lib/auth'
@@ -175,7 +176,6 @@ export default function OnboardingView() {
   const [connect, setConnect] = useState<DaemonCommand | null>(null)
   const [mintErr, setMintErr] = useState<string | null>(null)
   const [elapsed, setElapsed] = useState(0)
-  const [copied, setCopied] = useState(false)
   const [mintAttempt, setMintAttempt] = useState(0)
   const provisioned = useRef(false)
   const commandPending = useRef<Promise<DaemonCommand> | null>(null)
@@ -267,16 +267,6 @@ export default function OnboardingView() {
   }
 
   const cmd = connect ? daemonCommands(connect.command).run : null
-  const copy = async () => {
-    if (!cmd) return
-    try {
-      await navigator.clipboard.writeText(cmd)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1700)
-    } catch {
-      /* clipboard unavailable */
-    }
-  }
   const listeningId = connect?.daemonId ?? offlineDaemonId ?? ''
   const elapsedLabel = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`
 
@@ -352,8 +342,6 @@ export default function OnboardingView() {
           stepLabel={t('step', { current: total, total })}
           cmd={cmd}
           mintErr={mintErr}
-          copied={copied}
-          onCopy={() => void copy()}
           onRetry={() => void retryMint()}
           listeningId={listeningId}
           elapsedLabel={elapsedLabel}
@@ -912,8 +900,6 @@ function DaemonStep({
   stepLabel,
   cmd,
   mintErr,
-  copied,
-  onCopy,
   onRetry,
   listeningId,
   elapsedLabel,
@@ -929,8 +915,6 @@ function DaemonStep({
   stepLabel: string
   cmd: string | null
   mintErr: string | null
-  copied: boolean
-  onCopy: () => void
   onRetry: () => void
   listeningId: string
   elapsedLabel: string
@@ -984,15 +968,13 @@ function DaemonStep({
             <span className="font-mono text-[11px] font-medium leading-normal tracking-[.02em] text-(--text-inverse-dim)">
               {t('platforms', { machine: t('yourMachine') })}
             </span>
-            <button
-              type="button"
-              onClick={onCopy}
-              disabled={!cmd}
+            <CopyButton
+              text={cmd}
+              label={t('copy')}
+              copiedLabel={t('copied')}
+              iconSize={12}
               className="ml-auto inline-flex h-[26px] cursor-pointer items-center gap-[6px] rounded-md border border-white/15 bg-white/5 px-[9px] font-mono text-[11px] font-medium text-[#e6ebf1] hover:border-white/25 hover:bg-white/10 disabled:cursor-default disabled:opacity-50"
-            >
-              <Icon name={copied ? 'check' : 'copy'} size={12} />
-              {copied ? t('copied') : t('copy')}
-            </button>
+            />
           </div>
           <div className="flex gap-[9px] break-all p-[15px] font-mono text-[13px] leading-[1.6] text-[#cdd6e0]">
             {cmd ? (

@@ -4,6 +4,7 @@ import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import {
   ApiError,
@@ -92,32 +93,16 @@ function Field({
 /** A value to register at the identity provider: read-only, with a copy button. */
 function CopyField({ label, value }: { label: string; value: string | null }) {
   const t = useTranslations('Settings.sso')
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    if (!value) return
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable: the value stays selectable */
-    }
-  }
   return (
     <div className="fld min-w-0">
       <span className="fldlbl">{label}</span>
       <div className="inp mn bg-(--surface-sunken) pr-[5px] text-(--text-secondary)">
         <span className="min-w-0 flex-1 truncate select-all">{value ?? '…'}</span>
-        <button
-          type="button"
+        <CopyButton
+          text={value}
+          ariaLabel={t('copy')}
           className="iconbtn -my-[5px] h-7 w-7 border-transparent bg-transparent"
-          title={t('copy')}
-          aria-label={t('copy')}
-          disabled={!value}
-          onClick={() => void copy()}
-        >
-          <Icon name={copied ? 'check' : 'copy'} size={14} />
-        </button>
+        />
       </div>
     </div>
   )

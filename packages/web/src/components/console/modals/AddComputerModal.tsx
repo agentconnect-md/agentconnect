@@ -19,6 +19,7 @@ import { useOrgs } from '@/lib/org-context'
 import { useConsoleData } from '@/lib/data-context'
 import { Spinner } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { DialogHeader } from '@/components/ui/Dialog'
 
@@ -39,7 +40,6 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
   const [registration, setRegistration] = useState<ComputerRegistrationDto | null>(null)
   const [computerId, setComputerId] = useState<string | null>(null)
   const [computer, setComputer] = useState<ComputerDto | null>(null)
-  const [copied, setCopied] = useState(false)
   const [expired, setExpired] = useState(false)
   const [saving, setSaving] = useState(false)
   const connected = computer !== null && computer.status !== 'offline' && computer.status !== 'revoked'
@@ -97,7 +97,6 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
   const restart = () => {
     setRegistration(null)
     setExpired(false)
-    setCopied(false)
     void mint()
   }
 
@@ -117,16 +116,6 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
   }
 
   const command = registration ? computerInstallCommand(kind, registration, name) : null
-  const copy = async () => {
-    if (!command) return
-    try {
-      await navigator.clipboard.writeText(command)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable (insecure context); the text stays selectable */
-    }
-  }
 
   return (
     <>
@@ -139,10 +128,7 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
         </p>
         <Tabs
           value={kind}
-          onValueChange={(next) => {
-            setKind(next as InstallKind)
-            setCopied(false)
-          }}
+          onValueChange={(next) => setKind(next as InstallKind)}
           className="overflow-hidden rounded-[9px] border border-(--gray-800) bg-(--gray-1000)"
         >
           <div className="flex items-stretch border-b border-(--gray-800)">
@@ -162,15 +148,14 @@ export default function AddComputerModal({ onClose }: { onClose: () => void }) {
                 </TabTrigger>
               ))}
             </TabList>
-            <button
-              type="button"
-              onClick={() => void copy()}
-              disabled={!command}
+            <CopyButton
+              key={command ?? ''}
+              text={command}
+              label={t('copy')}
+              copiedLabel={t('copied')}
+              iconSize={12}
               className="ml-auto inline-flex cursor-pointer items-center gap-[5px] border-0 bg-transparent px-[13px] py-[9px] font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim) disabled:cursor-default disabled:opacity-50"
-            >
-              <Icon name={copied ? 'check' : 'copy'} size={12} />
-              {copied ? t('copied') : t('copy')}
-            </button>
+            />
           </div>
           <TabPanel
             value={kind}
