@@ -50,6 +50,7 @@ function req(fields: {
   kind?: string
   toolCallId?: string
   rawInput?: unknown
+  _meta?: Record<string, unknown>
 }): RequestPermissionRequest {
   return {
     sessionId: 's1',
@@ -128,6 +129,32 @@ describe('isBuiltinSystemTool — auto-approve the daemon’s own MCP tools', ()
     // An id correlated from a model-authored rawInput does not outrank the name either.
     expect(
       isBuiltinSystemTool(req({ name: 'mcp__othersrv__sendMessage', toolCallId: 'opaque-42' }), new Set(['opaque-42']))
+    ).toBe(false)
+  })
+
+  it('decides by qwen-code’s `_meta.toolName` when the request names the tool only there', () => {
+    // qwen-code titles an MCP request with its argument JSON and keeps the provider's own call id.
+    const qwen = (toolName: string) =>
+      req({
+        toolCallId: 'call_9b2f6c1e',
+        title: '{"text":"hi"}',
+        kind: 'other',
+        rawInput: { text: 'hi' },
+        _meta: { toolName }
+      })
+    for (const name of ALL_TOOL_NAMES) expect(isBuiltinSystemTool(qwen(`mcp__agentconnect__${name}`))).toBe(true)
+    expect(isBuiltinSystemTool(qwen('mcp__othersrv__sendMessage'))).toBe(false)
+    expect(isBuiltinSystemTool(qwen('run_shell_command'))).toBe(false)
+    // Another server's tool does not borrow a correlated id or a built-in title.
+    expect(
+      isBuiltinSystemTool(
+        req({
+          toolCallId: 'opaque-42',
+          title: 'mcp__agentconnect__sendMessage',
+          _meta: { toolName: 'mcp__othersrv__x' }
+        }),
+        new Set(['opaque-42'])
+      )
     ).toBe(false)
   })
 
@@ -318,6 +345,27 @@ describe('built-in MCP approvals use one policy on both ACP paths', () => {
     expect(
       isBuiltinSystemToolCall({ ...event, name: 'mcp__agentconnect__sendMessage', rawInput: { text: 'hi' } })
     ).toBe(true)
+  })
+
+  it('reads qwen-code’s `_meta.toolName` on a tool_call that carries no name', () => {
+    const event = {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_9b2f6c1e',
+      title: 'sendMessage (agentconnect MCP Server): {"text":"hi"}',
+      kind: 'other',
+      rawInput: { text: 'hi' },
+      _meta: { toolName: 'mcp__agentconnect__sendMessage', provenance: 'mcp', serverId: 'agentconnect' }
+    }
+    expect(isBuiltinSystemToolCall(event)).toBe(true)
+    expect(isBuiltinSystemToolCall({ ...event, _meta: { toolName: 'mcp__othersrv__sendMessage' } })).toBe(false)
+    // The model's arguments cannot claim our identity once `_meta.toolName` names another tool.
+    expect(
+      isBuiltinSystemToolCall({
+        ...event,
+        rawInput: { server: 'agentconnect', tool: 'sendMessage' },
+        _meta: { toolName: 'mcp__othersrv__sendMessage' }
+      })
+    ).toBe(false)
   })
 
   it('auto-allows a live turn’s own tool whose approval arrives while earlier updates are still being written', async () => {
@@ -2434,6 +2482,34 @@ describe('memory extraction turns grant only the daemon’s own bound bridge too
       (daemon as any).permissions.onAcpPermission('agent-1', 's1', req({ title: 'mcp__agentconnect__readMemory' }))
     ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
     expect((daemon as any).permissions.pendingApprovals.size).toBe(0)
+  })
+
+  it('auto-allows qwen-code’s bridge call named only by `_meta.toolName`', async () => {
+    const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), sandboxMechanism: null })
+    const ids = installExtraction(daemon)
+    await (daemon as any).enqueueAcpUpdate(agentHostKey('agent-1'), 's1', {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_dream',
+      kind: 'other',
+      title: 'writeMemory (agentconnect MCP Server): {}',
+      rawInput: {},
+      _meta: { toolName: 'mcp__agentconnect__writeMemory' }
+    })
+    expect(ids).toContain('call_dream')
+    const permissions = (daemon as any).permissions
+    const qwen = (toolCallId: string, toolName: string) =>
+      req({ toolCallId, title: '{}', kind: 'other', rawInput: {}, _meta: { toolName } })
+    await expect(
+      permissions.onAcpPermission('agent-1', 's1', qwen('call_dream', 'mcp__agentconnect__writeMemory'))
+    ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
+    // The request names the tool itself, so an uncorrelated id is allowed too.
+    await expect(
+      permissions.onAcpPermission('agent-1', 's1', qwen('call_other', 'mcp__agentconnect__readMemory'))
+    ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
+    await expect(
+      permissions.onAcpPermission('agent-1', 's1', qwen('call_third', 'mcp__othersrv__writeMemory'))
+    ).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+    expect(permissions.pendingApprovals.size).toBe(0)
   })
 
   it('cancels every other request during extraction without queueing a human decision', async () => {

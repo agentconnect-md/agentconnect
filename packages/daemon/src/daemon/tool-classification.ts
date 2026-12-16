@@ -31,6 +31,13 @@ function isBuiltinToolLabel(value: unknown): boolean {
   return typeof value === 'string' && (BUILTIN_TOOL_FQNS.has(value) || BUILTIN_TOOL_DISPLAY_TITLES.has(value))
 }
 
+// qwen-code names a call only in `_meta.toolName`, its registered `mcp__<server>__<tool>` name rather than model text.
+function metaToolName(value: unknown): string | undefined {
+  const meta = value && typeof value === 'object' ? (value as { _meta?: unknown })._meta : undefined
+  const name = meta && typeof meta === 'object' ? (meta as { toolName?: unknown }).toolName : undefined
+  return typeof name === 'string' && name ? name : undefined
+}
+
 /** Identify a structured ACP tool event for one of this daemon's own MCP tools. */
 export function isBuiltinSystemToolCall(update: unknown): boolean {
   if (!update || typeof update !== 'object') return false
@@ -38,6 +45,8 @@ export function isBuiltinSystemToolCall(update: unknown): boolean {
   if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return false
   // ACP's programmatic tool name outranks rawInput, which some runtimes fill with the model's own arguments.
   if (typeof u.name === 'string' && u.name) return BUILTIN_TOOL_FQNS.has(u.name)
+  const metaName = metaToolName(u)
+  if (metaName) return BUILTIN_TOOL_FQNS.has(metaName)
   const rawInput =
     u.rawInput && typeof u.rawInput === 'object' ? (u.rawInput as { server?: unknown; tool?: unknown }) : undefined
   // Structured server/tool identity outranks a friendly or misleading display title.
@@ -59,6 +68,8 @@ export function isBuiltinSystemTool(
   const tc = params.toolCall
   // ACP's programmatic tool name, when sent, outranks every free-text field and any correlated id.
   if (typeof tc?.name === 'string' && tc.name) return BUILTIN_TOOL_FQNS.has(tc.name)
+  const metaName = metaToolName(tc)
+  if (metaName) return BUILTIN_TOOL_FQNS.has(metaName)
   const id = tc?.toolCallId
   if (typeof id === 'string' && correlatedToolCallIds?.has(id)) return true
   if (isBuiltinToolLabel(tc?.title) || isBuiltinToolLabel(tc?.kind)) return true
