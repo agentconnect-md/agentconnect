@@ -65,6 +65,12 @@ describe('proxy on the content domain', () => {
     }
   })
 
+  it('sends a notes link without an org segment to the default organization', () => {
+    expect(proxy(request('console.example.test', '/notes/n-1')).headers.get('x-middleware-rewrite')).toBe(
+      'https://console.example.test/-/notes/n-1'
+    )
+  })
+
   it('leaves the console host unchanged', () => {
     expect(proxy(request('console.example.test', '/agents')).headers.get('x-middleware-rewrite')).toBe(
       'https://console.example.test/-/agents'
