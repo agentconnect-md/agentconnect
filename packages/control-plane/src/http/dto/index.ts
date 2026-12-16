@@ -858,6 +858,7 @@ export const CreateAgentBody = z.object({
   // in one call instead of create-then-share.
   visibility: ResourceVisibilityEnum.optional(),
   sharedWith: z.array(z.string()).optional(),
+  chatAccess: AgentChatAccessEnum.optional(), // who it answers in chat; absent ⇒ 'conversation' (§14.11)
   // Initial agent-call policy (absent ⇒ the organization's default); `allowedCallerAgentIds` is
   // intersected with visible same-org peers in the route (same rule as the
   // dedicated call-policy PUT). Lets a create restrict callers in one request.

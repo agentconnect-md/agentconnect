@@ -1468,9 +1468,11 @@ DM's default (§14.8) are unchanged.
 
 **Storage and wire.** `agent.chatAccess` (enum `AgentChatAccess`, default `conversation`)
 is written by `PUT /agents/:id/sharing` beside the visibility, in the same transaction, and
-an omitted value leaves it unchanged. The agent DTO always carries it, and `agentRecordToSpec`
+an omitted value leaves it unchanged. It can also be given when the agent is created
+(`POST /agents`, absent ⇒ `conversation`), under the same feature check. The agent DTO always carries it, and `agentRecordToSpec`
 always ships it on `AgentSpec.chatAccess`; an `agent.json` without it reads as `conversation`.
-A change hot-syncs the agent's spec to the daemons that serve it.
+A change advances the agent's config revision, which the daemon fences on, and hot-syncs
+the agent's spec to the daemons that serve it; an omitted or unchanged value does neither.
 
 **Mixed versions fail closed.** An older daemon ignores the field and keeps answering
 everyone, so `restricted` requires `chat-access-v1` from every daemon that serves the agent.

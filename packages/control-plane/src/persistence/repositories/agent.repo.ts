@@ -598,6 +598,7 @@ export class PgAgentRepo implements AgentRepo {
           // when restricted; a stray set under 'org' is inert (the predicate ignores it).
           ...(input.visibility ? { visibility: input.visibility } : {}),
           ...(memberships.sharedWith ? { sharedWith: memberships.sharedWith } : {}),
+          ...(input.chatAccess !== undefined ? { chatAccess: input.chatAccess } : {}),
           // Both directions inherit the organization's creation default unless
           // explicitly chosen. The database default matches the open product default
           // for writes outside this repository seam.
@@ -1238,19 +1239,22 @@ export class PgAgentRepo implements AgentRepo {
     agentId: AgentId,
     sharing: { visibility: AgentRecord['visibility']; sharedWith: string[]; chatAccess?: AgentRecord['chatAccess'] },
     byUserId?: string
-  ): Promise<AgentRecord> {
+  ): Promise<{ agent: AgentRecord; chatAccessChanged: boolean }> {
     return this.transaction(async (tx) => {
       // Org fence: a cross-org id throws the same P2025 as a missing row.
-      const existing = await tx.agent.findUniqueOrThrow({
-        where: { id: agentId, orgId },
-        select: { orgId: true, visibility: true }
-      })
+      const fenced = await tx.agent.findUniqueOrThrow({ where: { id: agentId, orgId }, select: { orgId: true } })
       const memberships = await lockResourceWriteMemberships(tx, {
-        orgId: existing.orgId,
+        orgId: fenced.orgId,
         visibility: sharing.visibility,
         actorUserId: byUserId,
         sharedWith: sharing.sharedWith
       })
+      // After the membership locks, as the update below always was: overlapping saves decide against the row they serialize on.
+      const [existing] = await tx.$queryRaw<
+        Array<{ visibility: AgentRecord['visibility']; chatAccess: AgentRecord['chatAccess'] }>
+      >(Prisma.sql`SELECT "visibility", "chatAccess" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`)
+      if (!existing) throw new Error(`agent ${agentId} disappeared during a sharing write`)
+      const chatAccessChanged = sharing.chatAccess !== undefined && sharing.chatAccess !== existing.chatAccess
       // Everyone DMs may be On. Crossing into Restricted is a trust-boundary
       // change, so close every known direct row in the SAME transaction as the
       // visibility write. A persistence failure rolls the whole transition back;
@@ -1274,13 +1278,14 @@ export class PgAgentRepo implements AgentRepo {
         data: {
           visibility: sharing.visibility,
           sharedWith: memberships.sharedWith ?? [],
-          ...(sharing.chatAccess !== undefined ? { chatAccess: sharing.chatAccess } : {}),
+          // chatAccess rides the spec, so a change joins the configRevision domain the daemon fences on.
+          ...(chatAccessChanged ? { chatAccess: sharing.chatAccess, configRevision: { increment: 1 } } : {}),
           lastModifiedAt: new Date(),
           ...(byUserId ? { lastModifiedByUserId: byUserId } : {})
         },
         include: withUsers
       })
-      return toRecord(a)
+      return { agent: toRecord(a), chatAccessChanged }
     })
   }
 
