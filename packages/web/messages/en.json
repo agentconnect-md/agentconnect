@@ -3226,7 +3226,6 @@
       "sessionIsolation": "Session isolation",
       "worktree": "Worktree",
       "githubRepository": "GitHub repository",
-      "teamVisibility": "Team visibility",
       "agentVisibility": "Agent visibility",
       "integrationAfterCreate": "You'll assign an integration after the agent is created.",
       "externalMemoryRequired": "Choose an external-memory connection before creating this agent.",
@@ -3699,7 +3698,6 @@
       },
       "description": "Description",
       "access": "Access",
-      "teamVisibility": "Team visibility",
       "agentVisibility": "Agent visibility",
       "notFound": {
         "title": "Agent not found",
@@ -4441,6 +4439,32 @@
       },
       "playgroundUnavailable": "Couldn’t open this conversation.",
       "tryAgain": "Try again"
+    },
+    "share": {
+      "title": "Share “{name}”",
+      "close": "Close",
+      "share": "Share",
+      "addPeople": "Add people",
+      "peopleWithAccess": "People with access",
+      "orgOwners": "Organization owners",
+      "alwaysHaveAccess": "Always have access",
+      "you": "{name} (you)",
+      "remove": "Remove {name}",
+      "generalAccess": "General access",
+      "restricted": "Restricted",
+      "everyoneIn": "Everyone in {org}",
+      "chat": {
+        "title": "In chat",
+        "about": "About In chat",
+        "tooltip": "Who this agent answers in a channel or chat it’s added to.",
+        "tooltipExample": "For example, in #support: everyone in #support, guests included, or only the people who have access.",
+        "conversation": "Everyone in the conversation",
+        "restricted": "Only people with access"
+      },
+      "copyLink": "Copy link",
+      "copied": "Copied",
+      "copyFailed": "Couldn't copy. Select the link and copy it manually.",
+      "done": "Done"
     }
   },
   "Tools": {

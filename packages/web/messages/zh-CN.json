@@ -3226,7 +3226,6 @@
       "sessionIsolation": "会话隔离",
       "worktree": "Worktree",
       "githubRepository": "GitHub 仓库",
-      "teamVisibility": "团队可见性",
       "agentVisibility": "Agent 可见性",
       "integrationAfterCreate": "创建 Agent 后可以为其分配集成。",
       "externalMemoryRequired": "创建此 Agent 前请选择外部记忆连接。",
@@ -3699,7 +3698,6 @@
       },
       "description": "描述",
       "access": "访问权限",
-      "teamVisibility": "团队可见性",
       "agentVisibility": "Agent 可见性",
       "notFound": {
         "title": "未找到 Agent",
@@ -4441,6 +4439,32 @@
       },
       "playgroundUnavailable": "无法打开此对话。",
       "tryAgain": "重试"
+    },
+    "share": {
+      "title": "分享“{name}”",
+      "close": "关闭",
+      "share": "分享",
+      "addPeople": "添加成员",
+      "peopleWithAccess": "有权限的人",
+      "orgOwners": "组织所有者",
+      "alwaysHaveAccess": "始终有权限",
+      "you": "{name}（你）",
+      "remove": "移除 {name}",
+      "generalAccess": "常规访问权限",
+      "restricted": "受限",
+      "everyoneIn": "{org} 的所有人",
+      "chat": {
+        "title": "在聊天中",
+        "about": "关于“在聊天中”",
+        "tooltip": "此 Agent 在被添加进的频道或聊天中回复谁。",
+        "tooltipExample": "例如在 #support 中：回复 #support 里的所有人（包括访客），或仅回复有权限的人。",
+        "conversation": "对话中的所有人",
+        "restricted": "仅有权限的人"
+      },
+      "copyLink": "复制链接",
+      "copied": "已复制",
+      "copyFailed": "未能复制，请选中链接并手动复制。",
+      "done": "完成"
     }
   },
   "Tools": {

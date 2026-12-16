@@ -70,7 +70,7 @@ import type { CoordinatorModel } from '@agentconnect.md/protocol/coordinator-mod
 import { randomGlyphIcon, type AgentIcon } from '@/lib/agent-icon'
 import { DEFAULT_AGENT_OUTPUT_MODE, type OutputMode } from '@/lib/output-mode'
 import { Button, Icon } from '@/components/ui'
-import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
+import { AgentSharingFields, type AgentSharingValue } from '@/components/console/AgentShareDialog'
 import { AgentCallVisibility } from '@/components/console/AgentCallVisibility'
 import { OutputModeField } from '@/components/console/OutputModeField'
 import { ChatActionsField } from '@/components/console/ChatActionsField'
@@ -170,7 +170,7 @@ export default function AddAgentModal({
 }) {
   const fid = useId()
   const t = useTranslations('Agents.dialog')
-  const { createAgent, daemons, agents, memberSets } = useConsoleData()
+  const { createAgent, saveAgentSharing, daemons, agents, memberSets } = useConsoleData()
   // Read once: a draft is the form's starting point, and re-seeding on a later render would undo
   // whatever the reader had already typed over it.
   const [seed] = useState(() => addAgentDraftSeed(draft))
@@ -269,7 +269,11 @@ export default function AddAgentModal({
   const [azQ, setAzQ] = useState('')
   const [azAccessOpen, setAzAccessOpen] = useState(false)
   const [azPush, setAzPush] = useState(true)
-  const [sharing, setSharing] = useState<SharingValue>({ visibility: 'org', sharedWith: [] })
+  const [sharing, setSharing] = useState<AgentSharingValue>({
+    visibility: 'org',
+    sharedWith: [],
+    chatAccess: 'conversation'
+  })
   // The org default seeds both directions; this form can still override either one.
   const [callPolicy, setCallPolicy] = useState<AgentCallPolicy>(defaultAgentVisibility)
   const [allowedCallers, setAllowedCallers] = useState<string[]>([])
@@ -281,6 +285,8 @@ export default function AddAgentModal({
   const [secretRows, setSecretRows] = useState<SecretDraft[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // An agent created whose In chat setting did not save yet; submitting again retries only that.
+  const [created, setCreated] = useState<string | null>(null)
   const [activeSection, setActiveSection] = useState<SectionId>('basics')
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sectionRefs = useRef(new Map<SectionId, HTMLElement>())
@@ -767,7 +773,28 @@ export default function AddAgentModal({
     picked?.installationId
   ])
 
+  // In chat is set on the sharing endpoint, after the create.
+  const saveChatAccess = (id: string) =>
+    saveAgentSharing(id, {
+      visibility: sharing.visibility,
+      sharedWith: sharing.sharedWith,
+      chatAccess: sharing.chatAccess
+    })
+
   const submit = async () => {
+    if (created) {
+      if (busy) return
+      setBusy(true)
+      setErr(null)
+      try {
+        await saveChatAccess(created)
+        onClose()
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : String(e))
+        setBusy(false)
+      }
+      return
+    }
     // The name input sanitizes as you type, so finalize only trims a trailing
     // hyphen. An empty name falls back to a slug derived from the display name
     // ("Deploy Bot" → deploy-bot) — a non-latin display name derives nothing,
@@ -955,9 +982,9 @@ export default function AddAgentModal({
         permissionMode: selectedPermissionMode,
         chatActions,
         workspace,
-        // Atomic restricted-create: the CP intersects sharedWith with org members.
-        ...(sharing.visibility === 'restricted'
-          ? { visibility: 'restricted' as const, sharedWith: sharing.sharedWith }
+        // Atomic sharing on create: the CP intersects sharedWith with org members.
+        ...(sharing.visibility === 'restricted' || sharing.sharedWith.length > 0
+          ? { visibility: sharing.visibility, sharedWith: sharing.sharedWith }
           : {}),
         // Preserve the choices shown in this form even if the organization default
         // changes concurrently. The CP intersects selected lists with visible peers.
@@ -967,6 +994,16 @@ export default function AddAgentModal({
         allowedTargetAgentIds: outboundPolicy === 'selected' ? allowedTargets : []
       })
       onCreated?.({ id, name: slug })
+      if (sharing.chatAccess !== 'conversation') {
+        try {
+          await saveChatAccess(id)
+        } catch (e) {
+          setCreated(id)
+          setErr(e instanceof Error ? e.message : String(e))
+          setBusy(false)
+          return
+        }
+      }
       onClose()
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -1656,7 +1693,12 @@ export default function AddAgentModal({
               {t('sections.access')}
             </div>
             <div className="flex flex-col gap-[14px]">
-              <VisibilityField value={sharing} onChange={setSharing} label={t('teamVisibility')} />
+              <div
+                className="flex flex-col gap-5 rounded-lg border border-(--border-default) p-4"
+                data-agent-sharing-fields=""
+              >
+                <AgentSharingFields value={sharing} editable onChange={setSharing} />
+              </div>
               {/* Both directions, same cards as the Edit modal's Access section. */}
               <div className="fld">
                 <span className="fldlbl">{t('agentVisibility')}</span>
