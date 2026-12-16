@@ -639,6 +639,9 @@ export class AssistantDrafts {
       return (await port?.isPerson?.(actor.userId).catch(() => false)) === true
     }
     if (actor.userId !== approver.userId) return false
+    // The addressed person must also have access where the agent answers no one else.
+    if (this.host.hasChatAccess && !(await this.host.hasChatAccess(draft.agentId, approver.integrationId, actor)))
+      return false
     if (!approver.consoleUserId) return true
     if (!this.host.approvalRoute || !approver.teamId) return false
     const verified = await this.host

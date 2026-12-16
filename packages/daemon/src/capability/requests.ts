@@ -533,10 +533,11 @@ export class CapabilityRequests {
     const { userId } = actor
     const dmWith = await facet.directMessageWith(conn, row.channel).catch(() => undefined)
     if (dmWith === undefined) return false
-    if (dmWith !== null) return dmWith === userId
-    if (!this.host.admitsAsker(row.agentId, row.integrationId, row.channel, false)) return false
-    // Whoever can ask the agent here is only someone with access where it answers no one else (§14.11).
+    if (dmWith !== null && dmWith !== userId) return false
+    // Whoever may decline, a direct message's own person included, has access where the agent answers no one else (§14.11).
     if (this.host.hasChatAccess && !(await this.host.hasChatAccess(row.agentId, row.integrationId, actor))) return false
+    if (dmWith !== null) return true
+    if (!this.host.admitsAsker(row.agentId, row.integrationId, row.channel, false)) return false
     return await facet.isPerson(conn, userId).catch(() => false)
   }
 }

@@ -157,6 +157,8 @@ describe('a card click on an agent that answers only people with access', () => 
     const w = await slackWorld('restricted')
     const key = 'slack:C1:100.1:agent-1'
     await w.store.upsertSession({ key, agentId: AGENT, platform: 'slack', channel: 'C1', thread: '100.1' } as any)
+    // A turn owns the key, so a Stop would interrupt it.
+    w.daemon.inflight.add(key)
     const cancel = vi.spyOn(w.daemon.commands, 'cancelSessionByKey').mockResolvedValue(true)
     const refused = await w.daemon.commands.handleStatusAction({
       kind: 'cancel',
@@ -179,6 +181,47 @@ describe('a card click on an agent that answers only people with access', () => 
       })
     ).toBeUndefined()
     expect(cancel).toHaveBeenCalledTimes(2)
+    await w.store.close()
+  })
+
+  it('judges a Stop while the turn is still starting, before its session row exists', async () => {
+    const w = await slackWorld('restricted')
+    const key = 'slack:C1:200.1:agent-1'
+    // The cold head owns the key from the gate alone: no session row yet.
+    w.daemon.inflight.add(key)
+    w.daemon.activeGateEntries.set(key, {
+      agentId: AGENT,
+      integrationId: 'int-1',
+      msg: { channel: 'C1', thread: '200.1', platform: 'slack' }
+    })
+    const interrupt = vi.spyOn(w.daemon, 'interruptTurn').mockResolvedValue(undefined)
+    const stop = async (userId: string, lifecycle = false) =>
+      await w.daemon.commands.handleStatusAction({
+        kind: 'cancel',
+        sessionKey: key,
+        actor: { userId },
+        ...(lifecycle ? { lifecycle: true as const } : {})
+      })
+    expect(await stop(MEMBER)).toMatchObject({ text: NO_ACCESS, channel: 'C1', thread: '200.1' })
+    expect(interrupt).not.toHaveBeenCalled()
+    expect(await stop(EDITOR)).toBeUndefined()
+    expect(interrupt).toHaveBeenCalledTimes(1)
+    // An archive's cancel in the same window still goes through, whoever archived the channel.
+    expect(await stop(MEMBER, true)).toBeUndefined()
+    expect(interrupt).toHaveBeenCalledTimes(2)
+    await w.store.close()
+  })
+
+  it('refuses a Stop of a starting turn whose integration cannot be told', async () => {
+    const w = await slackWorld('restricted')
+    const key = 'slack:C1:300.1:agent-1'
+    w.daemon.inflight.add(key)
+    w.daemon.activeGateEntries.set(key, { agentId: AGENT, msg: { channel: 'C1', platform: 'slack' } })
+    const interrupt = vi.spyOn(w.daemon, 'interruptTurn').mockResolvedValue(undefined)
+    expect(
+      await w.daemon.commands.handleStatusAction({ kind: 'cancel', sessionKey: key, actor: { userId: EDITOR } })
+    ).toMatchObject({ text: expect.stringContaining("can't be checked") })
+    expect(interrupt).not.toHaveBeenCalled()
     await w.store.close()
   })
 })

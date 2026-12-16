@@ -112,6 +112,8 @@ async function harness(
     v2?: boolean
     v3?: boolean
     inline?: boolean
+    /** People with access to a restricted agent; absent ⇒ the agent answers everyone. */
+    access?: readonly string[]
   } = {}
 ): Promise<Harness> {
   store = await openTestStore()
@@ -165,6 +167,7 @@ async function harness(
     cards: () => cards,
     routeDm: async () => ({ integrationId: 'int-1', userId: 'U-RESP' }),
     admitsAsker: () => opts.admits !== false,
+    hasChatAccess: async (_agent, _integration, actor) => !opts.access || opts.access.includes(actor.userId),
     forgetSession: async (_agent, key) => {
       forgotten.push(key)
     },
@@ -341,6 +344,26 @@ describe('a Decline clicked on a card', () => {
       actor: { userId: 'U1' }
     })
     expect(h.decides).toHaveLength(1)
+  })
+
+  it('in a direct message of a restricted agent, its person must also have access', async () => {
+    const refused = await harness({ dm: { C0GENERAL: 'U1' }, access: ['U-EDITOR'] })
+    const cardId = await posted(refused)
+    await refused.service.decline({
+      requestId: REQUEST,
+      optionId: capabilityDeclineOption(1, cardId),
+      actor: { userId: 'U1' }
+    })
+    expect(refused.decides).toHaveLength(0)
+    expect(refused.log.told[0]).toContain('Only someone who can ask Ada here')
+    const taken = await harness({ dm: { C0GENERAL: 'U1' }, access: ['U1'] })
+    const takenCard = await posted(taken)
+    await taken.service.decline({
+      requestId: REQUEST,
+      optionId: capabilityDeclineOption(1, takenCard),
+      actor: { userId: 'U1' }
+    })
+    expect(taken.decides).toHaveLength(1)
   })
 
   it('ignores a click for another bot or another request, and says so when the CP cannot settle it', async () => {

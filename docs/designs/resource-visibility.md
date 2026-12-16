@@ -1503,9 +1503,12 @@ verdict is `allowed`. The daemon advertises `chat-access-v1` only with this in p
   row to replay.
 - **Cards and chat actions**: `chatActor` treats a `restricted` agent as editors-only whatever
   the integration's `chatAuthority`, so approvals, settings changes, the Stop and output
-  controls, and a new chat started from a platform's own control take only an editor. A
-  question card's answer, typed or tapped, an assistant-mode proposal's approval in its place,
-  and a capability card's Decline in a conversation are judged the same way. A typed reply from
+  controls, and a new chat started from a platform's own control take only an editor. A Stop is
+  judged on the turn it would interrupt, one still starting with no session row included, and is
+  refused when that turn's agent or integration cannot be told. A question card's answer, typed
+  or tapped, an assistant-mode proposal's approval, in its place or by the person it is
+  addressed to, and a capability card's Decline, in a conversation or a direct message, are
+  judged the same way. A typed reply from
   someone without access is not claimed as a card's answer: it goes on to routing, which refuses
   it.
 

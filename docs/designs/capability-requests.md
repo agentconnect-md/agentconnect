@@ -258,8 +258,9 @@ agent there** may decline — in a DM that person, in a channel anyone whose own
 turn of the agent there, never a bot. This is assistant drafts' rule (`assistant/drafts.ts`
 `askers`), judged at click time. The `chatActions` level is not read, as for drafts. For an agent
 that answers only people with access ([resource-visibility.md](resource-visibility.md) §14.11),
-a person whose message would start a turn is one with access, so a channel's clicker must also be
-one of its linked editors.
+a person whose message would start a turn is one with access, so the clicker must also be one of
+its linked editors: in a channel, and in a direct message too, where both the recipient check and
+this one must hold.
 
 - The clicker is attributed through the existing chat-actor path where the integration has one
   (`chat-actor-v1`, `Daemon.chatActor`), so a linked person is recorded as their console user;
