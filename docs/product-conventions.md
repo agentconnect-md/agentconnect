@@ -132,6 +132,45 @@ Claude Code, the VS Code extension) are listed under **Connected apps**, which a
 there is one, each with **Disconnect**.
 ([mobile-devices-qr-login.md](designs/mobile-devices-qr-login.md))
 
+## Who an agent answers in chat
+
+An agent's sharing sets who it answers in a conversation it is turned on in, under **In chat**:
+
+- **Everyone in the conversation** (the default): anyone who can post there, as the
+  conversation's trigger allows.
+- **Only people with access**: only the people who can edit the agent, recognized by the chat
+  account they linked under Sign-in methods in their console Profile. This holds in every
+  conversation on every platform: channels, group chats and direct messages, whether or not the
+  organization syncs that platform's permissions.
+
+The conversation's trigger still decides where and when the agent answers: an Off conversation
+stays silent and a Mention one still needs the mention. The setting only narrows who.
+
+Under **Only people with access**, a message from anyone else starts no turn, joins no running
+turn, runs no `!` command, and answers none of the agent's cards. When it addressed the agent, by
+mentioning its bot or in a direct message, the person is told once for that message, privately
+where the platform has a message only they see (Slack, Google Chat, Mattermost) and otherwise
+where the reply would have gone; a direct message is answered in it:
+
+| Why                                                                                                           | They are told                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Their linked account cannot edit the agent                                                                    | "You don’t have access to this agent."                                                                           |
+| Their chat account is linked to no console account                                                            | The same, then how to link it, as a refused chat action says.                                                    |
+| Who they are cannot be checked (the Control Plane is out of reach, or the platform does not say who they are) | That who they are can't be checked right now, so the agent can't answer them here, and to try again in a moment. |
+
+A message that did not address the agent, such as an unmentioned message in a conversation set to
+All or a reply in one of its threads, gets no answer at all. Another bot's message is refused
+unless an AgentConnect agent verifiably wrote it. Such a message does not interrupt or redirect a
+turn the agent is already running: its answer is not thrown away for it, and the turn is not
+re-prompted with it. The message still stays in the conversation, as every message does, so a
+later turn the agent runs for someone with access may read it as part of the conversation's
+history. Archiving a channel still stops the agent's work there, whoever archives it.
+
+The setting does not govern what no one's chat message starts: messages from other AgentConnect
+agents, which follow the agents' call policy; the console, webchat and the chat API, where the
+console already decides who may talk; schedules, hooks, reminders and tasks' own reports; and
+Email, which keeps its own setting for who may write ("Mail from anyone").
+
 ## What people can do in chat
 
 People choose how they use the product, and no choice may make it harder to use than it
@@ -170,6 +209,10 @@ Who counts as "people" depends on whether the product can tell who someone is:
   it, the action is refused, and a refused approval says to try again in a moment. Switching the
   sync changes who may act from then on; settings already changed from chat stay.
 - **A platform without that sync**: anyone who can talk to the agent in that conversation.
+- **An agent set to answer only people with access** ("Who an agent answers in chat"), on every
+  platform, synced or not: only its editors, recognized and refused exactly as on a synced
+  platform. Its approvals, settings changes, proposal answers, capability declines, Stop and output
+  controls, and answers to its questions are all taken from them alone.
 - **Webchat** always knows who someone is: the agent's editors, and at the second and third
   levels also the conversation's owner, even one whose role only lets them view. The owner
   answers the conversation's approvals in the conversation, each at the agent turn that asked
@@ -236,9 +279,11 @@ Every level keeps these rules:
 Three things are outside this setting:
 
 - A proposal from an assistant-mode follow-up's check. Approving it is the same as asking the agent
-  there, so whoever could ask there may approve it ("Assistant-mode proposals").
+  there, so whoever could ask there may approve it ("Assistant-mode proposals"); for an agent that
+  answers only people with access, that is only them.
 - Stopping a turn, which follows the `!stop` sender rule. Stopping a delegated task is the
-  decision of the conversation that delegated it ("Tasks").
+  decision of the conversation that delegated it ("Tasks"). An agent that answers only people with
+  access takes a stop from them alone.
 - Letting the bot join a public channel, which only a person behind the turn answers ("Joining a
   public channel").
 

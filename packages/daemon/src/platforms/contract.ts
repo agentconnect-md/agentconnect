@@ -644,6 +644,8 @@ export interface DaemonPlatformModule {
   readonly relayIngress?: RelayIngressStrategy
   /** The id a synced organization matches this platform's chat member to a console account by; undefined refuses the action. Absent ⇒ the actor's `userId`. */
   chatMemberKey?(actor: InteractionActor): string | undefined
+  /** True where the module admits each sender by a setting of its own, so an agent's chat access does not govern its messages (resource-visibility.md §14.11). */
+  readonly admitsSendersItself?: boolean
   /** The console user a chat member is, where the platform's own identity names one; rejects when it cannot be asked. Absent ⇒ the Control Plane's linked-account mapping. */
   consoleUserOf?(agentId: string, memberId: string): Promise<string | undefined>
   /** Set `msg.thread` in place before the channel record; absent ⇒ the thread normalize set stands. */

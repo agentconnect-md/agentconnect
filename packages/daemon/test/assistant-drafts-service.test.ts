@@ -99,6 +99,8 @@ async function world(
     cardPort?: DraftCardPort
     /** Whether the follow-up an approved follow-up form named exists. */
     followUpTaken?: boolean
+    /** People with access to a restricted agent; absent ⇒ the agent answers everyone. */
+    access?: readonly string[]
   } = {}
 ) {
   store = await LocalStore.open({ database: SqliteAsyncDatabase.adopt(new DatabaseSync(':memory:')) })
@@ -159,7 +161,8 @@ async function world(
     startTask,
     observe: async () => {},
     ...(over.followUpTaken !== undefined ? { followUpTaken: async () => over.followUpTaken! } : {}),
-    admitsAsker: (_agent, id, channel, isDm) => id === INT && askable.has(channel) && isDm === channel.startsWith('D')
+    admitsAsker: (_agent, id, channel, isDm) => id === INT && askable.has(channel) && isDm === channel.startsWith('D'),
+    hasChatAccess: async (_agent, _id, actor) => !over.access || over.access.includes(actor.userId)
   })
   const click = (requestId: string, optionId: string, userId = 'U0ALICE') =>
     drafts.handleChoice({ requestId, optionId, actor: { userId, name: userId.toLowerCase() } })
@@ -230,6 +233,19 @@ describe('a post to another place', () => {
       }
     })
     expect(await w.only()).toMatchObject({ status: 'awaiting_review', cardTs: 'card-1' })
+  })
+
+  it('takes the asker’s approval in their DM only while they have access to a restricted agent', async () => {
+    const refused = await world({ access: ['U0EDITOR'] })
+    await refused.post()
+    await refused.click((await refused.only()).id, 'approve')
+    expect(refused.gateway.postMessage).not.toHaveBeenCalled()
+    expect(await refused.only()).toMatchObject({ status: 'awaiting_review' })
+    await store?.close()
+    const taken = await world({ access: ['U0ALICE'] })
+    await taken.post()
+    await taken.click((await taken.only()).id, 'approve')
+    expect(taken.gateway.postMessage).toHaveBeenCalledTimes(1)
   })
 
   it('is drafted, and posted once approved, whether or not the agent is enabled at the target', async () => {

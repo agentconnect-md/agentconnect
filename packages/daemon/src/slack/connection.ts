@@ -494,6 +494,8 @@ export interface SlackDeps {
     /** Who tapped it (Block Kit `body.user`), so the daemon can record the operator
      *  behind a session change. Absent only if Slack omits the actor on the payload. */
     actor?: InteractionActor
+    /** A platform lifecycle event (an archived channel) rather than a person acting on the agent. */
+    lifecycle?: true
     model?: string
     effort?: string
     permissionMode?: string
@@ -3964,7 +3966,12 @@ export class SlackConnection implements PlatformConnection {
     // The channel coordinate names a session only in a code channel; an archive of a channel known not to be one is ignored.
     if (threadTs === channel && (await this.codeChannel(channel).catch(() => undefined))?.code === false) return
     const cancel = (sessionKey: string) =>
-      this.deps.onStatusAction?.({ kind: 'cancel', sessionKey, ...(userId ? { actor: { userId } } : {}) })
+      this.deps.onStatusAction?.({
+        kind: 'cancel',
+        sessionKey,
+        ...(userId ? { actor: { userId } } : {}),
+        ...(archived ? { lifecycle: true as const } : {})
+      })
     if (this.deps.sendOnly || archived) {
       const sessionKeys = (await this.deps.onThreadSessions?.({ channel, thread: threadTs })) ?? []
       const tasks = this.deps.onStopThreadTasks?.({ channel, thread: threadTs }) ?? []

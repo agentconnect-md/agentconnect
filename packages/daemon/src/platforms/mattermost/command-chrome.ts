@@ -24,6 +24,11 @@ export interface MattermostCommandPort {
   postMessage?(channel: string, text: string, threadTs?: string): Promise<string | undefined>
 }
 
+/** The private-reply half of the port: a post only one member of the channel sees. */
+export interface MattermostEphemeralPort {
+  postEphemeral(channel: string, userId: string, text: string, rootId?: string): Promise<void>
+}
+
 function escapeStatusMarkdown(value: string): string {
   return value
     .replace(/\s+/g, ' ')
@@ -120,5 +125,12 @@ export const mattermostCommandChrome: CommandChromeSurface<NormalizedMessage, Ma
         : undefined
     const sent = await sendChromePost(conn, channel, rootId, text)
     if (!sent) throw new Error('mattermost: notice could not be posted')
+  },
+
+  async tellPrivately(conn, channel, thread, userId, text): Promise<void> {
+    const port = conn as Partial<Pick<MattermostEphemeralPort, 'postEphemeral'>> | undefined
+    if (!port?.postEphemeral) throw new Error('mattermost: this connection cannot post an ephemeral message')
+    const rootId = thread && thread !== MATTERMOST_DM_THREAD && thread !== channel ? thread : undefined
+    await port.postEphemeral(channel, userId, text, rootId)
   }
 }

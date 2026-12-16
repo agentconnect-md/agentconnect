@@ -313,7 +313,10 @@ of the generic note when the ack arrives within its two-second wait; a later ack
 leaves the generic note. Whether a targeted message in group chats and channels
 could carry it instead is **unverified**.
 
-Anyone who can see a question card may answer it, as on every surface. A tool
+Anyone who can see a question card may answer it, as on every surface, unless the
+agent answers only people with access ([resource-visibility.md](resource-visibility.md)
+§14.11): then only they may, and on every platform a tool approval also takes only
+an editor whatever the sync says. A tool
 approval follows the chat-authority rule for in-chat cards
 ([approval surfaces](slack-approval-dm.md), "What people can do in chat" in
 [product conventions](../product-conventions.md)). While the organization has

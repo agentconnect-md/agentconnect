@@ -51,6 +51,8 @@ import { buildDiscordSelectComponents, type DiscordComponents } from '../discord
 import { MAX_QUEUED_PER_SESSION } from '../daemon/constants.js'
 import {
   CHAT_LINK_HINT,
+  chatAccessRefusalText,
+  chatRestricted,
   chatSettingsAllowed,
   settingsChangeVerdict,
   settingsRefusalText,
@@ -159,6 +161,8 @@ export interface CommandHost {
   ): Promise<ChatActorVerdict>
   /** The same for a session's own conversation. */
   sessionChatActor(rec: SessionRecord, actor: InteractionActor | undefined): Promise<ChatActorVerdict>
+  /** Whether a person's chat message may reach the agent under its chat access, answering a refused one that addressed it (resource-visibility.md §14.11). */
+  chatAccessAdmits(agentId: string, integrationId: string, msg: NormalizedMessage): true | Promise<boolean>
 }
 
 /** What a handled command did: a durable effect completed before returning, a reply or refusal with nothing durable to prove, or a `!queue` whose admission the caller awaits. */
@@ -300,18 +304,25 @@ export class CommandHandlers {
    *  NO mute) shared by Slack's native Stop and webchat's cancel frame. No-op if nothing
    *  is running. */
   async cancelSessionByKey(key: string, actor?: InteractionActor): Promise<boolean> {
-    const rec = await this.host.store().getSession(key)
-    // Cancel a gate-owned/queued session even if it has no live ACP turn yet (§6.9 #390):
-    // interruptTurn drains the queue by key and cancels the ACP turn only if one exists.
-    if (!this.host.inflight().has(key)) return false
-    // The cold head owns the key from the gate alone — no row, and not queued behind itself.
-    const agentId =
-      rec?.agentId ?? this.host.activeGateEntries().get(key)?.agentId ?? this.host.serialQueue().get(key)?.[0]?.agentId
-    if (!agentId) return false
-    await this.host.interruptTurn(agentId, key, 'cancel', rec?.acpSessionId ?? undefined, {
+    const target = await this.cancelTarget(key)
+    if (!target) return false
+    await this.host.interruptTurn(target.agentId, key, 'cancel', target.rec?.acpSessionId ?? undefined, {
       ...(actor ? { actor } : {})
     })
     return true // reports whether a turn was actually interrupted (nothing else reads it)
+  }
+
+  /** What a cancel of `key` would interrupt: nothing unless a turn owns the key (§6.9 #390), else its owner by the stored row, the live gate entry or the queue head. */
+  private async cancelTarget(
+    key: string
+  ): Promise<{ agentId: string; rec?: SessionRecord; entry?: QueueEntry } | undefined> {
+    const rec = await this.host.store().getSession(key)
+    if (!this.host.inflight().has(key)) return undefined
+    // A cold head owns the key from the gate alone: no row yet, and not queued behind itself.
+    const entry = this.host.activeGateEntries().get(key) ?? this.host.serialQueue().get(key)?.[0]
+    const agentId = rec?.agentId ?? entry?.agentId
+    if (!agentId) return undefined
+    return { agentId, ...(rec ? { rec } : {}), ...(entry ? { entry } : {}) }
   }
 
   /** Switch a session's reasoning effort by its local key — the effort counterpart of
@@ -407,6 +418,8 @@ export class CommandHandlers {
     kind: 'set-model' | 'set-effort' | 'set-permission-mode' | 'set-fast' | 'set-output' | 'cancel'
     sessionKey: string
     actor?: InteractionActor
+    /** A platform lifecycle event (an archived channel) rather than a person: its cancel is no one's to refuse. */
+    lifecycle?: true
     model?: string
     effort?: string
     permissionMode?: string
@@ -418,7 +431,11 @@ export class CommandHandlers {
     // A bot never changes a setting; cancelling follows the stop rule instead.
     if (a.kind !== 'cancel' && a.actor?.isBot) return undefined
     const runtimeSetting = a.kind !== 'cancel' && a.kind !== 'set-output'
-    const refusal = runtimeSetting ? await this.runtimeSettingsRefusal(a.sessionKey, a.actor) : undefined
+    const refusal = runtimeSetting
+      ? await this.runtimeSettingsRefusal(a.sessionKey, a.actor)
+      : !(a.lifecycle && a.kind === 'cancel') && [...this.host.agents().values()].some(chatRestricted)
+        ? await this.chatAccessRefusal(a.sessionKey, a.actor, a.kind === 'cancel')
+        : undefined
     if (refusal) return refusal
     if (a.kind === 'cancel') applied = await this.cancelSessionByKey(a.sessionKey, a.actor)
     else if (a.kind === 'set-model') {
@@ -452,6 +469,29 @@ export class CommandHandlers {
       channel: rec.channel,
       thread: rec.thread
     }
+  }
+
+  /** What only the person behind a refused stop or output change is told where the agent answers only people with access (§14.11); undefined when it takes it from them. */
+  private async chatAccessRefusal(
+    key: string,
+    actor: InteractionActor | undefined,
+    cancel: boolean
+  ): Promise<ChatRefusal | undefined> {
+    // A cancel is judged on what it would interrupt, a turn still starting included; other actions need the row.
+    const target = cancel ? await this.cancelTarget(key) : undefined
+    const rec = cancel ? target?.rec : await this.host.store().getSession(key)
+    const agentId = target?.agentId ?? rec?.agentId
+    if (!agentId || !chatRestricted(this.host.agents().get(agentId))) return undefined
+    const entry = target?.entry
+    const verdict = actor?.isBot
+      ? 'not-editor'
+      : rec
+        ? await this.host.sessionChatActor(rec, actor)
+        : await this.host.chatActor(agentId, entry?.integrationId, actor)
+    if (verdict === 'allowed') return undefined
+    const text = chatAccessRefusalText(verdict)
+    if (rec) return { text, channel: rec.channel, thread: rec.thread }
+    return { text, channel: entry?.msg.channel ?? '', ...(entry?.msg.thread ? { thread: entry.msg.thread } : {}) }
   }
 
   /** A tapped Discord select-card button: the card redrawn on the value in force, a refusal's private `notice`, or undefined to leave it. */
@@ -616,7 +656,13 @@ export class CommandHandlers {
     msg: NormalizedMessage,
     explicitTarget?: { agentId: string; integrationId: string; via: RouteVia },
     srcIntegrationIds?: readonly string[],
-    opts: { queueAdmission?: QueueAdmission; reply?: (text: string) => void; sessionThread?: string } = {}
+    opts: {
+      queueAdmission?: QueueAdmission
+      reply?: (text: string) => void
+      sessionThread?: string
+      /** A console author the control plane already authorized, whom an agent's chat access does not govern. */
+      console?: true
+    } = {}
   ): Promise<CommandEffect | false> {
     let target: { agentId: string; integrationId: string; via: RouteVia } | null | undefined = explicitTarget
     if (!target) {
@@ -639,6 +685,15 @@ export class CommandHandlers {
     if (!this.commandSenderAllowed(target.agentId, target.integrationId, msg)) {
       this.host.log().warn(`command: '${command.kind}' rejected for unauthorized sender ${msg.sender.id}`)
       return false
+    }
+    // An agent that answers only people with access takes no command from anyone else (resource-visibility.md §14.11).
+    if (!opts.console) {
+      const addressed = target.via === 'mention' ? { ...msg, trigger: 'mention' as const } : msg
+      const access = this.host.chatAccessAdmits(target.agentId, target.integrationId, addressed)
+      if (access !== true && !(await access)) {
+        this.host.log().info(`command: '${command.kind}' refused for ${msg.sender.id} (no chat access)`)
+        return 'consumed'
+      }
     }
     const conn = this.host.replyConnFor(target.agentId, target.integrationId)
     // Where the command was sent — the reply lands here (Slack thread_ts; Telegram
@@ -1296,6 +1351,8 @@ export class CommandHandlers {
       // The gesture names no message, so the channel id alone tells a DM from a room.
       const kind = this.host.rootCoordinateKind(agentId, integration.id, { channel, isDm: false, isGroupDm: false })
       if (kind === undefined || !conversationAdmitted(integrationRouting(integration), channel)) continue
+      // An agent that answers only people with access starts a new chat for nobody else (§14.11).
+      if (chatRestricted(agent) && (await this.host.chatActor(agentId, integration.id, actor)) !== 'allowed') continue
       // Read-only first: a conversation nobody has spoken in has nothing to rotate, and its first message mints anyway.
       const current = await this.host.store().currentAppendCoordinate(agentId, channel, transportScope, kind)
       if (current === undefined) continue

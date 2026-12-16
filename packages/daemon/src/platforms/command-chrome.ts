@@ -80,6 +80,14 @@ export interface CommandChromeSurface<TMsg, TInfo> {
   selectCard?(conn: unknown, msg: TMsg, ctx: CommandChromeContext, card: SelectCardSpec): boolean
   /** Post core's out-of-turn text where the connection is not a reply connection — a notice (gated conversation, cut turn) or, with no send gateway, a coordinator's reply to `msg` (auto-session-mode.md §6.10); no `thread` is top level, and a send that did not land rejects. */
   notice?(conn: unknown, channel: string, thread: string | undefined, text: string, msg: TMsg): Promise<void>
+  /** Tell only `userId` core's text in this conversation, beside `thread`; rejects when it did not land, absent where no message is seen by one member alone. */
+  tellPrivately?(
+    conn: unknown,
+    channel: string,
+    thread: string | undefined,
+    userId: string,
+    text: string
+  ): Promise<void>
 }
 
 /**

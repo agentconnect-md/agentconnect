@@ -1439,16 +1439,16 @@ it is not recognized as being in an owned room and is refused as before.
 
 ### 14.11 Answering only people with access
 
-**Status:** Control Plane and wire contract implemented; daemon enforcement pending.
+**Status:** Implemented: Control Plane, wire contract and daemon enforcement (`chat-access-v1`).
 
 **Rule.** An agent has one setting, shown in the console as **In chat**, for who it
 answers in a conversation it is turned on in:
 
 - **Everyone in the conversation** (`conversation`, the default). Today's behavior: the
   place is authorized, and so is everyone in it (§14.2).
-- **Only people with access** (`restricted`). In any channel or group chat, the agent
-  answers only people who have access to it. Anyone else who addresses it is told they do
-  not have access, and no turn starts.
+- **Only people with access** (`restricted`). In any channel, group chat or direct message,
+  the agent answers only people who have access to it. Anyone else who addresses it is told
+  they do not have access, and no turn starts.
 
 The setting is the agent's. It is not a conversation's or an integration's, and it reads the
 same on every platform and bot the agent is installed on.
@@ -1483,4 +1483,69 @@ agent from any daemon without it: in the roster, live upserts, activation and a 
 `duty/fetch`. An agent no daemon serves yet is accepted. Setting `conversation` is always
 accepted.
 
-**Enforcement** at the daemon is specified with the daemon change.
+**Enforcement.** The invariant: for a `restricted` agent, no message a person wrote on a chat
+platform starts a turn, is admitted to one of its sessions, steers or queues into a running
+turn, runs an in-conversation command, or answers one of its cards, unless that person's
+verdict is `allowed`. The daemon advertises `chat-access-v1` only with this in place. One check,
+`chatAccessAdmits`, asks it, and every path a person's message takes passes it:
+
+- **Step 6 of message intake** ([message-intake.md](message-intake.md) §5): the routing
+  ladder's target before its Decision is asked, each thread participant on its own, and the
+  shared step-6 tail (`admitLadderTarget`) that a Decision's later release also passes.
+- **The relay's last hop**: a pre-addressed message before its Decision, and its step-6 tail
+  (`admitRelayImTarget`), which routed forwards and a decision router's local targets reach.
+  A refusal is acknowledged as consumed and rejected, as an Off conversation is.
+- **Commands**: `!stop`, `!queue` and the rest, after their target resolves.
+- **Dispatch itself**, as a backstop above the message's admission row, for any path to a turn
+  the list above might miss. Steering, queueing, coalescing and batching all happen inside
+  dispatch, so each message is judged for its own sender before it can join anything. It judges
+  at arrival: a replay of an admitted row is not asked again, and a refused message never has a
+  row to replay.
+- **Cards and chat actions**: `chatActor` treats a `restricted` agent as editors-only whatever
+  the integration's `chatAuthority`, so approvals, settings changes, the Stop and output
+  controls, and a new chat started from a platform's own control take only an editor. A Stop is
+  judged on the turn it would interrupt, one still starting with no session row included, and is
+  refused when that turn's agent or integration cannot be told. A question card's answer, typed
+  or tapped, an assistant-mode proposal's approval, in its place or by the person it is
+  addressed to, and a capability card's Decline, in a conversation or a direct message, are
+  judged the same way. A typed reply from
+  someone without access is not claimed as a card's answer: it goes on to routing, which refuses
+  it.
+
+The check reuses the chat-member verification and its cache (`ChatActors`: an allow is reused
+for 120 s, a refusal for 30 s) and asks nothing new of the Control Plane. A change to the
+agent's spec drops its cached verdicts. For a `conversation` agent the check returns at once:
+no Control Plane call and no added await. It fails closed: a sender the platform names no
+member key for, a bot that is no verified AgentConnect agent, an unanswered or unavailable
+Control Plane, and a card without a known integration are all refused.
+
+A refused message that addressed the agent, by a mention of its bot or a direct message, gets
+one reply per message on that bot: privately where the platform's command chrome can tell one
+member something alone (`tellPrivately`: Slack, Google Chat, Mattermost), in the direct message
+itself, and otherwise where a notice to that conversation goes. The wording follows the
+`unlinked` and `unavailable` refusals chat actions use. An unaddressed message gets nothing.
+The refused message stays in the channel record (step 1), and a later turn may read it as
+conversation history, as any observation is.
+
+**A running turn is not redirected.** The context checks a running turn makes before its first
+prompt and before it delivers an answer (`chatAccessContext`) keep a restricted agent's new
+thread rows only from senders with access: such a row neither discards the candidate answer nor
+appears in a replacement prompt's new thread messages. A row is judged by its arrival verdict,
+kept in memory for each restricted agent's messages (`chatAccessArrivals`, bounded, never
+stored), else by its sender: the agent's own and its sibling agents' rows and verified agent
+rows pass, other senders take the same cached editor check, and on a platform that matches people
+by a cross-app id, which a row does not hold, a row without an arrival verdict is left out. A
+`conversation` agent's rows are returned as they are, without any work.
+
+**Cards a tap at a time.** A tap that fills in part of a restricted agent's form card (Telegram,
+Discord and Feishu/Lark fold taps into a draft) or opens its answer box takes the same check as the
+final answer, so no one without access changes what an editor later confirms.
+
+**Platform lifecycle is not a person.** A Slack channel archive cancels the channel's sessions
+as it always did, whoever archived it: the cancel carries a lifecycle mark that the access
+check does not refuse. A Stop or any other status action a person taps is still judged.
+
+Exempt, because no person's chat message starts them or another authority judges them: a
+verified agent's message (it carries call metadata and takes the call policy), the console,
+webchat and the chat API, schedules, hooks, tasks, reminders and other daemon-originated turns,
+and Email, whose module admits each sender by its own setting (`admitsSendersItself`).

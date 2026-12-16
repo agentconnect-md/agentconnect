@@ -3,6 +3,7 @@ import {
   AgentModelProvider,
   AgentAdditionalInstallation,
   AgentApiGateProjections,
+  AgentChatAccess,
   AgentComputerUse,
   AgentDecisionIds,
   AgentMeetingsSpec,
@@ -182,6 +183,8 @@ export const AgentSchema = z.object({
   permissionMode: z.string().default('default'),
   // What people can do in chat; absent ⇒ only talk, so neither in-chat approval cards nor runtime changes.
   chatActions: ChatActions.default('talk'),
+  // Who the agent answers in chat (resource-visibility.md §14.11); absent ⇒ everyone in a conversation it is turned on in.
+  chatAccess: AgentChatAccess.default('conversation'),
   runtimeOverrides: z
     .object({
       model: z.string().optional(),

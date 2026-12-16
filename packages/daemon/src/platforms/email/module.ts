@@ -296,6 +296,8 @@ export function emailPlatformModule(host: EmailModuleHost): DaemonPlatformModule
   return {
     platformId: EMAIL_PLATFORM,
     relayIngress: emailRelayIngress(host),
+    // Who may write is the address's own setting, which the relay ingress applies to every sender (§4.1).
+    admitsSendersItself: true,
     // The address is the member's identity, matched only against a verified sign-in email (§4 step 3).
     consoleUserOf: async (agentId, memberId) => await host.members.consoleUser(agentId, memberId),
     // The Control Plane sends an Email integration only to a daemon listing this (§8).
