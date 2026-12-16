@@ -114,7 +114,7 @@ import { GiteaReviewSettings } from '@/components/console/GiteaReviewSettings'
 import { GitlabReviewSettings } from '@/components/console/GitlabReviewSettings'
 import { AzureDevOpsReviewSettings } from '@/components/console/AzureDevOpsReviewSettings'
 import { LabelFilterField } from '@/components/console/LabelFilterField'
-import { VisibilityValue } from '@/components/console/VisibilityField'
+import { AgentAccessSummary, AgentShareDialog } from '@/components/console/AgentShareDialog'
 import { IntegrationPlatformGroups, PLATFORM_TILE_WIDTH } from '@/components/console/IntegrationPlatformGroups'
 import { SelfAgentContext } from '@/components/console/SelfAgentTag'
 import LarkFeishuSwitcher from '@/components/LarkFeishuSwitcher'
@@ -1122,6 +1122,7 @@ function AgentDetail() {
   const agentReach = useMemo(() => buildAgentReachabilityGraph(agents), [agents])
 
   const da = getAgent(id)
+  const [sharing, setSharing] = useState(false)
   // Hoisted above the not-found return below — a hook may not be called conditionally, and
   // a deep link renders this before the agents pull settles. The effort row reads the
   // selected model's own effort vocabulary, which only the single-daemon read carries.
@@ -1952,8 +1953,7 @@ function AgentDetail() {
               </div>
             </div>
 
-            {/* Access card (design) — team visibility + agent-call visibility, read
-                only. Edit opens the sectioned Edit-agent modal at its Access anchor. */}
+            {/* Access card: people, general access and In chat with Share, then agent-call visibility. */}
             <div className="card order-4 overflow-hidden max-desktop:rounded-lg">
               <div className="flex min-h-[53px] items-center justify-between border-b border-(--border-subtle) px-4 py-3 desktop:min-h-[55px] desktop:py-[13px]">
                 <span className="font-sans text-[14px] font-semibold leading-normal">{t('access')}</span>
@@ -1979,12 +1979,8 @@ function AgentDetail() {
                 )}
               </div>
               <div className="px-4 py-[14px]">
-                <div className="font-mono text-[10.5px] font-semibold uppercase tracking-[.08em] text-(--text-tertiary)">
-                  {t('teamVisibility')}
-                </div>
-                <div className="mt-[10px]">
-                  <VisibilityValue visibility={da.visibility} sharedWith={da.sharedWith} />
-                </div>
+                <AgentAccessSummary agent={da} onShare={da.canManageSharing ? () => setSharing(true) : null} />
+                {sharing ? <AgentShareDialog agent={da} onClose={() => setSharing(false)} /> : null}
               </div>
               <div className="border-t border-(--border-subtle) px-4 py-[14px]">
                 <div className="font-mono text-[10.5px] font-semibold uppercase tracking-[.08em] text-(--text-tertiary)">

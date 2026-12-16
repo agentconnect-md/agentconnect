@@ -48,6 +48,8 @@ import { addAgentDaemonChoice } from './add-agent-daemon-choice'
 import { addAgentDraftSeed } from './add-agent-draft'
 import type { AgentSetupDraft } from '@agentconnect.md/protocol/mcp-app'
 import {
+  ApiError,
+  CHAT_ACCESS_UNSUPPORTED,
   fetchGithubBranches,
   fetchGithubInstallations,
   fetchGithubInstallUrl,
@@ -70,7 +72,7 @@ import type { CoordinatorModel } from '@agentconnect.md/protocol/coordinator-mod
 import { randomGlyphIcon, type AgentIcon } from '@/lib/agent-icon'
 import { DEFAULT_AGENT_OUTPUT_MODE, type OutputMode } from '@/lib/output-mode'
 import { Button, Icon } from '@/components/ui'
-import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
+import { AgentSharingFields, type AgentSharingValue } from '@/components/console/AgentShareDialog'
 import { AgentCallVisibility } from '@/components/console/AgentCallVisibility'
 import { OutputModeField } from '@/components/console/OutputModeField'
 import { ChatActionsField } from '@/components/console/ChatActionsField'
@@ -269,7 +271,11 @@ export default function AddAgentModal({
   const [azQ, setAzQ] = useState('')
   const [azAccessOpen, setAzAccessOpen] = useState(false)
   const [azPush, setAzPush] = useState(true)
-  const [sharing, setSharing] = useState<SharingValue>({ visibility: 'org', sharedWith: [] })
+  const [sharing, setSharing] = useState<AgentSharingValue>({
+    visibility: 'org',
+    sharedWith: [],
+    chatAccess: 'conversation'
+  })
   // The org default seeds both directions; this form can still override either one.
   const [callPolicy, setCallPolicy] = useState<AgentCallPolicy>(defaultAgentVisibility)
   const [allowedCallers, setAllowedCallers] = useState<string[]>([])
@@ -955,10 +961,12 @@ export default function AddAgentModal({
         permissionMode: selectedPermissionMode,
         chatActions,
         workspace,
-        // Atomic restricted-create: the CP intersects sharedWith with org members.
-        ...(sharing.visibility === 'restricted'
-          ? { visibility: 'restricted' as const, sharedWith: sharing.sharedWith }
+        // Atomic sharing on create: the CP intersects sharedWith with org members.
+        ...(sharing.visibility === 'restricted' || sharing.sharedWith.length > 0
+          ? { visibility: sharing.visibility, sharedWith: sharing.sharedWith }
           : {}),
+        // In chat is stored with the create, so a refusal leaves nothing half-saved.
+        ...(sharing.chatAccess !== 'conversation' ? { chatAccess: sharing.chatAccess } : {}),
         // Preserve the choices shown in this form even if the organization default
         // changes concurrently. The CP intersects selected lists with visible peers.
         callPolicy,
@@ -970,8 +978,9 @@ export default function AddAgentModal({
       onClose()
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      // The CP replies 409 when (org, name) is already taken.
-      const reason = msg.includes('409') ? t('errors.nameExists', { name: slug }) : msg
+      // The CP replies 409 when (org, name) is already taken; a chat access refusal says why itself.
+      const chatRefused = e instanceof ApiError && e.code === CHAT_ACCESS_UNSUPPORTED
+      const reason = !chatRefused && msg.includes('409') ? t('errors.nameExists', { name: slug }) : msg
       setErr(reason)
       onFailed?.(reason)
       setBusy(false)
@@ -1656,7 +1665,12 @@ export default function AddAgentModal({
               {t('sections.access')}
             </div>
             <div className="flex flex-col gap-[14px]">
-              <VisibilityField value={sharing} onChange={setSharing} label={t('teamVisibility')} />
+              <div
+                className="flex flex-col gap-5 rounded-lg border border-(--border-default) p-4"
+                data-agent-sharing-fields=""
+              >
+                <AgentSharingFields value={sharing} editable onChange={setSharing} />
+              </div>
               {/* Both directions, same cards as the Edit modal's Access section. */}
               <div className="fld">
                 <span className="fldlbl">{t('agentVisibility')}</span>

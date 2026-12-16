@@ -117,8 +117,6 @@ async function boot(quietMinutes: number, notesEnabled = true) {
   const now = Date.now()
   const conn = archiveConnection(now, quietMinutes, notesEnabled)
   daemon.weComConnByIntegration.set(INT, conn)
-  // The watch began two hours ago, so the conversation's activity is news to it.
-  await daemon.store.notesRecords.watch(AGENT, INT, now - 120 * MINUTE)
   return { daemon, conn, prompts, events }
 }
 
@@ -140,8 +138,10 @@ describe('Notes through a whole daemon', () => {
         notesSource: { integrationId: INT, conversationId: GROUP, kind: 'group' }
       })
     )
-    // Nothing was posted to a person, and the run ended, so the conversation is covered.
-    await vi.waitFor(async () => expect(await daemon.store.notesRecords.uncovered(AGENT)).toEqual([]))
+    // The runtime published no first notes, so the run counts as failed and the conversation stays uncovered.
+    await vi.waitFor(async () =>
+      expect(await daemon.store.notesRecords.uncovered(AGENT)).toMatchObject([{ conversationId: GROUP, attempts: 1 }])
+    )
   })
 
   it('leaves a conversation alone until it has been quiet for the interval', async () => {

@@ -35,7 +35,7 @@ export function notesDue(row: NotesConversationRow, now: number, quietMinutes: n
   )
 }
 
-/** One run's work: the conversation, the messages after `since` up to its last activity. */
+/** One run's work: the conversation, the messages after `since` (0 for its first notes) up to its last activity. */
 export interface NotesJob {
   agentId: string
   integrationId: string
@@ -105,22 +105,18 @@ export class NotesWatch {
     }
     const now = this.deps.now()
     const watch = await this.deps.records.watch(agentId, integrationId, now)
-    if (watch.lookedAt > watch.startedAt && now - watch.lookedAt < NOTES_LOOK_INTERVAL_MS) return false
-    const activeSince = Math.max(watch.startedAt, watch.lookedAt - ARCHIVE_LAG_MS)
+    if (watch.lookedAt > 0 && now - watch.lookedAt < NOTES_LOOK_INTERVAL_MS) return false
+    // The first look lists every conversation the archive holds, so conversations from before Notes came on get notes too.
+    const activeSince = watch.lookedAt > 0 ? new Date(watch.lookedAt - ARCHIVE_LAG_MS).toISOString() : undefined
     try {
-      const refs = await conn.listChannels({ archived: 'all', activeSince: new Date(activeSince).toISOString() })
+      const refs = await conn.listChannels({ archived: 'all', ...(activeSince ? { activeSince } : {}) })
       for (const ref of refs) {
         const at = ref.lastActivityAt ? Date.parse(ref.lastActivityAt) : NaN
-        if (!ref.readOnly || !Number.isFinite(at) || at < watch.startedAt) continue
+        if (!ref.readOnly || !Number.isFinite(at)) continue
         this.refs.set(`${agentId}\0${integrationId}\0${ref.id}`, ref)
-        await this.deps.records.saw(
-          { agentId, integrationId, conversationId: ref.id },
-          ref.direct === true,
-          at,
-          watch.startedAt
-        )
+        await this.deps.records.saw({ agentId, integrationId, conversationId: ref.id }, ref.direct === true, at)
       }
-      await this.deps.records.looked(agentId, integrationId, Math.max(now, watch.startedAt + 1))
+      await this.deps.records.looked(agentId, integrationId, Math.max(now, 1))
       return true
     } catch (err) {
       this.deps.log.warn(
@@ -160,13 +156,13 @@ export class NotesWatch {
       if (!row) return
       const conn = this.deps.connection(row.integrationId)
       if (!servesArchive(conn)) return
-      const watch = await this.deps.records.watch(agentId, row.integrationId, now)
       const job: NotesJob = {
         agentId,
         integrationId: row.integrationId,
         conversationId: row.conversationId,
         direct: row.direct,
-        since: Math.max(row.coveredAt, watch.startedAt),
+        // A conversation without notes is read from its start: its first notes cover all the archive holds.
+        since: row.artifactId ? row.coveredAt : 0,
         activityAt: row.activityAt,
         ref: this.refs.get(`${agentId}\0${row.integrationId}\0${row.conversationId}`) ?? {
           id: row.conversationId,
@@ -183,6 +179,11 @@ export class NotesWatch {
       // Deleted notes are forgotten and the activity stays uncovered, so the next run writes a new document.
       if (ok === 'gone') {
         await this.deps.records.forget(row)
+        return await this.deps.records.failed(row, row.activityAt)
+      }
+      // First notes are always published, so a run that published none failed, however little there was to note.
+      if (ok && !ok.artifactId && !row.artifactId) {
+        this.deps.log.warn(`notes: run for ${row.conversationId} published no first notes`)
         return await this.deps.records.failed(row, row.activityAt)
       }
       if (ok) await this.deps.records.covered(row, row.activityAt, ok.artifactId)
