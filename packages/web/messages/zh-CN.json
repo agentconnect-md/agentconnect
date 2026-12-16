@@ -3793,11 +3793,11 @@
         "resumingHook": "正在恢复…",
         "hookPauseReasons": {
           "sessionStartFailed": "Agent 无法启动会话",
-          "sandboxMountUnavailable": "Agent 的沙箱无法准备就绪",
-          "sessionLimitReached": "组织已用完本月的会话额度",
+          "sandboxMountUnavailable": "无法准备 Agent 的沙箱",
+          "sessionLimitReached": "组织已达到本月的会话上限",
           "providerAuthRequired": "Agent 的模型服务需要重新登录",
           "providerQuotaExhausted": "Agent 的模型服务配额已用完",
-          "outOfCredits": "组织的额度已用完"
+          "outOfCredits": "组织余额已用完"
         },
         "webhookInstructions": "指令",
         "webhookInstructionsPlaceholder": "每次投递要执行的指令（发送方自带消息时留空）",
@@ -4456,7 +4456,7 @@
       "chat": {
         "title": "在聊天中",
         "about": "关于“在聊天中”",
-        "tooltip": "此 Agent 在被添加进的频道或聊天中回复谁。",
+        "tooltip": "此 Agent 在已加入的频道或聊天中回复哪些人。",
         "tooltipExample": "例如在 #support 中：回复 #support 里的所有人（包括访客），或仅回复有权访问的人。",
         "conversation": "对话中的所有人",
         "restricted": "仅有权访问的人"
@@ -4472,7 +4472,7 @@
         "chat": "可聊天"
       },
       "errors": {
-        "chatAccessUnsupported": "请先升级运行此 Agent 的 daemon，再限制为仅回复有权访问的人。"
+        "chatAccessUnsupported": "请先升级运行此 Agent 的 Daemon，再限制为仅回复有权访问的人。"
       }
     }
   },
@@ -5365,14 +5365,14 @@
     "update": "更新",
     "replacesRevision": "替换版本 {revision}",
     "unavailable": "不可用",
-    "unavailableHint": "提议的 Agent 离线时无法查看或接受，但可以拒绝。",
+    "unavailableHint": "提出此建议的 Agent 离线时无法查看或接受，但仍可拒绝。",
     "reject": "拒绝",
     "rejecting": "正在拒绝…",
     "rejectAll": {
       "action": "全部拒绝",
-      "title": "拒绝所有待处理的建议？",
-      "body": "{count, plural, other {这 # 条待处理的建议}}会移到“已拒绝”。被拒绝的建议之后不能再接受。",
-      "failed": "{count, plural, other {有 # 条建议}}没能拒绝，再试一次。"
+      "title": "拒绝所有待处理建议？",
+      "body": "{count, plural, other {这 # 条待处理建议}}会移至“已拒绝”。已拒绝的建议之后无法再接受。",
+      "failed": "{count, plural, other {有 # 条建议}}未能拒绝，请重试。"
     },
     "accept": "接受",
     "accepting": "正在接受…",

@@ -147,7 +147,7 @@ export const AgentOrgAccessEnum = z
 export const AgentChatOnlyList = z
   .array(z.string())
   .describe(
-    'The people on the agent’s list who can only chat: they see the agent and talk to it but cannot change its configuration or sharing. Everyone else on the list can edit. Ids outside `sharedWith` are dropped.'
+    'Members in `sharedWith` who can only chat: they can view and talk to the agent, but cannot change its configuration or sharing. Everyone else in `sharedWith` can edit. IDs outside `sharedWith` are dropped.'
   )
 // An agent's sharing adds who it answers in chat and each person's role; omitted ⇒ see the route description.
 export const SetAgentSharingBody = SetSharingBody.extend({
