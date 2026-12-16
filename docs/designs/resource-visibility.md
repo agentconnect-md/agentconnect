@@ -1507,15 +1507,24 @@ verdict is `allowed`. The daemon advertises `chat-access-v1` only with this in p
   at arrival: a replay of an admitted row is not asked again, and a refused message never has a
   row to replay.
 - **Cards and chat actions**: `chatActor` treats a `restricted` agent as editors-only whatever
-  the integration's `chatAuthority`, so approvals, settings changes, the Stop and output
-  controls, and a new chat started from a platform's own control take only an editor. A Stop is
-  judged on the turn it would interrupt, one still starting with no session row included, and is
-  refused when that turn's agent or integration cannot be told. A question card's answer, typed
-  or tapped, an assistant-mode proposal's approval, in its place or by the person it is
-  addressed to, and a capability card's Decline, in a conversation or a direct message, are
-  judged the same way. A typed reply from
-  someone without access is not claimed as a card's answer: it goes on to routing, which refuses
-  it.
+  the integration's `chatAuthority`, so approving a tool call (its card, an MCP approval, a
+  typed approval), runtime settings changes, schedule changes from chat and the editor DM beside
+  a card take only an editor. The Stop and output controls, a new chat started from a
+  platform's own control, a question card's answer (typed, tapped, a partial tap or opening its
+  answer box), an assistant-mode proposal's approval, in its place or by the person it is
+  addressed to, and a capability card's Decline, in a conversation or a direct message, take
+  anyone with access (`chatAccessActor`). A Stop is judged on the turn it would interrupt, one
+  still starting with no session row included, and is refused when that turn's agent or
+  integration cannot be told. A typed reply from someone without access is not claimed as a
+  card's answer: it goes on to routing, which refuses it.
+
+**Two levels from one answer.** Message admission, the running-turn refresh, Stop and output,
+question cards, proposals and Declines read the access verdict: the verify's `allowed` or
+`access` (§14.12). Approvals, settings and schedule changes read the editor verdict, `allowed`
+alone. Both come from one Control Plane question per agent, integration and chat member,
+cached together (`ChatActors.judge` and `judgeAccess`, each level held for its own TTL). A
+Control Plane that predates `access` leaves it absent, which counts as false: people with access
+are then its editors only, as before.
 
 The check reuses the chat-member verification and its cache (`ChatActors`: an allow is reused
 for 120 s, a refusal for 30 s) and asks nothing new of the Control Plane. A change to the
@@ -1538,7 +1547,7 @@ thread rows only from senders with access: such a row neither discards the candi
 appears in a replacement prompt's new thread messages. A row is judged by its arrival verdict,
 kept in memory for each restricted agent's messages (`chatAccessArrivals`, bounded, never
 stored), else by its sender: the agent's own and its sibling agents' rows and verified agent
-rows pass, other senders take the same cached editor check, and on a platform that matches people
+rows pass, other senders take the same cached access check, and on a platform that matches people
 by a cross-app id, which a row does not hold, a row without an arrival verdict is left out. A
 `conversation` agent's rows are returned as they are, without any work.
 
@@ -1557,8 +1566,8 @@ and Email, whose module admits each sender by its own setting (`admitsSendersIts
 
 ### 14.12 Access roles
 
-**Status:** Control Plane and wire contract implemented; the daemon reads `access` in its own
-change.
+**Status:** Implemented: Control Plane, wire contract, and the daemon's reading of `access`
+(§14.11 Enforcement).
 
 **Rule.** Each person on an agent's list has a role, and so does "Everyone in the
 organization" while the agent is visible to everyone:

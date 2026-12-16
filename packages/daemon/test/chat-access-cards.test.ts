@@ -29,15 +29,18 @@ const permission = {
   toolCall: { toolCallId: 'tc-1', title: 'Write example.txt' }
 } as unknown as RequestPermissionRequest
 
-/** A control plane that knows one editor; every other member is linked but cannot edit. */
+/** Linked to someone the agent's sharing lets only chat. */
+const CHATTER = 'U-CHATTER'
+
+/** A control plane that knows one editor and one chat-only person; every other member is linked but has no access. */
 function controlPlane() {
   const asked: string[] = []
   const approvalRoute = vi.fn(async (payload: { requestId: string; verify?: { userId: string } }) => {
     const userId = payload.verify?.userId
     if (userId) asked.push(userId)
     return userId === EDITOR
-      ? { requestId: payload.requestId, allowed: true, displayName: 'Ed' }
-      : { requestId: payload.requestId, allowed: false, linked: true }
+      ? { requestId: payload.requestId, allowed: true, displayName: 'Ed', access: true }
+      : { requestId: payload.requestId, allowed: false, linked: true, access: userId === CHATTER }
   })
   return {
     asked,
@@ -316,7 +319,63 @@ function telegramWorld(access: 'conversation' | 'restricted') {
   return { daemon, cp, raise, tap, edits, prompts }
 }
 
+describe('a person a restricted agent’s sharing lets only chat', () => {
+  it('is refused an approval with the approval’s own wording, which an editor answers', async () => {
+    const w = await slackWorld('restricted')
+    const decided = vi.fn()
+    void w.permissions.onAcpPermission(AGENT, 's1', permission).then(decided)
+    await vi.waitFor(() => expect(w.conn.postBlocks).toHaveBeenCalled())
+    const id = w.onlyRequest()
+    await w.click(id, CHATTER)
+    expect(w.told(CHATTER)).toEqual(['Only an Agent editor can answer this request.'])
+    expect(decided).not.toHaveBeenCalled()
+    await w.click(id, EDITOR)
+    await vi.waitFor(() => expect(decided).toHaveBeenCalled())
+    await w.store.close()
+  })
+
+  it('may use Stop, but not change a runtime setting, which an editor may', async () => {
+    const w = await slackWorld('restricted')
+    w.daemon.agents.get(AGENT).chatActions = 'settings'
+    const key = 'slack:C1:100.1:agent-1'
+    await w.store.upsertSession({ key, agentId: AGENT, platform: 'slack', channel: 'C1', thread: '100.1' } as any)
+    w.daemon.inflight.add(key)
+    const cancel = vi.spyOn(w.daemon.commands, 'cancelSessionByKey').mockResolvedValue(true)
+    const setModel = vi.spyOn(w.daemon.commands, 'setModelByKey').mockResolvedValue(true)
+    const act = async (kind: 'cancel' | 'set-model', userId: string) =>
+      await w.daemon.commands.handleStatusAction({ kind, sessionKey: key, actor: { userId }, model: 'm-2' })
+    expect(await act('cancel', CHATTER)).toBeUndefined()
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(await act('set-model', CHATTER)).toMatchObject({
+      text: expect.stringContaining('Only an Agent editor can change runtime settings')
+    })
+    expect(setModel).not.toHaveBeenCalled()
+    expect(await act('set-model', EDITOR)).toBeUndefined()
+    expect(setModel).toHaveBeenCalledTimes(1)
+    await w.store.close()
+  })
+
+  it('may decline a capability request and approve a proposal, which share the access check', async () => {
+    const w = await slackWorld('restricted')
+    expect(await w.daemon.hasChatAccess(AGENT, 'int-1', { userId: CHATTER })).toBe(true)
+    expect(await w.daemon.hasChatAccess(AGENT, 'int-1', { userId: MEMBER })).toBe(false)
+    expect(await w.daemon.hasChatAccess(AGENT, 'int-1', { userId: EDITOR })).toBe(true)
+    await w.store.close()
+  })
+})
+
 describe('a question card of an agent that answers only people with access', () => {
+  it('takes an answer from a person who can only chat', async () => {
+    const w = telegramWorld('restricted')
+    const { requestId, result } = await w.raise(BRANCH)
+    await w.daemon.permissions.handleElicitChoice({
+      requestId,
+      value: elicitOptionToken(0),
+      actor: { userId: CHATTER }
+    })
+    await expect(result).resolves.toEqual({ action: 'accept', content: { branch: 'main' } })
+  })
+
   it('settles from a typed answer only when an editor typed it', async () => {
     const w = telegramWorld('restricted')
     const { requestId, result } = await w.raise(QUESTION)

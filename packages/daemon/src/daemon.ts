@@ -365,7 +365,7 @@ import {
   type ChatActorVerdict,
   type ChatSurface
 } from './agents/chat-actions.js'
-import { ChatActors, type ChatActorAnswer } from './agents/chat-actor.js'
+import { ChatActors, type ChatActorAnswer, type ChatActorLevel } from './agents/chat-actor.js'
 import {
   judgeScheduleChange,
   SCHEDULE_END_NOT_STORED,
@@ -3715,7 +3715,15 @@ export class Daemon {
           this.integrationIdForSessionTransport(rec.agentId, rec.platform, rec.transportScope),
           actor
         ),
-      chatAccessAdmits: (agentId, integrationId, msg) => this.chatAccessAdmits(agentId, integrationId, msg)
+      chatAccessAdmits: (agentId, integrationId, msg) => this.chatAccessAdmits(agentId, integrationId, msg),
+      chatAccessActor: async (agentId, integrationId, actor) =>
+        await this.chatAccessActor(agentId, integrationId, actor),
+      sessionChatAccessActor: async (rec, actor) =>
+        await this.chatAccessActor(
+          rec.agentId,
+          this.integrationIdForSessionTransport(rec.agentId, rec.platform, rec.transportScope),
+          actor
+        )
     }
   }
 
@@ -12211,7 +12219,8 @@ export class Daemon {
   private async chatActor(
     agentId: string,
     integrationId: string | undefined,
-    actor: InteractionActor | undefined
+    actor: InteractionActor | undefined,
+    level: ChatActorLevel = 'editor'
   ): Promise<ChatActorVerdict> {
     if (!integrationId || !this.chatEditorsOnly(agentId, integrationId))
       return chatRestricted(this.agents.get(agentId)) ? 'unavailable' : 'allowed'
@@ -12219,7 +12228,18 @@ export class Daemon {
     // A platform that matches people by a cross-app id refuses an action that carries none.
     const key = this.chatMemberKeyOf(agentId, integrationId, actor)
     if (!key) return 'unavailable'
-    return await this.chatActors.judge(agentId, integrationId, key)
+    return level === 'access'
+      ? await this.chatActors.judgeAccess(agentId, integrationId, key)
+      : await this.chatActors.judge(agentId, integrationId, key)
+  }
+
+  /** Whether this person may talk to a restricted agent: anyone with access to it in either role, by the same cached answer as {@link chatActor}; fails closed (§14.12). */
+  private async chatAccessActor(
+    agentId: string,
+    integrationId: string | undefined,
+    actor: InteractionActor | undefined
+  ): Promise<ChatActorVerdict> {
+    return await this.chatActor(agentId, integrationId, actor, 'access')
   }
 
   /** The id a synced platform matches this person to a console account by: its cross-app id where it has one, else the chat user id. */
@@ -12247,7 +12267,7 @@ export class Daemon {
     if (!chatRestricted(this.agents.get(agentId)) || !this.chatAccessGoverns(msg)) return 'allowed'
     // A bot that is no verified agent is nobody with access.
     if (msg.sender.isBot) return 'not-editor'
-    return this.chatActor(agentId, integrationId, senderActor(msg))
+    return this.chatAccessActor(agentId, integrationId, senderActor(msg))
   }
 
   /** The one chat-access check a person's message takes before it reaches an agent; synchronous unless the agent is restricted, and a refused message that addressed it is answered once. */
@@ -12307,13 +12327,13 @@ export class Daemon {
     if (this.isManagedAgentBotIdentity(platform, plan.channel, row.sender)) return true
     // A platform that matches people by a cross-app id holds none on the row, so a row with no arrival verdict is refused.
     if (module?.chatMemberKey) return false
-    return (await this.chatActor(agentId, plan.integrationId, { userId: row.sender })) === 'allowed'
+    return (await this.chatAccessActor(agentId, plan.integrationId, { userId: row.sender })) === 'allowed'
   }
 
   /** Whether a card's clicker has access to an agent that answers only people with access; true for any other agent (§14.11). */
   private async hasChatAccess(agentId: string, integrationId: string, actor: InteractionActor): Promise<boolean> {
     if (!chatRestricted(this.agents.get(agentId))) return true
-    return !actor.isBot && (await this.chatActor(agentId, integrationId, actor)) === 'allowed'
+    return !actor.isBot && (await this.chatAccessActor(agentId, integrationId, actor)) === 'allowed'
   }
 
   /** Whether a chat member is one of a Computer's allowed members, by their linked identity (computer-use.md §4.2); fails closed. */
@@ -12359,7 +12379,11 @@ export class Daemon {
       this.cpAgents?.orgForAgent(agentId) ?? this.cpCollab.orgForAgent(agentId)
     )
     if (res.allowed === undefined) return undefined
-    return { allowed: res.allowed, ...(res.linked !== undefined ? { linked: res.linked } : {}) }
+    return {
+      allowed: res.allowed,
+      ...(res.linked !== undefined ? { linked: res.linked } : {}),
+      ...(res.access !== undefined ? { access: res.access } : {})
+    }
   }
 
   /** The same for a session's own conversation; a webchat session's settings are the console's, not a platform conversation's. */
@@ -22949,6 +22973,8 @@ export class Daemon {
       placeExternal: (agentId, integrationId, channel) => this.memoryPlaceExternal(agentId, integrationId, channel),
       chatEditorsOnly: (agentId, integrationId) => this.chatEditorsOnly(agentId, integrationId),
       chatActor: async (agentId, integrationId, actor) => await this.chatActor(agentId, integrationId, actor),
+      chatAccessActor: async (agentId, integrationId, actor) =>
+        await this.chatAccessActor(agentId, integrationId, actor),
       servesComputerApprovers: () => this.cpClient?.supportsServerFeature?.(COMPUTER_APPROVERS_V1_FEATURE) === true,
       computerActor: async (agentId, integrationId, computerId, actor) =>
         await this.computerActor(agentId, integrationId, computerId, actor),

@@ -104,6 +104,7 @@ async function world(chatActions: ChatActions) {
     placeExternal: () => false,
     chatEditorsOnly: () => false,
     chatActor: async () => 'allowed' as const,
+    chatAccessActor: async () => 'allowed' as const,
     servesComputerApprovers: () => false,
     computerActor: async () => 'unavailable' as const,
     pending: () => pending,

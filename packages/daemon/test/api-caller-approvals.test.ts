@@ -100,6 +100,7 @@ function world(apiProtocol: string | undefined = 'ai-sdk-ui', platform = 'webcha
     placeExternal: () => false,
     chatEditorsOnly: () => false,
     chatActor: async () => 'allowed' as const,
+    chatAccessActor: async () => 'allowed' as const,
     servesComputerApprovers: () => false,
     computerActor: async () => 'unavailable' as const
   }

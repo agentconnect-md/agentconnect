@@ -163,6 +163,14 @@ export interface CommandHost {
   sessionChatActor(rec: SessionRecord, actor: InteractionActor | undefined): Promise<ChatActorVerdict>
   /** Whether a person's chat message may reach the agent under its chat access, answering a refused one that addressed it (resource-visibility.md §14.11). */
   chatAccessAdmits(agentId: string, integrationId: string, msg: NormalizedMessage): true | Promise<boolean>
+  /** Whether this person may talk to an agent that answers only people with access: either role (§14.12). */
+  chatAccessActor(
+    agentId: string,
+    integrationId: string | undefined,
+    actor: InteractionActor | undefined
+  ): Promise<ChatActorVerdict>
+  /** The same for a session's own conversation. */
+  sessionChatAccessActor(rec: SessionRecord, actor: InteractionActor | undefined): Promise<ChatActorVerdict>
 }
 
 /** What a handled command did: a durable effect completed before returning, a reply or refusal with nothing durable to prove, or a `!queue` whose admission the caller awaits. */
@@ -486,8 +494,8 @@ export class CommandHandlers {
     const verdict = actor?.isBot
       ? 'not-editor'
       : rec
-        ? await this.host.sessionChatActor(rec, actor)
-        : await this.host.chatActor(agentId, entry?.integrationId, actor)
+        ? await this.host.sessionChatAccessActor(rec, actor)
+        : await this.host.chatAccessActor(agentId, entry?.integrationId, actor)
     if (verdict === 'allowed') return undefined
     const text = chatAccessRefusalText(verdict)
     if (rec) return { text, channel: rec.channel, thread: rec.thread }
@@ -1352,7 +1360,8 @@ export class CommandHandlers {
       const kind = this.host.rootCoordinateKind(agentId, integration.id, { channel, isDm: false, isGroupDm: false })
       if (kind === undefined || !conversationAdmitted(integrationRouting(integration), channel)) continue
       // An agent that answers only people with access starts a new chat for nobody else (§14.11).
-      if (chatRestricted(agent) && (await this.host.chatActor(agentId, integration.id, actor)) !== 'allowed') continue
+      if (chatRestricted(agent) && (await this.host.chatAccessActor(agentId, integration.id, actor)) !== 'allowed')
+        continue
       // Read-only first: a conversation nobody has spoken in has nothing to rotate, and its first message mints anyway.
       const current = await this.host.store().currentAppendCoordinate(agentId, channel, transportScope, kind)
       if (current === undefined) continue
