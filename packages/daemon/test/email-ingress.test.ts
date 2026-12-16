@@ -144,7 +144,7 @@ describe('a relayed mail through the daemon', () => {
     const rows = await store.admittedTextRowsByTs(AGENT, transcriptChannelKey(`dm:${ALICE}`, scope), [indexed.ts])
     expect(rows[0].text).toBe(`From: Alice <${ALICE}>\nTo: ${ADDRESS}\nSubject: Numbers\n\nCan you sum these?`)
     const session = (await store.listSessions(AGENT)).find((s: { platform: string }) => s.platform === 'email')
-    expect(session).toMatchObject({ conversationKind: 'dm', triggeredBy: ALICE, channel: `dm:${ALICE}` })
+    expect(session).toMatchObject({ conversationKind: 'dm', triggeredBy: 'user:user-alice', channel: `dm:${ALICE}` })
     expect(session.tenantScope).toBe('mail.example.test')
     // A redelivery is settled from its receipt and runs no second turn.
     expect((await im(daemon, delivery())).routeAdmission).toBe('admitted')

@@ -275,8 +275,13 @@ other:
   setting on it never counts, and neither does a SAML connector, whose
   assertion carries no such mark.
 
-An address two members of the organization both hold names neither of them,
-and the mail is refused. An invited or directory-provisioned account nobody has
+An address two or more members of the organization hold names one of them:
+the member active most recently, read as the latest session they read in the
+Console or the app, then the newest account, since nothing records a sign-in
+time. Linked addresses are not unique, so this happens when one person has two
+accounts, for example one whose sign-in address is another's linked work
+address. The member chosen is the sender for every later check: whether they
+may use the agent, who may write, and whose request a message is. An invited or directory-provisioned account nobody has
 signed in to, a service account and a suspended membership never match. The evidence is read from the
 identity service each time a Control Plane process first resolves the account's
 sign-in, and again at a sign-in through a connector new to that process;
@@ -306,8 +311,8 @@ integration card opens; the card states both in one line under the address:
   speaking for someone. Under Anyone a member is still a member: one a
   restricted agent's list leaves off is admitted like any sender, into their
   own session, since the address takes mail from people with less standing
-  than them. An address that several members hold names nobody (§4) and stays
-  refused, never read as an outsider's, and a member whose address no sign-in
+  than them. An address that several members hold names the one active most
+  recently (§4), never an outsider, and a member whose address no sign-in
   method stands behind reads as an outsider.
 - **Outside senders' sessions**: visible to the **people who can edit this
   agent** (the default), to the **organization**, or private to **one member**
@@ -478,9 +483,13 @@ row is put on `auto` and assistant mode has no place to force onto one session.
 A session of a direct conversation is `private` to its member and owned as
 `user:<member>`, the rule an install-bound sender already follows
 ([session-visibility.md §4.2](session-visibility.md#42-default-rules)). The
-Control Plane provider's `dmOwnerMember` resolves the member from the address
-at ingest. No match, or a failed read, leaves the row private to the address,
-visible to no one, never `org`.
+daemon names the member step 3 admitted as the session's trigger,
+`user:<member>`, and the Control Plane provider's `dmOwnerMember` accepts it
+while that user is an active member, so an address several members hold
+cannot admit one of them and give the session to another. A trigger that is an
+address, which an outside sender's is, is resolved from the address at ingest.
+No match, or a failed read, leaves the row private to the address, visible to
+no one, never `org`.
 
 Under Members a non-member's message is admitted only when it answers a mail
 the agent started and sent them: into the started thread, or into their own
@@ -500,9 +509,10 @@ existing session. Only who counts as an editor stays live, never the tier. A thr
 stays where it started.
 
 A started thread's session is created when the mail is sent (§6.4) and owned
-from then on, whoever replies. It reports the person it is for as its trigger:
-the one member recipient's address, or `user:<console id>` of the member whose
-turn sent it, which the provider's `dmOwnerMember` accepts only while that user
+from then on, whoever replies. It reports the person it is for as its trigger,
+always as `user:<console id>`: the member the member question named for a
+member recipient's address, so an address several members hold is not read
+again, or the member whose turn sent it. The provider's `dmOwnerMember` accepts it only while that user
 is an active member of the bot's organization. When its one recipient is a member, the thread is
 that member's direct conversation, and the session is the member's own as
 above: their person layer is read there and reads are judged as them, so it is
@@ -517,7 +527,7 @@ thread is and they may read the answers from where they asked (§5.2). A member
 recipient answering alone wrote to an agent acting for that person, so the
 person seeing it is expected. With nobody who asked, a recipient's own thread
 is owned by its first sender, as any group is. The started mail's index row
-keeps that owner for this. A session of a group conversation is `private` to the
+keeps that owner for this, as the recipient's address where no member asked. A session of a group conversation is `private` to the
 member whose message opened it, which is a new default row for mail: the general rule would make a
 group conversation `org`, and a mail thread among three people is not the
 organization's. Every message of the session reached that member (§5.2), and
@@ -536,8 +546,9 @@ participant's call.
 In the Console a message reads as from the member whose verified sign-in email
 sent it, as "You" for that member and by name and photo for anyone else, as a
 linked chat account reads on other platforms. The provider's `senderMember`
-answers by the rule `dmOwnerMember` reads, so an address several members hold,
-or none, reads as the address.
+answers by the rule `dmOwnerMember` reads, so an address several members hold
+reads as the one step 3 chooses, and an address none holds reads as the
+address.
 
 ### 5.4 What the agent reads
 

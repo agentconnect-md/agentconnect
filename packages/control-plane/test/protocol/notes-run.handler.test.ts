@@ -147,24 +147,32 @@ describe('a meeting’s notes run over the daemon WS edge (meeting-notetaker.md 
     const AT = new Date('2026-12-01T00:00:00.000Z')
 
     /** A human member of `orgId` whose sign-in stands behind `email` when `verified`, or who merely linked `linked`. */
-    async function person(orgId: string, data: { email?: string; verified?: boolean; linked?: string[] }) {
+    async function person(
+      orgId: string,
+      data: { email?: string; verified?: boolean; linked?: string[]; createdAt?: Date }
+    ) {
       const user = await prisma.user.create({
         data: {
           email: data.email ?? `login-${randomUUID()}@example.test`,
           ...(data.verified ? { emailVerifiedAt: AT } : {}),
-          ...(data.linked ? { linkedEmails: data.linked } : {})
+          ...(data.linked ? { linkedEmails: data.linked } : {}),
+          ...(data.createdAt ? { createdAt: data.createdAt } : {})
         }
       })
       await prisma.membership.create({ data: { orgId, userId: user.id, role: 'collaborator' } })
       return user.id
     }
 
-    it('adds each address one member of the organization holds, beside the requester, and nobody else', async () => {
+    it('adds the member each address of the organization names, beside the requester, and nobody else', async () => {
       const other = await prisma.org.create({ data: { name: 'Other', slug: 'other-org' } })
       const alice = await person(DEF_ORG, { email: 'alice@corp.example.test', verified: true })
       const bob = await person(DEF_ORG, { linked: ['bob@corp.example.test'] })
-      await person(DEF_ORG, { linked: ['shared@corp.example.test'] })
-      await person(DEF_ORG, { linked: ['shared@corp.example.test'] })
+      // Two holders of one address name the one active most recently; with no session read by either, the newer account.
+      await person(DEF_ORG, { linked: ['shared@corp.example.test'], createdAt: new Date('2026-01-01T00:00:00Z') })
+      const sharer = await person(DEF_ORG, {
+        linked: ['shared@corp.example.test'],
+        createdAt: new Date('2026-02-01T00:00:00Z')
+      })
       await person(DEF_ORG, { email: 'pending@corp.example.test' })
       await person(other.id, { email: 'outside@other.example.test', verified: true })
       const attendees = [
@@ -187,7 +195,7 @@ describe('a meeting’s notes run over the daemon WS edge (meeting-notetaker.md 
       expect(await row('s-invite')).toMatchObject({
         visibility: 'schedule',
         ownerIdentity: null,
-        notesSource: meeting(['user-alice', alice, bob])
+        notesSource: meeting(['user-alice', alice, bob, sharer])
       })
       expect((await row('s-requester-attends')).notesSource).toEqual(meeting([alice]))
       expect((await row('s-off-list')).notesSource).toEqual(meeting([]))

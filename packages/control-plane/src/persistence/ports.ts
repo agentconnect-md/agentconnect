@@ -8583,9 +8583,9 @@ export interface UserRepo {
   listMembers(orgId: string): Promise<OrgMemberRecord[]>
   /** The active member of the organization who signs in as this subject, or null. */
   memberByOidcSubject(orgId: string, oidcSubject: string): Promise<OrgMemberRecord | null>
-  /** The one active human member whose own address this is for this organization (`recordEmailEvidence`), or null when none or several are; verified for another organization never matches. */
+  /** The active human member whose own address this is for this organization (`recordEmailEvidence`), the first `verifiedEmailHolders` names, or null when none is; verified for another organization never matches. */
   memberByVerifiedEmail(orgId: string, email: string): Promise<OrgMemberRecord | null>
-  /** Every active human member whose own address this is for this organization, as `memberByVerifiedEmail` reads it; empty when nobody holds it. */
+  /** Every active human member whose own address this is for this organization, most recently active first (latest session read, then newest account); empty when nobody holds it. */
   verifiedEmailHolders(orgId: string, email: string): Promise<OrgMemberRecord[]>
   /** The user's active human membership of the organization, or null for anyone else. */
   activeMember(orgId: string, userId: string): Promise<OrgMemberRecord | null>

@@ -368,11 +368,16 @@ describe('sending and the record (§6.4)', () => {
     )
     expect(h.sends).toEqual([])
     expect(h.rows).toEqual([])
-    // Members alone go out, a schedule’s group thread owned by its first member recipient, with nobody to recall it.
+    // Members alone go out, a schedule’s group thread owned by its first member recipient's admitted account, with nobody to recall it.
     const scheduled = await startEmail(h.deps, { to: [BOB, ALICE], subject: 'Plan', body: 'Hi' })
     expect(scheduled).toMatchObject({ sent: true })
     expect(scheduled).not.toHaveProperty('replies')
-    expect(h.seeds[0]).toMatchObject({ channel: `group:${TAG}`, owner: BOB })
+    expect(h.seeds[0]).toMatchObject({ channel: `group:${TAG}`, owner: `user:user-${BOB}` })
+    // The stored mail still names the recipient, which a reply's own thread reads as no member who asked.
+    expect(JSON.parse(h.rows[0]!.mail as string)).toMatchObject({ owner: BOB })
+    // One member recipient's own direct conversation is opened for the account the member question named.
+    await startEmail(h.deps, { to: [BOB], subject: 'Plan', body: 'Hi' })
+    expect(h.seeds[1]).toMatchObject({ channel: `dm:${BOB}`, kind: 'dm', owner: `user:user-${BOB}` })
   })
 
   it('refuses when the member question cannot be asked, whoever is asking', async () => {
@@ -695,11 +700,11 @@ describe('admitting a reply to a started thread under Members (§4 step 3, §5.3
       thread: `${TAG}>${BOB}`,
       sessionTriggerId: 'user:user-alice'
     })
-    // With nobody who asked, a member's own thread stays theirs.
+    // With nobody who asked, a member's own thread stays theirs, as the account step 3 admitted.
     const scheduled = admitWith({ ...started, owner: BOB })
     const theirs = delivery(reply(BOB, { cc: [], messageId: 'bob-r2' }))
     expect(await scheduled.strategy.admit!(theirs.msg, theirs.normalized)).toBe('admit')
-    expect(theirs.normalized.sessionTriggerId).toBeUndefined()
+    expect(theirs.normalized.sessionTriggerId).toBe(`user:user-${BOB}`)
     expect(theirs.normalized.text).toContain('none of the others sees this thread')
     const shared = admitWith(started, { together: new Set(), alone: new Set([STRANGER]) })
     const all = delivery(reply(BOB, { cc: [{ address: STRANGER }] }))

@@ -40,18 +40,18 @@ export async function resolveEmailMembers(
   const members: AgentEmailMembersOk['members'] = []
   const outsiders: string[] = []
   for (const address of new Set(req.addresses)) {
-    const holders = await deps.users.verifiedEmailHolders(agent.orgId, address)
-    if (holders.length === 0) outsiders.push(address)
-    // Under Anyone the agent's list gates no mail, so a member is recognized as one; two holders name neither of them.
-    else if (holders.length === 1 && (anyone || canView(agent, holders[0]!)))
-      members.push({ address, consoleUserId: holders[0]!.userId })
+    // Several holders name the one active most recently, who is then the sender for every check below.
+    const [holder] = await deps.users.verifiedEmailHolders(agent.orgId, address)
+    if (!holder) outsiders.push(address)
+    // Under Anyone the agent's list gates no mail, so a member is recognized as one.
+    else if (anyone || canView(agent, holder)) members.push({ address, consoleUserId: holder.userId })
   }
   // A departed member's choice never becomes the organization's: with nowhere to go, outsiders are refused (§4.1).
   const owner = anyone ? await emailOutsideSessionOwner(agent.orgId, settings, deps.users) : null
   return { members, outsiders, outsideSenders: owner ? 'admitted' : 'refused' }
 }
 
-/** The members a meeting invite's addresses name, by step 3's address rule alone: an address one member holds names that member, any other names nobody (meeting-notetaker.md §6). */
+/** The members a meeting invite's addresses name, by step 3's address rule alone: an address members hold names the one active most recently, any other names nobody (meeting-notetaker.md §6). */
 export async function resolveEmailAttendees(
   orgId: string,
   addresses: readonly string[],
@@ -60,8 +60,8 @@ export async function resolveEmailAttendees(
   const members = new Set<string>()
   for (const written of new Set(addresses.map((address) => address.trim().toLowerCase()))) {
     if (!EMAIL_ADDRESS_PATTERN.test(written)) continue
-    const holders = await users.verifiedEmailHolders(orgId, written)
-    if (holders.length === 1) members.add(holders[0]!.userId)
+    const [holder] = await users.verifiedEmailHolders(orgId, written)
+    if (holder) members.add(holder.userId)
   }
   return [...members]
 }
