@@ -159,11 +159,11 @@ mentioning its bot or in a direct message, the person is told once for that mess
 where the platform has a message only they see (Slack, Google Chat, Mattermost) and otherwise
 where the reply would have gone; a direct message is answered in it:
 
-| Why                                                                                                           | They are told                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Their linked account has no access to the agent                                                               | "You don’t have access to this agent."                                                                           |
-| Their chat account is linked to no console account                                                            | The same, then how to link it, as a refused chat action says.                                                    |
-| Who they are cannot be checked (the Control Plane is out of reach, or the platform does not say who they are) | That who they are can't be checked right now, so the agent can't answer them here, and to try again in a moment. |
+| Why                                                                                                           | They are told                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Their linked account has no access to the agent                                                               | "You don’t have access to this agent."                                                                                                                                           |
+| Their chat account is linked to no console account                                                            | The same, then that if they have been given access they should link the account under Sign-in methods in their console Profile and try again, and otherwise ask an Agent editor. |
+| Who they are cannot be checked (the Control Plane is out of reach, or the platform does not say who they are) | That who they are can't be checked right now, so the agent can't answer them here, and to try again in a moment.                                                                 |
 
 A message that did not address the agent, such as an unmentioned message in a conversation set to
 All or a reply in one of its threads, gets no answer at all. Another bot's message is refused

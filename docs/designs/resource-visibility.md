@@ -1536,8 +1536,10 @@ Control Plane, and a card without a known integration are all refused.
 A refused message that addressed the agent, by a mention of its bot or a direct message, gets
 one reply per message on that bot: privately where the platform's command chrome can tell one
 member something alone (`tellPrivately`: Slack, Google Chat, Mattermost), in the direct message
-itself, and otherwise where a notice to that conversation goes. The wording follows the
-`unlinked` and `unavailable` refusals chat actions use. An unaddressed message gets nothing.
+itself, and otherwise where a notice to that conversation goes. An `unavailable` refusal follows
+the one chat actions use; an `unlinked` one tells the person to link their account if they have
+been given access in either role (`CHAT_ACCESS_LINK_HINT`), since the chat actions' hint speaks
+only to editors. An unaddressed message gets nothing.
 The refused message stays in the channel record (step 1), and a later turn may read it as
 conversation history, as any observation is.
 
