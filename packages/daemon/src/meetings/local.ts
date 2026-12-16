@@ -244,8 +244,12 @@ export class LocalMeetings implements MeetingLocalPort {
       code: args.code,
       displayName: args.displayName,
       onStatus: (status) => this.onStatus(entry, status, args.chatLine),
-      log: (event, fields) =>
-        this.deps.log.debug(`meetings: ${args.meetingId} ${event} ${JSON.stringify(fields ?? {})}`)
+      // What the recording and captions found is kept at info, so a silent transcript can be explained.
+      log: (event, fields) => {
+        const line = `meetings: ${args.meetingId} ${event} ${JSON.stringify(fields ?? {})}`
+        if (/^(page-audio|captions)-/.test(event)) this.deps.log.info(line)
+        else this.deps.log.debug(line)
+      }
     })
     entry.join = join
     // The audio is closed on every end path before the meeting reads as over.

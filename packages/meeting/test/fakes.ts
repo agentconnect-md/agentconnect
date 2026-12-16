@@ -72,6 +72,9 @@ export class FakePage implements MeetPage {
   readonly isolatedScripts: string[] = []
   // What a script in the join's own world returns.
   isolated: (expression: string) => unknown = () => null
+  readonly peerCalls: { args: readonly unknown[]; peers: boolean }[] = []
+  // Answers the join's calls into the page's own world, as the test says.
+  peerCall: (args: readonly unknown[], peers: boolean) => unknown = () => null
   private enteredAt = 0
   private pointer = { x: 0, y: 0 }
   private down: FakeControl | undefined
@@ -128,6 +131,12 @@ export class FakePage implements MeetPage {
     if (this.closed) return null
     this.isolatedScripts.push(expression)
     return this.isolated(expression)
+  }
+
+  async callWithPeers(_functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown> {
+    if (this.closed) return null
+    this.peerCalls.push({ args, peers })
+    return this.peerCall(args, peers)
   }
 
   keyEvents(): KeyInput[] {
