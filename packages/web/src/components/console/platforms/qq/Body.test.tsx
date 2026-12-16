@@ -82,11 +82,11 @@ describe('QQWizardBody', () => {
     const state = await render()
     await type(field('AppID'), 'bot-1')
     await type(field('AppSecret'), ' s3cret ')
-    expect(field('AppID').className).toContain('border-(--status-error)')
+    expect(field('AppID').getAttribute('aria-invalid')).toBe('true')
     expect(footer?.enabled).toBe(false)
 
     await type(field('AppID'), ' 123456789 ')
-    expect(field('AppID').className).not.toContain('border-(--status-error)')
+    expect(field('AppID').getAttribute('aria-invalid')).toBeNull()
     expect(footer?.enabled).toBe(true)
     await act(async () => footer?.onSubmit())
     expect(state.createIntegration).toHaveBeenCalledWith({

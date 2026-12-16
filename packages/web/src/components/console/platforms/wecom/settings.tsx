@@ -270,7 +270,7 @@ function ArchiveForm({
             {(control) => (
               <input
                 {...control}
-                className={`inp mn ${fieldError?.field === 'address' ? 'border-(--status-error)' : ''}`}
+                className="inp mn"
                 type="text"
                 inputMode="url"
                 autoComplete="off"
@@ -288,7 +288,7 @@ function ArchiveForm({
             {(control) => (
               <input
                 {...control}
-                className={`inp mn ${fieldError?.field === 'token' ? 'border-(--status-error)' : ''}`}
+                className="inp mn"
                 type="password"
                 autoComplete="new-password"
                 maxLength={1024}
@@ -569,7 +569,7 @@ function AppForm({
             {(control) => (
               <input
                 {...control}
-                className={`inp mn ${secretError ? 'border-(--status-error)' : ''}`}
+                className="inp mn"
                 type="password"
                 autoComplete="new-password"
                 maxLength={512}

@@ -323,7 +323,8 @@ export function GoogleChatWizardBody({ agent, host }: { agent: Agent; host: Wiza
               <span className="font-normal text-(--text-tertiary)">{t('credentials.optional')}</span>
             </span>
             <input
-              className={`inp mn ${numberOk ? '' : 'border-(--status-error)'}`}
+              className="inp mn"
+              aria-invalid={numberOk ? undefined : true}
               placeholder="123456789012"
               inputMode="numeric"
               value={projectNumber}
@@ -333,7 +334,8 @@ export function GoogleChatWizardBody({ agent, host }: { agent: Agent; host: Wiza
           <label className="fld desktop:col-span-2">
             <span className="fldlbl">{t('credentials.key')}</span>
             <input
-              className={`inp mn ${keyTrim && !parsedKey ? 'border-(--status-error)' : ''}`}
+              className="inp mn"
+              aria-invalid={keyTrim && !parsedKey ? true : undefined}
               type="password"
               autoComplete="new-password"
               placeholder={t('credentials.keyPlaceholder')}

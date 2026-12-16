@@ -150,7 +150,7 @@ export function EmailWizardBody({ agent, host }: { agent: Agent; host: WizardHos
         <span className="fldlbl">{t('address')}</span>
         <span className="flex min-w-0 items-center gap-2">
           <input
-            className={`inp mn min-w-0 flex-1 ${status?.ok === false ? 'border-(--status-error)' : ''}`}
+            className="inp mn min-w-0 flex-1"
             value={input}
             placeholder={t('placeholder')}
             autoComplete="off"

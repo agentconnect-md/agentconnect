@@ -136,11 +136,11 @@ describe('WeComWizardBody', () => {
     const state = await renderManual()
     await type(field('BotID'), 'aibot example')
     await type(field('Secret'), ' secret-placeholder ')
-    expect(field('BotID').className).toContain('border-(--status-error)')
+    expect(field('BotID').getAttribute('aria-invalid')).toBe('true')
     expect(footer?.enabled).toBe(false)
 
     await type(field('BotID'), ' aibot-example ')
-    expect(field('BotID').className).not.toContain('border-(--status-error)')
+    expect(field('BotID').getAttribute('aria-invalid')).toBeNull()
     expect(footer?.enabled).toBe(true)
     await act(async () => footer?.onSubmit())
     expect(state.createIntegration).toHaveBeenCalledWith({

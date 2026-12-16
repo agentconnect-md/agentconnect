@@ -125,7 +125,7 @@ function RetentionPicker({
       </div>
       {showCustom && (
         <>
-          <div className={`inp ${disabled ? 'opacity-60' : ''} ${customInvalid ? 'border-(--status-error)' : ''}`}>
+          <div className={`inp ${disabled ? 'opacity-60' : ''}`}>
             <input
               type="number"
               min={1}
