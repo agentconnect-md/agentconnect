@@ -368,11 +368,16 @@ describe('sending and the record (§6.4)', () => {
     )
     expect(h.sends).toEqual([])
     expect(h.rows).toEqual([])
-    // Members alone go out, a schedule’s group thread owned by its first member recipient, with nobody to recall it.
+    // Members alone go out, a schedule’s group thread owned by its first member recipient's admitted account, with nobody to recall it.
     const scheduled = await startEmail(h.deps, { to: [BOB, ALICE], subject: 'Plan', body: 'Hi' })
     expect(scheduled).toMatchObject({ sent: true })
     expect(scheduled).not.toHaveProperty('replies')
-    expect(h.seeds[0]).toMatchObject({ channel: `group:${TAG}`, owner: BOB })
+    expect(h.seeds[0]).toMatchObject({ channel: `group:${TAG}`, owner: `user:user-${BOB}` })
+    // The stored mail still names the recipient, which a reply's own thread reads as no member who asked.
+    expect(JSON.parse(h.rows[0]!.mail as string)).toMatchObject({ owner: BOB })
+    // One member recipient's own direct conversation is opened for the account the member question named.
+    await startEmail(h.deps, { to: [BOB], subject: 'Plan', body: 'Hi' })
+    expect(h.seeds[1]).toMatchObject({ channel: `dm:${BOB}`, kind: 'dm', owner: `user:user-${BOB}` })
   })
 
   it('refuses when the member question cannot be asked, whoever is asking', async () => {

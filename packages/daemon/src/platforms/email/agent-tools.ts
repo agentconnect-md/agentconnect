@@ -275,7 +275,10 @@ export async function startEmail(
     // The thread's first record is the mail and, unmailed, where and why it was sent, so a reply finds the agent knowing.
     const origin = emailOriginNote(args.purpose, await deps.env.callingSessionUrl().catch(() => undefined))
     const record = [args.body, ...(attachments ? [attachedNotes(attachments)] : []), ...(origin ? [origin] : [])]
-    await deps.env.startConversation({ ...place, thread: tag, text: record.join('\n\n') })
+    // The session is owned by the account the member question named, so an address several members hold is never read again.
+    const holder = verdicts.get(place.owner)
+    const owner = holder?.allowed ? `${EMAIL_STARTED_OWNER_PREFIX}${holder.consoleUserId}` : place.owner
+    await deps.env.startConversation({ ...place, owner, thread: tag, text: record.join('\n\n') })
   } catch {
     recorded = false
   }

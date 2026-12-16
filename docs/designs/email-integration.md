@@ -509,9 +509,10 @@ existing session. Only who counts as an editor stays live, never the tier. A thr
 stays where it started.
 
 A started thread's session is created when the mail is sent (§6.4) and owned
-from then on, whoever replies. It reports the person it is for as its trigger:
-the one member recipient's address, or `user:<console id>` of the member whose
-turn sent it, which the provider's `dmOwnerMember` accepts only while that user
+from then on, whoever replies. It reports the person it is for as its trigger,
+always as `user:<console id>`: the member the member question named for a
+member recipient's address, so an address several members hold is not read
+again, or the member whose turn sent it. The provider's `dmOwnerMember` accepts it only while that user
 is an active member of the bot's organization. When its one recipient is a member, the thread is
 that member's direct conversation, and the session is the member's own as
 above: their person layer is read there and reads are judged as them, so it is
@@ -526,7 +527,7 @@ thread is and they may read the answers from where they asked (§5.2). A member
 recipient answering alone wrote to an agent acting for that person, so the
 person seeing it is expected. With nobody who asked, a recipient's own thread
 is owned by its first sender, as any group is. The started mail's index row
-keeps that owner for this. A session of a group conversation is `private` to the
+keeps that owner for this, as the recipient's address where no member asked. A session of a group conversation is `private` to the
 member whose message opened it, which is a new default row for mail: the general rule would make a
 group conversation `org`, and a mail thread among three people is not the
 organization's. Every message of the session reached that member (§5.2), and
