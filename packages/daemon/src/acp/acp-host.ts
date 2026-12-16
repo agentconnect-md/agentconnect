@@ -38,6 +38,7 @@ import {
   type ClaudeProtectedSettings,
   ULTRACODE_EFFORT
 } from '../runtime-defs/claude-runtime.js'
+import { fastModeSelect } from '../runtimes/config-caps.js'
 import { isCodexRuntimeDef, runtimeExecutableHints } from '../runtime-defs/executable-hints.js'
 import { isOpenCodeRuntime, openCodeConfigWithClaudeInstructions } from '../runtime-defs/opencode-runtime.js'
 import {
@@ -148,11 +149,8 @@ function immutablePermissionSnapshot<T>(value: T): T | undefined {
   }
 }
 
-/** A runtime's advertised fast-mode toggle (ACP `model_config` on/off select). The
- *  option only exists once a fast-capable model is selected, so `null` means the
- *  current model offers no fast toggle. */
+/** Fast mode for the selected model, absent when the model has no fast toggle. */
 export interface FastModeOption {
-  /** Whether fast mode is currently on (the select's currentValue === "on"). */
   current: boolean
 }
 
@@ -168,11 +166,7 @@ export interface SessionConfigPrefs {
   model?: string
   /** Effort level, matched against the option tagged `category: "thought_level"`. */
   reasoningEffort?: string
-  /** Fast mode, matched against the option tagged `category: "model_config"` —
-   *  both claude-acp (id "fast") and codex-acp (id "fast-mode") advertise it
-   *  there, as an on/off `select` (we don't opt into boolean config options).
-   *  The option only exists when the selected model supports fast mode, so an
-   *  unsupported combination degrades to a logged skip. undefined ⇒ don't touch. */
+  /** Select Fast when offered. Leave the runtime default untouched when omitted. */
   fastMode?: boolean
   /** Runtime permission/approval mode, matched against the option tagged
    *  `category: "mode"`. Values are runtime-owned (`default` / `plan` on
@@ -393,6 +387,12 @@ export function planConfigSelection(
   category: string,
   desired: string
 ): ConfigSelectionPlan {
+  if (category === 'model_config' && (desired === 'on' || desired === 'off')) {
+    const speed = fastModeSelect(configOptions ?? [])
+    if (!speed) return { skip: 'runtime advertises no fast toggle' }
+    const value = desired === 'on' ? speed.enabled : 'off'
+    return speed.opt.currentValue === value ? { current: true } : { configId: speed.opt.id, value }
+  }
   const opt = configOptions?.find((o) => o.category === category && o.type === 'select')
   if (!opt || opt.type !== 'select') return { skip: `runtime advertises no ${category} selector` }
   const values = opt.options.flatMap((o) => ('group' in o ? o.options : [o])).map((o) => o.value)
@@ -608,15 +608,10 @@ export function permissionModeOptionsFrom(
   return { current: opt.currentValue, modes }
 }
 
-/**
- * Extract the fast-mode toggle from a session's `configOptions` (ACP `category:
- * "model_config"`, `type: "select"` with on/off values). Returns null when the current
- * model advertises no fast toggle.
- */
 export function fastOptionFrom(configOptions: SessionConfigOption[] | null | undefined): FastModeOption | null {
-  const opt = configOptions?.find((o) => o.category === 'model_config' && o.type === 'select')
-  if (!opt || opt.type !== 'select') return null
-  return { current: opt.currentValue === 'on' }
+  const speed = fastModeSelect(configOptions ?? [])
+  if (!speed) return null
+  return { current: speed.opt.currentValue === speed.enabled || speed.opt.currentValue === 'ultrafast' }
 }
 
 export class AcpHost {
@@ -1332,8 +1327,7 @@ export class AcpHost {
     return this.setSessionConfig(sessionId, 'mode', mode)
   }
 
-  /** Toggle fast mode on an already-running session (ACP `model_config` on/off select).
-   *  False when the current model offers no fast toggle. */
+  /** Returns false when the current model offers no fast toggle. */
   async setSessionFastMode(sessionId: string, on: boolean): Promise<boolean> {
     return this.setSessionConfig(sessionId, 'model_config', on ? 'on' : 'off')
   }
