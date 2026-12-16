@@ -2,7 +2,8 @@
 
 // Edits the active org's URL name and display name (PATCH /orgs/:id, owner-only) and deletes it, which the CP refuses while daemons remain.
 
-import { useId, useState } from 'react'
+import { useState } from 'react'
+import { Field } from '@/components/ui/Field'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
@@ -13,7 +14,6 @@ import { DialogHeader } from '@/components/ui/Dialog'
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 
 export default function EditOrgModal({ onClose }: { onClose: () => void }) {
-  const fid = useId()
   const { activeOrg, updateOrg, deleteOrg } = useOrgs()
   const t = useTranslations('Settings.organization.editDialog')
   const [slug, setSlug] = useState(activeOrg?.slug ?? '')
@@ -71,42 +71,34 @@ export default function EditOrgModal({ onClose }: { onClose: () => void }) {
         {t('title')}
       </DialogHeader>
       <div className="modalbody">
-        <div className="fld">
-          <label className="fldlbl" htmlFor={`${fid}-name`}>
-            {t('name')}
-          </label>
-          <div className="inp justify-start gap-0">
-            <span className="flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-              {orgUrlPrefix()}
-            </span>
-            <input
-              id={`${fid}-name`}
-              className="mono min-w-0 flex-1 border-0 bg-transparent font-sans text-[12.5px] normal-nums outline-0"
-              value={slug}
-              onChange={(e) => setSlug(e.target.value.toLowerCase())}
-            />
-          </div>
-          <span className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-            {t('slugHint')}
-          </span>
-        </div>
-        <div className="fld mt-[14px]">
-          <label className="fldlbl" htmlFor={`${fid}-display-name`}>
-            {t('displayName')}
-          </label>
-          <div className="inp">
-            <input
-              id={`${fid}-display-name`}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={activeOrg.slug}
-              className="min-w-0 flex-1 border-0 bg-transparent outline-0 [font:inherit]"
-            />
-          </div>
-          <span className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-            {t('displayNameHint')}
-          </span>
-        </div>
+        <Field label={t('name')} hint={t('slugHint')}>
+          {(control) => (
+            <div className="inp justify-start gap-0">
+              <span className="flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+                {orgUrlPrefix()}
+              </span>
+              <input
+                {...control}
+                className="mono min-w-0 flex-1 border-0 bg-transparent font-sans text-[12.5px] normal-nums outline-0"
+                value={slug}
+                onChange={(e) => setSlug(e.target.value.toLowerCase())}
+              />
+            </div>
+          )}
+        </Field>
+        <Field label={t('displayName')} hint={t('displayNameHint')} className="mt-[14px]">
+          {(control) => (
+            <div className="inp">
+              <input
+                {...control}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={activeOrg.slug}
+                className="min-w-0 flex-1 border-0 bg-transparent outline-0 [font:inherit]"
+              />
+            </div>
+          )}
+        </Field>
         <div className="mt-[14px] flex items-start gap-2 rounded-md bg-(--surface-sunken) px-3 py-[11px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
           <Icon name="info" size={14} className="mt-[1px] flex-none" />
           <span>{t('urlWarning')}</span>

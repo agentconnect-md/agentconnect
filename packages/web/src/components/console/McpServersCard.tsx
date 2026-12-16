@@ -15,6 +15,7 @@
 // dialogs in a scrim, like the API-keys card).
 
 import { useEffect, useId, useRef, useState } from 'react'
+import { Field } from '@/components/ui/Field'
 import useSWR from 'swr'
 import { CompactToggleField } from '@/components/console/CompactToggleField'
 import { useConsoleData } from '@/lib/data-context'
@@ -558,21 +559,17 @@ export function CreateMcpProviderModal({
               autoFocus
             />
           </div>
-          <div className="fld">
-            <label className="fldlbl" htmlFor={`${fid}-url`}>
-              {t('url')}
-            </label>
-            <input
-              id={`${fid}-url`}
-              className="inp mn"
-              placeholder={t('urlPlaceholder')}
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-              {t('urlHint')}
-            </span>
-          </div>
+          <Field label={t('url')} hint={t('urlHint')}>
+            {(control) => (
+              <input
+                {...control}
+                className="inp mn"
+                placeholder={t('urlPlaceholder')}
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+            )}
+          </Field>
           <div className="fld">
             <span className="fldlbl">{t('authentication')}</span>
             <div className="flex gap-2">
@@ -739,15 +736,9 @@ export function EditMcpProviderModal({
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
-          <div className="fld">
-            <label className="fldlbl" htmlFor={`${fid}-name`}>
-              {t('name')}
-            </label>
-            <input id={`${fid}-name`} className="inp mn opacity-60" value={provider.name} readOnly disabled />
-            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-              {t('nameLocked')}
-            </span>
-          </div>
+          <Field label={t('name')} hint={t('nameLocked')}>
+            {(control) => <input {...control} className="inp mn opacity-60" value={provider.name} readOnly disabled />}
+          </Field>
           <div className="fld">
             <label className="fldlbl" htmlFor={`${fid}-url`}>
               {t('url')}
@@ -830,7 +821,6 @@ export function EditMcpProviderModal({
 // multi-method one is ambiguous (the row doesn't record which was used), so we let the
 // user pick. Visibility stays editable regardless.
 export function EditConnectorModal({ provider, onClose }: { provider: McpProviderDto; onClose: () => void }) {
-  const fid = useId()
   const t = useTranslations('Tools.mcp.editConnector')
   const { reconnectConnectorConnection, saveSharing } = useConsoleData()
   const { data: catalog, error: catalogErr } = useSWR('connector-catalog', () => fetchConnectorCatalog(), {
@@ -919,18 +909,19 @@ export function EditConnectorModal({ provider, onClose }: { provider: McpProvide
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
-          <div className="fld">
-            <label className="fldlbl" htmlFor={`${fid}-connection`}>
-              {t('connection')}
-            </label>
-            <input id={`${fid}-connection`} className="inp mn opacity-60" value={provider.name} readOnly disabled />
-            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-              {provider.service
-                ? t('openConnectorService', { service: provider.service })
-                : t('openConnectorConnection')}{' '}
-              — {hint}
-            </span>
-          </div>
+          <Field
+            label={t('connection')}
+            hint={
+              <>
+                {provider.service
+                  ? t('openConnectorService', { service: provider.service })
+                  : t('openConnectorConnection')}{' '}
+                — {hint}
+              </>
+            }
+          >
+            {(control) => <input {...control} className="inp mn opacity-60" value={provider.name} readOnly disabled />}
+          </Field>
 
           {catalogErr ? (
             <div className="flex items-start gap-[9px] rounded-md border border-(--border-subtle) bg-(--surface-sunken) px-3 py-[11px]">

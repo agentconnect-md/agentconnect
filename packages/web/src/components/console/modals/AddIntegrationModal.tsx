@@ -1,6 +1,7 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { Field } from '@/components/ui/Field'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
@@ -1752,26 +1753,24 @@ export default function AddIntegrationModal({
                 onChange={(e) => setHookName(e.target.value)}
               />
             </div>
-            <div className="fld mt-3">
-              <label className="fldlbl" htmlFor={`${fid}-session-continuity`}>
-                {t('sessionContinuity')}
-              </label>
-              <select
-                id={`${fid}-session-continuity`}
-                className="inp mn"
-                value={hookSessionMode}
-                onChange={(e) => setHookSessionMode(e.target.value as 'perDelivery' | 'perSubject' | 'shared')}
-              >
-                <option value="perDelivery">{t('newSessionPerDelivery')}</option>
-                <option value="perSubject">{t('sessionPerSubject')}</option>
-                <option value="shared">{t('sharedSession')}</option>
-              </select>
-              {hookSessionMode === 'perSubject' && (
-                <div className="mt-1.5 font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
-                  {t('sameSessionKey', { header: 'X-AC-Session-Key' })}
-                </div>
+            <Field
+              label={t('sessionContinuity')}
+              hint={hookSessionMode === 'perSubject' && t('sameSessionKey', { header: 'X-AC-Session-Key' })}
+              className="mt-3"
+            >
+              {(control) => (
+                <select
+                  {...control}
+                  className="inp mn"
+                  value={hookSessionMode}
+                  onChange={(e) => setHookSessionMode(e.target.value as 'perDelivery' | 'perSubject' | 'shared')}
+                >
+                  <option value="perDelivery">{t('newSessionPerDelivery')}</option>
+                  <option value="perSubject">{t('sessionPerSubject')}</option>
+                  <option value="shared">{t('sharedSession')}</option>
+                </select>
               )}
-            </div>
+            </Field>
             <div className="fld mt-3">
               <label className="fldlbl" htmlFor={`${fid}-webhook-instructions`}>
                 {t('webhookInstructions')}

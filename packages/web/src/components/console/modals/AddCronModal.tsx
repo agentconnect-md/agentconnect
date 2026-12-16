@@ -6,6 +6,7 @@
 // Creator/created-at live on the schedule DETAIL page, not here.
 
 import { useId, useState } from 'react'
+import { Field } from '@/components/ui/Field'
 import { agentLabel, MOCK_PREFIX } from '@/lib/data'
 import { chatRoomSigil } from '@/lib/platform-labels'
 import type { CronDto } from '@/lib/api'
@@ -456,49 +457,46 @@ export default function AddCronModal({
           </span>
         </div>
 
-        <div className="fld mt-3">
-          <label className="fldlbl" htmlFor={`${fid}-timezone`}>
-            {t('timezone')}
-          </label>
-          <select
-            id={`${fid}-timezone`}
-            className="inp mn"
-            value={timezone}
-            onChange={(e) => setTimezone(e.target.value)}
-            aria-invalid={!timezoneValid}
-          >
-            {timezoneModel.options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.browserDefault ? t('timezoneBrowserDefault', { timezone: option.value }) : option.value}
-              </option>
-            ))}
-          </select>
-          {!timezoneValid && (
-            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-              {t('validTimezone')}
-            </span>
+        <Field label={t('timezone')} hint={!timezoneValid && t('validTimezone')} className="mt-3">
+          {(control) => (
+            <select
+              {...control}
+              className="inp mn"
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+              aria-invalid={!timezoneValid}
+            >
+              {timezoneModel.options.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.browserDefault ? t('timezoneBrowserDefault', { timezone: option.value }) : option.value}
+                </option>
+              ))}
+            </select>
           )}
-        </div>
+        </Field>
 
-        <div className="fld mt-3">
-          <span className="fldlbl">
-            {t('ends')}{' '}
-            <span className="font-normal tracking-normal normal-case text-(--text-tertiary)">— {t('optional')}</span>
-          </span>
-          <input
-            type="datetime-local"
-            className="inp mn"
-            aria-label={t('ends')}
-            aria-invalid={!endValid}
-            value={endsAt}
-            onChange={(e) => setEndsAt(e.target.value)}
-          />
-          {!endValid && (
-            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-              {t('noRunBeforeEnd')}
-            </span>
+        <Field
+          label={
+            <>
+              {t('ends')}{' '}
+              <span className="font-normal tracking-normal normal-case text-(--text-tertiary)">— {t('optional')}</span>
+            </>
+          }
+          hint={!endValid && t('noRunBeforeEnd')}
+          className="mt-3"
+        >
+          {(control) => (
+            <input
+              {...control}
+              type="datetime-local"
+              className="inp mn"
+              aria-label={t('ends')}
+              aria-invalid={!endValid}
+              value={endsAt}
+              onChange={(e) => setEndsAt(e.target.value)}
+            />
           )}
-        </div>
+        </Field>
 
         <div className="fld mt-[14px]">
           <label className="fldlbl" htmlFor={`${fid}-prompt`}>
@@ -513,52 +511,57 @@ export default function AddCronModal({
           />
         </div>
 
-        <div className="fld mt-[14px]">
-          <span className="fldlbl">
-            {t('targetIntegration')}{' '}
-            <span className="font-normal tracking-normal normal-case text-(--text-tertiary)">— {t('optional')}</span>
-          </span>
-          <div className="inp relative">
-            <span className="inline-flex min-w-0 items-center gap-[7px]">
-              {target.channel ? (
-                <>
-                  <span className="imark h-[14px] w-[14px]">
-                    <PlatformMark platform={target.platform} />
+        <Field
+          label={
+            <>
+              {t('targetIntegration')}{' '}
+              <span className="font-normal tracking-normal normal-case text-(--text-tertiary)">— {t('optional')}</span>
+            </>
+          }
+          hint={t('outputStaysInSession')}
+          className="mt-[14px]"
+        >
+          {(control) => (
+            <div className="inp relative">
+              <span className="inline-flex min-w-0 items-center gap-[7px]">
+                {target.channel ? (
+                  <>
+                    <span className="imark h-[14px] w-[14px]">
+                      <PlatformMark platform={target.platform} />
+                    </span>
+                    <span className="mono text-[12.5px]">
+                      {selectedOpt
+                        ? `${chatRoomSigil(selectedOpt.platform)}${selectedOpt.channelName}`
+                        : t('currentTarget', { channel: target.channel })}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-sans text-[12.5px] font-normal leading-normal text-(--text-disabled)">
+                    {t('noneSessionOnly')}
                   </span>
-                  <span className="mono text-[12.5px]">
-                    {selectedOpt
-                      ? `${chatRoomSigil(selectedOpt.platform)}${selectedOpt.channelName}`
-                      : t('currentTarget', { channel: target.channel })}
-                  </span>
-                </>
-              ) : (
-                <span className="font-sans text-[12.5px] font-normal leading-normal text-(--text-disabled)">
-                  {t('noneSessionOnly')}
-                </span>
-              )}
-            </span>
-            <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
-            <select
-              value={selectValue}
-              onChange={(e) => pickTarget(e.target.value)}
-              className="absolute inset-0 cursor-pointer opacity-0"
-              aria-label={t('targetIntegration')}
-            >
-              <option value="">{t('noneSessionOnly')}</option>
-              {selectValue === 'current' && (
-                <option value="current">{t('currentTarget', { channel: target.channel ?? '' })}</option>
-              )}
-              {channelOpts.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-            {t('outputStaysInSession')}
-          </span>
-        </div>
+                )}
+              </span>
+              <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
+              <select
+                {...control}
+                value={selectValue}
+                onChange={(e) => pickTarget(e.target.value)}
+                className="absolute inset-0 cursor-pointer opacity-0"
+                aria-label={t('targetIntegration')}
+              >
+                <option value="">{t('noneSessionOnly')}</option>
+                {selectValue === 'current' && (
+                  <option value="current">{t('currentTarget', { channel: target.channel ?? '' })}</option>
+                )}
+                {channelOpts.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </Field>
 
         <VisibilityField value={sharing} onChange={setSharing} disabled={!!cron && !cron.canManageSharing} />
 

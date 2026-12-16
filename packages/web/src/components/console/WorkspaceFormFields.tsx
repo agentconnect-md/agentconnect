@@ -1545,26 +1545,23 @@ export function WorkingSubdirectoryField({
 }) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
   return (
-    <div className="fld min-w-0">
-      <span className="fldlbl">{t('workingSubdirectory')}</span>
-      <div className="inp min-w-0 justify-between gap-3 pl-[10px]">
-        <input
-          className="mn min-w-0 flex-1 border-0 bg-transparent font-mono text-[12.5px] font-medium leading-normal text-(--text-secondary) outline-none"
-          placeholder={t('workingSubdirectoryPlaceholder')}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          aria-label={t('workingSubdirectoryAriaLabel')}
-        />
-        <span className="flex-none font-sans text-[11px] font-medium leading-normal text-(--text-tertiary)">
-          {value.trim() ? '' : t('repoRoot')}
-        </span>
-      </div>
-      {error && (
-        <span className="mt-[5px] block font-sans text-[11px] font-normal leading-normal text-(--status-error)">
-          {error}
-        </span>
+    <Field label={t('workingSubdirectory')} error={error} className="min-w-0">
+      {(control) => (
+        <div className="inp min-w-0 justify-between gap-3 pl-[10px]">
+          <input
+            {...control}
+            className="mn min-w-0 flex-1 border-0 bg-transparent font-mono text-[12.5px] font-medium leading-normal text-(--text-secondary) outline-none"
+            placeholder={t('workingSubdirectoryPlaceholder')}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            aria-label={t('workingSubdirectoryAriaLabel')}
+          />
+          <span className="flex-none font-sans text-[11px] font-medium leading-normal text-(--text-tertiary)">
+            {value.trim() ? '' : t('repoRoot')}
+          </span>
+        </div>
       )}
-    </div>
+    </Field>
   )
 }
 
