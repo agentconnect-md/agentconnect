@@ -57,13 +57,20 @@ export function sameAgentSharing(a: AgentSharingValue, b: AgentSharingValue): bo
   )
 }
 
-/** The sharing body for a change from `from` to `to`: roles always, In chat only when it changed. */
+/** Whether a person's role changed: someone on both sides moved between Can edit and Can chat, or was added as Can chat. */
+function rolesChanged(from: AgentSharingValue, to: AgentSharingValue): boolean {
+  return to.sharedWith.some((id) =>
+    from.sharedWith.includes(id) ? from.chatOnly.includes(id) !== to.chatOnly.includes(id) : to.chatOnly.includes(id)
+  )
+}
+
+/** The sharing body for a change from `from` to `to`; each role and In chat goes only when it changed, so a stale form keeps the stored one. */
 export function agentSharingBody(from: AgentSharingValue, to: AgentSharingValue): AgentSharingInput {
   return {
     visibility: to.visibility,
     sharedWith: to.sharedWith,
-    chatOnly: to.chatOnly.filter((id) => to.sharedWith.includes(id)),
-    orgAccess: to.orgAccess,
+    ...(rolesChanged(from, to) ? { chatOnly: to.chatOnly.filter((id) => to.sharedWith.includes(id)) } : {}),
+    ...(to.orgAccess !== from.orgAccess ? { orgAccess: to.orgAccess } : {}),
     ...(to.chatAccess !== from.chatAccess ? { chatAccess: to.chatAccess } : {})
   }
 }

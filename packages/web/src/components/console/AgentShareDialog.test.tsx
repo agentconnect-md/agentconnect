@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import messages from '../../../messages/en.json'
 import { ApiError, type AgentSharingInput, type MemberDto } from '@/lib/api'
 import type { Agent } from '@/lib/data'
-import { AgentAccessSummary, AgentShareDialog } from './AgentShareDialog'
+import { AgentAccessSummary, AgentShareDialog, agentSharingBody, type AgentSharingValue } from './AgentShareDialog'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const wire = vi.hoisted(() => ({
@@ -33,7 +33,17 @@ vi.mock('@/lib/data-context', () => ({
     saveAgentSharing: vi.fn(async (id: string, body: AgentSharingInput) => {
       wire.puts.push(body)
       if (wire.fail) throw wire.fail
-      return { ...agentOf(), id, ...body, chatAccess: body.chatAccess ?? current.chatAccess }
+      // As the control plane: an omitted field keeps its stored value, and an omitted chatOnly drops people who left.
+      current = {
+        ...current,
+        id,
+        visibility: body.visibility,
+        sharedWith: body.sharedWith,
+        chatOnly: body.chatOnly ?? current.chatOnly.filter((userId) => body.sharedWith.includes(userId)),
+        orgAccess: body.orgAccess ?? current.orgAccess,
+        chatAccess: body.chatAccess ?? current.chatAccess
+      }
+      return current
     })
   })
 }))
@@ -136,12 +146,10 @@ it('shows Add people, then People with access led by organization owners, Genera
   expect([...dialog().querySelectorAll('.modalfoot button')].map((b) => b.textContent)).toEqual(['Copy link', 'Done'])
 })
 
-it('saves General access at once with the list and both roles, and leaves In chat out of the body', async () => {
+it('saves General access at once with the list, and leaves the roles and In chat out of the body', async () => {
   draw({ chatOnly: ['u-ana'] })
   await pick('access', 'org')
-  expect(wire.puts).toEqual([
-    { visibility: 'org', sharedWith: ['u-olivia', 'u-ana'], chatOnly: ['u-ana'], orgAccess: 'edit' }
-  ])
+  expect(wire.puts).toEqual([{ visibility: 'org', sharedWith: ['u-olivia', 'u-ana'] }])
   expect(menu('access')?.textContent).toBe('Everyone in Example Org')
   expect(menu('org-role')?.textContent).toBe('Can edit')
 })
@@ -152,18 +160,16 @@ it('gives everyone in the organization a role beside General access', async () =
   await openMenu(menu('org-role')!)
   expect(menuActions()).toEqual(['Can edit', 'Can chat'])
   await act(async () => document.querySelector<HTMLButtonElement>('[data-share-choice="chat"]')!.click())
-  expect(wire.puts).toEqual([{ visibility: 'org', sharedWith: [], chatOnly: [], orgAccess: 'chat' }])
+  expect(wire.puts).toEqual([{ visibility: 'org', sharedWith: [], orgAccess: 'chat' }])
   expect(menu('org-role')?.textContent).toBe('Can chat')
   await pick('access', 'restricted')
   expect(menu('org-role')).toBeNull()
 })
 
-it('saves In chat at once with the current audience', async () => {
-  draw({ visibility: 'org', sharedWith: [] })
+it('saves In chat at once with the current audience and no role fields', async () => {
+  draw({ visibility: 'org', sharedWith: ['u-ana'], chatOnly: ['u-ana'], orgAccess: 'chat' })
   await pick('chat', 'restricted')
-  expect(wire.puts).toEqual([
-    { visibility: 'org', sharedWith: [], chatOnly: [], orgAccess: 'edit', chatAccess: 'restricted' }
-  ])
+  expect(wire.puts).toEqual([{ visibility: 'org', sharedWith: ['u-ana'], chatAccess: 'restricted' }])
   expect(menu('chat')?.textContent).toBe('Only people with access')
 })
 
@@ -177,36 +183,30 @@ it('renders each person’s role from chatOnly and changes it through the sharin
   expect(wire.puts.at(-1)).toEqual({
     visibility: 'restricted',
     sharedWith: ['u-olivia', 'u-ana'],
-    chatOnly: ['u-ana', 'u-olivia'],
-    orgAccess: 'edit'
+    chatOnly: ['u-ana', 'u-olivia']
   })
   expect(roleMenu('u-olivia')?.textContent).toBe('Can chat')
   await pickRole('u-ana', 'edit')
   expect(wire.puts.at(-1)).toEqual({
     visibility: 'restricted',
     sharedWith: ['u-olivia', 'u-ana'],
-    chatOnly: ['u-olivia'],
-    orgAccess: 'edit'
+    chatOnly: ['u-olivia']
   })
 })
 
-it('adds a person who can edit, and removes a person together with their role', async () => {
+it('adds a person who can edit and removes a person with no role fields, then sends chatOnly for a new role', async () => {
   draw({ chatOnly: ['u-ana'] })
   act(() => field()!.focus())
   act(() => field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
   await act(async () => {})
-  expect(wire.puts).toEqual([
-    { visibility: 'restricted', sharedWith: ['u-olivia', 'u-ana', 'u-ben'], chatOnly: ['u-ana'], orgAccess: 'edit' }
-  ])
+  expect(wire.puts).toEqual([{ visibility: 'restricted', sharedWith: ['u-olivia', 'u-ana', 'u-ben'] }])
   expect(roleMenu('u-ben')?.textContent).toBe('Can edit')
   await remove('u-ana')
-  expect(wire.puts.at(-1)).toEqual({
-    visibility: 'restricted',
-    sharedWith: ['u-olivia', 'u-ben'],
-    chatOnly: [],
-    orgAccess: 'edit'
-  })
+  expect(wire.puts.at(-1)).toEqual({ visibility: 'restricted', sharedWith: ['u-olivia', 'u-ben'] })
   expect(people()).toEqual(['owners', 'u-olivia', 'u-ben'])
+  // The baseline is the server's answer, so the new person's role change sends only that.
+  await pickRole('u-ben', 'chat')
+  expect(wire.puts.at(-1)).toEqual({ visibility: 'restricted', sharedWith: ['u-olivia', 'u-ben'], chatOnly: ['u-ben'] })
 })
 
 it('shows the control plane’s refusal under In chat and keeps the stored choice', async () => {
@@ -293,4 +293,39 @@ it('summarizes access on the agent page, with Share only for whoever may change 
     'General accessEveryone in Example Org'
   )
   expect(container.querySelector('[data-agent-access-chat]')?.textContent).toBe('In chatEveryone in the conversation')
+})
+
+it('builds a form save’s body with only the role fields that changed', () => {
+  const from: AgentSharingValue = {
+    visibility: 'restricted',
+    sharedWith: ['u-ana'],
+    chatAccess: 'conversation',
+    chatOnly: ['u-ana'],
+    orgAccess: 'edit'
+  }
+  expect(agentSharingBody(from, { ...from, chatAccess: 'restricted' })).toEqual({
+    visibility: 'restricted',
+    sharedWith: ['u-ana'],
+    chatAccess: 'restricted'
+  })
+  expect(agentSharingBody(from, { ...from, visibility: 'org', orgAccess: 'chat' })).toEqual({
+    visibility: 'org',
+    sharedWith: ['u-ana'],
+    orgAccess: 'chat'
+  })
+  // Added as Can edit, or removed: membership only.
+  expect(agentSharingBody(from, { ...from, sharedWith: ['u-ana', 'u-ben'] })).toEqual({
+    visibility: 'restricted',
+    sharedWith: ['u-ana', 'u-ben']
+  })
+  expect(agentSharingBody({ ...from, sharedWith: ['u-ana', 'u-ben'] }, from)).toEqual({
+    visibility: 'restricted',
+    sharedWith: ['u-ana']
+  })
+  // Added as Can chat in the same save.
+  expect(agentSharingBody(from, { ...from, sharedWith: ['u-ana', 'u-ben'], chatOnly: ['u-ana', 'u-ben'] })).toEqual({
+    visibility: 'restricted',
+    sharedWith: ['u-ana', 'u-ben'],
+    chatOnly: ['u-ana', 'u-ben']
+  })
 })
