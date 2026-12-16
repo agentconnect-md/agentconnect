@@ -209,7 +209,7 @@ describe('AgentMeetingsCard', () => {
     }
     await render({ daemonFeatures: [] })
     expect(place('daemon').disabled).toBe(true)
-    expect(place('daemon').textContent).toContain('Needs a Linux daemon with Chrome, Xvfb, and an audio server.')
+    expect(place('daemon').textContent).toContain('Needs Chrome or Chromium, plus Xvfb or a desktop session.')
     expect(place('mac').disabled).toBe(true)
     expect(place('mac').textContent).toContain('Joins meetings on Linux only.')
     expect(place('old').disabled).toBe(true)
