@@ -258,6 +258,16 @@ const PLACE_TOOLS = new Set(['followUp', 'getToKnow', 'propose', 'stopTask'])
 // Every agent's read of another of its conversations, judged by the batch's senders (assistant-mode.md §5.18 ④).
 const READ_TOOLS = new Set(['recall'])
 
+/** Every AgentConnect tool name {@link coordinatorSessionTools} can keep, whatever the agent holds. */
+export function coordinatorToolNames(): string[] {
+  return [
+    ...coordinatorTools().map((tool) => tool.name),
+    ...Object.keys(MEMORY_TOOL_ACCESS_MODES),
+    ...READ_TOOLS,
+    ...PLACE_TOOLS
+  ]
+}
+
 /** The place tools that act for one person's request, so in a batch each call names that person's message by `messageId`. */
 export const COORDINATOR_MESSAGE_TOOLS: ReadonlySet<string> = new Set(['followUp', 'getToKnow', 'stopTask'])
 

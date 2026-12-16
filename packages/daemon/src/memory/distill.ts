@@ -36,6 +36,7 @@ ${READ_ONLY_MODE_MEMORY_WRITES_NOTE}
 ${MEMORY_FORMAT_GUIDANCE}`
 
 // Runtimes whose `plan` ends a turn only through an approval, which no unattended pass can give (#4551).
+// qwen-code's `plan` refuses MCP tools before ACP sees them, so its launch pre-allows the bridge tools (runtime-defs/qwen-runtime.ts).
 const PLAN_NEEDS_APPROVER: ReadonlySet<string> = new Set(['omp'])
 
 /** The non-mutating mode an unattended pass runs under, the one hard gate on untrusted input; undefined when the runtime offers none it can end a turn in. */

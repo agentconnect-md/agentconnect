@@ -139,7 +139,17 @@ side effects. The executor therefore separates two independent gates:
   model honours by never calling `writeMemory`, so the dream host defines a
   `read-only` agent through `OPENCODE_CONFIG_CONTENT` — an allow-list of read
   tools plus the daemon's bridge tools — which the gate prefers over `plan`
-  (`runtime-defs/opencode-runtime.ts`). Inside that mode the daemon answers
+  (`runtime-defs/opencode-runtime.ts`). On qwen-code the gate keeps `plan`,
+  but that mode refuses every tool that would ask for approval before the
+  request reaches ACP, the daemon's bridge tools included, so `writeMemory`
+  could never run. Every qwen-code launch therefore names the bridge tools an
+  unattended pass calls in `--allowed-tools`: `readMemory` and `writeMemory`,
+  the dream's knowledge reads, and a coordinator's tools
+  (`runtime-defs/qwen-runtime.ts`). These are exact names, never a server
+  wildcard. qwen runs an allowed tool without asking, so `plan` still refuses
+  its native shell and file writes. The list reaches every session on that
+  process, which changes nothing outside plan mode, because the daemon grants
+  its own tools there anyway. Inside that mode the daemon answers
   every runtime permission request with cancel, except calls to its own bridge
   tools bound to the extraction (the dream's staged store, distillation's
   scope), which it auto-allows: on a runtime that asks approval for every MCP
