@@ -21,7 +21,7 @@ export function providerNameOf(ask: CapabilityAsk | null): string | undefined {
   return undefined
 }
 
-/** An MCP server's editors for its OAuth or headers, any non-viewer for a code host, else the agent's editors. */
+/** An MCP server's editors for its OAuth or headers, any non-viewer for a code host, else the agent's editors (a schedule change also the cron's). */
 export async function capabilityCompleter(
   deps: CompleterDeps,
   ask: CapabilityAsk | null,
@@ -37,18 +37,18 @@ export async function capabilityCompleter(
       missing: `Only someone who can edit the MCP server ${JSON.stringify(server)} can complete this request.`
     }
   }
-  // As the cron route judges it: a change needs edit access to that cron, a new one a non-viewer who sees the agent.
+  // As the cron route judges it: edit access to the agent (resource-visibility.md §14.12), and for a change to that cron too.
   if (ask?.kind === 'cron') {
     const cronId = ask.want.cronId
     const cron = cronId ? await deps.crons.get(agent.orgId, CronId(cronId)) : null
     return cronId
       ? {
-          may: (who) => who.role !== 'viewer' && cron !== null && canView(cron, who) && canEdit(cron, who),
-          missing: 'Only someone who can edit this scheduled task can complete this request.'
+          may: (who) => canEdit(agent, who) && cron !== null && canView(cron, who) && canEdit(cron, who),
+          missing: 'Only someone who can edit this agent and this scheduled task can complete this request.'
         }
       : {
-          may: (who) => who.role !== 'viewer' && canView(agent, who),
-          missing: 'Only an organization member who can see this agent can schedule a task for it.'
+          may: (who) => canEdit(agent, who),
+          missing: 'Only an editor of this agent can schedule a task for it.'
         }
   }
   if (ask?.kind === 'connection' && ask.want.type === 'code-host')
