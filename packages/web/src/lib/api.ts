@@ -460,6 +460,7 @@ export interface AgentDto {
   sharedWith: string[] // explicit app_user.id audience when restricted
   canEdit: boolean // whether the caller may change non-sharing agent settings
   canManageSharing: boolean // whether the caller may change this resource's sharing
+  chatAccess: AgentChatAccess // who the agent answers in a channel or chat it is added to
   callPolicy: AgentCallPolicy // which peer agents may call this agent as a sub-agent
   allowedCallerAgentIds: string[] // agent.id set, meaningful when callPolicy='selected'
   outboundPolicy: AgentCallPolicy // which peer agents this agent may discover/call
@@ -493,6 +494,14 @@ export interface AgentComputerSetting {
 export interface SharingInput {
   visibility: ResourceVisibility
   sharedWith: string[] // app_user.id set (intersected with current org members server-side)
+}
+
+/** Who an agent answers in a conversation: everyone in it, or only the people with access to the agent. */
+export type AgentChatAccess = 'conversation' | 'restricted'
+
+/** The `PUT /agents/:id/sharing` body; an omitted `chatAccess` leaves it unchanged. */
+export interface AgentSharingInput extends SharingInput {
+  chatAccess?: AgentChatAccess
 }
 
 /** `PUT /agents/:id/call-policy` request body. */
@@ -1561,6 +1570,8 @@ export interface CreateAgentInput {
   /** Initial visibility (absent ⇒ 'org'); sharedWith is intersected with org members. */
   visibility?: ResourceVisibility
   sharedWith?: string[]
+  /** Who it answers in a conversation (absent ⇒ 'conversation'); a 409 CHAT_ACCESS_UNSUPPORTED creates nothing. */
+  chatAccess?: AgentChatAccess
   /** Initial agent-call policy (absent ⇒ the organization's default); allowedCallerAgentIds is
    *  intersected with visible same-org peers and only bites when 'selected'. */
   callPolicy?: AgentCallPolicy
@@ -2389,6 +2400,7 @@ export function agentFromDto(d: AgentDto): Agent {
     sharedWith: d.sharedWith,
     canEdit: d.canEdit,
     canManageSharing: d.canManageSharing,
+    chatAccess: d.chatAccess,
     callPolicy: d.callPolicy ?? 'all',
     allowedCallerAgentIds: d.allowedCallerAgentIds ?? [],
     outboundPolicy: d.outboundPolicy ?? 'all',
@@ -5575,7 +5587,10 @@ export async function moveAgent(
 
 // Set an agent's visibility + share set (PUT /agents/:id/sharing). Separate from the
 // content PATCH; gated server-side by canManageSharing.
-export async function updateAgentSharing(agentId: string, body: SharingInput): Promise<Agent> {
+/** The create refusal when the chosen daemon cannot restrict who the agent answers in chat. */
+export const CHAT_ACCESS_UNSUPPORTED = 'CHAT_ACCESS_UNSUPPORTED'
+
+export async function updateAgentSharing(agentId: string, body: AgentSharingInput): Promise<Agent> {
   return agentFromDto(await apiPut<AgentDto>(`${orgBase()}/agents/${encodeURIComponent(agentId)}/sharing`, body))
 }
 

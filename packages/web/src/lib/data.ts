@@ -43,6 +43,7 @@ import type {
   McpAppOutcome
 } from '@agentconnect.md/protocol'
 import type {
+  AgentChatAccess,
   ChannelDecisionView,
   DaemonSessionRetention,
   ManagedMemoryHome,
@@ -703,6 +704,8 @@ export interface Agent {
   canEdit: boolean
   /** Whether the caller may change this agent's sharing. */
   canManageSharing: boolean
+  /** Who the agent answers in a conversation it is added to. */
+  chatAccess: AgentChatAccess
   /** Which peer agents may call this agent as a sub-agent. */
   callPolicy: AgentCallPolicy
   /** Agent ids allowed to call this agent when callPolicy='selected'. */
@@ -1711,6 +1714,7 @@ export const AGENTS: Agent[] = (
       sharedWith: [],
       canEdit: true,
       canManageSharing: false,
+      chatAccess: 'conversation',
       callPolicy: 'all',
       allowedCallerAgentIds: [],
       outboundPolicy: 'all',
@@ -1766,6 +1770,7 @@ export const AGENTS: Agent[] = (
       sharedWith: ['u_sam', 'u_ana', 'u_noah'],
       canEdit: true,
       canManageSharing: true,
+      chatAccess: 'restricted',
       callPolicy: 'all',
       allowedCallerAgentIds: [],
       outboundPolicy: 'all',
@@ -1866,6 +1871,7 @@ export const AGENTS: Agent[] = (
       sharedWith: [],
       canEdit: true,
       canManageSharing: true,
+      chatAccess: 'conversation',
       callPolicy: 'selected',
       allowedCallerAgentIds: ['deploy'],
       outboundPolicy: 'all',
@@ -1949,6 +1955,7 @@ export const AGENTS: Agent[] = (
       sharedWith: ['u_sam'],
       canEdit: true,
       canManageSharing: true,
+      chatAccess: 'restricted',
       callPolicy: 'all',
       allowedCallerAgentIds: [],
       outboundPolicy: 'selected',
@@ -2019,6 +2026,7 @@ export const AGENTS: Agent[] = (
       sharedWith: [],
       canEdit: true,
       canManageSharing: true,
+      chatAccess: 'conversation',
       callPolicy: 'selected',
       allowedCallerAgentIds: ['deploy', 'review'],
       outboundPolicy: 'selected',

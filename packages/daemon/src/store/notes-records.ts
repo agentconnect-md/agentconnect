@@ -22,7 +22,7 @@ export const NOTES_RECORD_SCHEMA = `
       );
 `
 
-/** When an agent's bot was first watched, and when it last looked. */
+/** When an agent's bot was first watched, and when it last looked (0 before its first look). */
 export interface NotesWatchRow {
   startedAt: number
   lookedAt: number
@@ -50,12 +50,12 @@ const num = (value: unknown): number => Number(value)
 export class NotesRecords {
   constructor(private readonly db: NotesRecordDatabase) {}
 
-  /** The bot's watch, started at `now` the first time it is asked for. */
+  /** The bot's watch, started at `now` the first time it is asked for and not yet looked (`lookedAt` 0). */
   async watch(agentId: string, integrationId: string, now: number): Promise<NotesWatchRow> {
     await this.db.query(
-      `INSERT INTO notes_watch (agentId, integrationId, startedAt, lookedAt) VALUES (?, ?, ?, ?)
+      `INSERT INTO notes_watch (agentId, integrationId, startedAt, lookedAt) VALUES (?, ?, ?, 0)
        ON CONFLICT (agentId, integrationId) DO NOTHING`,
-      [agentId, integrationId, now, now]
+      [agentId, integrationId, now]
     )
     const { rows } = await this.db.query(
       'SELECT startedAt, lookedAt FROM notes_watch WHERE agentId = ? AND integrationId = ?',
@@ -78,21 +78,20 @@ export class NotesRecords {
     await this.db.query('DELETE FROM notes_watch WHERE agentId = ? AND integrationId = ?', [agentId, integrationId])
   }
 
-  /** Note a conversation's latest activity; a first sighting is covered up to the watch's start, and newer activity resets the attempts. */
+  /** Note a conversation's latest activity; a first sighting covers nothing yet, and newer activity resets the attempts. */
   async saw(
     key: { agentId: string; integrationId: string; conversationId: string },
     direct: boolean,
-    activityAt: number,
-    startedAt: number
+    activityAt: number
   ): Promise<void> {
     await this.db.query(
       `INSERT INTO notes_conversation (agentId, integrationId, conversationId, direct, coveredAt, activityAt, attempts)
-       VALUES (?, ?, ?, ?, ?, ?, 0)
+       VALUES (?, ?, ?, ?, 0, ?, 0)
        ON CONFLICT (agentId, integrationId, conversationId) DO UPDATE SET
          direct = excluded.direct,
          attempts = CASE WHEN excluded.activityAt > notes_conversation.activityAt THEN 0 ELSE notes_conversation.attempts END,
          activityAt = CASE WHEN excluded.activityAt > notes_conversation.activityAt THEN excluded.activityAt ELSE notes_conversation.activityAt END`,
-      [key.agentId, key.integrationId, key.conversationId, direct ? 1 : 0, startedAt, activityAt]
+      [key.agentId, key.integrationId, key.conversationId, direct ? 1 : 0, activityAt]
     )
   }
 

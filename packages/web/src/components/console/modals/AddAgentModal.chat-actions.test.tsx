@@ -24,6 +24,7 @@ vi.mock('@/lib/use-daemon-detail', () => ({ useDaemonDetail: (row: unknown) => r
 vi.mock('@/lib/profile', () => ({ useProfile: () => ({ me: { id: 'user-1' } }) }))
 vi.mock('@/lib/data-context', () => ({
   useConsoleData: () => ({
+    serviceAccounts: [],
     createAgent: mocks.createAgent,
     daemons: [mocks.daemon],
     agents: [],

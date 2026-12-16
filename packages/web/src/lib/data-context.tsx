@@ -101,6 +101,7 @@ import {
   updateDaemonSharing as apiUpdateDaemonSharing,
   updateCronSharing as apiUpdateCronSharing,
   type SharingInput,
+  type AgentSharingInput,
   type AgentCallPolicyInput,
   fetchAgents,
   fetchDaemons,
@@ -240,6 +241,8 @@ interface ConsoleData {
   createAgent: (input: CreateAgentInput) => Promise<string>
   /** Set a resource's visibility + share set (PUT .../:id/sharing), then re-pull. */
   saveSharing: (kind: 'agents' | 'daemons' | 'crons' | 'mcp' | 'skill', id: string, body: SharingInput) => Promise<void>
+  /** Set an agent's sharing and In chat setting (PUT /agents/:id/sharing); resolves to the saved agent. */
+  saveAgentSharing: (agentId: string, body: AgentSharingInput) => Promise<Agent>
   /** Set which peer agents may call this agent as a sub-agent, then re-pull. */
   saveAgentCallPolicy: (agentId: string, body: AgentCallPolicyInput) => Promise<void>
   /** Delete an agent (CP spec + daemon teardown), then re-pull. */
@@ -842,6 +845,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
   const { activeOrg, orgs, loading: orgLoading, error: orgError } = useOrgs()
   const { mutate: mutateCache } = useSWRConfig()
   const [mockCallPolicy, setMockCallPolicy] = useState<Record<string, AgentCallPolicyInput>>({})
+  const [mockSharing, setMockSharing] = useState<Record<string, AgentSharingInput>>({})
   const sessionRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const sessionRefreshGenerationRef = useRef(0)
   const sessionRefreshInFlightRef = useRef(false)
@@ -1153,12 +1157,9 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
   const agents = useMemo(() => {
     const live = realAgents ?? []
     if (!MOCK_MODE) return live
-    const demo = AGENTS.map((a) => {
-      const override = mockCallPolicy[a.id]
-      return override ? { ...a, ...override } : a
-    })
+    const demo = AGENTS.map((a) => ({ ...a, ...mockCallPolicy[a.id], ...mockSharing[a.id] }))
     return [...live, ...demo]
-  }, [realAgents, mockCallPolicy])
+  }, [realAgents, mockCallPolicy, mockSharing])
   // One `DaemonRow` again: views never learn the read was split. `modelCatalog` is absent
   // here by design — `useDaemonDetail` fetches the one daemon that needs it.
   const daemons = useMemo(
@@ -1246,6 +1247,21 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       else settleInBackground(mutateCrons())
     },
     [mutateAgents, mutateDaemons, mutateCrons, mutateMcpProviders, mutateSkillSources]
+  )
+
+  const saveAgentSharing = useCallback(
+    async (agentId: string, body: AgentSharingInput): Promise<Agent> => {
+      const demo = MOCK_MODE ? AGENTS.find((a) => a.id === agentId) : undefined
+      if (demo) {
+        const next = { ...mockSharing[agentId], ...body }
+        setMockSharing((cur) => ({ ...cur, [agentId]: next }))
+        return { ...demo, ...mockCallPolicy[agentId], ...next }
+      }
+      const saved = await apiUpdateAgentSharing(agentId, body)
+      settleInBackground(mutateAgents())
+      return saved
+    },
+    [mockSharing, mockCallPolicy, mutateAgents]
   )
 
   const saveAgentCallPolicy = useCallback(
@@ -1914,6 +1930,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       getSessions,
       createAgent,
       saveSharing,
+      saveAgentSharing,
       saveAgentCallPolicy,
       deleteAgent,
       updateAgent,
@@ -2010,6 +2027,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       getSessions,
       createAgent,
       saveSharing,
+      saveAgentSharing,
       saveAgentCallPolicy,
       deleteAgent,
       updateAgent,

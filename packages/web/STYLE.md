@@ -192,7 +192,8 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     decision chain sheet (it isolates what is beneath with `inert`), the image
     lightboxes, `SessionDock`'s mobile mode, the heads of the decision rules
     dialogs, and the heads whose title is not 16px (Change plan and its plan
-    picker, the two share dialogs, keyboard shortcuts, Connect your AI).
+    picker, the session, artifact and agent share dialogs, keyboard shortcuts,
+    Connect your AI).
 
 18. **Use `Segmented` for a single choice in a pill bar.** Give it a localized
     `ariaLabel`, a controlled `value`, `onChange` and `options`. Use `size="sm"`

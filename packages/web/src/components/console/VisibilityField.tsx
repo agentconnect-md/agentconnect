@@ -477,8 +477,6 @@ export function VisibilityValue({ visibility, sharedWith }: { visibility: Resour
     ...members.filter((m) => m.role === 'owner' || sharedWith.includes(m.userId)),
     ...serviceAccounts.filter((a) => sharedWith.includes(a.userId))
   ]
-  const shown = resolved.slice(0, 3)
-  const extra = resolved.length - shown.length
   const title =
     resolved.length > 0
       ? t('canAccess', { members: resolved.map(memberDisplayName).join(', ') })
@@ -490,30 +488,40 @@ export function VisibilityValue({ visibility, sharedWith }: { visibility: Resour
         // Member details may still be loading; the tooltip states the owner exception either way.
         <span className="font-sans text-[12.5px] font-medium leading-normal">{t('selected')}</span>
       ) : (
-        <span className="inline-flex">
-          {shown.map((m, i) => (
-            <span
-              key={m.userId}
-              // Repeat access on each avatar because its title replaces the parent tooltip.
-              title={t('canAccess', { members: memberDisplayName(m) })}
-              className={i === 0 ? 'inline-flex' : 'inline-flex -ml-[6px]'}
-            >
-              <Avatar
-                src={m.picture}
-                initials={memberInitials(m)}
-                size={20}
-                fontSize={8}
-                bg="var(--surface-active)"
-                fg="var(--text-secondary)"
-                style={{ border: '1.5px solid var(--surface-card)' }}
-              />
-            </span>
-          ))}
-          {extra > 0 && (
-            <span className="-ml-[6px] inline-flex h-5 w-5 items-center justify-center rounded-full border-[1.5px] border-(--surface-card) bg-(--surface-active) font-sans text-[8px] font-semibold leading-normal text-(--text-secondary)">
-              +{extra}
-            </span>
-          )}
+        <MemberAvatarStack members={resolved} />
+      )}
+    </span>
+  )
+}
+
+/** Up to three overlapping avatars and a +N, each titled with who can access. */
+export function MemberAvatarStack({ members }: { members: MemberDto[] }) {
+  const t = useTranslations('Common.visibility')
+  const shown = members.slice(0, 3)
+  const extra = members.length - shown.length
+  return (
+    <span className="inline-flex">
+      {shown.map((m, i) => (
+        <span
+          key={m.userId}
+          // Repeat access on each avatar because its title replaces the parent tooltip.
+          title={t('canAccess', { members: memberDisplayName(m) })}
+          className={i === 0 ? 'inline-flex' : 'inline-flex -ml-[6px]'}
+        >
+          <Avatar
+            src={m.picture}
+            initials={memberInitials(m)}
+            size={20}
+            fontSize={8}
+            bg="var(--surface-active)"
+            fg="var(--text-secondary)"
+            style={{ border: '1.5px solid var(--surface-card)' }}
+          />
+        </span>
+      ))}
+      {extra > 0 && (
+        <span className="-ml-[6px] inline-flex h-5 w-5 items-center justify-center rounded-full border-[1.5px] border-(--surface-card) bg-(--surface-active) font-sans text-[8px] font-semibold leading-normal text-(--text-secondary)">
+          +{extra}
         </span>
       )}
     </span>
