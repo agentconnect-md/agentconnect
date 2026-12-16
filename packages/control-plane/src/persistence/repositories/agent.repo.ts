@@ -598,6 +598,7 @@ export class PgAgentRepo implements AgentRepo {
           // when restricted; a stray set under 'org' is inert (the predicate ignores it).
           ...(input.visibility ? { visibility: input.visibility } : {}),
           ...(memberships.sharedWith ? { sharedWith: memberships.sharedWith } : {}),
+          ...(input.chatAccess !== undefined ? { chatAccess: input.chatAccess } : {}),
           // Both directions inherit the organization's creation default unless
           // explicitly chosen. The database default matches the open product default
           // for writes outside this repository seam.

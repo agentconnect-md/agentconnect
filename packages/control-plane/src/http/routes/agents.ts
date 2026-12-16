@@ -82,6 +82,7 @@ import {
   TaskErrorReason,
   gitRepoLabel,
   isCodeHostHookKind,
+  type AgentChatAccess,
   type ExecutorStrategyTable
 } from '@agentconnect.md/protocol'
 import type { ZodTypeProvider } from '../plugins/zod.js'
@@ -368,6 +369,24 @@ const DREAMING_FEATURE = 'memory-dreaming-v1'
 
 /** 409 code for `chatAccess: 'restricted'` while a serving daemon does not advertise `chat-access-v1` (§14.11). */
 export const CHAT_ACCESS_UNSUPPORTED = 'CHAT_ACCESS_UNSUPPORTED'
+
+/** Refuse `restricted` unless every given daemon enforces it, since an older one would answer everyone (§14.11). */
+function refuseUnsupportedChatAccess(
+  reply: FastifyReply,
+  chatAccess: AgentChatAccess | undefined,
+  daemons: readonly (DaemonView | null)[]
+): boolean {
+  if (chatAccess !== 'restricted') return false
+  const required = requiredDaemonFeatures({ chatAccess })
+  if (!daemons.some((daemon) => !advertises(daemon?.capabilities.features, required))) return false
+  void reply.code(409).send({
+    error: 'Conflict',
+    statusCode: 409,
+    message: 'upgrade the serving daemons before limiting chat to people with access',
+    code: CHAT_ACCESS_UNSUPPORTED
+  })
+  return true
+}
 
 function dreamingSupportedOn(daemon: DaemonView | null): boolean {
   return !!daemon?.capabilities.features.includes(DREAMING_FEATURE)
@@ -2081,7 +2100,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Create an agent',
           description:
-            'Mint a new agent definition scoped to the caller’s org; the CP assigns its UUID. With ?connect=true, also provisions a daemon connect token and start command for onboarding; a request authenticated by an API key cannot use it. A managed memory binding is stored with its resolved home: an agent placed on a group or the managed pool keeps its memory in the Control Plane (an explicit daemon home there is refused with 409); anywhere else the given home or daemon. `execution` names the strategy sessions run in and is checked against the strategies the placement reports: one it does not offer, or offers but cannot run now, is refused with 409 and the reason; absent, it is `host` where the placement runs it, else the first available sandbox. `repositorySelector` names the Decision provider and model the per-session repository selector asks; one that does not answer Choice questions is refused with 400. Placement on the managed pool is refused with 402 (`ORG_SUSPENDED`, the key server’s message) when the organization may not start Cloud compute, and 503 (`ORG_STANDING_UNAVAILABLE`) when that cannot be confirmed. `autoPublishKnowledge: true` lets the agent’s knowledge suggestions be published without review and is refused with 403 unless the caller is an organization owner.',
+            'Mint a new agent definition scoped to the caller’s org; the CP assigns its UUID. With ?connect=true, also provisions a daemon connect token and start command for onboarding; a request authenticated by an API key cannot use it. A managed memory binding is stored with its resolved home: an agent placed on a group or the managed pool keeps its memory in the Control Plane (an explicit daemon home there is refused with 409); anywhere else the given home or daemon. `execution` names the strategy sessions run in and is checked against the strategies the placement reports: one it does not offer, or offers but cannot run now, is refused with 409 and the reason; absent, it is `host` where the placement runs it, else the first available sandbox. `repositorySelector` names the Decision provider and model the per-session repository selector asks; one that does not answer Choice questions is refused with 400. Placement on the managed pool is refused with 402 (`ORG_SUSPENDED`, the key server’s message) when the organization may not start Cloud compute, and 503 (`ORG_STANDING_UNAVAILABLE`) when that cannot be confirmed. `autoPublishKnowledge: true` lets the agent’s knowledge suggestions be published without review and is refused with 403 unless the caller is an organization owner. `chatAccess` sets who the agent answers in chat, as on the sharing route (absent ⇒ `conversation`); `restricted` answers 409 `CHAT_ACCESS_UNSUPPORTED` when the daemon it is created on, or any ready member of the target set, does not enforce it.',
           operationId: 'createAgent',
           body: CreateAgentBody,
           querystring: z.object({ connect: z.stringbool().default(false) }),
@@ -2153,6 +2172,15 @@ export function agentRoutes(deps: HttpDeps) {
         ) {
           return conflict('upgrade the selected daemon before using a provider API key')
         }
+        // A set's ready members all may serve it, so each must enforce restricted chat access.
+        if (
+          refuseUnsupportedChatAccess(
+            reply,
+            req.body.chatAccess,
+            wantsSet ? setMembers : placedDaemon ? [placedDaemon] : []
+          )
+        )
+          return reply
         const selectorRefusal =
           repositorySelectorRefusal(req.body.repositorySelector) ?? coordinatorFilterRefusal(req.body.coordinatorFilter)
         if (selectorRefusal) return badRequest(reply, selectorRefusal)
@@ -2356,6 +2384,7 @@ export function agentRoutes(deps: HttpDeps) {
                   ...(req.principal ? { createdByUserId: req.principal.userId } : {}),
                   ...(req.body.visibility ? { visibility: req.body.visibility } : {}),
                   ...(initialSharedWith ? { sharedWith: initialSharedWith } : {}),
+                  ...(req.body.chatAccess !== undefined ? { chatAccess: req.body.chatAccess } : {}),
                   callPolicy,
                   allowedCallerAgentIds: initialAllowedCallers ?? [],
                   outboundPolicy,
@@ -3974,19 +4003,10 @@ export function agentRoutes(deps: HttpDeps) {
               .code(409)
               .send({ error: 'Conflict', statusCode: 409, message: 'agent changed; refresh and retry the edit' })
           }
-          // An older daemon would ignore `restricted` and answer everyone, so every serving daemon must enforce it.
           if (req.body.chatAccess === 'restricted') {
             const serving = await deps.agentDelivery.daemonsFor(existing)
             const daemons = await Promise.all(serving.map((id) => deps.registry.getAvailable(orgOf(req), DaemonId(id))))
-            const required = requiredDaemonFeatures({ chatAccess: req.body.chatAccess })
-            if (daemons.some((daemon) => !advertises(daemon?.capabilities.features, required))) {
-              return reply.code(409).send({
-                error: 'Conflict',
-                statusCode: 409,
-                message: 'upgrade the serving daemons before limiting chat to people with access',
-                code: CHAT_ACCESS_UNSUPPORTED
-              })
-            }
+            if (refuseUnsupportedChatAccess(reply, req.body.chatAccess, daemons)) return reply
           }
           const sharedWith = await resolveShareSet(deps.repos.user, orgOf(req), req.body.sharedWith)
           const agent = await deps.repos.agent.setSharing(

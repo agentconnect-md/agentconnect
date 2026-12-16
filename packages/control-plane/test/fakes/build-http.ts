@@ -384,7 +384,12 @@ export function buildHttpApp(
   // the platform keys are peeled into `platformStubs` and the rest merged last, so
   // a test can register funnel routes that gate on these at plugin-registration
   // time. Nested config goes through `configOverrides`, not here.
-  depsOverrides?: Partial<HttpDeps> & Partial<PlatformStubs> & { newDeviceNotifier?: NewDeviceNotifier }
+  depsOverrides?: Partial<HttpDeps> &
+    Partial<PlatformStubs> & {
+      newDeviceNotifier?: NewDeviceNotifier
+      /** The live connection's advertised features, as the container reads them; absent ⇒ none. */
+      daemonFeatures?: (daemonId: string) => readonly string[] | undefined
+    }
 ): HttpApp {
   // The gitea seam a suite wires: the hook compile sources and the spec host follow it exactly as
   // the gitlab ones follow theirs, so a suite without one never compiles a gitea rule.
@@ -541,6 +546,7 @@ export function buildHttpApp(
     control: sender,
     specs: agentSpecs,
     placement: placementResolver,
+    ...(depsOverrides?.daemonFeatures ? { daemonFeatures: depsOverrides.daemonFeatures } : {}),
     // As `buildContainer` binds it: a pushed integration may settle a capability request.
     integrationUpserted: (agentId, platform) =>
       void depsOverrides?.capabilityRequests?.integrationUpserted(agentId, platform)
@@ -575,6 +581,7 @@ export function buildHttpApp(
   const coreOverrides: Partial<HttpDeps> = { ...depsOverrides } as Partial<HttpDeps>
   for (const key of PLATFORM_STUB_KEYS) delete (coreOverrides as Record<string, unknown>)[key]
   delete (coreOverrides as Record<string, unknown>).newDeviceNotifier
+  delete (coreOverrides as Record<string, unknown>).daemonFeatures
   const platformStubs: PlatformStubs = {
     verifyTelegramBot: async () => ({ status: 'ok', name: null, privacyModeDisabled: true }),
     ensureDiscordMessageContentIntent: async () => 'ready',

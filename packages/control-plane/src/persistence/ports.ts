@@ -2088,6 +2088,8 @@ export interface CreateAgentInput {
   visibility?: ResourceVisibility
   /** Initial complete audience (app_user.id); only meaningful with visibility='restricted'. */
   sharedWith?: string[]
+  /** Who it answers in chat (absent ⇒ DB default 'conversation', resource-visibility.md §14.11). */
+  chatAccess?: AgentChatAccess
   /** Initial agent-call policy (absent ⇒ the organization's default). */
   callPolicy?: AgentCallPolicy
   /** Initial caller allow-list (agent.id set); only meaningful with callPolicy='selected'. */

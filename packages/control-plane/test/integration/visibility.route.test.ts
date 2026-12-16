@@ -309,6 +309,53 @@ describe('agent sharing — who the agent answers in chat (§14.11)', () => {
     expect(upserts).toHaveLength(1)
     expect(await revision()).toBe(before + 1n)
   })
+
+  it('creates an agent restricted on a daemon that enforces it, and ships the value in its first spec', async () => {
+    const daemon = randomUUID()
+    const features = [CHAT_ACCESS_V1_FEATURE]
+    await seedDaemon(prisma, daemon, { capabilities: { ...CAPS, features } })
+    const upserts: AgentUpsert[] = []
+    const control = { agentUpsert: async (_daemonId: string, u: AgentUpsert) => void upserts.push(u) }
+    const app = buildHttpApp(prisma, undefined, undefined, control as unknown as ControlSender, {
+      daemonFeatures: () => features
+    })
+    opened.push(app)
+
+    const res = await app.app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'ca-create-restricted', runtime: 'claude', daemonId: daemon, chatAccess: 'restricted' }
+    })
+    expect(res.statusCode).toBe(201)
+    const { id, chatAccess } = res.json() as { id: string; chatAccess: string }
+    expect(chatAccess).toBe('restricted')
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id } })).toMatchObject({ chatAccess: 'restricted' })
+    expect(upserts[0]).toMatchObject({ agentId: id, spec: { chatAccess: 'restricted' } })
+  })
+
+  it('refuses to create an agent restricted on a daemon that does not enforce it, and creates nothing', async () => {
+    const daemon = randomUUID()
+    await seedDaemon(prisma, daemon, { capabilities: CAPS })
+    const res = await appAs(DEFAULT_OWNER_ID).app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'ca-create-refused', runtime: 'claude', daemonId: daemon, chatAccess: 'restricted' }
+    })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ code: 'CHAT_ACCESS_UNSUPPORTED' })
+    expect(await prisma.agent.findFirst({ where: { name: 'ca-create-refused' } })).toBeNull()
+  })
+
+  it('creates an agent that answers the whole conversation when the field is omitted', async () => {
+    const res = await appAs(DEFAULT_OWNER_ID).app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'ca-create-default', runtime: 'claude' }
+    })
+    expect(res.statusCode).toBe(201)
+    const { id } = res.json() as { id: string }
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id } })).toMatchObject({ chatAccess: 'conversation' })
+  })
 })
 
 describe('mcp provider visibility — list, get, sharing, enable-gate', () => {
