@@ -1519,8 +1519,26 @@ one reply per message on that bot: privately where the platform's command chrome
 member something alone (`tellPrivately`: Slack, Google Chat, Mattermost), in the direct message
 itself, and otherwise where a notice to that conversation goes. The wording follows the
 `unlinked` and `unavailable` refusals chat actions use. An unaddressed message gets nothing.
-The refused message stays in the channel record (step 1) and may be read as context, as any
-observation is, including by a running turn's final context check.
+The refused message stays in the channel record (step 1), and a later turn may read it as
+conversation history, as any observation is.
+
+**A running turn is not redirected.** The context checks a running turn makes before its first
+prompt and before it delivers an answer (`chatAccessContext`) keep a restricted agent's new
+thread rows only from senders with access: such a row neither discards the candidate answer nor
+appears in a replacement prompt's new thread messages. A row is judged by its arrival verdict,
+kept in memory for each restricted agent's messages (`chatAccessArrivals`, bounded, never
+stored), else by its sender: the agent's own and its sibling agents' rows and verified agent
+rows pass, other senders take the same cached editor check, and on a platform that matches people
+by a cross-app id, which a row does not hold, a row without an arrival verdict is left out. A
+`conversation` agent's rows are returned as they are, without any work.
+
+**Cards a tap at a time.** A tap that fills in part of a restricted agent's form card (Telegram,
+Discord and Feishu/Lark fold taps into a draft) or opens its answer box takes the same check as the
+final answer, so no one without access changes what an editor later confirms.
+
+**Platform lifecycle is not a person.** A Slack channel archive cancels the channel's sessions
+as it always did, whoever archived it: the cancel carries a lifecycle mark that the access
+check does not refuse. A Stop or any other status action a person taps is still judged.
 
 Exempt, because no person's chat message starts them or another authority judges them: a
 verified agent's message (it carries call metadata and takes the call policy), the console,

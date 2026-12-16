@@ -411,6 +411,8 @@ export class CommandHandlers {
     kind: 'set-model' | 'set-effort' | 'set-permission-mode' | 'set-fast' | 'set-output' | 'cancel'
     sessionKey: string
     actor?: InteractionActor
+    /** A platform lifecycle event (an archived channel) rather than a person: its cancel is no one's to refuse. */
+    lifecycle?: true
     model?: string
     effort?: string
     permissionMode?: string
@@ -424,7 +426,7 @@ export class CommandHandlers {
     const runtimeSetting = a.kind !== 'cancel' && a.kind !== 'set-output'
     const refusal = runtimeSetting
       ? await this.runtimeSettingsRefusal(a.sessionKey, a.actor)
-      : [...this.host.agents().values()].some(chatRestricted)
+      : !(a.lifecycle && a.kind === 'cancel') && [...this.host.agents().values()].some(chatRestricted)
         ? await this.chatAccessRefusal(a.sessionKey, a.actor)
         : undefined
     if (refusal) return refusal

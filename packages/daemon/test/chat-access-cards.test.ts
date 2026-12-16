@@ -169,6 +169,16 @@ describe('a card click on an agent that answers only people with access', () => 
       await w.daemon.commands.handleStatusAction({ kind: 'cancel', sessionKey: key, actor: { userId: EDITOR } })
     ).toBeUndefined()
     expect(cancel).toHaveBeenCalledTimes(1)
+    // An archived channel is a platform lifecycle event: its sessions are cancelled whoever archived it.
+    expect(
+      await w.daemon.commands.handleStatusAction({
+        kind: 'cancel',
+        sessionKey: key,
+        actor: { userId: MEMBER },
+        lifecycle: true
+      })
+    ).toBeUndefined()
+    expect(cancel).toHaveBeenCalledTimes(2)
     await w.store.close()
   })
 })
@@ -211,7 +221,8 @@ function telegramWorld(access: 'conversation' | 'restricted') {
   const conn = Object.create(TelegramConnection.prototype)
   const prompts: string[] = []
   conn.postCard = async (_c: string, _t: string, _b: InlineButton[][]) => '4242'
-  conn.editCard = async () => {}
+  const edits: string[] = []
+  conn.editCard = async (_c: string, _id: number, text: string) => void edits.push(text)
   conn.postPrompt = async () => {
     prompts.push('box')
     return String(5150 + prompts.length - 1)
@@ -259,7 +270,7 @@ function telegramWorld(access: 'conversation' | 'restricted') {
       { id: `cb-${token}`, data: telegramElicitData(requestId, token), channel: '-100', messageId: 4242, userId },
       conn
     )
-  return { daemon, cp, raise, tap }
+  return { daemon, cp, raise, tap, edits, prompts }
 }
 
 describe('a question card of an agent that answers only people with access', () => {
@@ -295,6 +306,36 @@ describe('a question card of an agent that answers only people with access', () 
     await w.daemon.permissions.handleElicitChoice({ requestId, value: elicitOptionToken(1), actor: { userId: EDITOR } })
     await expect(result).resolves.toEqual({ action: 'accept', content: { branch: 'develop' } })
     expect(w.cp.asked).toEqual([MEMBER, EDITOR])
+  })
+
+  it('lets nobody without access fill in a form a tap at a time, or open its answer box', async () => {
+    const w = telegramWorld('restricted')
+    const checks = {
+      ...BRANCH,
+      requestedSchema: {
+        type: 'object',
+        properties: { checks: { type: 'array', items: { type: 'string', enum: ['lint', 'test'] } } },
+        required: ['checks']
+      }
+    } as unknown as CreateElicitationRequest
+    const { requestId, result } = await w.raise(checks)
+    await w.tap(requestId, elicitOptionToken(0), MEMBER)
+    await w.tap(requestId, 'ok', MEMBER)
+    expect(w.edits).toEqual([])
+    expect(w.daemon.permissions.pendingApprovals.size).toBe(1)
+    await w.tap(requestId, elicitOptionToken(1), EDITOR)
+    expect(w.edits).toHaveLength(1)
+    await w.tap(requestId, 'ok', EDITOR)
+    await expect(result).resolves.toEqual({ action: 'accept', content: { checks: ['test'] } })
+  })
+
+  it('opens a typed answer box only for someone with access', async () => {
+    const w = telegramWorld('restricted')
+    const { requestId } = await w.raise(QUESTION)
+    await w.tap(requestId, 'ed', MEMBER)
+    expect(w.prompts).toEqual([])
+    await w.tap(requestId, 'ed', EDITOR)
+    expect(w.prompts).toEqual(['box'])
   })
 
   it('leaves anyone’s answer standing for an agent that answers everyone', async () => {

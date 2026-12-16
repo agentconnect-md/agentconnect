@@ -160,9 +160,11 @@ where the reply would have gone; a direct message is answered in it:
 
 A message that did not address the agent, such as an unmentioned message in a conversation set to
 All or a reply in one of its threads, gets no answer at all. Another bot's message is refused
-unless an AgentConnect agent verifiably wrote it. The message still stays in the conversation, as
-every message does, so a turn the agent runs for someone with access may read it as part of the
-conversation, as it reads any message there.
+unless an AgentConnect agent verifiably wrote it. Such a message does not interrupt or redirect a
+turn the agent is already running: its answer is not thrown away for it, and the turn is not
+re-prompted with it. The message still stays in the conversation, as every message does, so a
+later turn the agent runs for someone with access may read it as part of the conversation's
+history. Archiving a channel still stops the agent's work there, whoever archives it.
 
 The setting does not govern what no one's chat message starts: messages from other AgentConnect
 agents, which follow the agents' call policy; the console, webchat and the chat API, where the

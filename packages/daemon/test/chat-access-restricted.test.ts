@@ -281,7 +281,28 @@ describe('an agent that answers only people with access', () => {
     await w.stop()
   })
 
-  it('neither steers nor queues a message from someone without access into a running turn', async () => {
+  it('lets a refused message neither discard a running turn’s answer nor reach its replacement prompt', async () => {
+    const w = await world()
+    const release = w.host.hold()
+    const opener = slack(EDITOR, '<@UBOTA> long job', { mention: ['UBOTA'] })
+    await w.daemon.onInboundOutcome(opener, ['int-a'])
+    await vi.waitFor(() => expect(w.host.saw('bot-a', 'long job')).toBe(true), WAIT)
+    await w.daemon.onInboundOutcome(
+      slack(MEMBER, '<@UBOTA> do something else', { mention: ['UBOTA'], thread: opener.thread }),
+      ['int-a']
+    )
+    await vi.waitFor(() => expect(w.told(MEMBER)).toEqual([NO_ACCESS]), WAIT)
+    release()
+    await vi.waitFor(() => expect(w.daemon.inflight.size).toBe(0), WAIT)
+    await settle()
+    // The answer landed as it was: no regeneration, and the refused words were never prompted.
+    expect(w.host.prompts).toHaveLength(1)
+    expect(w.host.saw('bot-a', 'do something else')).toBe(false)
+    expect(await w.daemon.store.listInboxBySessionKeyFifo()).toEqual([])
+    await w.stop()
+  })
+
+  it('still lets an editor’s message discard the running answer, and prompts only theirs', async () => {
     const w = await world()
     const release = w.host.hold()
     const opener = slack(EDITOR, '<@UBOTA> long job', { mention: ['UBOTA'] })
@@ -299,10 +320,26 @@ describe('an agent that answers only people with access', () => {
     release()
     await vi.waitFor(() => expect(w.host.saw('bot-a', 'and then this')).toBe(true), WAIT)
     await settle()
-    // Only the editor's follow-up was delivered; the refused message is read there as a thread observation.
     expect(w.host.prompts).toHaveLength(2)
     expect(w.host.prompts[1]!.text).toContain('(new thread messages)')
-    expect(await w.daemon.store.listInboxBySessionKeyFifo()).toEqual([])
+    expect(w.host.prompts[1]!.text).toContain('and then this')
+    expect(w.host.prompts[1]!.text).not.toContain('do something else')
+    await w.stop()
+  })
+
+  it('judges a refreshed row it has no arrival verdict for by its sender, and fails closed where the row cannot say', async () => {
+    const w = await world()
+    const plan = { agentId: 'bot-a', platform: 'slack', channel: 'C1', integrationId: 'int-a' }
+    const row = (sender: string, ts: string) => ({ channel: 'C1', ts, sender, text: 'hi' })
+    const kept = await w.daemon.chatAccessContext(plan, [row(MEMBER, '1.1'), row(EDITOR, '1.2'), row('bot-b', '1.3')])
+    expect(kept.map((r: { sender: string }) => r.sender)).toEqual([EDITOR, 'bot-b'])
+    // A platform that matches people by a cross-app id holds none on the row.
+    const lark = await w.daemon.chatAccessContext({ ...plan, platform: 'feishu' }, [row(EDITOR, '1.4')])
+    expect(lark).toEqual([])
+    // An agent that answers everyone keeps every row, without asking.
+    w.daemon.agents.get('bot-a').chatAccess = 'conversation'
+    const rows = [row(STRANGER, '1.5')]
+    expect(w.daemon.chatAccessContext(plan, rows)).toBe(rows)
     await w.stop()
   })
 

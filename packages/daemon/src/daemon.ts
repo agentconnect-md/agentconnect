@@ -1915,6 +1915,14 @@ const WORKSPACE_TIMINGS_LOG_FLOOR_MS = 500
 /** How many answered messages the §14.3 notice latch remembers before dropping the oldest. */
 const GATED_NOTICE_LATCH_LIMIT = 10_000
 
+/** Arrival verdicts kept for restricted agents' running-turn refreshes; the oldest go first. */
+const CHAT_ACCESS_ARRIVAL_LIMIT = 4096
+
+/** One message's arrival-verdict key: the agent, its transcript conversation and its row ts. */
+function chatArrivalKey(agentId: string, transcriptChannel: string, ts: string): string {
+  return `${agentId}\u0000${transcriptChannel}\u0000${ts}`
+}
+
 /** Claude Code asks for a retry "in a minute" when its OAuth refresh lock is contended. */
 const OAUTH_REFRESH_CONTENTION_RETRY_MS = 60_000
 const RUNTIME_FAILURE_RETRY_MS = 5_000
@@ -12252,11 +12260,54 @@ export class Daemon {
     if (verdict === 'allowed') return true
     return (async () => {
       const judged = await verdict
+      this.noteChatAccessArrival(agentId, msg, judged === 'allowed')
       if (judged === 'allowed') return true
       this.log.info(`chat access: ${msg.msgId} from ${msg.sender.id} refused for agent "${agentId}" (${judged})`)
       if (integrationId) this.tellChatAccessRefused(agentId, integrationId, msg, judged)
       return false
     })()
+  }
+
+  // A restricted agent's arrival verdicts by agent, conversation and message, in memory only, for the rows its running turns refresh (§14.11).
+  private readonly chatAccessArrivals = new Map<string, boolean>()
+
+  /** Remember whether a restricted agent took this message, so its running turn's refresh judges the row as its arrival was. */
+  private noteChatAccessArrival(agentId: string, msg: NormalizedMessage, allowed: boolean): void {
+    const key = chatArrivalKey(agentId, transcriptChannelKey(msg.channel, msg.transportScope), transcriptCoords(msg).ts)
+    this.chatAccessArrivals.delete(key)
+    if (this.chatAccessArrivals.size >= CHAT_ACCESS_ARRIVAL_LIMIT)
+      this.chatAccessArrivals.delete(this.chatAccessArrivals.keys().next().value!)
+    this.chatAccessArrivals.set(key, allowed)
+  }
+
+  /** A running turn's new rows without what someone lacking access to a restricted agent wrote, so it neither discards the answer nor reaches the prompt; as given for any other agent (§14.11). */
+  private chatAccessContext<T extends Pick<TranscriptRow, 'channel' | 'ts' | 'sender' | 'trustedAgentBot'>>(
+    plan: Pick<TurnPlan, 'agentId' | 'platform' | 'channel' | 'integrationId'>,
+    rows: T[]
+  ): T[] | Promise<T[]> {
+    if (rows.length === 0 || !chatRestricted(this.agents.get(plan.agentId))) return rows
+    return (async () => {
+      const kept: T[] = []
+      for (const row of rows) if (await this.contextRowAdmitted(plan, row)) kept.push(row)
+      return kept
+    })()
+  }
+
+  /** Whether a restricted agent's running turn reads a refreshed row: its arrival verdict, else what the row's sender can be judged by; fails closed. */
+  private async contextRowAdmitted(
+    plan: Pick<TurnPlan, 'agentId' | 'platform' | 'channel' | 'integrationId'>,
+    row: Pick<TranscriptRow, 'channel' | 'ts' | 'sender' | 'trustedAgentBot'>
+  ): Promise<boolean> {
+    const { agentId, platform } = plan
+    if (row.sender === agentId || this.agents.has(row.sender) || row.trustedAgentBot) return true
+    const arrival = this.chatAccessArrivals.get(chatArrivalKey(agentId, row.channel, row.ts))
+    if (arrival !== undefined) return arrival
+    const module = this.platformModules.get(platform)
+    if (originKindOf(platform) !== 'chat' || module?.admitsSendersItself) return true
+    if (this.isManagedAgentBotIdentity(platform, plan.channel, row.sender)) return true
+    // A platform that matches people by a cross-app id holds none on the row, so a row with no arrival verdict is refused.
+    if (module?.chatMemberKey) return false
+    return (await this.chatActor(agentId, plan.integrationId, { userId: row.sender })) === 'allowed'
   }
 
   /** Whether a card's clicker has access to an agent that answers only people with access; true for any other agent (§14.11). */
@@ -24119,6 +24170,9 @@ export class Daemon {
         return null
       }
     }
+    // What a restricted agent was given is read by its running turn's refresh too, a verified agent's or the console's included.
+    if (chatRestricted(this.agents.get(agentId)) && originKindOf(msg.platform) === 'chat')
+      this.noteChatAccessArrival(agentId, msg, true)
     // A sub-session never speaks on the platform, whichever turn wakes it (assistant-mode.md §5.7); a coordinator speaks only through its outcomes (auto-session-mode.md §4.2).
     if (isSubsessionCoordinate(sessionThreadOf(msg)) || isCoordinatorCoordinate(sessionThreadOf(msg)))
       msg.headless = true
@@ -26966,11 +27020,14 @@ export class Daemon {
       // as the final fence (the trigger's canonical ts rides the message).
       // A row an earlier prompt for this session already carried is not new context — the
       // async store lets a fence re-read it, and replaying it would prompt it twice.
-      const initialEvents = (
+      const fresh = (
         p.plan.webchatRefresh
           ? initialRefresh.events.filter((event) => msg.transcriptTs === undefined || event.ts !== msg.transcriptTs)
           : initialRefresh.events
       ).filter((event) => !this.absorbedContext(key, event) && !this.heldForOwnTurn(key, event))
+      // Nor does someone without access to a restricted agent reach its first prompt that way (§14.11).
+      const accessFiltered = this.chatAccessContext(p.plan, fresh)
+      const initialEvents = Array.isArray(accessFiltered) ? accessFiltered : await accessFiltered
       const representedEventTs = new Map<string, string | undefined>([
         ...(handled.contextEvents ?? []).map((event) => [event.ts, event.text] as const),
         ...initialEvents.map((event) => [event.ts, event.text] as const)
@@ -27210,7 +27267,7 @@ export class Daemon {
       // Recheck once more after provider I/O reconciliation returned. This is the
       // local commit fence that catches gateway events arriving during that read.
       const lateEvents = await this.localInvalidatingEvents(p, refresh.revision)
-      const invalidatingEvents = [...refresh.events, ...lateEvents]
+      const invalidating = [...refresh.events, ...lateEvents]
         // Webchat: a co-hosted participant dispatching the SAME user turn bumps
         // the shared trigger row's revision (recipient-delivery write), which
         // would re-surface this agent's OWN trigger as a "new" message. The
@@ -27222,6 +27279,9 @@ export class Daemon {
         // A message carrying uploads queues as its own turn; folding it here would drop its download links.
         .filter((event) => !this.heldForOwnTurn(key, event))
         .sort((a, b) => a.eventTimeUs - b.eventTimeUs || a.seq - b.seq)
+      // Someone without access to a restricted agent neither discards its answer nor reaches the replacement prompt (§14.11).
+      const accessFiltered = this.chatAccessContext(p.plan, invalidating)
+      const invalidatingEvents = Array.isArray(accessFiltered) ? accessFiltered : await accessFiltered
       const finalRevision = await this.store.threadTranscriptRevision(this.planReadScope(p.plan))
 
       // A routing correction no prompt delivered yet (a late-admitted invitation) regenerates even without new rows (§5.2a).
