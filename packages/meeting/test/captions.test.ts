@@ -198,7 +198,8 @@ describe('readTaken', () => {
 })
 
 // A call whose captions button shows the region when pressed, and that ends after two minutes.
-function callScenes(withButton: boolean, chatOpen = false, chatToggle = false): Scenes {
+function callScenes(withButton: boolean, chatOpen = false, chatToggle = false, buttonCovered = false): Scenes {
+  const ccRect = box()
   return {
     call: {
       text: 'Meeting details',
@@ -224,7 +225,7 @@ function callScenes(withButton: boolean, chatOpen = false, chatToggle = false): 
                 id: 'cc-on',
                 label: 'Turn on captions (c)',
                 text: 'closed_caption_off',
-                rect: box(),
+                rect: ccRect,
                 press: (page: FakePage) => {
                   page.hidden.add('cc-on')
                   page.hidden.delete('cc-off')
@@ -232,7 +233,9 @@ function callScenes(withButton: boolean, chatOpen = false, chatToggle = false): 
               },
               { id: 'cc-off', label: 'Turn off captions (c)', text: 'closed_caption', rect: box(), hidden: true }
             ]
-          : [])
+          : []),
+        // Something over the captions button, so a click on it misses.
+        ...(buttonCovered ? [{ label: 'Tooltip', text: 'tooltip', rect: ccRect }] : [])
       ],
       after: { ms: 120_000, next: 'removed' }
     },
@@ -262,11 +265,17 @@ const shortcutPressed = (page: FakePage) =>
 
 function captionJoin(
   withButton: boolean,
-  options: { leaveAfterMs?: number; chatOpen?: boolean; chatToggle?: boolean; shortcutShows?: boolean } = {}
+  options: {
+    leaveAfterMs?: number
+    chatOpen?: boolean
+    chatToggle?: boolean
+    shortcutShows?: boolean
+    buttonCovered?: boolean
+  } = {}
 ) {
   const clock = new FakeClock()
   const launcher = new FakeLauncher(clock, () => ({
-    scenes: callScenes(withButton, options.chatOpen, options.chatToggle),
+    scenes: callScenes(withButton, options.chatOpen, options.chatToggle, options.buttonCovered),
     start: 'call'
   }))
   const batches: CaptionBatch[] = []
@@ -343,6 +352,16 @@ describe('captions in the call', () => {
     const { join, events, opened } = captionJoin(false, { chatOpen: true })
     await join.ended
     expect((await opened).keyEvents()).toEqual([])
+    expect(events).toContain('captions-blocked')
+    expect(events).not.toContain('captions-asked')
+  })
+
+  it('never falls back to the shortcut while a chat field shows and a captions button click misses', async () => {
+    const { join, events, opened } = captionJoin(true, { chatOpen: true, buttonCovered: true })
+    await join.ended
+    const page = await opened
+    expect(page.keyEvents().filter((event) => event.type === 'keyDown')).toEqual([])
+    expect(page.values.get('chat-field')).toBeUndefined()
     expect(events).toContain('captions-blocked')
     expect(events).not.toContain('captions-asked')
   })

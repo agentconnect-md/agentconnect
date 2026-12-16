@@ -205,15 +205,16 @@ export class CaptionWatch {
     const shown = !!find(snapshot, CAPTIONS_OFF) || !!read?.region
     if (this.state === 'off' && now >= this.nextAskAt) {
       if (shown) return this.turnedOn('already-on')
-      if (!find(snapshot, CAPTIONS_ON) && find(snapshot, CHAT_FIELD)) {
+      const clicked = !!find(snapshot, CAPTIONS_ON) && (await hands.click(CAPTIONS_ON))
+      if (!clicked && find(snapshot, CHAT_FIELD)) {
         // The shortcut would type into an open chat field, so the chat is closed first and the ask waits for it.
         if (!this.blocked) this.options.log('captions-blocked', { why: 'the chat field is open' })
         this.blocked = true
         if (find(snapshot, CHAT)) await hands.click(CHAT)
         return
       }
-      const how = find(snapshot, CAPTIONS_ON) && (await hands.click(CAPTIONS_ON)) ? 'button' : 'shortcut'
-      if (how === 'shortcut') await hands.shortcut()
+      const how = clicked ? 'button' : 'shortcut'
+      if (!clicked) await hands.shortcut()
       this.state = 'asked'
       this.askedAt = now
       this.asks++
