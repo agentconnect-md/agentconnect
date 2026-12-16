@@ -20,7 +20,7 @@ interface Track {
 }
 
 // The page's media as the script sees it: elements whose srcObject holds audio tracks, and a recorder per chunk.
-function sandbox(options: { media?: boolean } = {}) {
+function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number } = {}) {
   let now = EPOCH
   const elements: { srcObject: unknown }[] = []
   const connected: string[] = []
@@ -62,8 +62,13 @@ function sandbox(options: { media?: boolean } = {}) {
     }
     stop(): void {
       recorders[this.n - 1]!.stopped = true
-      this.ondataavailable?.({ data: new Blob([`webm-${this.n}`]) })
-      this.onstop?.()
+      const end = () => {
+        this.ondataavailable?.({ data: new Blob([`webm-${this.n}`]) })
+        this.onstop?.()
+      }
+      const delay = options.stopDelayMs?.(this.n) ?? 0
+      if (delay) setTimeout(end, delay)
+      else end()
     }
   }
   const context = createContext({
@@ -76,8 +81,11 @@ function sandbox(options: { media?: boolean } = {}) {
     document: { querySelectorAll: (selector: string) => (selector === 'audio, video' ? elements : []) },
     Date: { now: () => now }
   })
-  const run = async (source: string): Promise<unknown> =>
-    JSON.parse(JSON.stringify((await runInContext(source, context)) ?? null))
+  // Reads are seconds apart in a call: the page's pending callbacks settle before each one.
+  const run = async (source: string): Promise<unknown> => {
+    await new Promise((resolve) => setImmediate(resolve))
+    return JSON.parse(JSON.stringify((await runInContext(source, context)) ?? null))
+  }
   return {
     at: (ms: number) => (now = EPOCH + ms),
     play: (...tracks: Track[]) => elements.push({ srcObject: new FakeMediaStream(tracks) }),
@@ -137,6 +145,23 @@ describe('the in-page audio script (meeting-notetaker.md §4.3)', () => {
     const last = (await page.run(pageAudioTake(true))) as Taken
     expect(last.chunks).toEqual([{ startedAt: EPOCH + CHUNK_MS, durationMs: 4000, data: btoa('webm-2') }])
     expect(page.recorders.map((r) => r.stopped)).toEqual([true, true])
+  })
+})
+
+describe('a leave right after a cut', () => {
+  it('waits for the slower earlier chunk, and keeps the chunks in recording order', async () => {
+    const page = sandbox({ stopDelayMs: (n) => (n === 1 ? 50 : 0) })
+    await page.run(PAGE_AUDIO_SCRIPT)
+    page.play(track('a'))
+    await page.run(pageAudioTake(false))
+    page.at(CHUNK_MS)
+    await page.run(pageAudioTake(false))
+    page.at(CHUNK_MS + 1)
+    const last = (await page.run(pageAudioTake(true))) as Taken
+    expect(last.chunks.map((chunk) => [chunk.startedAt, chunk.data])).toEqual([
+      [EPOCH, btoa('webm-1')],
+      [EPOCH + CHUNK_MS, btoa('webm-2')]
+    ])
   })
 })
 

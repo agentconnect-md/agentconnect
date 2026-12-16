@@ -146,6 +146,18 @@ describe('snap Chromium', () => {
     expect(snapNameOf('/usr/bin/chromium', probe({}))).toBeUndefined()
   })
 
+  it.skipIf(process.platform === 'win32')('reads only the head of a real file on disk', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ac-snap-'))
+    try {
+      writeFileSync(join(dir, 'chromium-browser'), `#!/bin/sh\nexec /snap/bin/chromium "$@"\n${'#'.repeat(10_000)}`)
+      writeFileSync(join(dir, 'chrome'), Buffer.concat([Buffer.alloc(8192), Buffer.from('/snap/bin/chromium')]))
+      expect(snapNameOf(join(dir, 'chromium-browser'))).toBe('chromium')
+      expect(snapNameOf(join(dir, 'chrome'))).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("keeps a snap's profile under the snap's own directory in the real HOME", () => {
     expect(snapProfileRoot('/snap/bin/chromium', { HOME: '/home/agent' }, probe({}))).toBe(
       '/home/agent/snap/chromium/common'

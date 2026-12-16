@@ -55,33 +55,38 @@ export const PAGE_AUDIO_SCRIPT = String.raw`(() => {
       r.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
       r.onstop = () => {
         const ms = Date.now() - at;
-        new Blob(parts, { type: 'audio/webm' }).arrayBuffer().then((buf) => {
-          if (buf.byteLength) queue.push({ startedAt: at, durationMs: ms, data: base64(new Uint8Array(buf)) });
-          if (queue.length > QUEUE_MAX) queue.shift();
-        }, (e) => { error = String((e && e.message) || e); }).then(resolve);
+        new Blob(parts, { type: 'audio/webm' }).arrayBuffer().then(
+          (buf) => resolve(buf.byteLength ? { startedAt: at, durationMs: ms, data: base64(new Uint8Array(buf)) } : null),
+          (e) => { error = String((e && e.message) || e); resolve(null); }
+        );
       };
     });
     r.start();
     recorder = { r, at, done };
   };
+  // Stopped chunks queue in recording order, and a flush waits for every stop before it.
+  let stopped = Promise.resolve();
   const stop = () => {
     const current = recorder;
     recorder = null;
-    if (!current) return Promise.resolve();
-    try { current.r.stop(); } catch (e) { return Promise.resolve(); }
-    return current.done;
+    if (!current) return stopped;
+    try { current.r.stop(); } catch (e) { return stopped; }
+    stopped = stopped.then(() => current.done).then((chunk) => {
+      if (chunk) queue.push(chunk);
+      if (queue.length > QUEUE_MAX) queue.shift();
+    });
+    return stopped;
   };
   // Each read finds new tracks and cuts the chunk once it is long enough; a flush ends the recording with its last chunk.
   globalThis.__acAudio = {
     take(flush) {
       tap();
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      let pending = Promise.resolve();
-      if (flush) pending = stop();
-      else if (!recorder) start();
-      else if (Date.now() - recorder.at >= CHUNK_MS) { pending = stop(); start(); }
       const out = () => ({ chunks: queue.splice(0), tracks: tapped.size, state: ctx.state, error });
-      return flush ? pending.then(out) : out();
+      if (flush) return stop().then(out);
+      if (!recorder) start();
+      else if (Date.now() - recorder.at >= CHUNK_MS) { stop(); start(); }
+      return out();
     }
   };
   return true;

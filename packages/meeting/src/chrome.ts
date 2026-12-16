@@ -1,6 +1,16 @@
 // Finds and launches the meeting's own headful Chrome: fresh profile, private HOME, DevTools on a dynamic port (§2.1).
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { executable, hasExited, stopTree, sweepGroupOnExit } from './process.js'
@@ -69,7 +79,15 @@ export interface SnapProbe {
 
 const fileProbe: SnapProbe = {
   realpath: (path) => realpathSync(path),
-  head: (path) => readFileSync(path).subarray(0, 4096).toString('latin1')
+  head: (path) => {
+    const fd = openSync(path, 'r')
+    try {
+      const buf = Buffer.alloc(4096)
+      return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('latin1')
+    } finally {
+      closeSync(fd)
+    }
+  }
 }
 
 /** The snap a browser path runs (`chromium` for Ubuntu's Chromium), or undefined for a plain install. */
