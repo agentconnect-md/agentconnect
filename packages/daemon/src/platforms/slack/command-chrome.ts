@@ -32,6 +32,11 @@ export const slackCommandChrome: CommandChromeSurface<unknown, StatusBarInfo> = 
 
   async refreshStatus(conn, ctx, info): Promise<void> {
     if (ctx.channel === ctx.replyThread) await (conn as SlackConnection).updateCodeContext(ctx.channel, { info })
+  },
+
+  async tellPrivately(conn, channel, thread, userId, text): Promise<void> {
+    if (!(await (conn as SlackConnection).postEphemeral(channel, userId, text, thread)))
+      throw new Error('slack refused the ephemeral message')
   }
 
   // No selectCard: Slack lists options as a numbered text reply (the shared

@@ -1146,7 +1146,8 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
   `propose` actions come with P1.
 - **Approvers of a proposal are whoever could ask the agent in its place**: a DM's own person; in
   a channel, a person whose own message would start a turn of the agent there, judged at the click
-  by the place's live admission and trigger; never a bot. Approving runs the approved proposal with the
+  by the place's live admission and trigger, and for an agent that answers only people with access
+  (resource-visibility.md §14.11) one of them; never a bot. Approving runs the approved proposal with the
   agent's own permissions, which is what asking there gets, so it grants nothing more. For an external
   place, the internal member of §5.5; editors always, in Activity. A draft's approvers stay as
   §5.5 says. `chatActions` is not read: it guards runtime approval controls and runtime-setting

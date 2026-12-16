@@ -4306,7 +4306,7 @@
           "none": "Pick where it joins from. It can't join a meeting until you do.",
           "daemon": "The agent's daemon",
           "daemonReady": "Starts its own browser on the machine the agent runs on.",
-          "daemonMissing": "Needs a Linux daemon with Chrome, Xvfb, and an audio server.",
+          "daemonMissing": "Needs Chrome or Chromium, plus Xvfb or a desktop session.",
           "daemonCloud": "Cloud agents join from a computer.",
           "notLinux": "Joins meetings on Linux only.",
           "updateComputer": "Update this computer to join meetings; it needs Chrome, Xvfb, and an audio server.",

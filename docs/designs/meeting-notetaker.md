@@ -139,20 +139,21 @@ to allow guests). Only a Google Meet link is accepted; the browser never opens t
 ## 4. One join module, two places to run it
 
 The join module, ported from the prototype, holds the state machine of §2.4, the human-like
-input generator and the retries. Both places run headful Chrome on an Xvfb display of the
-meeting's own, never headless and never on a person's desktop; both are Linux only in phase 1,
-where audio can be captured (§4.3). Input has one path on Linux, macOS and Windows: DevTools
+input generator and the retries. Both places run the meeting's browser headful, never headless,
+in a profile of its own. A Computer gives it an Xvfb display of its own and joins on Linux only in
+phase 1 (§4.1); the agent's daemon uses Xvfb when it has it and otherwise its desktop session, on
+Linux, macOS and Windows (§4.2). Input has one path on Linux, macOS and Windows: DevTools
 `Input.dispatchMouseEvent` / `Input.dispatchKeyEvent` with the input generator (§2.2), so no
 xdotool, xclip or XTest is needed.
 
 ### 4.1 From a Computer
 
-The module runs in the Computer's desktop daemon, which starts the meeting's own Chrome with
-its own browser profile on its own Xvfb display, as the daemon path does (§4.2); it never
-touches the user's main profile or a desktop ([computer-use.md](computer-use.md) §3.9). The
-Computer's click and type tools were refused in testing, so the join uses the module's own
-DevTools input. A Computer joins meetings on Linux only in phase 1, where its audio can be
-captured (§4.3); a macOS or Windows Computer answers that it cannot.
+The module runs in the Computer's desktop daemon, which starts the meeting's own Chrome with its
+own browser profile on its own Xvfb display; it never touches the user's main profile or a
+desktop ([computer-use.md](computer-use.md) §3.9). The Computer's click and type tools were
+refused in testing, so the join uses the module's own DevTools input. A Computer joins meetings
+on Linux only in phase 1, where its audio can be captured (§4.3); a macOS or Windows Computer
+answers that it cannot.
 
 - **Contract.** A `computer-meeting-v1` contract beside `computer-browser-v1`, over the
   Computer's existing data-plane channel through the relay (§3.7 there): start and leave a
@@ -191,29 +192,35 @@ The daemon checks at startup whether it can join and reports it through the exis
 capability mechanism: `RegisterReq.capabilities.features`
 (`packages/protocol/src/frames/register.ts`, updated live by `capabilities/update`), which the
 console reads through `GET /daemons/capabilities`. The feature is `meeting-join-v1`, reported
-when all three hold:
+on Linux, macOS and Windows when both hold:
 
-- **Browser:** Chrome, or a compatible Chromium browser such as Edge.
-- **Display:** Xvfb, which the daemon starts for each meeting; Linux only in phase 1.
-- **Audio capture:** a virtual output device the daemon can record (§4.3); Linux only in phase 1.
+- **Browser:** Google Chrome, Chromium or Microsoft Edge. Ubuntu's snap Chromium works: the
+  meeting's profile goes under `~/snap/chromium/common`, since a snap's `/tmp` is private, and
+  the real `HOME` is kept.
+- **Display:** Xvfb on `PATH`, which the daemon starts for each meeting. Otherwise a desktop
+  session (`DISPLAY` or `WAYLAND_DISPLAY` on Linux, or macOS or Windows): the meeting's browser
+  opens there in its own profile and window, muted with `--mute-audio` so the call does not play
+  on the user's speakers, with background throttling off. With neither, the daemon cannot join.
 
-Pool daemons do not report it in phase 1; Cloud joins from a Computer. To join, the daemon runs
-the module itself and starts the browser (and Xvfb when needed) as child processes that end
-with the meeting. That browser runs outside the agent's sandbox, with its own profile and no
-access to the workspace. Audio is captured as on a Computer (§4.3): a PulseAudio server of the
-daemon's own in its data dir, a null sink per meeting. A daemon runs at most four meetings at
-once, as a Computer does, and records the process groups of the browsers and displays it starts,
-so a start after a crash stops any it left behind.
+Audio needs nothing more on the host: it is captured inside the meeting page (§4.3), so the
+daemon path needs no PulseAudio, `pactl`, `parec` or `opusenc`. A daemon of the managed
+Kubernetes pool never reports it; Cloud joins from a Computer. The report stays behind the
+switch of §8.1. To join, the daemon runs the module itself and starts the browser (and Xvfb when
+used) as child processes that end with the meeting. That browser runs outside the agent's
+sandbox, with its own profile and no access to the workspace. A daemon runs at most four
+meetings at once, as a Computer does, and records the process groups of the browsers and
+displays it starts, so a start after a crash stops any it left behind.
 
 ### 4.3 Audio and transcription
 
-| Part          | How                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Audio         | Give the meeting browser a virtual output device (a PulseAudio null sink on Linux) and record its playback, the mixed call.                                                                                                                                                                                                                                                                                                             |
-| Audio server  | On a Computer the desktop daemon starts a user-mode PulseAudio server of its own on a private socket in its data dir with the first meeting (the desktop session runs or spawns none); each meeting gets its own null sink, recorded in memory as 10 s Ogg Opus chunks.                                                                                                                                                                 |
-| Transcription | The agent's daemon cuts the audio into segments and sends them to OpenAI with the credential of D3; no deployment gateway serves transcription today, so that is the organization's `openai` key ([decisions.md](decisions.md)). From a Computer, the agent's daemon pulls the audio (§4.1); the credential never goes to the Computer. Transcription is built as the first implementer of the voice design's speech seam (§5.1 there). |
-| Speakers      | Read the names in caption blocks from the DOM and align them with the audio by time. Not yet verified.                                                                                                                                                                                                                                                                                                                                  |
-| In the call   | Stay in, detect the meeting ending or the agent being removed, and leave on request.                                                                                                                                                                                                                                                                                                                                                    |
+| Part             | How                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Audio (daemon)   | Captured inside the meeting page: in the join's isolated world, the remote audio streams Meet plays (the `srcObject` of its audio and video elements) are mixed in an `AudioContext` and recorded by `MediaRecorder` as `audio/webm` (Opus). The recorder restarts about every 10 s, so each chunk is a standalone webm file.                                                                                                                            |
+| Audio (Computer) | Give the meeting browser a virtual output device (a PulseAudio null sink) and record its playback, the mixed call. This is the path proven in a live meeting; moving it to in-page capture is a possible follow-up.                                                                                                                                                                                                                                      |
+| Audio server     | The Computer's desktop daemon starts a user-mode PulseAudio server of its own on a private socket in its data dir with the first meeting (the desktop session runs or spawns none); each meeting gets its own null sink, recorded in memory as 10 s Ogg Opus chunks.                                                                                                                                                                                     |
+| Transcription    | The agent's daemon sends each chunk, webm or Ogg Opus, to OpenAI's transcription endpoint with the credential of D3; no deployment gateway serves transcription today, so that is the organization's `openai` key ([decisions.md](decisions.md)). From a Computer, the agent's daemon pulls the audio (§4.1); the credential never goes to the Computer. Transcription is built as the first implementer of the voice design's speech seam (§5.1 there). |
+| Speakers         | Read the names in caption blocks from the DOM and align them with the audio by time. Not yet verified.                                                                                                                                                                                                                                                                                                                                                   |
+| In the call      | Stay in, detect the meeting ending or the agent being removed, and leave on request.                                                                                                                                                                                                                                                                                                                                                                     |
 
 ## 5. The agent's tools
 
@@ -382,17 +389,18 @@ owners, until the switch is on again or an owner deletes them.
   signal, watched per egress.
 - **A browser outside the sandbox.** On the daemon path the meeting browser runs as the
   daemon's child, outside the agent's sandbox. It opens only rebuilt Meet URLs and has its own
-  profile; its threat-model entry comes with M2.
+  profile; without Xvfb its window is on the daemon host's desktop. Its threat-model entry comes
+  with M2.
 - **Transcripts read by attendees.** The source panel proxies a daemon-held transcript to
   members the Control Plane admits (§6); the read checks the notes' audience on every page.
 
 ### 9.1 Settled before building (2026-12-15)
 
-- **M2, a display of its own.** On a Linux Computer the meeting browser gets its own Xvfb, as
-  the daemon path starts one, never a desktop, so the viewer's capture, screenshots and GUI
-  input do not reach it. The Computer's shell and a member's takeover still can, so D9 holds
-  there only against those three and settings and the notice disclose the rest (§4.1). Phase 1
-  joins from Linux Computers that report `computer-meeting-v1` only.
+- **M2, a display of its own.** On a Linux Computer the meeting browser gets its own Xvfb, never
+  a desktop, so the viewer's capture, screenshots and GUI input do not reach it. The Computer's
+  shell and a member's takeover still can, so D9 holds there only against those three and
+  settings and the notice disclose the rest (§4.1). Phase 1 joins from Linux Computers that
+  report `computer-meeting-v1` only.
 - **M2, a grant that names a meeting.** `computer-channel/grant` gains an optional `meetingId`,
   and its token an optional meeting claim that older desktops ignore. The `sessionId` stays the
   session that started the join. The CP grants it only with the switch of §8.1 on, for the

@@ -256,7 +256,11 @@ characters (§4.1). The card renders the reason as plain text on every platform.
 Declining grants nothing, so it follows the place, not the agent's editors: **whoever could ask the
 agent there** may decline — in a DM that person, in a channel anyone whose own message would start a
 turn of the agent there, never a bot. This is assistant drafts' rule (`assistant/drafts.ts`
-`askers`), judged at click time. The `chatActions` level is not read, as for drafts.
+`askers`), judged at click time. The `chatActions` level is not read, as for drafts. For an agent
+that answers only people with access ([resource-visibility.md](resource-visibility.md) §14.11),
+a person whose message would start a turn is one with access, so the clicker must also be one of
+its linked editors: in a channel, and in a direct message too, where both the recipient check and
+this one must hold.
 
 - The clicker is attributed through the existing chat-actor path where the integration has one
   (`chat-actor-v1`, `Daemon.chatActor`), so a linked person is recorded as their console user;
@@ -729,7 +733,8 @@ to anyone, so the daemon offers it none of the three. They ride one D→C reques
 - **Who may change them.** Each save or delete is judged by every person whose own message the calling turn
   answers, the way a model, effort, permission-mode or fast-mode change from chat is (`settingsChangeVerdict`,
   `agents/schedule-changes.ts`): in a conversation open to settings changes, on a platform whose permissions
-  are synced only a linked Agent editor, on one without that sync anyone who can talk to the agent there, and
+  are synced, or for an agent that answers only people with access (resource-visibility.md §14.11), only a
+  linked Agent editor, on one without that sync anyone who can talk to the agent there, and
   in webchat the agent's editors and the conversation's owner. The role the relay verified rides on the
   message itself, so it holds when a coordinator hands the message to a task that has no browser turn
   (auto-session-mode.md §4.2, §10); a console message with none, such as a page's or an older relay's,

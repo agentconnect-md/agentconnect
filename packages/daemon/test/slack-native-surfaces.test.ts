@@ -1425,7 +1425,9 @@ describe('Slack native surfaces', () => {
     const own = { ...ctx, thread: 'C1', deliveryThread: 'C1' }
     await SLACK_SESSION_TOOLS.execute('manageSlackCodeChannel', own, { action: 'archive' }, f.env)
     await f.handlers.get('channel_archive')!({ event: { channel: 'C1', user: 'U_FAKE_BOT' } })
-    expect(actions).toEqual([{ kind: 'cancel', sessionKey: 'slack:C1:C1:a2', actor: { userId: 'U_FAKE_BOT' } }])
+    expect(actions).toEqual([
+      { kind: 'cancel', sessionKey: 'slack:C1:C1:a2', actor: { userId: 'U_FAKE_BOT' }, lifecycle: true }
+    ])
     // Only that archive's event spares it.
     actions.length = 0
     await f.handlers.get('channel_archive')!({ event: { channel: 'C1', user: 'U1' } })
@@ -1456,10 +1458,11 @@ describe('Slack native surfaces', () => {
       const f = await fixture(true, deps)
       await f.conn.setStatus('C1', 'C1', 'working', { sessionKey: 'slack:C1:C1:a2' })
       await f.handlers.get(type)!({ event: { channel: 'C1', user: 'U1' } })
+      // An archive is a lifecycle event, so no one's chat access can refuse its cancels.
       expect(actions).toEqual([
-        { kind: 'cancel', sessionKey: 'slack:C1:C1:a1', actor: { userId: 'U1' } },
-        { kind: 'cancel', sessionKey: 'slack:C1:C1:a2', actor: { userId: 'U1' } },
-        { kind: 'cancel', sessionKey: 'slack:C1:task:a1', actor: { userId: 'U1' } }
+        { kind: 'cancel', sessionKey: 'slack:C1:C1:a1', actor: { userId: 'U1' }, lifecycle: true },
+        { kind: 'cancel', sessionKey: 'slack:C1:C1:a2', actor: { userId: 'U1' }, lifecycle: true },
+        { kind: 'cancel', sessionKey: 'slack:C1:task:a1', actor: { userId: 'U1' }, lifecycle: true }
       ])
       // The task the channel holds closes too (auto-session-mode.md §6.8).
       expect(closed).toEqual([{ channel: 'C1', thread: 'C1' }])
