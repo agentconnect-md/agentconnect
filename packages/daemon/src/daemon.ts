@@ -19970,6 +19970,8 @@ export class Daemon {
     trace.stage = 'dispatch'
     // `settled` ⇒ the platform answered it itself, no turn. `refused` ⇒ unrecorded, so the provider must send it again.
     if (prepared === 'settled') return imRejected(msg.msgId, true, undefined, false)
+    // `admitted` ⇒ the platform recorded it durably itself, no turn, so the relay settles it like an admitted message.
+    if (prepared === 'admitted') return imAdmitted(msg.msgId)
     if (prepared === 'refused') return imRejected(msg.msgId, false, 'durability', true)
     // Read BEFORE the dispatch that would claim it: whether the session is already working is
     // what an admission hook reports, and the entry this delivery creates is not that work.

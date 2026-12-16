@@ -552,12 +552,12 @@ export interface RelayIngressStrategy {
   admit?(msg: RdMsgIm, normalized: NormalizedMessage): Promise<'admit' | 'rejected' | 'retry'>
   /** Note what the delivery says about its conversation before any gate, so a message the gate drops still leaves a reply target for its notice. */
   observe?(msg: RdMsgIm, normalized: NormalizedMessage): void
-  /** Shape the delivery: `settled` ⇒ answered by the platform, no turn; `refused` ⇒ unrecorded, so redelivered. */
+  /** Shape the delivery: `settled` ⇒ answered by the platform, no turn; `admitted` ⇒ taken durably by the platform, no turn, acked as an admission; `refused` ⇒ unrecorded, so redelivered. */
   prepare(
     msg: RdMsgIm,
     normalized: NormalizedMessage,
     trace: { stage: string }
-  ): Promise<'dispatch' | 'settled' | 'refused'>
+  ): Promise<'dispatch' | 'settled' | 'admitted' | 'refused'>
   /** Runs once, inside dispatch's durable admission fence, on first admission; rejecting refuses the delivery. */
   onAdmitted?(msg: RdMsgIm, normalized: NormalizedMessage, busy: boolean, steered: boolean): Promise<void>
   /** Refuse rather than run best-effort when the durable row cannot be written, for a hook that dedups on that row. */
