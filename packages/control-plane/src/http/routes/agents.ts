@@ -4009,7 +4009,7 @@ export function agentRoutes(deps: HttpDeps) {
             if (refuseUnsupportedChatAccess(reply, req.body.chatAccess, daemons)) return reply
           }
           const sharedWith = await resolveShareSet(deps.repos.user, orgOf(req), req.body.sharedWith)
-          const { agent, chatAccessChanged } = await deps.repos.agent.setSharing(
+          const { agent, chatAccessChanged, visibilityChanged, previousSharedWith } = await deps.repos.agent.setSharing(
             orgOf(req),
             AgentId(req.params.id),
             {
@@ -4020,15 +4020,10 @@ export function agentRoutes(deps: HttpDeps) {
             req.principal?.userId
           )
           if (chatAccessChanged) await replicateUpsert(agent)
-          if (agent.visibility !== existing.visibility) {
-            await convergeIntegrationGating(deps, agent, req.log)
-          }
-          // §14.8: an audience that GAINED members may authorize DMs those members
-          // already have open with this agent. The diff, never the whole audience — a
-          // later edit must not reassert the default over an editor's own Off.
-          // Best-effort: the sharing write has landed, and a failure leaves those rows
-          // Off, which is where they already were.
-          const gained = agent.sharedWith.filter((id) => !existing.sharedWith.includes(id))
+          // Both decisions come from the row the write locked, never the snapshot above, which an overlapping save may have outdated.
+          if (visibilityChanged) await convergeIntegrationGating(deps, agent, req.log)
+          // §14.8: only members the audience gained may get their open DMs authorized; best-effort, a failure leaves them Off.
+          const gained = agent.sharedWith.filter((id) => !previousSharedWith.includes(id))
           await reconcileAgentLinkedDms(agent, gained, {
             users: deps.repos.user,
             orgs: deps.repos.org,
