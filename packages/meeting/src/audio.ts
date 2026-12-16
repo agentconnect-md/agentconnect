@@ -105,12 +105,13 @@ export const opusenc =
       pcm
     )
 
-/** One chunk as held: `startedAt` in epoch ms. */
+/** One chunk as held: `startedAt` in epoch ms; an Ogg Opus file unless `mime` says webm. */
 export interface AudioChunk {
   seq: number
   startedAt: number
   durationMs: number
   data: Buffer
+  mime?: 'audio/ogg' | 'audio/webm'
 }
 
 /** The chunks not yet acknowledged, oldest first; a seq reserved but never added is a gap the reader sees. */
@@ -417,6 +418,29 @@ export interface AudioRead {
   more: boolean
 }
 
+/** The captions a meeting holds until read, and where the next read may start. */
+export class HeldCaptions {
+  private captions: MeetingCaption[] = []
+  private settledBefore: string | undefined
+
+  add(batch: CaptionBatch): void {
+    this.captions.push(...batch.captions)
+    this.captions.splice(0, Math.max(0, this.captions.length - MAX_HELD_CAPTIONS))
+    this.settledBefore = batch.settledBefore
+  }
+
+  /** At most one reply's captions, and the time before which all have been handed over. */
+  take(): { captions: MeetingCaption[]; captionsAfter?: string; more: boolean } {
+    const captions = this.captions.splice(0, MEETING_CAPTIONS_MAX)
+    const left = this.captions.reduce<string | undefined>(
+      (min, c) => (min === undefined || c.at < min ? c.at : min),
+      undefined
+    )
+    const captionsAfter = left ?? this.settledBefore
+    return { captions, ...(captionsAfter ? { captionsAfter } : {}), more: this.captions.length > 0 }
+  }
+}
+
 /** One meeting's audio as its runner sees it. */
 export interface MeetingAudioSession {
   // The browser's environment: the server and the meeting's sink.
@@ -438,8 +462,7 @@ export class MeetingAudioCapture implements MeetingAudioSession {
   private module: number | undefined
   private recorder: Recorder | undefined
   private closing: Promise<void> | undefined
-  private captions: MeetingCaption[] = []
-  private settledBefore: string | undefined
+  private readonly captions = new HeldCaptions()
   private readonly store = new ChunkStore()
 
   constructor(
@@ -478,20 +501,13 @@ export class MeetingAudioCapture implements MeetingAudioSession {
   }
 
   addCaptions(batch: CaptionBatch): void {
-    this.captions.push(...batch.captions)
-    this.captions.splice(0, Math.max(0, this.captions.length - MAX_HELD_CAPTIONS))
-    this.settledBefore = batch.settledBefore
+    this.captions.add(batch)
   }
 
   read(after: number): AudioRead {
     const { chunks, more } = this.store.read(after)
-    const captions = this.captions.splice(0, MEETING_CAPTIONS_MAX)
-    const left = this.captions.reduce<string | undefined>(
-      (min, c) => (min === undefined || c.at < min ? c.at : min),
-      undefined
-    )
-    const captionsAfter = left ?? this.settledBefore
-    return { chunks, captions, ...(captionsAfter ? { captionsAfter } : {}), more: more || this.captions.length > 0 }
+    const held = this.captions.take()
+    return { chunks, ...held, more: more || held.more }
   }
 
   close(): Promise<void> {
@@ -515,7 +531,7 @@ export function meetingAudioReply(meetingId: string, read: AudioRead | undefined
       seq: chunk.seq,
       startedAt: new Date(chunk.startedAt).toISOString(),
       durationMs: chunk.durationMs,
-      mime: 'audio/ogg' as const,
+      mime: chunk.mime ?? 'audio/ogg',
       data: chunk.data.toString('base64')
     })),
     captions: read?.captions ?? [],

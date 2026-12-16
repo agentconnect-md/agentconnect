@@ -156,7 +156,8 @@ export const MeetingAudioChunk = z.object({
   seq: z.number().int().min(1),
   startedAt: z.iso.datetime(),
   durationMs: z.number().int().nonnegative(),
-  mime: z.literal('audio/ogg'),
+  // Ogg Opus from a Computer's sink, webm (Opus) from a daemon's in-page recorder.
+  mime: z.enum(['audio/ogg', 'audio/webm']),
   data: z.base64()
 })
 export type MeetingAudioChunk = z.infer<typeof MeetingAudioChunk>

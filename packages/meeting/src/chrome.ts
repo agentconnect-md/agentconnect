@@ -1,6 +1,16 @@
 // Finds and launches the meeting's own headful Chrome: fresh profile, private HOME, DevTools on a dynamic port (§2.1).
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { executable, hasExited, stopTree, sweepGroupOnExit } from './process.js'
@@ -20,7 +30,13 @@ const MAC_APPS = [
   'Chromium.app/Contents/MacOS/Chromium',
   'Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
 ]
-const WINDOWS_PATHS = ['Google\\Chrome\\Application\\chrome.exe', 'Microsoft\\Edge\\Application\\msedge.exe']
+const WINDOWS_PATHS = [
+  'Google\\Chrome\\Application\\chrome.exe',
+  'Chromium\\Application\\chrome.exe',
+  'Microsoft\\Edge\\Application\\msedge.exe'
+]
+// A service's PATH often lacks /snap/bin, where Ubuntu's Chromium lives.
+const SNAP_CHROMIUM = '/snap/bin/chromium'
 
 export interface FindOptions {
   platform?: NodeJS.Platform
@@ -44,12 +60,59 @@ export function chromeCandidates(
     )
     return WINDOWS_PATHS.flatMap((path) => roots.map((root) => `${root}\\${path}`))
   }
-  return LINUX_NAMES.flatMap((name) =>
-    (env.PATH ?? '')
-      .split(delimiter)
-      .filter(Boolean)
-      .map((dir) => join(dir, name))
-  )
+  return [
+    ...LINUX_NAMES.flatMap((name) =>
+      (env.PATH ?? '')
+        .split(delimiter)
+        .filter(Boolean)
+        .map((dir) => join(dir, name))
+    ),
+    SNAP_CHROMIUM
+  ]
+}
+
+/** File reads the snap check makes; tests pass fakes. */
+export interface SnapProbe {
+  realpath(path: string): string
+  head(path: string): string
+}
+
+const fileProbe: SnapProbe = {
+  realpath: (path) => realpathSync(path),
+  head: (path) => {
+    const fd = openSync(path, 'r')
+    try {
+      const buf = Buffer.alloc(4096)
+      return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('latin1')
+    } finally {
+      closeSync(fd)
+    }
+  }
+}
+
+/** The snap a browser path runs (`chromium` for Ubuntu's Chromium), or undefined for a plain install. */
+export function snapNameOf(path: string, probe: SnapProbe = fileProbe): string | undefined {
+  const direct = /^\/snap\/bin\/([a-z0-9-]+)$/.exec(path)
+  if (direct) return direct[1]
+  try {
+    const real = probe.realpath(path)
+    if (real === '/usr/bin/snap') return /([a-z0-9-]+)$/.exec(path)?.[1]
+    // Ubuntu's /usr/bin/chromium-browser is a short script that runs the snap.
+    const head = probe.head(real)
+    return head.startsWith('#!') ? /\/snap\/bin\/([a-z0-9-]+)/.exec(head)?.[1] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Where a snap browser's profile must live: a snap's /tmp is its own, so a profile there is one the launcher cannot read. */
+export function snapProfileRoot(
+  path: string,
+  env: NodeJS.ProcessEnv = process.env,
+  probe?: SnapProbe
+): string | undefined {
+  const name = snapNameOf(path, probe)
+  return name && env.HOME ? join(env.HOME, 'snap', name, 'common') : undefined
 }
 
 /** Google Chrome stable first, then Chromium and Edge; undefined when none is installed. */
@@ -70,7 +133,20 @@ export interface ChromeArgsOptions {
   size?: ScreenSize
   platform?: NodeJS.Platform
   extraArgs?: readonly string[]
+  // On a person's desktop: muted, and never throttled behind other windows.
+  desktop?: boolean
+  // Muted: the call is recorded inside the page, never from an audio device.
+  muted?: boolean
+  // The Linux display protocol; X11 unless only a Wayland session is there.
+  ozone?: 'x11' | 'wayland'
 }
+
+// A covered window on a desktop keeps its timers and captions live.
+const DESKTOP_ARGS = [
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  '--disable-background-timer-throttling'
+]
 
 /** Chrome's switches as Attendee launches it: headful, no GPU, no automation switch, fake camera and microphone. */
 export function chromeArgs(options: ChromeArgsOptions): string[] {
@@ -90,7 +166,9 @@ export function chromeArgs(options: ChromeArgsOptions): string[] {
     '--no-default-browser-check',
     '--password-store=basic',
     '--lang=en-US',
-    ...((options.platform ?? process.platform) === 'linux' ? ['--ozone-platform=x11'] : []),
+    ...((options.platform ?? process.platform) === 'linux' ? [`--ozone-platform=${options.ozone ?? 'x11'}`] : []),
+    ...(options.desktop || options.muted ? ['--mute-audio'] : []),
+    ...(options.desktop ? DESKTOP_ARGS : []),
     ...callerArgs(options.extraArgs ?? []),
     `--user-data-dir=${options.profileDir}`,
     '--remote-debugging-port=0',
@@ -121,6 +199,10 @@ export interface LaunchChromeOptions {
   path: string
   // X display for Linux, e.g. ':99'.
   display?: string
+  // On the desktop session: the person's own HOME and display, muted, in a profile of its own.
+  desktop?: boolean
+  // The call is recorded inside the page: muted, and no null ALSA device, whose clock breaks in-page recording.
+  pageAudio?: boolean
   // Extra environment; a PULSE_SINK or PULSE_SERVER in it sends the call's audio there instead of the null device.
   env?: NodeJS.ProcessEnv
   extraArgs?: readonly string[]
@@ -137,16 +219,20 @@ export interface ChromeProcess {
   close(): Promise<void>
 }
 
-/** Starts Chrome on a fresh profile (and, on Linux, a private HOME) and waits for its DevTools endpoint. */
+/** Starts Chrome on a fresh profile (and, on Linux off the desktop, a private HOME) and waits for its DevTools endpoint. */
 export async function launchChrome(options: LaunchChromeOptions): Promise<ChromeProcess> {
   const linux = process.platform === 'linux'
-  const profileDir = mkdtempSync(join(tmpdir(), 'ac-meeting-profile-'))
-  const homeDir = linux ? mkdtempSync(join(tmpdir(), 'ac-meeting-home-')) : undefined
+  // A snap keeps the real HOME, which its confinement is built around, and a profile under it.
+  const snapRoot = linux ? snapProfileRoot(options.path) : undefined
+  if (snapRoot) mkdirSync(snapRoot, { recursive: true })
+  const profileDir = mkdtempSync(join(snapRoot ?? tmpdir(), 'ac-meeting-profile-'))
+  const homeDir = linux && !options.desktop && !snapRoot ? mkdtempSync(join(tmpdir(), 'ac-meeting-home-')) : undefined
+  const ozone = linux && options.desktop && !process.env.DISPLAY && process.env.WAYLAND_DISPLAY ? 'wayland' : 'x11'
   const cleanup = (): void => {
     rmSync(profileDir, { recursive: true, force: true })
     if (homeDir) rmSync(homeDir, { recursive: true, force: true })
   }
-  if (homeDir && !pulseGiven(options.env)) writeFileSync(join(homeDir, '.asoundrc'), ASOUNDRC)
+  if (homeDir && !pulseGiven(options.env) && !options.pageAudio) writeFileSync(join(homeDir, '.asoundrc'), ASOUNDRC)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...(homeDir ? { HOME: homeDir } : {}),
@@ -156,7 +242,15 @@ export async function launchChrome(options: LaunchChromeOptions): Promise<Chrome
   let stderr = ''
   let child: ChildProcess
   try {
-    child = spawn(options.path, chromeArgs({ profileDir, size: options.size, extraArgs: options.extraArgs }), {
+    const args = chromeArgs({
+      profileDir,
+      size: options.size,
+      extraArgs: options.extraArgs,
+      desktop: options.desktop,
+      muted: options.pageAudio,
+      ozone
+    })
+    child = spawn(options.path, args, {
       env,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'ignore', 'pipe']

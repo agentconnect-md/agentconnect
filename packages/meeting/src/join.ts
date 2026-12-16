@@ -1,5 +1,6 @@
 // The join: a DOM-polling state machine over one browser per attempt, retried with a fresh profile on a refusal (§2.3, §2.4).
 import { CaptionWatch, type CaptionBatch } from './captions.js'
+import { PageAudioWatch, type PageAudioChunk } from './page-audio.js'
 import { CdpConnection } from './cdp.js'
 import { findChrome, launchChrome } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
@@ -26,7 +27,7 @@ import {
 } from './meet-ui.js'
 import { CdpMeetPage, type MeetPage } from './page.js'
 import { DETAIL_MAX, isFinal, type JoinStatus, type MeetingFailureReason } from './status.js'
-import { startXvfb, type XvfbHandle } from './xvfb.js'
+import { findXvfb, startXvfb, type XvfbHandle } from './xvfb.js'
 
 /** One browser for one attempt, with a fresh profile. */
 export interface BrowserSession {
@@ -40,7 +41,7 @@ export interface BrowserLauncher {
   dispose(): Promise<void>
 }
 
-/** A launch that cannot work here: no Chrome or no Xvfb. */
+/** A launch that cannot work here: no Chrome, or neither Xvfb nor a desktop session. */
 export class UnsupportedError extends Error {
   override name = 'UnsupportedError'
 }
@@ -51,7 +52,7 @@ export interface JoinMeetingOptions {
   displayName: string
   // The browser; found by findChrome when absent.
   chrome?: string
-  // An X display to use instead of starting a private Xvfb (Linux).
+  // An X display to use instead of starting a private Xvfb (Linux); without one and without Xvfb, a desktop session's.
   display?: string
   // Extra environment for the browser: PULSE_SINK and PULSE_SERVER send the call's audio to a sink the caller records.
   env?: NodeJS.ProcessEnv
@@ -67,6 +68,8 @@ export interface JoinMeetingOptions {
   onStatus?: (status: JoinStatus) => void
   // Given, the join turns Meet's captions on in the call and hands over the settled blocks, for speaker names.
   onCaptions?: (batch: CaptionBatch) => void
+  // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
+  onAudio?: (chunk: PageAudioChunk) => void
   // Awaited before the first browser starts, e.g. while the caller creates the sink of `env`; a rejection fails the join.
   beforeLaunch?: () => Promise<void>
   // Told the process group of each display and browser started, so a caller can stop them if it dies before they do.
@@ -124,9 +127,31 @@ export function joinMeeting(options: JoinMeetingOptions): MeetingJoin {
   return new JoinRunner(options)
 }
 
-/** The browser launcher of a real join: Chrome on a fresh profile, on a private Xvfb on Linux unless a display is given. */
+/** Whether a desktop session can show the meeting's browser: macOS, Windows, or Linux with an X or Wayland display. */
+export function desktopSession(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (platform === 'darwin' || platform === 'win32') return true
+  return platform === 'linux' && !!(env.DISPLAY || env.WAYLAND_DISPLAY)
+}
+
+/** Where the meeting's browser shows: a given X display, a private Xvfb when installed, else the desktop session. */
+export function meetingDisplay(options: {
+  display?: string
+  platform?: NodeJS.Platform
+  env?: NodeJS.ProcessEnv
+}): 'given' | 'xvfb' | 'desktop' | undefined {
+  if (options.display) return 'given'
+  const platform = options.platform ?? process.platform
+  const env = options.env ?? process.env
+  if (platform === 'linux' && findXvfb(env)) return 'xvfb'
+  return desktopSession(platform, env) ? 'desktop' : undefined
+}
+
+/** The browser launcher of a real join: Chrome on a fresh profile, on a private Xvfb when installed, else on the desktop. */
 export function chromeLauncher(
-  options: Pick<JoinMeetingOptions, 'chrome' | 'display' | 'env' | 'chromeArgs' | 'onChild'>
+  options: Pick<JoinMeetingOptions, 'chrome' | 'display' | 'env' | 'chromeArgs' | 'onChild'> & { pageAudio?: boolean }
 ): BrowserLauncher {
   const told = (kind: 'display' | 'browser', pid: number | undefined): void => {
     if (pid === undefined) return
@@ -141,8 +166,10 @@ export function chromeLauncher(
     async open() {
       const path = options.chrome ?? findChrome()
       if (!path) throw new UnsupportedError('no Chrome, Chromium or Edge is installed')
+      const where = meetingDisplay({ display: options.display })
+      if (!where) throw new UnsupportedError('neither Xvfb nor a desktop session is available')
       let display = options.display
-      if (!display && process.platform === 'linux') {
+      if (where === 'xvfb') {
         if (!xvfb || xvfb.exited) {
           try {
             xvfb = await startXvfb()
@@ -154,11 +181,18 @@ export function chromeLauncher(
         }
         display = xvfb.display
       }
-      const chrome = await launchChrome({ path, display, env: options.env, extraArgs: options.chromeArgs }).catch(
-        (error: NodeJS.ErrnoException) => {
-          throw error.code === 'ENOENT' || error.code === 'EACCES' ? new UnsupportedError(`cannot run ${path}`) : error
-        }
-      )
+      const desktop = where === 'desktop'
+      const pageAudio = options.pageAudio
+      const chrome = await launchChrome({
+        path,
+        display,
+        desktop,
+        pageAudio,
+        env: options.env,
+        extraArgs: options.chromeArgs
+      }).catch((error: NodeJS.ErrnoException) => {
+        throw error.code === 'ENOENT' || error.code === 'EACCES' ? new UnsupportedError(`cannot run ${path}`) : error
+      })
       told('browser', chrome.pid)
       try {
         const connection = await CdpConnection.connect(chrome.devtoolsUrl)
@@ -257,7 +291,7 @@ class JoinRunner implements MeetingJoin {
       (error: unknown) => failed('internal', error instanceof Error ? error.message : String(error))
     )
     if (prepared) return this.finish(prepared)
-    const launcher = this.options.launcher ?? chromeLauncher(this.options)
+    const launcher = this.options.launcher ?? chromeLauncher({ ...this.options, pageAudio: !!this.options.onAudio })
     const attempts = Math.max(1, Math.floor(this.options.attempts ?? JOIN_DEFAULTS.attempts))
     let outcome: Outcome = failed('refused')
     try {
@@ -421,9 +455,17 @@ class JoinRunner implements MeetingJoin {
         await hand.type('c')
       }
     }
-    // The blocks still on screen are handed over before the page goes.
-    const closing = async (outcome: Outcome): Promise<Outcome> => {
+    const onAudio = this.options.onAudio
+    const audio = onAudio
+      ? new PageAudioWatch(page, { deliver: onAudio, log: (event, fields) => this.log(event, fields) })
+      : undefined
+    // The blocks still on screen and the last audio are handed over before the page goes.
+    const finishing = async (): Promise<void> => {
       await captions?.finish().catch(() => undefined)
+      await audio?.finish().catch(() => undefined)
+    }
+    const closing = async (outcome: Outcome): Promise<Outcome> => {
+      await finishing()
       return outcome
     }
     let gone = 0
@@ -432,7 +474,7 @@ class JoinRunner implements MeetingJoin {
       await this.clock.sleep(CALL_TICK_MS, this.stopping.signal)
       if (this.leaving) {
         await this.exclusive(async () => {
-          await captions?.finish().catch(() => undefined)
+          await finishing()
           if (!page.closed && (await this.click(LEAVE))) await this.clock.sleep(2500)
         }).catch(() => undefined)
         return ended('left the call')
@@ -455,6 +497,7 @@ class JoinRunner implements MeetingJoin {
           nextIdle = this.clock.now() + uniform(this.rng, 8000, 20_000)
         }
         await captions?.tick(snapshot, hands)
+        await audio?.tick()
         return undefined
       })
       if (outcome) return outcome
