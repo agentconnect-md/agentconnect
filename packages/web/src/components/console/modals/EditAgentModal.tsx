@@ -51,6 +51,7 @@ import {
   agentSharingBody,
   agentSharingOf,
   sameAgentSharing,
+  useSharingErrorMessage,
   type AgentSharingValue
 } from '@/components/console/AgentShareDialog'
 import { AgentCallVisibility } from '@/components/console/AgentCallVisibility'
@@ -157,6 +158,7 @@ export default function EditAgentModal({
 }) {
   const fid = useId()
   const t = useTranslations('Agents.dialog')
+  const sharingErrorMessage = useSharingErrorMessage()
   const acpRegistry = useAcpRegistry()
   const {
     updateAgent,
@@ -819,7 +821,7 @@ export default function EditAgentModal({
       onSaved?.()
       onClose()
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e)
+      const message = sharingErrorMessage(e)
       setErr(message)
       onFailed?.(message)
       setSaving(false)

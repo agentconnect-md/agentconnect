@@ -218,6 +218,19 @@ it('shows the control plane’s refusal under In chat and keeps the stored choic
   expect(menu('chat')?.textContent).toBe('Everyone in the conversation')
 })
 
+it('says in its own words that the daemons must be upgraded before limiting chat', async () => {
+  wire.fail = new ApiError(
+    'upgrade the serving daemons before limiting chat to people with access',
+    409,
+    'CHAT_ACCESS_UNSUPPORTED'
+  )
+  draw()
+  await pick('chat', 'restricted')
+  expect(dialog().querySelector('[data-agent-share-chat] [role="alert"]')?.textContent).toBe(
+    'Upgrade the daemons that run this agent before limiting chat to people with access.'
+  )
+})
+
 it('keeps the last member of a restricted agent', async () => {
   draw({ sharedWith: ['u-ana'] })
   await openMenu(roleMenu('u-ana')!)
@@ -244,20 +257,33 @@ it('shows everything read-only to someone who may not change sharing', () => {
   )
 })
 
-it('opens the In chat tooltip from keyboard focus on its info button', () => {
+it('opens the In chat tooltip from keyboard focus, outside the dialog and inside the viewport', () => {
+  vi.useFakeTimers()
   draw()
   const info = dialog().querySelector<HTMLButtonElement>('[data-agent-share-info]')!
   expect(info.getAttribute('aria-label')).toBe('About In chat')
   expect(info.tabIndex).toBe(0)
+  const lines =
+    'Who this agent answers in a channel or chat it’s added to. ' +
+    'For example, in #support: everyone in #support, guests included, or only the people who have access.'
+  expect(document.getElementById(info.getAttribute('aria-describedby')!)?.textContent).toBe(lines)
+  // The icon sits near the dialog's left edge, where a tip centered on it would overflow.
+  vi.spyOn(info, 'getBoundingClientRect').mockReturnValue(new DOMRect(70, 120, 16, 16))
   act(() => info.focus())
   expect(document.activeElement).toBe(info)
-  const tip = document.getElementById(info.getAttribute('aria-describedby')!)!
-  expect(tip.getAttribute('role')).toBe('tooltip')
-  expect(tip.className).toContain('group-focus-within:visible')
-  expect(tip.textContent).toBe(
-    'Who this agent answers in a channel or chat it’s added to.' +
-      'For example, in #support: everyone in #support, guests included, or only the people who have access.'
-  )
+  act(() => vi.advanceTimersByTime(300))
+  const tip = document.querySelector<HTMLElement>('[role="tooltip"]')!
+  expect(tip.querySelector('[data-agent-share-tip]')?.textContent).toBe(lines.replace('. For', '.For'))
+  expect(dialog().contains(tip)).toBe(false)
+  expect(tip.parentElement).toBe(document.body)
+  expect(tip.className).toContain('fixed')
+  expect(parseFloat(tip.style.left)).toBeGreaterThanOrEqual(8)
+  expect(parseFloat(tip.style.left) + parseFloat(tip.style.width)).toBeLessThanOrEqual(window.innerWidth - 8)
+  // Escape closes the tip and leaves the dialog open; blur closes it too.
+  act(() => info.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
+  expect(dialog()).not.toBeNull()
+  vi.useRealTimers()
 })
 
 it('copies the agent page’s link and closes on Done', async () => {

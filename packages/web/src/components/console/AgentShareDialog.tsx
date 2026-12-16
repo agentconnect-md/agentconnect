@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { Dialog } from '@/components/ui/Dialog'
+import { useHoverCard } from '@/components/ui/HoverCard'
 import { ShareAddPeople } from '@/components/console/ShareAddPeople'
 import { ShareFooter } from '@/components/console/ShareFooter'
 import { MemberAvatarStack, ShareAvatar, useSharePool } from '@/components/console/VisibilityField'
@@ -14,6 +15,8 @@ import { ShareMenu } from '@/components/console/artifact/ArtifactShareMenu'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import {
+  ApiError,
+  CHAT_ACCESS_UNSUPPORTED,
   memberDisplayName,
   type AgentChatAccess,
   type AgentOrgAccess,
@@ -88,6 +91,17 @@ const ERROR = 'font-sans text-[12px] font-normal leading-normal text-(--status-e
 const DETAIL = 'block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)'
 const VALUE = 'truncate font-sans text-[14px] font-semibold leading-normal text-(--text-primary)'
 const ROLE_TEXT = 'flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)'
+
+/** A sharing or create error as the reader should see it: the chat access refusal in their language, anything else as sent. */
+export function useSharingErrorMessage(): (error: unknown) => string {
+  const t = useTranslations('Agents.share')
+  return (error) =>
+    error instanceof ApiError && error.code === CHAT_ACCESS_UNSUPPORTED
+      ? t('errors.chatAccessUnsupported')
+      : error instanceof Error
+        ? error.message
+        : String(error)
+}
 
 export function useOrgName(): string {
   const { activeOrg } = useOrgs()
@@ -312,37 +326,43 @@ export function AgentSharingFields({
   )
 }
 
-/** An info icon whose tooltip opens on hover and on keyboard focus, as CompactFieldLabel's does. */
+/** An info icon whose tooltip opens on hover and on keyboard focus, portaled and kept inside the viewport. */
 function InfoTip({ label, lines }: { label: string; lines: string[] }) {
-  const tipId = useId()
+  const descriptionId = useId()
+  const tip = useHoverCard({ width: 260, estimatedHeight: 96, focus: true })
   return (
-    <span className="group relative inline-flex">
+    <span className="inline-flex">
       <button
         type="button"
         aria-label={label}
-        aria-describedby={tipId}
+        {...tip.triggerProps}
+        aria-describedby={descriptionId}
         data-agent-share-info=""
         className="inline-flex h-4 w-4 items-center justify-center rounded-full border-0 bg-transparent p-0 text-(--text-tertiary) transition-colors hover:text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none"
         onKeyDown={(event) => {
-          // Escape hides the tooltip, not the dialog around it.
-          if (event.key === 'Escape') {
+          // Escape hides an open tooltip, not the dialog around it.
+          if (event.key === 'Escape' && tip.open) {
             event.preventDefault()
             event.stopPropagation()
-            event.currentTarget.blur()
+            tip.hide()
           }
         }}
       >
         <Icon name="info" size={13} />
       </button>
-      <span
-        id={tipId}
-        role="tooltip"
-        className="pointer-events-none invisible absolute bottom-full left-1/2 z-30 mb-2 flex w-[260px] max-w-[calc(100vw-40px)] -translate-x-1/2 translate-y-1 flex-col gap-1 rounded-md border border-(--border-default) bg-(--surface-card) px-[9px] py-[7px] font-sans text-[12px] font-medium leading-[1.45] break-words whitespace-normal text-(--text-primary) opacity-0 shadow-(--shadow-lg) transition-[opacity,transform,visibility] group-hover:visible group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100"
-      >
-        {lines.map((line) => (
-          <span key={line}>{line}</span>
-        ))}
+      <span id={descriptionId} className="sr-only">
+        {lines.join(' ')}
       </span>
+      {tip.card(
+        <span
+          data-agent-share-tip=""
+          className="flex flex-col gap-1 font-sans text-[12px] font-medium leading-[1.45] break-words whitespace-normal text-(--text-primary)"
+        >
+          {lines.map((line) => (
+            <span key={line}>{line}</span>
+          ))}
+        </span>
+      )}
     </span>
   )
 }
@@ -357,6 +377,7 @@ function AgentShareDialogContent({ agent, onClose }: { agent: Agent; onClose: ()
   const t = useTranslations('Agents.share')
   const titleId = useId()
   const { saveAgentSharing } = useConsoleData()
+  const errorMessage = useSharingErrorMessage()
   const { orgPath } = useOrgs()
   const [manualLink, setManualLink] = useState(false)
   const stored = agentSharingOf(agent)
@@ -384,7 +405,7 @@ function AgentShareDialogContent({ agent, onClose }: { agent: Agent; onClose: ()
       setValue(agentSharingOf(await saveAgentSharing(agent.id, agentSharingBody(previous, next))))
     } catch (e) {
       setValue(previous)
-      setError({ section: sectionOf(what), message: e instanceof Error ? e.message : String(e) })
+      setError({ section: sectionOf(what), message: errorMessage(e) })
     } finally {
       setBusy(null)
     }

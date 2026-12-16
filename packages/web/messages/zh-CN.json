@@ -4470,6 +4470,9 @@
       "role": {
         "edit": "可编辑",
         "chat": "可聊天"
+      },
+      "errors": {
+        "chatAccessUnsupported": "请先升级运行此 Agent 的 daemon，再限制为仅回复有权访问的人。"
       }
     }
   },

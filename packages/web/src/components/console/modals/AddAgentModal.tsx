@@ -72,7 +72,11 @@ import type { CoordinatorModel } from '@agentconnect.md/protocol/coordinator-mod
 import { randomGlyphIcon, type AgentIcon } from '@/lib/agent-icon'
 import { DEFAULT_AGENT_OUTPUT_MODE, type OutputMode } from '@/lib/output-mode'
 import { Button, Icon } from '@/components/ui'
-import { AgentSharingFields, type AgentSharingValue } from '@/components/console/AgentShareDialog'
+import {
+  AgentSharingFields,
+  useSharingErrorMessage,
+  type AgentSharingValue
+} from '@/components/console/AgentShareDialog'
 import { AgentCallVisibility } from '@/components/console/AgentCallVisibility'
 import { OutputModeField } from '@/components/console/OutputModeField'
 import { ChatActionsField } from '@/components/console/ChatActionsField'
@@ -172,6 +176,7 @@ export default function AddAgentModal({
 }) {
   const fid = useId()
   const t = useTranslations('Agents.dialog')
+  const sharingErrorMessage = useSharingErrorMessage()
   const { createAgent, daemons, agents, memberSets } = useConsoleData()
   // Read once: a draft is the form's starting point, and re-seeding on a later render would undo
   // whatever the reader had already typed over it.
@@ -981,8 +986,8 @@ export default function AddAgentModal({
       onCreated?.({ id, name: slug })
       onClose()
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      // The CP replies 409 when (org, name) is already taken; a chat access refusal says why itself.
+      const msg = sharingErrorMessage(e)
+      // The CP replies 409 when (org, name) is already taken; a chat access refusal has its own message.
       const chatRefused = e instanceof ApiError && e.code === CHAT_ACCESS_UNSUPPORTED
       const reason = !chatRefused && msg.includes('409') ? t('errors.nameExists', { name: slug }) : msg
       setErr(reason)
