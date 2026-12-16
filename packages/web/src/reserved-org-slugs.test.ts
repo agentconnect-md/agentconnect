@@ -36,6 +36,11 @@ describe('reserved org slugs (#4636)', () => {
     expect(unreserved(CONSOLE_ROOTS)).toEqual([])
   })
 
+  it('sends every console section to the default organization, so a link without an org segment opens it', () => {
+    const missing = firstSegments(pathOf('./app/(app)/[slug]/')).filter((name) => !CONSOLE_ROOTS.includes(name))
+    expect(missing).toEqual([])
+  })
+
   it('covers every path the shipped chart and Compose overlay route on a shared host', () => {
     const routed = [
       '../../../charts/agentconnect/templates/httproute.yaml',
