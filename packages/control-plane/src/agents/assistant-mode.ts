@@ -30,7 +30,7 @@ export const StoredAssistantModePolicyRow = AssistantModePolicy.strip()
 
 /** The agent's responsible user (assistant-mode.md §5.1): its creator while they may edit it, else the editor who joined first. */
 export function assistantResponsibleUser<M extends OrgMemberRecord>(
-  agent: Pick<AgentRecord, 'createdByUserId' | 'visibility' | 'sharedWith'>,
+  agent: Pick<AgentRecord, 'createdByUserId' | 'visibility' | 'sharedWith' | 'chatOnly' | 'orgAccess'>,
   members: readonly M[]
 ): M | undefined {
   const editors = members.filter((m) => canEdit(agent, m))

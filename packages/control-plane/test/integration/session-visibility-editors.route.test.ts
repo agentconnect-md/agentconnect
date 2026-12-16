@@ -104,6 +104,34 @@ describe('an editors session', () => {
     expect(await sees(first, agentId, sessionId)).toBe(false)
   })
 
+  it('is not seen by a person who can only chat with the agent, named or organization-wide (§14.12)', async () => {
+    const tag = randomUUID().slice(0, 8)
+    const editor = await makeUser(`ed-role-editor-${tag}`, 'collaborator')
+    const chatter = await makeUser(`ed-role-chat-${tag}`, 'collaborator')
+    const daemonId = await seedDaemon(prisma, randomUUID())
+    const agentId = await seedAgent(prisma, randomUUID(), {
+      daemonId,
+      visibility: 'restricted',
+      sharedWith: [editor, chatter]
+    })
+    await prisma.agent.update({ where: { id: agentId }, data: { chatOnly: [chatter] } })
+    const sessionId = await seedSessionMeta(prisma, `s-editors-${randomUUID()}`, agentId, {
+      platform: 'email',
+      visibility: 'editors',
+      ownerIdentity: OUTSIDER
+    })
+    expect(await sees(editor, agentId, sessionId)).toBe(true)
+    expect(await sees(chatter, agentId, sessionId)).toBe(false)
+
+    // Everyone may only chat; the named editor still edits, the rest do not.
+    await prisma.agent.update({
+      where: { id: agentId },
+      data: { visibility: 'org', sharedWith: [editor], chatOnly: [], orgAccess: 'chat' }
+    })
+    expect(await sees(editor, agentId, sessionId)).toBe(true)
+    expect(await sees(chatter, agentId, sessionId)).toBe(false)
+  })
+
   it('passes its audience to an agent-to-agent child, and no one reclassifies it', async () => {
     const tag = randomUUID().slice(0, 8)
     const editor = await makeUser(`ed-a2a-editor-${tag}`, 'collaborator')

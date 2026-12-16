@@ -250,6 +250,18 @@ describe('resolveApprovalRoute — route form', () => {
     expect((await resolveApprovalRoute(routeReq(), unshared)).target).toBeUndefined()
   })
 
+  it('a person who can only chat never receives the DM (§14.12)', async () => {
+    const routed = await resolveApprovalRoute(
+      routeReq({ requesterId: 'U0CHAT' }),
+      deps({
+        agent: { visibility: 'restricted', sharedWith: ['u-chat'], chatOnly: ['u-chat'], orgAccess: 'edit' },
+        members: [{ userId: 'u-chat' }],
+        links: { 'u-chat': linked('U0CHAT') }
+      })
+    )
+    expect(routed.target).toBeUndefined()
+  })
+
   it('a viewer never receives the DM', async () => {
     const routed = await resolveApprovalRoute(
       routeReq({ requesterId: 'U0VIEWER' }),
@@ -594,6 +606,7 @@ describe('resolveApprovalRoute — a chat member, named by no console user (chat
     await expect(resolveApprovalRoute(actorReq('U0EDITOR'), deps(world))).resolves.toEqual({
       requestId: REQUEST_ID,
       allowed: true,
+      access: true,
       displayName: 'Editor'
     })
     expect((await resolveApprovalRoute(actorReq('U0EDITOR', TEAM_A), deps(world))).allowed).toBe(true)
@@ -604,14 +617,16 @@ describe('resolveApprovalRoute — a chat member, named by no console user (chat
     await expect(resolveApprovalRoute(actorReq('U0VIEWER'), deps(world))).resolves.toEqual({
       requestId: REQUEST_ID,
       allowed: false,
-      linked: true
+      linked: true,
+      access: true
     })
     // Linked to someone who is no longer a member, or to no one: not linked as far as this organization knows.
     for (const user of ['U0GONE', 'U0NOBODY'])
       expect(await resolveApprovalRoute(actorReq(user), deps(world))).toEqual({
         requestId: REQUEST_ID,
         allowed: false,
-        linked: false
+        linked: false,
+        access: false
       })
     // A link in another workspace is not this pair.
     const elsewhere = deps({ ...world, links: { 'u-editor': linked('U0EDITOR', TEAM_B) } })
@@ -645,13 +660,15 @@ describe('resolveApprovalRoute — a chat member, named by no console user (chat
     expect(await resolveApprovalRoute(actorReq('U0VIEWER'), found)).toEqual({
       requestId: REQUEST_ID,
       allowed: false,
-      linked: true
+      linked: true,
+      access: true
     })
     for (const stranger of ['U0NOBODY', 'U0ELSEWHERE']) {
       expect(await resolveApprovalRoute(actorReq(stranger), found)).toEqual({
         requestId: REQUEST_ID,
         allowed: false,
-        linked: false
+        linked: false,
+        access: false
       })
     }
     // More editors than the cap is no longer a refusal.
@@ -662,6 +679,69 @@ describe('resolveApprovalRoute — a chat member, named by no console user (chat
     const down = deps({ ...many, reverse: 'down' })
     expect((await resolveApprovalRoute(actorReq('U0EDITOR'), down)).allowed).toBe(true)
     expect(await resolveApprovalRoute(actorReq('U0VIEWER'), down)).toEqual({ requestId: REQUEST_ID, allowed: false })
+  })
+
+  it('says whether a linked member has access in either role, and never lets one who can only chat approve (§14.12)', async () => {
+    const roles: World = {
+      agent: { visibility: 'restricted', sharedWith: ['u-editor', 'u-chat'], chatOnly: ['u-chat'], orgAccess: 'edit' },
+      members: [
+        { userId: 'u-owner', role: 'owner' },
+        { userId: 'u-editor', displayName: 'Editor' },
+        { userId: 'u-chat' },
+        { userId: 'u-outside' }
+      ],
+      links: { 'u-editor': linked('U0EDITOR'), 'u-chat': linked('U0CHAT'), 'u-outside': linked('U0OUTSIDE') }
+    }
+    expect(await resolveApprovalRoute(actorReq('U0EDITOR'), deps(roles))).toEqual({
+      requestId: REQUEST_ID,
+      allowed: true,
+      access: true,
+      displayName: 'Editor'
+    })
+    expect(await resolveApprovalRoute(actorReq('U0CHAT'), deps(roles))).toEqual({
+      requestId: REQUEST_ID,
+      allowed: false,
+      linked: true,
+      access: true
+    })
+    expect(await resolveApprovalRoute(actorReq('U0OUTSIDE'), deps(roles))).toEqual({
+      requestId: REQUEST_ID,
+      allowed: false,
+      linked: true,
+      access: false
+    })
+    expect(await resolveApprovalRoute(actorReq('U0NOBODY'), deps(roles))).toEqual({
+      requestId: REQUEST_ID,
+      allowed: false,
+      linked: false,
+      access: false
+    })
+    // Everyone may only chat: an organization-wide chat role is access without approval.
+    const everyoneChats = deps({
+      ...roles,
+      agent: { visibility: 'org', sharedWith: [], chatOnly: [], orgAccess: 'chat' }
+    })
+    expect(await resolveApprovalRoute(actorReq('U0OUTSIDE'), everyoneChats)).toEqual({
+      requestId: REQUEST_ID,
+      allowed: false,
+      linked: true,
+      access: true
+    })
+    // Past the cap the chat-side lookup answers access the same way.
+    const viewers = Array.from({ length: 201 }, (_, i) => ({ userId: `v-${i}`, role: 'viewer' as const }))
+    const many = deps({ ...roles, members: [...roles.members!, ...viewers], reverse: true })
+    expect(await resolveApprovalRoute(actorReq('U0CHAT'), many)).toEqual({
+      requestId: REQUEST_ID,
+      allowed: false,
+      linked: true,
+      access: true
+    })
+    expect(await resolveApprovalRoute(actorReq('U0OUTSIDE'), many)).toEqual({
+      requestId: REQUEST_ID,
+      allowed: false,
+      linked: true,
+      access: false
+    })
   })
 
   it('fails closed without sign-in or for an integration with no workspace', async () => {
@@ -698,6 +778,7 @@ describe('resolveApprovalRoute — a Feishu/Lark chat member, matched by union_i
     await expect(resolveApprovalRoute(actorReq('on_editor'), deps(feishuWorld()))).resolves.toEqual({
       requestId: REQUEST_ID,
       allowed: true,
+      access: true,
       displayName: 'Editor'
     })
   })
@@ -706,12 +787,14 @@ describe('resolveApprovalRoute — a Feishu/Lark chat member, matched by union_i
     expect(await resolveApprovalRoute(actorReq('on_viewer'), deps(feishuWorld()))).toEqual({
       requestId: REQUEST_ID,
       allowed: false,
-      linked: true
+      linked: true,
+      access: true
     })
     expect(await resolveApprovalRoute(actorReq('on_nobody'), deps(feishuWorld()))).toEqual({
       requestId: REQUEST_ID,
       allowed: false,
-      linked: false
+      linked: false,
+      access: false
     })
   })
 
@@ -720,7 +803,8 @@ describe('resolveApprovalRoute — a Feishu/Lark chat member, matched by union_i
     expect(await resolveApprovalRoute(actorReq('on_editor'), deps(lark))).toEqual({
       requestId: REQUEST_ID,
       allowed: false,
-      linked: false
+      linked: false,
+      access: false
     })
     const larkBot = feishuWorld({
       bots: { 'bot-f': { platform: 'feishu', feishuRegion: 'lark', teamId: null, revokedAt: null } },

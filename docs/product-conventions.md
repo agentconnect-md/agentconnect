@@ -71,6 +71,11 @@ may be replaced after another member is selected. Removing an organization membe
 prunes them from every Selected audience and adds a deterministic current
 organization owner only where the audience would otherwise become empty.
 
+An Agent's sharing also gives each person a role, **Can edit** or **Can chat**, and
+**Everyone** has one too. Can chat means the person sees the agent and talks to it but
+changes neither its configuration nor its sharing. A person named Can edit can edit even
+when Everyone can only chat. Owners can always edit.
+
 This convention governs human Console access only. The independently configured
 agent-to-agent inbound and outbound policies may intentionally use **Selected**
 with an empty peer list to deny peer discovery or calls.

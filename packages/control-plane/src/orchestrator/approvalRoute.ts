@@ -17,7 +17,7 @@ import { AgentId, ComputerId, OrgId, SessionId } from '../domain/ids.js'
 import { withOwnerMember } from '../domain/computer.js'
 import { AUDIENCE_CONCURRENCY, MAX_AUDIENCE, mapLimited } from './linkedDm.js'
 import { membersLinkedTo, type LinkedMemberDeps } from './linkedMember.js'
-import { canEdit } from '../authorization/policy.js'
+import { canEdit, canView } from '../authorization/policy.js'
 import { assistantResponsibleUser } from '../agents/assistant-mode.js'
 
 export interface ApprovalRouteDeps {
@@ -104,7 +104,7 @@ export async function resolveApprovalRoute(
     }
   }
 
-  // A chat member on a synced integration (chat-actor-v1): an editor linked to them, else whether any member is; over the cap refuses.
+  // A chat member on a synced integration (chat-actor-v1): an editor linked to them, else whether any member is and whether one has access; over the cap refuses.
   const verifyChatActor = async (
     requestId: string,
     userId: string,
@@ -124,9 +124,14 @@ export async function resolveApprovalRoute(
       if (found) {
         const editor = found.find((m) => editors.some((e) => e.userId === m.userId))
         if (editor) {
-          return { requestId, allowed: true, ...(editor.displayName ? { displayName: editor.displayName } : {}) }
+          return {
+            requestId,
+            allowed: true,
+            access: true,
+            ...(editor.displayName ? { displayName: editor.displayName } : {})
+          }
         }
-        return { requestId, allowed: false, linked: found.length > 0 }
+        return { requestId, allowed: false, linked: found.length > 0, access: found.some((m) => canView(agent, m)) }
       }
     }
     if (editors.length > MAX_AUDIENCE) return none
@@ -136,8 +141,20 @@ export async function resolveApprovalRoute(
     )
     const linked = matches.filter((m): m is OrgMemberRecord => m !== null)
     const editor = linked.find((m) => editors.includes(m))
-    if (editor) return { requestId, allowed: true, ...(editor.displayName ? { displayName: editor.displayName } : {}) }
-    return { requestId, allowed: false, ...(scanned === members ? { linked: linked.length > 0 } : {}) }
+    if (editor) {
+      return {
+        requestId,
+        allowed: true,
+        access: true,
+        ...(editor.displayName ? { displayName: editor.displayName } : {})
+      }
+    }
+    // Only a scan of every member can say a non-editor has access; a scan of the editors alone cannot.
+    return {
+      requestId,
+      allowed: false,
+      ...(scanned === members ? { linked: linked.length > 0, access: linked.some((m) => canView(agent, m)) } : {})
+    }
   }
 
   if (req.verify) {

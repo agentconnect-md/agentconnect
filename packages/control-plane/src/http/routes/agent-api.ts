@@ -116,6 +116,8 @@ export function agentApiRoutes(deps: HttpDeps) {
         if (denyViewerWrite(req, reply)) return
         const agent = await deps.repos.agent.get(orgOf(req), AgentId(req.params.agentId))
         if (!agent || !canView(agent, ctxOf(req))) return notFound(reply, 'agent not found')
+        if (!canEdit(agent, ctxOf(req)))
+          return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
         const protocol = req.params.protocol
         const added = (await deps.repos.agentApiEntry.listForAgent(agent.id)).some((e) => e.protocol === protocol)
         // An older daemon cannot decode this protocol's turns or gates; one offline now catches up from its reconnect roster.
@@ -464,6 +466,8 @@ export function agentApiRoutes(deps: HttpDeps) {
         if (denyViewerWrite(req, reply)) return
         const agent = await deps.repos.agent.get(orgOf(req), AgentId(req.params.agentId))
         if (!agent || !canView(agent, ctxOf(req))) return notFound(reply, 'agent not found')
+        if (!canEdit(agent, ctxOf(req)))
+          return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
         if (!(await deps.repos.agentApiEntry.disable(agent.id, req.params.protocol))) {
           return notFound(reply, 'the agent does not accept this API')
         }

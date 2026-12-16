@@ -380,6 +380,26 @@ describe('agent sharing — who the agent answers in chat (§14.11)', () => {
     expect((await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision).toBe(before + 1n)
   })
 
+  it('reports a visibility change and the replaced audience from the row the write locked', async () => {
+    const member = await makeUser('ca-repo-member', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R)
+    const repo = new PgAgentRepo(prisma)
+    const write = (visibility: 'org' | 'restricted', sharedWith: string[]) =>
+      repo.setSharing(OrgId(DEFAULT_ORG_ID), AgentId(R), { visibility, sharedWith })
+
+    expect(await write('org', [])).toMatchObject({ visibilityChanged: false, previousSharedWith: [] })
+    expect(await write('restricted', [member])).toMatchObject({ visibilityChanged: true, previousSharedWith: [] })
+    expect(await write('restricted', [member, DEFAULT_OWNER_ID])).toMatchObject({
+      visibilityChanged: false,
+      previousSharedWith: [member]
+    })
+    expect(await write('org', [])).toMatchObject({
+      visibilityChanged: true,
+      previousSharedWith: [member, DEFAULT_OWNER_ID]
+    })
+  })
+
   it('pushes a save whose value matches the route snapshot but not the row an overlapping save left', async () => {
     const daemon = randomUUID()
     const features = [CHAT_ACCESS_V1_FEATURE]
@@ -417,6 +437,127 @@ describe('agent sharing — who the agent answers in chat (§14.11)', () => {
     expect(upserts.map((u) => [u.spec.chatAccess, u.spec.configRevision])).toEqual([
       ['restricted', String(overlapping + 1n)]
     ])
+  })
+})
+
+describe('agent access roles (§14.12)', () => {
+  type Roles = { chatOnly: string[]; orgAccess: string; canEdit: boolean; canManageSharing: boolean }
+  const sharing = (app: HttpApp, id: string, payload: Record<string, unknown>) =>
+    app.app.inject({ method: 'PUT', url: `${ORG}/agents/${id}/sharing`, payload })
+  const read = async (app: HttpApp, id: string) => {
+    const res = await app.app.inject({ method: 'GET', url: `${ORG}/agents/${id}` })
+    expect(res.statusCode).toBe(200)
+    return res.json() as Roles
+  }
+
+  it('defaults to edit for everyone, saves and reads both fields, and drops roles outside the audience', async () => {
+    const owner = await makeUser('ar-owner', 'owner')
+    const a = await makeUser('ar-a', 'collaborator')
+    const b = await makeUser('ar-b', 'collaborator')
+    const outside = await makeUser('ar-outside', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { createdByUserId: owner })
+    const app = appAs(owner)
+    expect(await read(app, R)).toMatchObject({ chatOnly: [], orgAccess: 'edit' })
+
+    const saved = await sharing(app, R, {
+      visibility: 'restricted',
+      sharedWith: [a, b],
+      chatOnly: [b, outside, 'ghost-not-a-member'],
+      orgAccess: 'chat'
+    })
+    expect(saved.statusCode).toBe(200)
+    expect(saved.json()).toMatchObject({ sharedWith: [a, b], chatOnly: [b], orgAccess: 'chat' })
+    expect(await read(app, R)).toMatchObject({ chatOnly: [b], orgAccess: 'chat' })
+  })
+
+  it('keeps the stored role of people who stay when chatOnly is omitted, lets new people edit, and leaves orgAccess alone', async () => {
+    const owner = await makeUser('ar-om-owner', 'owner')
+    const a = await makeUser('ar-om-a', 'collaborator')
+    const b = await makeUser('ar-om-b', 'collaborator')
+    const c = await makeUser('ar-om-c', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { createdByUserId: owner })
+    const app = appAs(owner)
+    expect(
+      (await sharing(app, R, { visibility: 'restricted', sharedWith: [a, b], chatOnly: [a, b], orgAccess: 'chat' }))
+        .statusCode
+    ).toBe(200)
+
+    const res = await sharing(app, R, { visibility: 'restricted', sharedWith: [a, c] })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({ sharedWith: [a, c], chatOnly: [a], orgAccess: 'chat' })
+    expect((await sharing(app, R, { visibility: 'org', sharedWith: [a, c], chatOnly: [] })).json()).toMatchObject({
+      chatOnly: [],
+      orgAccess: 'chat'
+    })
+  })
+
+  it('lets a person who can only chat see and use the agent but not change it or its sharing', async () => {
+    const editor = await makeUser('ar-ch-editor', 'collaborator')
+    const chatter = await makeUser('ar-ch-chat', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'restricted', sharedWith: [editor, chatter], createdByUserId: editor })
+    await prisma.agent.update({ where: { id: R }, data: { chatOnly: [chatter] } })
+    const app = appAs(chatter)
+
+    expect(await read(app, R)).toMatchObject({ chatOnly: [chatter], canEdit: false, canManageSharing: false })
+    expect(await read(appAs(editor), R)).toMatchObject({ canEdit: true, canManageSharing: true })
+    const patch = await app.app.inject({ method: 'PATCH', url: `${ORG}/agents/${R}`, payload: { description: 'x' } })
+    expect(patch.statusCode).toBe(403)
+    expect((await sharing(app, R, { visibility: 'restricted', sharedWith: [chatter], chatOnly: [] })).statusCode).toBe(
+      403
+    )
+    const api = await app.app.inject({ method: 'PUT', url: `${ORG}/agents/${R}/api/ai-sdk-ui` })
+    expect(api.statusCode).toBe(403)
+    // A read gated on seeing the agent admits them, as it admits an organization viewer.
+    expect((await app.app.inject({ method: 'GET', url: `${ORG}/agents/${R}/repos` })).statusCode).toBe(200)
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id: R } })).toMatchObject({
+      description: null,
+      sharedWith: [editor, chatter],
+      chatOnly: [chatter]
+    })
+  })
+
+  it('lets a named editor edit an agent everyone else may only chat with', async () => {
+    const editor = await makeUser('ar-org-editor', 'collaborator')
+    const member = await makeUser('ar-org-member', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'org', sharedWith: [editor] })
+    await prisma.agent.update({ where: { id: R }, data: { orgAccess: 'chat' } })
+
+    expect(await read(appAs(editor), R)).toMatchObject({ canEdit: true })
+    expect(await read(appAs(member), R)).toMatchObject({ canEdit: false, orgAccess: 'chat' })
+    const patch = (u: string) =>
+      appAs(u).app.inject({ method: 'PATCH', url: `${ORG}/agents/${R}`, payload: { description: 'x' } })
+    expect((await patch(member)).statusCode).toBe(403)
+    expect((await patch(editor)).statusCode).toBe(200)
+  })
+
+  it('creates an agent with both fields, and with today’s defaults when they are absent', async () => {
+    const owner = await makeUser('ar-create-owner', 'owner')
+    const chatter = await makeUser('ar-create-chat', 'collaborator')
+    const app = appAs(owner)
+    const created = await app.app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: {
+        name: 'ar-create-roles',
+        runtime: 'claude',
+        visibility: 'restricted',
+        sharedWith: [owner, chatter],
+        chatOnly: [chatter],
+        orgAccess: 'chat'
+      }
+    })
+    expect(created.statusCode).toBe(201)
+    expect(created.json()).toMatchObject({ chatOnly: [chatter], orgAccess: 'chat' })
+    const plain = await app.app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'ar-create-plain', runtime: 'claude' }
+    })
+    expect(plain.json()).toMatchObject({ chatOnly: [], orgAccess: 'edit' })
   })
 })
 
