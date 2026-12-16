@@ -459,6 +459,8 @@ function toRecord(a: AgentWithUsers): AgentRecord {
     visibility: a.visibility,
     sharedWith: a.sharedWith,
     chatAccess: a.chatAccess,
+    chatOnly: a.chatOnly,
+    orgAccess: a.orgAccess,
     callPolicy: a.callPolicy as AgentCallPolicy,
     allowedCallerAgentIds: a.allowedCallerAgentIds,
     outboundPolicy: a.outboundPolicy as AgentCallPolicy,
@@ -599,6 +601,11 @@ export class PgAgentRepo implements AgentRepo {
           ...(input.visibility ? { visibility: input.visibility } : {}),
           ...(memberships.sharedWith ? { sharedWith: memberships.sharedWith } : {}),
           ...(input.chatAccess !== undefined ? { chatAccess: input.chatAccess } : {}),
+          // Roles stay within the audience (§14.12).
+          ...(input.chatOnly?.length
+            ? { chatOnly: input.chatOnly.filter((id) => (memberships.sharedWith ?? []).includes(id)) }
+            : {}),
+          ...(input.orgAccess !== undefined ? { orgAccess: input.orgAccess } : {}),
           // Both directions inherit the organization's creation default unless
           // explicitly chosen. The database default matches the open product default
           // for writes outside this repository seam.
@@ -1237,7 +1244,13 @@ export class PgAgentRepo implements AgentRepo {
   async setSharing(
     orgId: OrgId,
     agentId: AgentId,
-    sharing: { visibility: AgentRecord['visibility']; sharedWith: string[]; chatAccess?: AgentRecord['chatAccess'] },
+    sharing: {
+      visibility: AgentRecord['visibility']
+      sharedWith: string[]
+      chatAccess?: AgentRecord['chatAccess']
+      chatOnly?: string[]
+      orgAccess?: AgentRecord['orgAccess']
+    },
     byUserId?: string
   ): Promise<{
     agent: AgentRecord
@@ -1256,8 +1269,15 @@ export class PgAgentRepo implements AgentRepo {
       })
       // After the membership locks, as the update below always was: overlapping saves decide against the row they serialize on.
       const [existing] = await tx.$queryRaw<
-        Array<{ visibility: AgentRecord['visibility']; chatAccess: AgentRecord['chatAccess']; sharedWith: string[] }>
-      >(Prisma.sql`SELECT "visibility", "chatAccess", "sharedWith" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`)
+        Array<{
+          visibility: AgentRecord['visibility']
+          chatAccess: AgentRecord['chatAccess']
+          sharedWith: string[]
+          chatOnly: string[] | null
+        }>
+      >(
+        Prisma.sql`SELECT "visibility", "chatAccess", "sharedWith", "chatOnly" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`
+      )
       if (!existing) throw new Error(`agent ${agentId} disappeared during a sharing write`)
       const chatAccessChanged = sharing.chatAccess !== undefined && sharing.chatAccess !== existing.chatAccess
       // Everyone DMs may be On. Crossing into Restricted is a trust-boundary
@@ -1276,13 +1296,16 @@ export class PgAgentRepo implements AgentRepo {
           data: { trigger: 'off', decisionBinding: Prisma.DbNull, decisionId: null, decisionNeedsReview: false }
         })
       }
-      // A sharing change is a human edit — advance the last-modified audit
-      // (editor stamped when known; absent under devAuth ⇒ leave it unchanged).
+      // A sharing change is a human edit: advance the last-modified audit, stamping the editor when known.
+      const nextSharedWith = memberships.sharedWith ?? []
       const a = await tx.agent.update({
         where: { id: agentId },
         data: {
           visibility: sharing.visibility,
-          sharedWith: memberships.sharedWith ?? [],
+          sharedWith: nextSharedWith,
+          // Roles stay within the audience; omitted, members who stay keep theirs and new ones can edit (§14.12).
+          chatOnly: (sharing.chatOnly ?? existing.chatOnly ?? []).filter((id) => nextSharedWith.includes(id)),
+          ...(sharing.orgAccess !== undefined ? { orgAccess: sharing.orgAccess } : {}),
           // chatAccess rides the spec, so a change joins the configRevision domain the daemon fences on.
           ...(chatAccessChanged ? { chatAccess: sharing.chatAccess, configRevision: { increment: 1 } } : {}),
           lastModifiedAt: new Date(),

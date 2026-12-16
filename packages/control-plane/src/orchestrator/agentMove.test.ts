@@ -99,6 +99,8 @@ function agent(daemonId: string | null): AgentRecord {
     visibility: 'org',
     sharedWith: [],
     chatAccess: 'conversation',
+    chatOnly: [],
+    orgAccess: 'edit',
     callPolicy: 'all',
     allowedCallerAgentIds: [],
     outboundPolicy: 'all',

@@ -242,6 +242,9 @@ async function harness(
     icon: null,
     runtime: 'claude',
     visibility: 'org',
+    sharedWith: [],
+    chatOnly: [],
+    orgAccess: 'edit',
     builtin: id === opts.builtin
   })
   const deps = {

@@ -137,8 +137,24 @@ export type SetSharingBodyT = z.infer<typeof SetSharingBody>
 export const AgentChatAccessEnum = AgentChatAccess.describe(
   '`conversation`: the agent answers anyone in a conversation it is turned on in. `restricted`: in a channel or group chat it answers only people with access to it, recognized by the chat account they linked, and tells anyone else they do not have access.'
 )
-// An agent's sharing adds who it answers in chat; omitted ⇒ unchanged.
-export const SetAgentSharingBody = SetSharingBody.extend({ chatAccess: AgentChatAccessEnum.optional() }).strict()
+// What "Everyone in the organization" grants on an org-visible agent (resource-visibility.md §14.12).
+export const AgentOrgAccessEnum = z
+  .enum(['edit', 'chat'])
+  .describe(
+    'What every organization member gets while the agent is visible to everyone. `edit`: they can change its configuration and sharing. `chat`: they can see it and talk to it, but not change it.'
+  )
+// Members of the audience who may chat but not edit (resource-visibility.md §14.12).
+export const AgentChatOnlyList = z
+  .array(z.string())
+  .describe(
+    'The people on the agent’s list who can only chat: they see the agent and talk to it but cannot change its configuration or sharing. Everyone else on the list can edit. Ids outside `sharedWith` are dropped.'
+  )
+// An agent's sharing adds who it answers in chat and each person's role; omitted ⇒ see the route description.
+export const SetAgentSharingBody = SetSharingBody.extend({
+  chatAccess: AgentChatAccessEnum.optional(),
+  chatOnly: AgentChatOnlyList.optional(),
+  orgAccess: AgentOrgAccessEnum.optional()
+}).strict()
 export type SetAgentSharingBodyT = z.infer<typeof SetAgentSharingBody>
 
 // ── Agent visibility UI / directional sub-agent call policy ──
@@ -859,6 +875,8 @@ export const CreateAgentBody = z.object({
   visibility: ResourceVisibilityEnum.optional(),
   sharedWith: z.array(z.string()).optional(),
   chatAccess: AgentChatAccessEnum.optional(), // who it answers in chat; absent ⇒ 'conversation' (§14.11)
+  chatOnly: AgentChatOnlyList.optional(), // absent ⇒ everyone on the list can edit (§14.12)
+  orgAccess: AgentOrgAccessEnum.optional(), // absent ⇒ 'edit' (§14.12)
   // Initial agent-call policy (absent ⇒ the organization's default); `allowedCallerAgentIds` is
   // intersected with visible same-org peers in the route (same rule as the
   // dedicated call-policy PUT). Lets a create restrict callers in one request.
@@ -1066,7 +1084,9 @@ export const AgentDto = z.object({
   visibility: ResourceVisibilityEnum,
   sharedWith: z.array(z.string()), // explicit app_user.id audience; owners also have access
   chatAccess: AgentChatAccessEnum,
-  canEdit: z.boolean(), // visible + non-viewer; gates non-sharing edits
+  chatOnly: AgentChatOnlyList,
+  orgAccess: AgentOrgAccessEnum,
+  canEdit: z.boolean(), // visible + non-viewer + an edit role (§14.12); gates non-sharing edits
   canManageSharing: z.boolean(), // visible + non-viewer; gates sharing
   callPolicy: AgentCallPolicyEnum, // which peer agents may call this agent as a sub-agent
   allowedCallerAgentIds: z.array(z.string()), // agent.id set, meaningful when callPolicy='selected'

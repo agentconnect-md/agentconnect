@@ -160,7 +160,7 @@ requestCapability({
 | `repository`     | A repository (host + path) and the tier wanted (`read` / `write`)                                         | The repository authorization dialog                                             | An editor of the agent whose own code-host account has that access (the existing attestation) |
 | `connection`     | One of: an MCP server's OAuth connection; a code-host connection or installation; a chat integration      | The console flow that already connects it                                       | Whatever that flow requires today; installing on an organization is an owner's                |
 | `secret`         | A secret name, a description of what goes in it, and where it is used (§4.9)                              | The MCP server's header field, or a live secret field on the agent              | For a header, edit access to the server; for a live secret, an editor of the agent            |
-| `cron`           | A schedule, its time zone and the prompt it runs; with `cronId`, a change to one of the agent's own crons | The cron dialog                                                                 | For a new cron, a member who can see the agent; for a change, edit access to that cron        |
+| `cron`           | A schedule, its time zone and the prompt it runs; with `cronId`, a change to one of the agent's own crons | The cron dialog                                                                 | An editor of the agent; for a change, edit access to that cron too                            |
 
 The `want` objects are validated with zod at the bridge and again at the Control Plane. Unknown
 fields are refused, not ignored. `agent-settings` accepts only the fields §4.12 lists: workspace,
@@ -745,8 +745,8 @@ to anyone, so the daemon offers it none of the three. They ride one D→C reques
   The people the CP can identify (a linked member on a synced platform, a console user in webchat) ride the
   request as `editedBy`, and the CP changes or deletes an existing cron only if each of them may see it, else
   it reads as absent, and may edit it in the console (`canEdit`), so a Selected schedule changes only for the
-  people it is shared with and the organization's owners, never for a viewer; a new cron needs only the
-  level. The CP refuses any save or delete below that level itself, whichever daemon sends it.
+  people it is shared with and the organization's owners, never for a viewer. Each of them must also be
+  able to edit the agent (resource-visibility.md §14.12), for a new cron as for a change. The CP refuses any save or delete below that level itself, whichever daemon sends it.
 - **Where it posts.** A new task in a chat conversation posts each run into that conversation unless the agent
   says `postHere: false`; elsewhere it is headless. An edit keeps the cron's target unless told otherwise.
 - **Recurring only.** `saveSchedule` takes a cron expression that repeats; the daemon refuses a date-time

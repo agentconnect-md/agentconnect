@@ -440,6 +440,199 @@ describe('agent sharing — who the agent answers in chat (§14.11)', () => {
   })
 })
 
+describe('agent access roles (§14.12)', () => {
+  type Roles = { chatOnly: string[]; orgAccess: string; canEdit: boolean; canManageSharing: boolean }
+  const sharing = (app: HttpApp, id: string, payload: Record<string, unknown>) =>
+    app.app.inject({ method: 'PUT', url: `${ORG}/agents/${id}/sharing`, payload })
+  const read = async (app: HttpApp, id: string) => {
+    const res = await app.app.inject({ method: 'GET', url: `${ORG}/agents/${id}` })
+    expect(res.statusCode).toBe(200)
+    return res.json() as Roles
+  }
+
+  it('defaults to edit for everyone, saves and reads both fields, and drops roles outside the audience', async () => {
+    const owner = await makeUser('ar-owner', 'owner')
+    const a = await makeUser('ar-a', 'collaborator')
+    const b = await makeUser('ar-b', 'collaborator')
+    const outside = await makeUser('ar-outside', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { createdByUserId: owner })
+    const app = appAs(owner)
+    expect(await read(app, R)).toMatchObject({ chatOnly: [], orgAccess: 'edit' })
+
+    const saved = await sharing(app, R, {
+      visibility: 'restricted',
+      sharedWith: [a, b],
+      chatOnly: [b, outside, 'ghost-not-a-member'],
+      orgAccess: 'chat'
+    })
+    expect(saved.statusCode).toBe(200)
+    expect(saved.json()).toMatchObject({ sharedWith: [a, b], chatOnly: [b], orgAccess: 'chat' })
+    expect(await read(app, R)).toMatchObject({ chatOnly: [b], orgAccess: 'chat' })
+  })
+
+  it('keeps the stored role of people who stay when chatOnly is omitted, lets new people edit, and leaves orgAccess alone', async () => {
+    const owner = await makeUser('ar-om-owner', 'owner')
+    const a = await makeUser('ar-om-a', 'collaborator')
+    const b = await makeUser('ar-om-b', 'collaborator')
+    const c = await makeUser('ar-om-c', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { createdByUserId: owner })
+    const app = appAs(owner)
+    expect(
+      (await sharing(app, R, { visibility: 'restricted', sharedWith: [a, b], chatOnly: [a, b], orgAccess: 'chat' }))
+        .statusCode
+    ).toBe(200)
+
+    const res = await sharing(app, R, { visibility: 'restricted', sharedWith: [a, c] })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({ sharedWith: [a, c], chatOnly: [a], orgAccess: 'chat' })
+    expect((await sharing(app, R, { visibility: 'org', sharedWith: [a, c], chatOnly: [] })).json()).toMatchObject({
+      chatOnly: [],
+      orgAccess: 'chat'
+    })
+  })
+
+  it('lets a person who can only chat see and use the agent but not change it or its sharing', async () => {
+    const editor = await makeUser('ar-ch-editor', 'collaborator')
+    const chatter = await makeUser('ar-ch-chat', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'restricted', sharedWith: [editor, chatter], createdByUserId: editor })
+    await prisma.agent.update({ where: { id: R }, data: { chatOnly: [chatter] } })
+    const app = appAs(chatter)
+
+    expect(await read(app, R)).toMatchObject({ chatOnly: [chatter], canEdit: false, canManageSharing: false })
+    expect(await read(appAs(editor), R)).toMatchObject({ canEdit: true, canManageSharing: true })
+    const patch = await app.app.inject({ method: 'PATCH', url: `${ORG}/agents/${R}`, payload: { description: 'x' } })
+    expect(patch.statusCode).toBe(403)
+    expect((await sharing(app, R, { visibility: 'restricted', sharedWith: [chatter], chatOnly: [] })).statusCode).toBe(
+      403
+    )
+    const api = await app.app.inject({ method: 'PUT', url: `${ORG}/agents/${R}/api/ai-sdk-ui` })
+    expect(api.statusCode).toBe(403)
+    // A read gated on seeing the agent admits them, as it admits an organization viewer.
+    expect((await app.app.inject({ method: 'GET', url: `${ORG}/agents/${R}/repos` })).statusCode).toBe(200)
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id: R } })).toMatchObject({
+      description: null,
+      sharedWith: [editor, chatter],
+      chatOnly: [chatter]
+    })
+  })
+
+  it('lets a named editor edit an agent everyone else may only chat with', async () => {
+    const editor = await makeUser('ar-org-editor', 'collaborator')
+    const member = await makeUser('ar-org-member', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'org', sharedWith: [editor] })
+    await prisma.agent.update({ where: { id: R }, data: { orgAccess: 'chat' } })
+
+    expect(await read(appAs(editor), R)).toMatchObject({ canEdit: true })
+    expect(await read(appAs(member), R)).toMatchObject({ canEdit: false, orgAccess: 'chat' })
+    const patch = (u: string) =>
+      appAs(u).app.inject({ method: 'PATCH', url: `${ORG}/agents/${R}`, payload: { description: 'x' } })
+    expect((await patch(member)).statusCode).toBe(403)
+    expect((await patch(editor)).statusCode).toBe(200)
+  })
+
+  it('needs edit rights on the agent to schedule it, and keeps reading and deleting as before', async () => {
+    const editor = await makeUser('ar-cron-editor', 'collaborator')
+    const chatter = await makeUser('ar-cron-chat', 'collaborator')
+    const R = randomUUID()
+    const other = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'restricted', sharedWith: [editor, chatter] })
+    await seedAgent(prisma, other, { visibility: 'restricted', sharedWith: [editor, chatter] })
+    await prisma.agent.update({ where: { id: R }, data: { chatOnly: [chatter] } })
+    const cron = (agentId: string) => ({
+      agentId,
+      schedule: '0 9 * * 1-5',
+      timezone: 'UTC',
+      trigger: 'post the standup summary',
+      enabled: true
+    })
+    const put = (u: string, id: string, agentId: string) =>
+      appAs(u).app.inject({ method: 'PUT', url: `${ORG}/crons/${id}`, payload: cron(agentId) })
+
+    const created = randomUUID()
+    expect((await put(chatter, created, R)).statusCode).toBe(403)
+    expect(await prisma.cronDef.findUnique({ where: { id: created } })).toBeNull()
+    expect((await put(editor, created, R)).statusCode).toBe(200)
+    // The task is shared with everyone, so the person who can only chat sees it and may still delete it.
+    expect((await appAs(chatter).app.inject({ method: 'GET', url: `${ORG}/crons/${created}` })).statusCode).toBe(200)
+    expect((await put(chatter, created, R)).json()).toMatchObject({ message: 'cannot edit this agent' })
+    // Nor can they move a task they could edit elsewhere onto the agent, or off it.
+    const theirs = randomUUID()
+    expect((await put(chatter, theirs, other)).statusCode).toBe(200)
+    expect((await put(chatter, theirs, R)).statusCode).toBe(403)
+    expect((await put(editor, theirs, R)).statusCode).toBe(200)
+    expect((await put(chatter, theirs, other)).statusCode).toBe(403)
+    expect((await put(editor, created, R)).statusCode).toBe(200)
+    const removed = await appAs(chatter).app.inject({ method: 'DELETE', url: `${ORG}/crons/${created}` })
+    expect(removed.statusCode).toBe(204)
+  })
+
+  it('needs edit rights on the agent to create, change or resume a hook, and keeps reading and deleting as before', async () => {
+    const editor = await makeUser('ar-hook-editor', 'collaborator')
+    const chatter = await makeUser('ar-hook-chat', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'restricted', sharedWith: [editor, chatter] })
+    await prisma.agent.update({ where: { id: R }, data: { chatOnly: [chatter] } })
+    await prisma.relay.create({
+      data: {
+        id: randomUUID(),
+        name: `relay-${randomUUID().slice(0, 8)}`,
+        daemonUrl: 'wss://relay-0',
+        lastSeenAt: new Date()
+      }
+    })
+    const as = (u: string) => {
+      const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: u, PUBLIC_RELAY_URL: 'https://relay.example.test' })
+      opened.push(app)
+      return app.app
+    }
+    const hook = { agentId: R, kind: 'webhook', name: 'ci-webhook', hmac: true }
+
+    const refused = await as(chatter).inject({ method: 'POST', url: `${ORG}/hooks`, payload: hook })
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toMatchObject({ message: 'cannot edit this agent' })
+    const created = await as(editor).inject({ method: 'POST', url: `${ORG}/hooks`, payload: hook })
+    expect(created.statusCode).toBe(200)
+    const { id } = created.json() as { id: string }
+    expect((await as(chatter).inject({ method: 'GET', url: `${ORG}/agents/${R}/hooks` })).statusCode).toBe(200)
+    const changed = (u: string) =>
+      as(u).inject({ method: 'PUT', url: `${ORG}/hooks/${id}`, payload: { ...hook, name: 'renamed' } })
+    expect((await changed(chatter)).statusCode).toBe(403)
+    expect((await as(chatter).inject({ method: 'POST', url: `${ORG}/hooks/${id}/resume` })).statusCode).toBe(403)
+    expect((await changed(editor)).statusCode).toBe(200)
+    expect((await as(chatter).inject({ method: 'DELETE', url: `${ORG}/hooks/${id}` })).statusCode).toBe(204)
+  })
+
+  it('creates an agent with both fields, and with today’s defaults when they are absent', async () => {
+    const owner = await makeUser('ar-create-owner', 'owner')
+    const chatter = await makeUser('ar-create-chat', 'collaborator')
+    const app = appAs(owner)
+    const created = await app.app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: {
+        name: 'ar-create-roles',
+        runtime: 'claude',
+        visibility: 'restricted',
+        sharedWith: [owner, chatter],
+        chatOnly: [chatter],
+        orgAccess: 'chat'
+      }
+    })
+    expect(created.statusCode).toBe(201)
+    expect(created.json()).toMatchObject({ chatOnly: [chatter], orgAccess: 'chat' })
+    const plain = await app.app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'ar-create-plain', runtime: 'claude' }
+    })
+    expect(plain.json()).toMatchObject({ chatOnly: [], orgAccess: 'edit' })
+  })
+})
+
 describe('mcp provider visibility — list, get, sharing, enable-gate', () => {
   const MCP = `${ORG}/mcp-providers`
   const ids = (body: unknown): string[] => (body as Array<{ id: string }>).map((p) => p.id)

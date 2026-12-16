@@ -138,6 +138,14 @@ export function cronRoutes(deps: HttpDeps) {
         if (!agent || !canView(agent, ctxOf(req))) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: 'unknown agentId' })
         }
+        // A schedule configures what the agent does on its own, so it needs edit rights on the agent it targets and on the one it leaves (§14.12).
+        const leaving =
+          existing?.agentId && existing.agentId !== agent.id
+            ? await deps.repos.agent.get(orgId, existing.agentId)
+            : agent
+        if (!canEdit(agent, ctxOf(req)) || !leaving || !canEdit(leaving, ctxOf(req))) {
+          return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
+        }
         // The target rides one of THIS agent's integrations — the anchor is
         // posted through that bot connection, and the stored platform is derived
         // from it. Only meaningful with a channel (headless ⇒ dropped).

@@ -224,7 +224,14 @@ export interface ViewCtx {
 export interface Shareable {
   visibility: ResourceVisibility
   sharedWith: string[]
+  /** Agent only: members of `sharedWith` who may view and chat but not edit (resource-visibility.md §14.12). */
+  chatOnly?: string[]
+  /** Agent only: what an org-visible agent grants every member; `chat` ⇒ view and chat without edit. */
+  orgAccess?: AgentOrgAccess
 }
+
+/** What "Everyone in the organization" grants on an org-visible agent (resource-visibility.md §14.12). */
+export type AgentOrgAccess = 'edit' | 'chat'
 export type AssignmentState = 'active' | 'draining' | 'released' | 'frozen'
 export type SessionPhase = 'start' | 'plan' | 'problem' | 'end'
 export type ActivityState = 'thinking' | 'tool_call' | 'awaiting_permission' | 'idle'
@@ -2090,6 +2097,10 @@ export interface CreateAgentInput {
   sharedWith?: string[]
   /** Who it answers in chat (absent ⇒ DB default 'conversation', resource-visibility.md §14.11). */
   chatAccess?: AgentChatAccess
+  /** Members of sharedWith who may chat but not edit (absent ⇒ none, §14.12). */
+  chatOnly?: string[]
+  /** What an org-visible agent grants every member (absent ⇒ DB default 'edit', §14.12). */
+  orgAccess?: AgentOrgAccess
   /** Initial agent-call policy (absent ⇒ the organization's default). */
   callPolicy?: AgentCallPolicy
   /** Initial caller allow-list (agent.id set); only meaningful with callPolicy='selected'. */
@@ -2224,6 +2235,8 @@ export interface AgentRecord {
   visibility: ResourceVisibility
   sharedWith: string[] // complete app_user.id audience when visibility='restricted'
   chatAccess: AgentChatAccess // who it answers in chat (resource-visibility.md §14.11)
+  chatOnly: string[] // members of sharedWith who may view and chat but not edit (§14.12)
+  orgAccess: AgentOrgAccess // what an org-visible agent grants every member (§14.12)
   callPolicy: AgentCallPolicy
   allowedCallerAgentIds: string[] // agent.id set; meaningful only when callPolicy='selected'
   outboundPolicy: AgentCallPolicy
@@ -2382,7 +2395,13 @@ export interface AgentRepo {
   setSharing(
     orgId: OrgId,
     agentId: AgentId,
-    sharing: { visibility: ResourceVisibility; sharedWith: string[]; chatAccess?: AgentChatAccess },
+    sharing: {
+      visibility: ResourceVisibility
+      sharedWith: string[]
+      chatAccess?: AgentChatAccess
+      chatOnly?: string[]
+      orgAccess?: AgentOrgAccess
+    },
     byUserId?: string
   ): Promise<{
     agent: AgentRecord
