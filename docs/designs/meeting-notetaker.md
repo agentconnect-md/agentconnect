@@ -259,13 +259,19 @@ the second Notes source and reuses the rest of Notes.
   during the call. The trigger is the end of the meeting, not Notes' quiet interval (D7 there).
   The run keeps Notes' format, its restricted tool set (`fetchArtifact` and `publishArtifact`
   for its own notes, `readConversationHistory` over this meeting's transcript), its publishing
-  rule (only the meeting's run adds revisions; nobody edits or forks them) and the Notes folder.
+  rule (only the meeting's run adds revisions; nobody edits or forks them) and a folder the
+  product keeps (Notes D12), here Meeting Notes rather than Notes.
   The daemon hands the transcript to the run as quoted data (time, speaker, text, nonce
   marked), as it hands archived messages today. The title is the calendar event's title, or the
   meeting code and date.
 - **Where it shows.** In the Notes list and on the notes page. The page's source panel shows
   the transcript, read from the agent's daemon through a Control Plane proxy when viewed and
-  never stored by the Control Plane (Notes D3).
+  never stored by the Control Plane (Notes D3). On the Artifacts page meeting notes sit in a
+  **Meeting Notes** folder, one per organization beside its Notes folder, which the first
+  meeting notes filed create: never turning Meetings on, and never a meeting that files no
+  notes. The product keeps it as it keeps Notes (Notes D12): top level, Restricted, no owner,
+  viewed by organization owners and changed by no one, and the notes in it are not moved out.
+  Attending members read the notes and not the folder.
 - **Setting.** The Meetings tool's settings decide whether notes are written, not an archive
   setting (Notes D9). A deployment without the artifact store has no Notes (Notes D11) and no
   meetings.
@@ -363,8 +369,8 @@ is kept and shipped to no daemon, so its tools go at the daemon's next spec. A l
 ends as failed with the reason when its agent's spec drops the setting; a Computer's meeting
 also ends when its grant can no longer be renewed. A transcript whose notes can no longer be
 filed stays on the daemon until its session retention deletes it. Meeting notes already
-written are hidden from Notes and stay in the artifact store, in the Notes folder for owners,
-until the switch is on again or an owner deletes them.
+written are hidden from Notes and stay in the artifact store, in the Meeting Notes folder for
+owners, until the switch is on again or an owner deletes them.
 
 ## 9. Risks
 

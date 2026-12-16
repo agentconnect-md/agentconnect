@@ -105,6 +105,7 @@ import {
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
 import { ARTIFACT_KINDS } from '../../artifacts/kind.js'
+import { NOTES_FOLDER_KINDS } from '../../authorization/artifact-policy.js'
 import { MAX_USAGE_WINDOW_DAYS } from '../../persistence/ports.js'
 
 // ── per-resource visibility / sharing (docs/designs/resource-visibility.md) ──
@@ -5914,8 +5915,8 @@ export const ArtifactFolderDto = z.object({
   role: z.enum(['owner', 'editor', 'viewer']).nullable(),
   /** As an artifact's; `link` general access is reserved for the folder's public page and cannot be set yet. */
   sharing: ArtifactSharingDto,
-  /** `notes` for the organization's Notes folder, which can only be viewed: every permission but viewing is false (notes.md D12). */
-  kind: z.enum(['notes']).nullable(),
+  /** `notes` or `meeting-notes` for the organization's Notes or Meeting Notes folder, which can only be viewed: every permission but viewing is false (notes.md D12). */
+  kind: z.enum(NOTES_FOLDER_KINDS).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   permissions: z.object({

@@ -12,11 +12,14 @@ import type {
 import { Prisma } from '../../generated/prisma/client.js'
 import {
   artifactNotesSourceOf,
+  NOTES_FOLDER_NAMES,
+  notesFolderKindOf,
   type ArtifactAudience,
   type ArtifactNotesSource,
   type ArtifactReachSession,
   type ArtifactViewer,
-  type ArtifactVisibility
+  type ArtifactVisibility,
+  type NotesFolderKind
 } from '../../authorization/artifact-policy.js'
 import {
   MAX_FOLDER_DEPTH,
@@ -652,11 +655,11 @@ async function holdSource(tx: PrismaLike, source: ArtifactRevisionKey): Promise<
   return revision?.state === 'ready'
 }
 
-/** The organization's Notes folder, made at its first notes: top level, restricted, owned by its owners (notes.md D12). */
-async function notesFolderId(tx: PrismaLike, orgId: string): Promise<string> {
+/** The organization's notes folder of `kind`, made at its first notes of that kind: top level, restricted, owned by its owners (notes.md D12). */
+async function notesFolderId(tx: PrismaLike, orgId: string, kind: NotesFolderKind): Promise<string> {
   const id = randomUUID()
   const made = await tx.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO "artifact_folder" ("id", "orgId", "name", "kind") VALUES (${id}::uuid, ${orgId}, 'Notes', 'notes')
+    INSERT INTO "artifact_folder" ("id", "orgId", "name", "kind") VALUES (${id}::uuid, ${orgId}, ${NOTES_FOLDER_NAMES[kind]}, ${kind})
     ON CONFLICT ("orgId", "kind") DO NOTHING RETURNING "id"`
   if (made.length > 0) {
     await tx.$executeRaw`
@@ -664,7 +667,7 @@ async function notesFolderId(tx: PrismaLike, orgId: string): Promise<string> {
     return id
   }
   const found = await tx.artifactFolder.findUniqueOrThrow({
-    where: { orgId_kind: { orgId, kind: 'notes' } },
+    where: { orgId_kind: { orgId, kind } },
     select: { id: true }
   })
   return found.id
@@ -818,7 +821,7 @@ export class PgArtifactRepo implements ArtifactRepo {
           ? {
               ...notesWhere(artifact.notesSource),
               notesKind: artifact.notesSource.kind,
-              folderId: await notesFolderId(tx, artifact.orgId),
+              folderId: await notesFolderId(tx, artifact.orgId, notesFolderKindOf(artifact.notesSource)),
               ...(artifact.notesMembers?.length
                 ? { notesMembers: { create: [...new Set(artifact.notesMembers)].map((userId) => ({ userId })) } }
                 : {})

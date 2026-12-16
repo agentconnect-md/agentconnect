@@ -42,7 +42,7 @@ export interface OwnSharing {
   externalProvider: string | null
   externalScopeId: string | null
   entries: readonly ArtifactAccessEntry[]
-  /** The Notes folder, kept by the product: it can be viewed and nothing else (notes.md D12). */
+  /** A notes folder, kept by the product: it can be viewed and nothing else (notes.md D12). */
   fixed?: boolean
   /** Identities that view this object and nothing more: a meeting's notes members (meeting-notetaker.md §6); never inherited. */
   readers?: readonly string[]

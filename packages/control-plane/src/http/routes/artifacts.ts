@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { orgOf, ctxOf } from '../rbac.js'
-import { isArtifactOwner, type ArtifactViewer } from '../../authorization/artifact-policy.js'
+import { isArtifactOwner, isNotesFolderKind, type ArtifactViewer } from '../../authorization/artifact-policy.js'
 import {
   ArtifactPermission,
   MAX_FOLDER_DEPTH,
@@ -484,7 +484,7 @@ export function artifactRoutes(deps: HttpDeps) {
           setEditorsCanShare: can(ArtifactPermission.SetEditorsCanShare, artifact, viewer),
           delete: can(ArtifactPermission.Delete, artifact, viewer),
           moderateLinks: can(ArtifactPermission.ModerateLink, artifact, viewer),
-          // Notes stay in the Notes folder they are filed into (notes.md D12).
+          // Notes stay in the notes folder they are filed into (notes.md D12).
           move: artifact.notesSource == null && can(ArtifactPermission.Move, artifact, viewer),
           // Notes change only through their notes run (notes.md §5).
           restore: artifact.notesSource == null && can(ArtifactPermission.Update, artifact, viewer)
@@ -645,7 +645,7 @@ export function artifactRoutes(deps: HttpDeps) {
         viewerIsOwner: isArtifactOwner(folder, viewer.identitySet),
         role: artifactRoleOf(sharingOf(folder), viewer),
         sharing: await sharingDto(req, folder, viewer, owner, members, agents),
-        kind: folder.kind === 'notes' ? ('notes' as const) : null,
+        kind: isNotesFolderKind(folder.kind) ? folder.kind : null,
         createdAt: folder.createdAt.toISOString(),
         updatedAt: folder.updatedAt.toISOString(),
         permissions: {
@@ -1979,7 +1979,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Move an artifact into a folder or out of one',
           description:
-            'Moves the artifact into `folderId` (or back to its owner’s top level when `folderId` is null) and returns who loses access: any People with access entry, general access tier, or folder owner from a folder the artifact leaves that is not still granted at least the same role on the artifact or destination. A real move clears the item’s General access override and standalone links, inheriting the destination’s effective tier, role and scope, or becoming Restricted at root. A same-parent move changes nothing. Direct named entries and ownership remain unchanged. Moving requires edit permission on both ends — the caller must be able to move the artifact (owner or editor, including via a parent folder) and edit the destination. Pass `dryRun: true` to check permissions and preview `losesAccess` without moving. Notes stay in the Notes folder and cannot be moved. Returns the `getArtifact` body after the move while the caller can still view the artifact. Returns 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` (`item` or `destination`), 404 when the caller cannot view the artifact or destination folder, or 409 `ARTIFACT_NOTES_NOT_MOVABLE`.',
+            'Moves the artifact into `folderId` (or back to its owner’s top level when `folderId` is null) and returns who loses access: any People with access entry, general access tier, or folder owner from a folder the artifact leaves that is not still granted at least the same role on the artifact or destination. A real move clears the item’s General access override and standalone links, inheriting the destination’s effective tier, role and scope, or becoming Restricted at root. A same-parent move changes nothing. Direct named entries and ownership remain unchanged. Moving requires edit permission on both ends — the caller must be able to move the artifact (owner or editor, including via a parent folder) and edit the destination. Pass `dryRun: true` to check permissions and preview `losesAccess` without moving. Notes stay in the Notes or Meeting Notes folder they are filed into and cannot be moved. Returns the `getArtifact` body after the move while the caller can still view the artifact. Returns 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` (`item` or `destination`), 404 when the caller cannot view the artifact or destination folder, or 409 `ARTIFACT_NOTES_NOT_MOVABLE`.',
           operationId: 'moveArtifact',
           params: ArtifactParams,
           body: MoveArtifactBody,
@@ -1997,7 +1997,7 @@ export function artifactRoutes(deps: HttpDeps) {
             error: 'Conflict',
             statusCode: 409,
             code: 'ARTIFACT_NOTES_NOT_MOVABLE',
-            message: 'notes stay in the Notes folder'
+            message: 'notes stay in their notes folder'
           })
         }
         const destination = await moveDestination(req, req.body.folderId)

@@ -9,7 +9,7 @@ import {
   type ArtifactSharing,
   type OwnSharing
 } from '../authorization/artifact-roles.js'
-import type { ArtifactViewer } from '../authorization/artifact-policy.js'
+import { isNotesFolderKind, type ArtifactViewer } from '../authorization/artifact-policy.js'
 import type { ArtifactFolderSharingRecord, ArtifactRecord } from '../persistence/ports.js'
 
 /** A scope or an agent whose answer a viewer of the artifact needs, in the session access resolver's terms. */
@@ -37,7 +37,7 @@ function ownSharingOf(record: OwnSharingRecord, ownerIsMember?: boolean): OwnSha
     externalProvider: record.generalAccessProvider ?? record.externalProvider,
     externalScopeId: record.generalAccessScopeId ?? record.externalScopeId,
     entries: record.accessEntries,
-    ...(record.kind === 'notes' ? { fixed: true } : {})
+    ...(isNotesFolderKind(record.kind) ? { fixed: true } : {})
   }
 }
 

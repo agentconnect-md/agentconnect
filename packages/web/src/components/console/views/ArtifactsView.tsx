@@ -454,8 +454,8 @@ function ArtifactListBody({
     const items: RowMenuItem[] = here
       ? []
       : [{ key: 'open', label: t('actions.open'), icon: 'folder-open', href: folderHref(target.id) }]
-    // The product keeps the Notes folder, so it offers only a link to it (notes.md D12).
-    if (target.kind === 'notes') {
+    // The product keeps the Notes and Meeting Notes folders, so each offers only a link to it (notes.md D12).
+    if (target.kind) {
       items.push({
         key: 'copyLink',
         label: tf('actions.copyLink'),

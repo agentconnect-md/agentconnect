@@ -5701,7 +5701,7 @@ model ArtifactFolder {
   // Creation conversation provenance; inherited General access has its own effective scope (D53).
   externalProvider      String?
   externalScopeId       String?               @db.Uuid
-  // `notes` for the organization's one folder that notes are filed into (notes.md D12); null for every other folder.
+  // `notes` or `meeting-notes` for the organization's one folder of each that notes are filed into (notes.md D12); null for every other folder.
   kind                  String?
   createdAt             DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime              @default(now()) @db.Timestamptz(3)
