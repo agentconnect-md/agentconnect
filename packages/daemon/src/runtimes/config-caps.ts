@@ -30,7 +30,7 @@ export interface ConfigCaps {
   efforts: EffortOption[]
   /** The effort the runtime defaulted the current model to. */
   defaultEffort?: string
-  /** Whether a model_config (fast-mode) toggle exists for the current model. */
+  /** Whether a fast-mode toggle exists for the current model. */
   fastMode: boolean
   /** Runtime-level permission modes (category "mode"), model-independent. */
   permissionModes?: PermissionModeOption[]
@@ -64,6 +64,17 @@ function configChoice(v: SelectValue) {
   }
 }
 
+// Recent adapters separate speed from other model settings such as Claude's Ultracode.
+export function fastModeSelect(options: SessionConfigOption[]) {
+  const opt = selectFor(options, 'speed') ?? selectFor(options, 'model_config')
+  if (!opt || opt.id === 'ultracode') return undefined
+  const values = flatValues(opt).map((o) => o.value)
+  const enabled = values.includes('fast') ? 'fast' : 'on'
+  if (!values.includes(enabled) || !values.includes('off')) return undefined
+  const current = opt.currentValue === enabled || opt.currentValue === 'ultrafast'
+  return { configId: opt.id, enabled, current }
+}
+
 /** Report-time Claude augmentation over EffortOption entries: appends the
  *  daemon-side synthetic levels (max/ultracode) the live-session pickers offer,
  *  via the same shared core, so cache stays raw and both surfaces agree. An
@@ -84,10 +95,8 @@ export function capsFromConfigOptions(options: SessionConfigOption[]): ConfigCap
   const efforts = effort ? flatValues(effort).map(configChoice) : []
   const defaultEffort = effort?.currentValue
 
-  // Availability is presence: the fast toggle option only exists once a
-  // fast-capable model is selected (select on most agents, boolean when the
-  // client negotiated the capability).
-  const fastMode = options.some((o) => o.category === 'model_config')
+  const fastMode =
+    !!fastModeSelect(options) || options.some((o) => o.category === 'model_config' && o.type === 'boolean')
 
   const mode = selectFor(options, 'mode')
   const permissionModes = mode ? flatValues(mode).map(configChoice) : undefined
