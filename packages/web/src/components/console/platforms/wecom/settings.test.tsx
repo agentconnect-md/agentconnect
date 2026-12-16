@@ -294,6 +294,7 @@ describe('WeCom conversation archive settings', () => {
     await click(buttonWith('Save', host))
     await click(buttonWith('Connect'))
     expect(fieldError()).toBe('This archive server address is not allowed.')
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('This archive server address is not allowed.')
     expect(addressInput().getAttribute('aria-invalid')).toBe('true')
     expect(tokenInput().value).toBe('')
 
@@ -536,6 +537,7 @@ describe('WeCom app settings', () => {
     await type(secretInput(), 'secret-placeholder')
     await click(buttonWith('Save', host))
     expect(fieldError()).toBe('Enter the app secret again for this enterprise ID.')
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Enter the app secret again for this enterprise ID.')
   })
 
   it('removes the credential after the owner confirms', async () => {

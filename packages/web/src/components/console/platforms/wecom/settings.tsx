@@ -266,7 +266,7 @@ function ArchiveForm({
         }}
       >
         <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
-          <Field label={t('address')} error={fieldError?.field === 'address' ? fieldError.text : null}>
+          <Field label={t('address')} error={fieldError?.field === 'address' && <Alert>{fieldError.text}</Alert>}>
             {(control) => (
               <input
                 {...control}
@@ -284,7 +284,7 @@ function ArchiveForm({
               />
             )}
           </Field>
-          <Field label={t('token')} error={fieldError?.field === 'token' ? fieldError.text : null}>
+          <Field label={t('token')} error={fieldError?.field === 'token' && <Alert>{fieldError.text}</Alert>}>
             {(control) => (
               <input
                 {...control}
@@ -565,7 +565,7 @@ function AppForm({
               />
             )}
           </Field>
-          <Field label={t('secret')} error={secretError}>
+          <Field label={t('secret')} error={secretError && <Alert>{secretError}</Alert>}>
             {(control) => (
               <input
                 {...control}
@@ -673,6 +673,11 @@ export function WeComAgentCardSettings({ integration, padX }: { integration: Int
       <WeComAdvancedSettings botId={integration.botId} />
     </div>
   )
+}
+
+// These errors arrive only after Save, so they are announced as they appear.
+function Alert({ children }: { children: ReactNode }) {
+  return <span role="alert">{children}</span>
 }
 
 function Value({
