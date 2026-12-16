@@ -4445,9 +4445,9 @@
       "close": "关闭",
       "share": "分享",
       "addPeople": "添加成员",
-      "peopleWithAccess": "有权限的人",
+      "peopleWithAccess": "有权访问的人",
       "orgOwners": "组织所有者",
-      "alwaysHaveAccess": "始终有权限",
+      "alwaysHaveAccess": "始终有权访问",
       "you": "{name}（你）",
       "remove": "移除 {name}",
       "generalAccess": "常规访问权限",
@@ -4457,9 +4457,9 @@
         "title": "在聊天中",
         "about": "关于“在聊天中”",
         "tooltip": "此 Agent 在被添加进的频道或聊天中回复谁。",
-        "tooltipExample": "例如在 #support 中：回复 #support 里的所有人（包括访客），或仅回复有权限的人。",
+        "tooltipExample": "例如在 #support 中：回复 #support 里的所有人（包括访客），或仅回复有权访问的人。",
         "conversation": "对话中的所有人",
-        "restricted": "仅有权限的人"
+        "restricted": "仅有权访问的人"
       },
       "copyLink": "复制链接",
       "copied": "已复制",
