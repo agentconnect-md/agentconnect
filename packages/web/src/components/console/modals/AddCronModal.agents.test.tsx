@@ -3,6 +3,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { CronDto } from '@/lib/api'
 
 const agent = (id: string, canEdit: boolean) => ({
   id,
@@ -44,12 +45,46 @@ afterEach(async () => {
   root = undefined
 })
 
-it('offers only the agents this person may edit', async () => {
+async function open(cron?: CronDto) {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  await act(async () => root!.render(<AddCronModal onClose={() => undefined} />))
-  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!
+  await act(async () => root!.render(<AddCronModal cron={cron ?? null} onClose={() => undefined} />))
+}
+
+it('offers only the agents this person may edit', async () => {
+  await open()
+  const select = host!.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!
   expect([...select.options].map((o) => o.value)).toEqual(['acme-editor'])
   expect(select.value).toBe('acme-editor')
+})
+
+it('keeps an edited schedule on its own agent even when that agent is not one this person may edit', async () => {
+  await open({
+    id: 'cron-1',
+    orgId: 'org-1',
+    agentId: 'acme-chat',
+    name: 'Weekly digest',
+    schedule: '0 9 * * 1',
+    timezone: 'UTC',
+    targetPlatform: 'slack',
+    targetChannel: null,
+    targetIntegrationId: null,
+    trigger: 'Post the weekly digest',
+    enabled: true,
+    until: null,
+    lastRunAt: null,
+    createdBy: null,
+    createdAt: '2026-01-01T00:00:00Z',
+    lastModifiedBy: null,
+    lastModifiedAt: '2026-01-01T00:00:00Z',
+    visibility: 'org',
+    sharedWith: [],
+    canEdit: true,
+    canManageSharing: true
+  })
+  const select = host!.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!
+  expect([...select.options].map((o) => o.value)).toEqual(['acme-editor', 'acme-chat'])
+  expect(select.value).toBe('acme-chat')
+  expect(select.parentElement?.textContent).toContain('acme-chat')
 })

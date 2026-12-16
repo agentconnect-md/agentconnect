@@ -111,8 +111,10 @@ export default function AddCronModal({
   const unnamedLabel = useUnnamedLabel()
   const { agents, integrations, saveCron, saveSharing } = useConsoleData()
   const { me } = useProfile()
-  // Only real agents this person may edit can own a cron: a mock one is on no daemon, and the CP refuses the rest.
-  const realAgents = agents.filter((a) => !a.name.startsWith(MOCK_PREFIX) && a.canEdit)
+  // Real agents this person may edit can own a cron, and an edited cron keeps its own agent on the list.
+  const realAgents = agents.filter(
+    (a) => !a.name.startsWith(MOCK_PREFIX) && (a.canEdit || (!!cron?.agentId && a.id === cron.agentId))
+  )
 
   const [name, setName] = useState(prefill?.name ?? cron?.name ?? '')
   const [agentId, setAgentId] = useState(cron?.agentId ?? prefill?.agentId ?? realAgents[0]?.id ?? '')
