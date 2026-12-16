@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { CHUNK_MS, meetingAudioReply } from '../src/audio.js'
 import { joinMeeting } from '../src/join.js'
 import {
-  PAGE_AUDIO_SCRIPT,
+  PAGE_AUDIO_FUNCTION,
+  PAGE_AUDIO_PEERS_MS,
   PageAudioSession,
   PageAudioWatch,
-  pageAudioTake,
   readAudioTaken,
   type PageAudioChunk
 } from '../src/page-audio.js'
@@ -15,22 +15,20 @@ import { box, EPOCH, FakeClock, FakeLauncher, seededRng, type FakePage, type Sce
 
 interface Track {
   id: string
-  label: string
+  kind: 'audio' | 'video'
   readyState: 'live' | 'ended'
 }
 
-// The page's media as the script sees it: elements whose srcObject holds audio tracks, and a recorder per chunk.
-function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number } = {}) {
+// The page as the function sees it: peer connections whose receivers hold tracks, and a recorder per chunk.
+function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number; failConnect?: () => boolean } = {}) {
   let now = EPOCH
-  const elements: { srcObject: unknown }[] = []
+  const peers: { getReceivers(): { track: Track | null }[] }[] = []
   const connected: string[] = []
+  const players: { muted: boolean; tracks: string[]; played: boolean }[] = []
   const recorders: { started: number; stopped: boolean }[] = []
   let state = 'suspended'
   class FakeMediaStream {
     constructor(readonly tracks: Track[]) {}
-    getAudioTracks(): Track[] {
-      return this.tracks
-    }
   }
   class FakeAudioContext {
     get state(): string {
@@ -44,7 +42,21 @@ function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number
       return { stream: { mixed: true } }
     }
     createMediaStreamSource(stream: FakeMediaStream) {
-      return { connect: () => connected.push(stream.tracks[0]!.id) }
+      return {
+        connect: () => {
+          if (options.failConnect?.()) throw new Error('InvalidStateError')
+          connected.push(stream.tracks[0]!.id)
+        }
+      }
+    }
+  }
+  class FakeAudio {
+    muted = false
+    played = false
+    srcObject: FakeMediaStream | null = null
+    play(): Promise<void> {
+      players.push({ muted: this.muted, tracks: this.srcObject?.tracks.map((t) => t.id) ?? [], played: true })
+      return Promise.resolve()
     }
   }
   class FakeMediaRecorder {
@@ -72,30 +84,35 @@ function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number
     }
   }
   const context = createContext({
-    ...(options.media === false ? {} : { AudioContext: FakeAudioContext, MediaRecorder: FakeMediaRecorder }),
+    ...(options.media === false
+      ? {}
+      : { AudioContext: FakeAudioContext, MediaRecorder: FakeMediaRecorder, Audio: FakeAudio }),
     MediaStream: FakeMediaStream,
     Blob,
     Promise,
     btoa,
     String,
-    document: { querySelectorAll: (selector: string) => (selector === 'audio, video' ? elements : []) },
     Date: { now: () => now }
   })
-  // Reads are seconds apart in a call: the page's pending callbacks settle before each one.
-  const run = async (source: string): Promise<unknown> => {
+  const fn = runInContext(`(${PAGE_AUDIO_FUNCTION})`, context) as (peers: unknown, flush: boolean) => Promise<unknown>
+  // The holder DevTools keeps between calls.
+  const holder = {}
+  // Calls are seconds apart in a call: the page's pending callbacks settle before each one.
+  const call = async (flush = false, withPeers = true): Promise<unknown> => {
     await new Promise((resolve) => setImmediate(resolve))
-    return JSON.parse(JSON.stringify((await runInContext(source, context)) ?? null))
+    return JSON.parse(JSON.stringify((await fn.call(holder, withPeers ? peers : null, flush)) ?? null))
   }
   return {
     at: (ms: number) => (now = EPOCH + ms),
-    play: (...tracks: Track[]) => elements.push({ srcObject: new FakeMediaStream(tracks) }),
+    connect: (...tracks: (Track | null)[]) => peers.push({ getReceivers: () => tracks.map((track) => ({ track })) }),
     connected,
+    players,
     recorders,
-    run
+    call
   }
 }
 
-const track = (id: string, label = id, readyState: Track['readyState'] = 'live'): Track => ({ id, label, readyState })
+const audio = (id: string, readyState: Track['readyState'] = 'live'): Track => ({ id, kind: 'audio', readyState })
 
 interface Taken {
   chunks: { startedAt: number; durationMs: number; data: string }[]
@@ -104,45 +121,69 @@ interface Taken {
   error: string
 }
 
-describe('the in-page audio script (meeting-notetaker.md §4.3)', () => {
-  it('parses as plain JavaScript, and installs once', async () => {
-    expect(() => new Script(PAGE_AUDIO_SCRIPT)).not.toThrow()
-    const page = sandbox()
-    expect(await page.run(PAGE_AUDIO_SCRIPT)).toBe(true)
-    expect(await page.run(PAGE_AUDIO_SCRIPT)).toBe(true)
+describe('the in-page audio function (meeting-notetaker.md §4.3)', () => {
+  it('parses as a plain function declaration', () => {
+    expect(() => new Script(`(${PAGE_AUDIO_FUNCTION})`)).not.toThrow()
   })
 
   it('answers false in a page without AudioContext or MediaRecorder', async () => {
-    expect(await sandbox({ media: false }).run(PAGE_AUDIO_SCRIPT)).toBe(false)
+    expect(await sandbox({ media: false }).call()).toBe(false)
   })
 
-  it("mixes every live remote track once, never the fake microphone's or an ended one", async () => {
+  it("mixes each live remote audio track of the page's peer connections once, never video or an ended track", async () => {
     const page = sandbox()
-    await page.run(PAGE_AUDIO_SCRIPT)
-    page.play(track('a'), track('mic', 'Fake Default Audio Input'))
-    page.play(track('a'), track('gone', 'gone', 'ended'))
-    const first = (await page.run(pageAudioTake(false))) as Taken
-    page.play(track('b'))
-    const second = (await page.run(pageAudioTake(false))) as Taken
+    page.connect(audio('a'), { id: 'v', kind: 'video', readyState: 'live' }, null, audio('gone', 'ended'))
+    const first = (await page.call()) as Taken
+    page.connect(audio('a'), audio('b'))
+    const second = (await page.call()) as Taken
+    const kept = (await page.call(false, false)) as Taken
     expect(page.connected).toEqual(['a', 'b'])
-    expect([first.tracks, second.tracks]).toEqual([1, 2])
+    // Each one also plays in a muted element of its own, without which Chrome hands Web Audio silence.
+    expect(page.players).toEqual([
+      { muted: true, tracks: ['a'], played: true },
+      { muted: true, tracks: ['b'], played: true }
+    ])
+    expect([first.tracks, second.tracks, kept.tracks]).toEqual([1, 2, 2])
     expect(second.state).toBe('running')
+  })
+
+  it('tries a track that failed to connect again at the next lookup, and records nothing until one connects', async () => {
+    let fail = true
+    const page = sandbox({ failConnect: () => fail })
+    page.connect(audio('a'))
+    const failed = (await page.call()) as Taken
+    expect([failed.tracks, failed.error, page.recorders.length, page.players.length]).toEqual([
+      0,
+      'InvalidStateError',
+      0,
+      0
+    ])
+    fail = false
+    const retried = (await page.call()) as Taken
+    expect([retried.tracks, page.connected, page.recorders.length, page.players.length]).toEqual([1, ['a'], 1, 1])
+  })
+
+  it('starts no recorder before a track, so no chunk is a header without audio', async () => {
+    const page = sandbox()
+    await page.call()
+    page.at(CHUNK_MS * 2)
+    expect(((await page.call()) as Taken).chunks).toEqual([])
+    expect(page.recorders).toEqual([])
   })
 
   it('cuts a standalone file per chunk once it is long enough, and a flush ends with the last one', async () => {
     const page = sandbox()
-    await page.run(PAGE_AUDIO_SCRIPT)
-    page.play(track('a'))
-    expect(((await page.run(pageAudioTake(false))) as Taken).chunks).toEqual([])
+    page.connect(audio('a'))
+    expect(((await page.call()) as Taken).chunks).toEqual([])
     page.at(CHUNK_MS - 1)
-    expect(((await page.run(pageAudioTake(false))) as Taken).chunks).toEqual([])
+    expect(((await page.call()) as Taken).chunks).toEqual([])
     page.at(CHUNK_MS)
-    await page.run(pageAudioTake(false))
+    await page.call()
     page.at(CHUNK_MS + 2000)
-    const cut = (await page.run(pageAudioTake(false))) as Taken
+    const cut = (await page.call()) as Taken
     expect(cut.chunks).toEqual([{ startedAt: EPOCH, durationMs: CHUNK_MS, data: btoa('webm-1') }])
     page.at(CHUNK_MS + 4000)
-    const last = (await page.run(pageAudioTake(true))) as Taken
+    const last = (await page.call(true)) as Taken
     expect(last.chunks).toEqual([{ startedAt: EPOCH + CHUNK_MS, durationMs: 4000, data: btoa('webm-2') }])
     expect(page.recorders.map((r) => r.stopped)).toEqual([true, true])
   })
@@ -151,13 +192,12 @@ describe('the in-page audio script (meeting-notetaker.md §4.3)', () => {
 describe('a leave right after a cut', () => {
   it('waits for the slower earlier chunk, and keeps the chunks in recording order', async () => {
     const page = sandbox({ stopDelayMs: (n) => (n === 1 ? 50 : 0) })
-    await page.run(PAGE_AUDIO_SCRIPT)
-    page.play(track('a'))
-    await page.run(pageAudioTake(false))
+    page.connect(audio('a'))
+    await page.call()
     page.at(CHUNK_MS)
-    await page.run(pageAudioTake(false))
+    await page.call()
     page.at(CHUNK_MS + 1)
-    const last = (await page.run(pageAudioTake(true))) as Taken
+    const last = (await page.call(true)) as Taken
     expect(last.chunks.map((chunk) => [chunk.startedAt, chunk.data])).toEqual([
       [EPOCH, btoa('webm-1')],
       [EPOCH + CHUNK_MS, btoa('webm-2')]
@@ -189,59 +229,78 @@ describe('readAudioTaken', () => {
   })
 })
 
-// A page whose isolated world answers installs and reads as the test says.
-function fakeWorld(answers: (expression: string) => unknown): { page: MeetPage; scripts: string[] } {
-  const scripts: string[] = []
+// A page whose own world answers the join's calls as the test says.
+function fakeWorld(answers: (args: readonly unknown[], peers: boolean) => unknown) {
+  const calls: { flush: unknown; peers: boolean }[] = []
   const page = {
-    evaluateIsolated: async (expression: string) => {
-      scripts.push(expression)
-      return answers(expression)
+    callWithPeers: async (_fn: string, args: readonly unknown[], peers: boolean) => {
+      calls.push({ flush: args[0], peers })
+      return answers(args, peers)
     }
   } as unknown as MeetPage
-  return { page, scripts }
+  return { page, calls }
 }
 
+const taken = (data: string, tracks = 1) => ({
+  chunks: [{ startedAt: EPOCH, durationMs: 10, data: btoa(data) }],
+  tracks,
+  state: 'running',
+  error: ''
+})
+
 describe('PageAudioWatch', () => {
-  it('installs once, hands each chunk over, logs the first tracks, and installs again after a reload', async () => {
-    const chunks: PageAudioChunk[] = []
+  it('looks the peers up until a track is heard, then every PAGE_AUDIO_PEERS_MS, and flushes as the call ends', async () => {
+    let now = EPOCH
+    let tracks = 0
+    const chunks: string[] = []
     const events: string[] = []
-    let gone = false
-    const { page, scripts } = fakeWorld((expression) => {
-      if (expression === PAGE_AUDIO_SCRIPT) return true
-      if (gone) return null
-      const flush = expression.includes('take(true)')
-      return {
-        chunks: [{ startedAt: EPOCH, durationMs: 10, data: btoa(flush ? 'last' : 'x') }],
-        tracks: 1,
-        state: 'running',
-        error: ''
-      }
-    })
+    const { page, calls } = fakeWorld((args) => taken(args[0] ? 'last' : 'x', tracks))
     const watch = new PageAudioWatch(page, {
-      deliver: (chunk) => chunks.push(chunk),
-      log: (event) => events.push(event)
+      deliver: (chunk) => chunks.push(chunk.data.toString()),
+      log: (event) => events.push(event),
+      now: () => now
     })
     await watch.tick()
+    tracks = 2
+    now += 1000
     await watch.tick()
-    gone = true
+    now += 1000
     await watch.tick()
-    gone = false
+    now += PAGE_AUDIO_PEERS_MS
     await watch.tick()
     await watch.finish()
-    expect(scripts.filter((script) => script === PAGE_AUDIO_SCRIPT)).toHaveLength(2)
-    expect(chunks.map((chunk) => chunk.data.toString())).toEqual(['x', 'x', 'x', 'last'])
+    expect(calls).toEqual([
+      { flush: false, peers: true },
+      { flush: false, peers: true },
+      { flush: false, peers: false },
+      { flush: false, peers: true },
+      { flush: true, peers: false }
+    ])
+    expect(chunks).toEqual(['x', 'x', 'x', 'x', 'last'])
     expect(events).toEqual(['page-audio-on'])
   })
 
-  it('logs once that the page cannot record, and keeps trying', async () => {
+  it('logs once that the page cannot record, and stops asking', async () => {
     const events: string[] = []
-    const { page, scripts } = fakeWorld(() => false)
+    const { page, calls } = fakeWorld(() => false)
     const watch = new PageAudioWatch(page, { deliver: () => undefined, log: (event) => events.push(event) })
     await watch.tick()
     await watch.tick()
     await watch.finish()
     expect(events).toEqual(['page-audio-unavailable'])
-    expect(scripts).toEqual([PAGE_AUDIO_SCRIPT, PAGE_AUDIO_SCRIPT])
+    expect(calls).toHaveLength(1)
+  })
+
+  it('passes over a failed call and logs a new page error once', async () => {
+    const events: string[] = []
+    let answer: unknown = null
+    const { page } = fakeWorld(() => answer)
+    const watch = new PageAudioWatch(page, { deliver: () => undefined, log: (event) => events.push(event) })
+    await watch.tick()
+    answer = { chunks: [], tracks: 1, state: 'running', error: 'NotSupportedError' }
+    await watch.tick()
+    await watch.tick()
+    expect(events).toEqual(['page-audio-on', 'page-audio-error'])
   })
 })
 
@@ -266,19 +325,21 @@ describe('PageAudioSession', () => {
 })
 
 describe('a join that records in the page', () => {
-  it('records from the first in-call tick and hands over the last chunk as it leaves', async () => {
+  it('starts recording before it reports the call, and hands over the last chunk as it leaves', async () => {
     const scenes: Scenes = {
       call: { text: 'Meeting details', controls: [{ label: 'Leave call', text: 'call_end', rect: box() }] }
     }
     const clock = new FakeClock()
     const launcher = new FakeLauncher(clock, () => ({ scenes, start: 'call' }))
     const chunks: PageAudioChunk[] = []
+    const order: string[] = []
     const join = joinMeeting({
       code: 'abc-defg-hij',
       displayName: 'Notetaker',
       launcher,
       clock,
       rng: seededRng(5),
+      onStatus: (status) => order.push(status.state),
       onAudio: (chunk) => chunks.push(chunk)
     })
     const page = await new Promise<FakePage>((resolve) => {
@@ -286,9 +347,9 @@ describe('a join that records in the page', () => {
       poll()
     })
     let reads = 0
-    page.isolated = (expression) => {
-      if (expression === PAGE_AUDIO_SCRIPT) return true
-      const flush = expression.includes('take(true)')
+    page.peerCall = (args) => {
+      order.push('audio')
+      const flush = args[0] === true
       const data = btoa(flush ? 'last' : `chunk-${++reads}`)
       return {
         chunks: flush || reads % 5 === 0 ? [{ startedAt: clock.now(), durationMs: CHUNK_MS, data }] : [],
@@ -299,8 +360,9 @@ describe('a join that records in the page', () => {
     }
     while (clock.now() < EPOCH + 30_000) await new Promise((resolve) => setImmediate(resolve))
     expect((await join.leave()).detail).toBe('left the call')
+    expect(order.indexOf('audio')).toBeLessThan(order.indexOf('in_call'))
     expect(chunks.length).toBeGreaterThan(1)
     expect(chunks.at(-1)!.data.toString()).toBe('last')
-    expect(page.isolatedScripts.at(-1)).toBe(pageAudioTake(true))
+    expect(page.peerCalls.at(-1)!.args).toEqual([true])
   })
 })

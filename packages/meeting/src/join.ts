@@ -437,6 +437,16 @@ class JoinRunner implements MeetingJoin {
   // In the call: watch for its end, dismiss prompts, drift now and then, read captions, and leave on request (§4.3).
   private async inCall(page: MeetPage, hand: HumanInput): Promise<Outcome> {
     const joinedAt = this.clock.now()
+    const onAudio = this.options.onAudio
+    const audio = onAudio
+      ? new PageAudioWatch(page, {
+          deliver: onAudio,
+          log: (event, fields) => this.log(event, fields),
+          now: () => this.clock.now()
+        })
+      : undefined
+    // Recording starts before the chat notice and captions take the page.
+    await audio?.tick()
     this.update({ state: 'in_call', joinedAt: this.iso(joinedAt), detail: undefined })
     this.log('in-call')
     const onCaptions = this.options.onCaptions
@@ -455,10 +465,6 @@ class JoinRunner implements MeetingJoin {
         await hand.type('c')
       }
     }
-    const onAudio = this.options.onAudio
-    const audio = onAudio
-      ? new PageAudioWatch(page, { deliver: onAudio, log: (event, fields) => this.log(event, fields) })
-      : undefined
     // The blocks still on screen and the last audio are handed over before the page goes.
     const finishing = async (): Promise<void> => {
       await captions?.finish().catch(() => undefined)

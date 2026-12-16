@@ -76,10 +76,10 @@ export {
 } from './audio.js'
 export {
   PAGE_AUDIO_MIME,
-  PAGE_AUDIO_SCRIPT,
+  PAGE_AUDIO_FUNCTION,
+  PAGE_AUDIO_PEERS_MS,
   PageAudioSession,
   PageAudioWatch,
-  pageAudioTake,
   readAudioTaken,
   type PageAudioChunk
 } from './page-audio.js'

@@ -86,3 +86,79 @@ describe('CdpMeetPage', () => {
     expect(() => new Script(controlAtScript(1, 2))).not.toThrow()
   })
 })
+
+describe('a call into the page with its peer connections', () => {
+  const attached = () => {
+    let holders = 0
+    let gone = false
+    let lookupFails = false
+    const { sent, fake } = transport(({ method, params }) => {
+      if (method === 'Target.getTargets') return { targetInfos: [{ targetId: 'p1', type: 'page' }] }
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' }
+      if (method === 'Runtime.evaluate')
+        return params.expression === '({})'
+          ? { result: { objectId: `holder-${++holders}` } }
+          : { result: { objectId: 'proto' } }
+      if (method === 'Runtime.queryObjects') {
+        if (lookupFails) throw new Error('heap busy')
+        return { objects: { objectId: 'peers' } }
+      }
+      if (method === 'Runtime.callFunctionOn') {
+        if (gone) throw new Error('Could not find object with given id')
+        return { result: { value: { on: params.objectId, args: params.arguments } } }
+      }
+      return {}
+    })
+    return {
+      sent,
+      fake,
+      navigate: () => (gone = true),
+      settle: () => (gone = false),
+      failLookup: (fail: boolean) => (lookupFails = fail)
+    }
+  }
+
+  it('keeps one holder only DevTools references, finds the peers on the heap, and releases them after each call', async () => {
+    const t = attached()
+    const page = await CdpMeetPage.attach(t.fake)
+    expect(await page.callWithPeers('function (peers, flush) {}', [false], true)).toEqual({
+      on: 'holder-1',
+      args: [{ objectId: 'peers' }, { value: false }]
+    })
+    expect(await page.callWithPeers('function (peers, flush) {}', [true], false)).toEqual({
+      on: 'holder-1',
+      args: [{ value: null }, { value: true }]
+    })
+    const methods = t.sent.filter((entry) => entry.sessionId === 's1').map((entry) => entry.method)
+    expect(methods).toEqual([
+      'Runtime.evaluate',
+      'Runtime.evaluate',
+      'Runtime.queryObjects',
+      'Runtime.callFunctionOn',
+      'Runtime.releaseObjectGroup',
+      'Runtime.callFunctionOn'
+    ])
+    const groups = t.sent.flatMap((entry) => (entry.params.objectGroup ? [entry.params.objectGroup] : []))
+    expect(groups).toEqual([
+      'agentconnect-meeting',
+      'agentconnect-meeting-peers',
+      'agentconnect-meeting-peers',
+      'agentconnect-meeting-peers'
+    ])
+  })
+
+  it('carries on without new peers when the lookup fails, and starts a new holder after a navigation', async () => {
+    const t = attached()
+    const page = await CdpMeetPage.attach(t.fake)
+    t.failLookup(true)
+    expect(await page.callWithPeers('function () {}', [false], true)).toEqual({
+      on: 'holder-1',
+      args: [{ value: null }, { value: false }]
+    })
+    t.failLookup(false)
+    t.navigate()
+    expect(await page.callWithPeers('function () {}', [false], false)).toBeNull()
+    t.settle()
+    expect(await page.callWithPeers('function () {}', [false], false)).toMatchObject({ on: 'holder-2' })
+  })
+})

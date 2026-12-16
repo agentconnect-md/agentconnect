@@ -1,4 +1,4 @@
-// The call's audio recorded inside the meeting page (meeting-notetaker.md §4.3): Meet's remote streams mixed and cut into standalone webm/Opus files.
+// The call's audio recorded inside the meeting page (meeting-notetaker.md §4.3): the remote tracks of its RTCPeerConnections, mixed and cut into standalone webm/Opus files.
 import type { MeetingCaption } from '@agentconnect.md/protocol'
 import { CHUNK_MS, ChunkStore, HeldCaptions, type AudioRead, type MeetingAudioSession } from './audio.js'
 import type { CaptionBatch } from './captions.js'
@@ -19,36 +19,56 @@ const QUEUE_MAX = 30
 // A chunk larger than this is not audio the recorder made.
 export const PAGE_AUDIO_CHUNK_MAX = 4 * 1024 * 1024
 
-// In-page source text, not a serialised function, for the same reason as page.ts.
-export const PAGE_AUDIO_SCRIPT = String.raw`(() => {
-  if (globalThis.__acAudio) return true;
+// How often the page's peer connections are looked up again for tracks added since.
+export const PAGE_AUDIO_PEERS_MS = 10_000
+
+// A function declaration as source text, for the same reason as page.ts; `this` is a holder the join keeps, `peers` the page's RTCPeerConnections or null.
+export const PAGE_AUDIO_FUNCTION = String.raw`async function (peers, flush) {
   if (typeof AudioContext !== 'function' || typeof MediaRecorder !== 'function') return false;
   const CHUNK_MS = ${CHUNK_MS}, BITS = ${BITS_PER_SECOND}, QUEUE_MAX = ${QUEUE_MAX};
-  const ctx = new AudioContext();
-  const mix = ctx.createMediaStreamDestination();
-  const tapped = new Set();
-  const queue = [];
-  let recorder = null, error = '';
-  // Every live remote audio track Meet plays, from its media elements; the fake microphone's track is never one of them.
-  const tap = () => {
-    for (const el of document.querySelectorAll('audio, video')) {
-      const stream = el.srcObject;
-      if (!stream || typeof stream.getAudioTracks !== 'function') continue;
-      for (const track of stream.getAudioTracks()) {
-        if (tapped.has(track.id) || track.readyState !== 'live' || /fake/i.test(track.label)) continue;
-        tapped.add(track.id);
-        try { ctx.createMediaStreamSource(new MediaStream([track])).connect(mix); } catch (e) { error = String((e && e.message) || e); }
+  const message = (e) => String((e && e.message) || e);
+  if (!this.audio) {
+    const ctx = new AudioContext();
+    this.audio = { ctx, mix: ctx.createMediaStreamDestination(), tapped: new Set(), players: [], queue: [], recorder: null, stopped: Promise.resolve(), error: '' };
+  }
+  const s = this.audio;
+  // Every live remote audio track the call receives; Meet plays them without media elements.
+  for (const pc of peers || []) {
+    let receivers = [];
+    try { receivers = pc.getReceivers(); } catch (e) { continue; }
+    for (const r of receivers) {
+      const track = r && r.track;
+      if (!track || track.kind !== 'audio' || track.readyState !== 'live' || s.tapped.has(track.id)) continue;
+      // Counted only once connected, so a failed one is tried again at the next lookup.
+      let player = null;
+      try {
+        const stream = new MediaStream([track]);
+        s.ctx.createMediaStreamSource(stream).connect(s.mix);
+        // Chrome feeds a remote track to Web Audio only while a media element plays it: a muted one of our own, in no document.
+        if (typeof Audio === 'function') {
+          player = new Audio();
+          player.muted = true;
+          player.srcObject = stream;
+          const played = player.play();
+          if (played && played.catch) played.catch((e) => { s.error = message(e); });
+          s.players.push(player);
+        }
+        s.tapped.add(track.id);
+      } catch (e) {
+        s.error = message(e);
+        if (player) { try { player.srcObject = null; } catch (_) {} s.players = s.players.filter((p) => p !== player); }
       }
     }
-  };
+  }
+  if (s.ctx.state === 'suspended') s.ctx.resume().catch(() => {});
   const base64 = (bytes) => {
-    let s = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    return btoa(s);
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(out);
   };
   // A recorder per chunk, so every chunk is a whole file with its own header.
   const start = () => {
-    const r = new MediaRecorder(mix.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: BITS });
+    const r = new MediaRecorder(s.mix.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: BITS });
     const parts = [];
     const at = Date.now();
     const done = new Promise((resolve) => {
@@ -57,44 +77,31 @@ export const PAGE_AUDIO_SCRIPT = String.raw`(() => {
         const ms = Date.now() - at;
         new Blob(parts, { type: 'audio/webm' }).arrayBuffer().then(
           (buf) => resolve(buf.byteLength ? { startedAt: at, durationMs: ms, data: base64(new Uint8Array(buf)) } : null),
-          (e) => { error = String((e && e.message) || e); resolve(null); }
+          (e) => { s.error = message(e); resolve(null); }
         );
       };
     });
     r.start();
-    recorder = { r, at, done };
+    s.recorder = { r, at, done };
   };
   // Stopped chunks queue in recording order, and a flush waits for every stop before it.
-  let stopped = Promise.resolve();
   const stop = () => {
-    const current = recorder;
-    recorder = null;
-    if (!current) return stopped;
-    try { current.r.stop(); } catch (e) { return stopped; }
-    stopped = stopped.then(() => current.done).then((chunk) => {
-      if (chunk) queue.push(chunk);
-      if (queue.length > QUEUE_MAX) queue.shift();
+    const current = s.recorder;
+    s.recorder = null;
+    if (!current) return s.stopped;
+    try { current.r.stop(); } catch (e) { return s.stopped; }
+    s.stopped = s.stopped.then(() => current.done).then((chunk) => {
+      if (chunk) s.queue.push(chunk);
+      if (s.queue.length > QUEUE_MAX) s.queue.shift();
     });
-    return stopped;
+    return s.stopped;
   };
-  // Each read finds new tracks and cuts the chunk once it is long enough; a flush ends the recording with its last chunk.
-  globalThis.__acAudio = {
-    take(flush) {
-      tap();
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      const out = () => ({ chunks: queue.splice(0), tracks: tapped.size, state: ctx.state, error });
-      if (flush) return stop().then(out);
-      if (!recorder) start();
-      else if (Date.now() - recorder.at >= CHUNK_MS) { stop(); start(); }
-      return out();
-    }
-  };
-  return true;
-})()`
-
-/** The expression that reads the recorded chunks; `flush` stops the recorder and waits for its last chunk. */
-export const pageAudioTake = (flush: boolean): string =>
-  `globalThis.__acAudio ? globalThis.__acAudio.take(${flush ? 'true' : 'false'}) : null`
+  // Recording starts with the first track, so no chunk is a header without audio.
+  if (flush) await stop();
+  else if (!s.recorder) { if (s.tapped.size) start(); }
+  else if (Date.now() - s.recorder.at >= CHUNK_MS) { stop(); start(); }
+  return { chunks: s.queue.splice(0), tracks: s.tapped.size, state: s.ctx.state, error: s.error };
+}`
 
 interface Taken {
   chunks: { startedAt: number; durationMs: number; data: string }[]
@@ -105,7 +112,7 @@ interface Taken {
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
-/** What one read answered, checked; null when the recorder is gone (the world went with a reload). */
+/** What one call answered, checked; null when it failed, e.g. with a navigation. */
 export function readAudioTaken(value: unknown): { chunks: PageAudioChunk[]; tracks: number; error: string } | null {
   const taken = value as Partial<Taken> | null
   if (!taken || typeof taken !== 'object' || !Array.isArray(taken.chunks)) return null
@@ -136,31 +143,23 @@ export function readAudioTaken(value: unknown): { chunks: PageAudioChunk[]; trac
 
 /** Records the call in the page from the first in-call tick and hands each chunk over; its failures are logged only. */
 export class PageAudioWatch {
-  private injected = false
   private unsupported = false
   private heard = false
   private lastError = ''
+  private peersAt: number | undefined
 
   constructor(
     private readonly page: MeetPage,
     private readonly options: {
       deliver: (chunk: PageAudioChunk) => void
       log: (event: string, fields?: Record<string, unknown>) => void
+      now?: () => number
     }
   ) {}
 
   /** One in-call tick, inside the join's exclusive page work; a failure here never ends the call. */
   async tick(): Promise<void> {
     try {
-      if (!this.injected) {
-        const installed = await this.page.evaluateIsolated(PAGE_AUDIO_SCRIPT)
-        this.injected = installed === true
-        if (installed === false && !this.unsupported) {
-          this.unsupported = true
-          this.options.log('page-audio-unavailable', { why: 'no AudioContext or MediaRecorder in the page' })
-        }
-        if (!this.injected) return
-      }
       await this.take(false)
     } catch (error) {
       this.options.log('page-audio-error', { message: error instanceof Error ? error.message : String(error) })
@@ -169,16 +168,23 @@ export class PageAudioWatch {
 
   /** The last read as the call ends: the recorder stops and its last chunk is handed over. */
   async finish(): Promise<void> {
-    if (this.injected) await this.take(true)
+    await this.take(true)
   }
 
   private async take(flush: boolean): Promise<void> {
-    const read = readAudioTaken(await this.page.evaluateIsolated(pageAudioTake(flush)))
-    if (!read) {
-      // The world went with a reload; the next tick records again.
-      this.injected = false
+    if (this.unsupported) return
+    const now = (this.options.now ?? Date.now)()
+    // The peers are looked up until a track is heard, then every PAGE_AUDIO_PEERS_MS for new ones.
+    const peers = !this.heard || this.peersAt === undefined || now - this.peersAt >= PAGE_AUDIO_PEERS_MS
+    if (peers) this.peersAt = now
+    const value = await this.page.callWithPeers(PAGE_AUDIO_FUNCTION, [flush], peers)
+    if (value === false) {
+      this.unsupported = true
+      this.options.log('page-audio-unavailable', { why: 'no AudioContext or MediaRecorder in the page' })
       return
     }
+    const read = readAudioTaken(value)
+    if (!read) return
     if (read.tracks > 0 && !this.heard) {
       this.heard = true
       this.options.log('page-audio-on', { tracks: read.tracks })

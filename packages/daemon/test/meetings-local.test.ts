@@ -245,6 +245,18 @@ describe('a join this daemon runs', () => {
     expect(local.status(ID)).toMatchObject({ state: 'failed', reason: 'daemon_stopped' })
   })
 
+  it("keeps what the page's recording and captions found at info, and the join's other steps at debug", () => {
+    const { local, joins, lines } = host()
+    local.begin(startArgs())
+    joins[0]!.options.log?.('page-audio-on', { tracks: 4 })
+    joins[0]!.options.log?.('captions-on')
+    joins[0]!.options.log?.('dismissed', { overlay: 'Got it' })
+    expect(lines.filter((line) => line.includes(ID))).toEqual([
+      `meetings: ${ID} page-audio-on {"tracks":4}`,
+      `meetings: ${ID} captions-on {}`
+    ])
+  })
+
   it('refuses a meeting past the cap of four, and one the daemon cannot join', async () => {
     const { local, joins } = host()
     const ids = [1, 2, 3, 4, 5].map((n) => `0000aaaa-0000-4000-8000-00000000000${n}`)
