@@ -29,11 +29,11 @@ import {
   type McpHeaderInput,
   type ConnectorAuthDefinition
 } from '@/lib/api'
-import { credentialFieldsFor, initialAuthType, type CredentialField } from '@/lib/connectors'
+import { credentialFieldsFor, initialAuthType } from '@/lib/connectors'
 import { MCP_OAUTH_MESSAGE, MCP_OAUTH_RETURN_PATH, isMcpOauthResult } from '@/lib/mcp-provider-oauth'
 import { VisibilityField, VisibilityValue, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { ProviderMark, ToolTile, ToolTileGrid, useConnectorIcons } from '@/components/console/ToolTile'
-import { ConnectorsModal } from '@/components/console/ConnectorsModal'
+import { ConnectorsModal, CredentialInput } from '@/components/console/ConnectorsModal'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -1019,7 +1019,7 @@ export function EditConnectorModal({ provider, onClose }: { provider: McpProvide
               ) : (
                 <div className="flex flex-col gap-[12px]">
                   {fields.map((f) => (
-                    <ConnectorCredentialInput
+                    <CredentialInput
                       key={f.key}
                       field={f}
                       value={values[f.key] ?? ''}
@@ -1053,45 +1053,6 @@ export function EditConnectorModal({ provider, onClose }: { provider: McpProvide
         </Button>
       </div>
     </>
-  )
-}
-
-// One credential field for the connector credential form (mirrors ConnectorsModal's CredentialInput).
-function ConnectorCredentialInput({
-  field,
-  value,
-  onChange
-}: {
-  field: CredentialField
-  value: string
-  onChange: (value: string) => void
-}) {
-  return (
-    <label className="fld">
-      <span className="fldlbl">{field.label}</span>
-      {field.inputType === 'textarea' || field.inputType === 'json' ? (
-        <textarea
-          className="inp mn min-h-24 resize-y text-xs leading-relaxed"
-          value={value}
-          placeholder={field.placeholder}
-          onChange={(e) => onChange(e.target.value)}
-          spellCheck={false}
-        />
-      ) : (
-        <input
-          className="inp"
-          type={field.secret ? 'password' : 'text'}
-          placeholder={field.placeholder}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      )}
-      {field.description && (
-        <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-          {field.description}
-        </span>
-      )}
-    </label>
   )
 }
 

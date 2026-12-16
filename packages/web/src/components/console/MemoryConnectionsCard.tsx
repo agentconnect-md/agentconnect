@@ -3,6 +3,7 @@
 // External-memory administration on Knowledge (memory-evolution.md §3.3.1, §6): one row per connection, details on demand.
 
 import { Segmented } from '@/components/ui/Segmented'
+import { Field } from '@/components/ui/Field'
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -695,16 +696,17 @@ function SettingsEditor({
   if (mode.kind === 'hidden') return null
   if (mode.kind === 'json') {
     return (
-      <label className="fld">
-        <span className="fldlbl">{t('settingsJson')}</span>
-        <textarea
-          className="inp mn min-h-[120px] resize-y"
-          spellCheck={false}
-          value={jsonText}
-          onChange={(event) => onJsonText(event.target.value)}
-        />
-        <span className="text-[11px] text-(--text-tertiary)">{t('settingsHint')}</span>
-      </label>
+      <Field label={t('settingsJson')} hint={t('settingsHint')}>
+        {(control) => (
+          <textarea
+            {...control}
+            className="inp mn min-h-[120px] resize-y"
+            spellCheck={false}
+            value={jsonText}
+            onChange={(event) => onJsonText(event.target.value)}
+          />
+        )}
+      </Field>
     )
   }
   return (
@@ -732,28 +734,29 @@ function SettingsEditor({
           )
         }
         return (
-          <label key={field.name} className="fld">
-            <span className="fldlbl">{field.required ? `${field.label} *` : field.label}</span>
-            {field.kind === 'enum' ? (
-              <select className="inp" value={text} onChange={(event) => set(event.target.value)}>
-                <option value="">{t('notSet')}</option>
-                {field.options.map((option) => (
-                  <option key={option.key} value={option.key}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                className={field.kind === 'number' ? 'inp mn' : 'inp'}
-                type={field.kind === 'number' ? 'number' : 'text'}
-                step={field.kind === 'number' ? (field.integer ? 1 : 'any') : undefined}
-                value={text}
-                onChange={(event) => set(event.target.value)}
-              />
-            )}
-            {field.description && <span className="text-[11px] text-(--text-tertiary)">{field.description}</span>}
-          </label>
+          <Field key={field.name} label={field.required ? `${field.label} *` : field.label} hint={field.description}>
+            {(control) =>
+              field.kind === 'enum' ? (
+                <select {...control} className="inp" value={text} onChange={(event) => set(event.target.value)}>
+                  <option value="">{t('notSet')}</option>
+                  {field.options.map((option) => (
+                    <option key={option.key} value={option.key}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  {...control}
+                  className={field.kind === 'number' ? 'inp mn' : 'inp'}
+                  type={field.kind === 'number' ? 'number' : 'text'}
+                  step={field.kind === 'number' ? (field.integer ? 1 : 'any') : undefined}
+                  value={text}
+                  onChange={(event) => set(event.target.value)}
+                />
+              )
+            }
+          </Field>
         )
       })}
     </div>
@@ -926,16 +929,17 @@ function CreateMemoryConnectionModal({
                 </div>
               </div>
               {transport === 'stdio' ? (
-                <label className="fld">
-                  <span className="fldlbl">{t('commandName')}</span>
-                  <input
-                    className="inp mn"
-                    placeholder={t('commandReferencePlaceholder')}
-                    value={commandRef}
-                    onChange={(event) => setCommandRef(event.target.value)}
-                  />
-                  <span className="text-[11px] text-(--text-tertiary)">{t('commandHint')}</span>
-                </label>
+                <Field label={t('commandName')} hint={t('commandHint')}>
+                  {(control) => (
+                    <input
+                      {...control}
+                      className="inp mn"
+                      placeholder={t('commandReferencePlaceholder')}
+                      value={commandRef}
+                      onChange={(event) => setCommandRef(event.target.value)}
+                    />
+                  )}
+                </Field>
               ) : (
                 <label className="fld">
                   <span className="fldlbl">{t('pluginUrl')}</span>
@@ -960,16 +964,17 @@ function CreateMemoryConnectionModal({
                   {t('advanced')}
                 </button>
                 {advanced && (
-                  <label className="fld">
-                    <span className="fldlbl">{t('manifestDigest')}</span>
-                    <input
-                      className="inp mn"
-                      placeholder={t('digestPlaceholder')}
-                      value={manifestDigest}
-                      onChange={(event) => setManifestDigest(event.target.value)}
-                    />
-                    <span className="text-[11px] text-(--text-tertiary)">{t('manifestDigestHint')}</span>
-                  </label>
+                  <Field label={t('manifestDigest')} hint={t('manifestDigestHint')}>
+                    {(control) => (
+                      <input
+                        {...control}
+                        className="inp mn"
+                        placeholder={t('digestPlaceholder')}
+                        value={manifestDigest}
+                        onChange={(event) => setManifestDigest(event.target.value)}
+                      />
+                    )}
+                  </Field>
                 )}
               </div>
             </>

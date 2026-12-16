@@ -2,12 +2,13 @@
 
 // The organization's one Azure DevOps connection and the repositories in use under it (azure-devops-integration.md §3.2, §5, §8).
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { SQUARE_MARK_FILL_PCT } from '@/components/mark-box'
 import { AzureDevOpsMark, LoadingState } from '@/components/marks'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
+import { Field } from '@/components/ui/Field'
 import { CODE_HOST_PROJECTION } from '@/lib/code-hosts'
 import { docsPageUrl } from '@/lib/help-links'
 import { useOrgs } from '@/lib/org-context'
@@ -277,42 +278,54 @@ export default function AzureDevOpsCard({ canWrite }: { canWrite: boolean }) {
       {enabled === true && canWrite && connection === null && panel === 'own' && (
         <div data-azure-devops-own-app="" className="border-b border-(--border-subtle) px-4 py-[13px]">
           <div className="grid grid-cols-1 gap-3 desktop:grid-cols-2">
-            <OwnField label={t('fields.organization')}>
-              <input
-                className="inp mn font-mono text-[12.5px]"
-                autoComplete="off"
-                placeholder="example-org"
-                value={draft.organization}
-                onChange={(event) => setDraft({ ...draft, organization: event.target.value })}
-              />
-            </OwnField>
-            <OwnField label={t('fields.tenantId')}>
-              <input
-                className="inp mn font-mono text-[12.5px]"
-                autoComplete="off"
-                placeholder="00000000-0000-0000-0000-000000000000"
-                value={draft.tenantId}
-                onChange={(event) => setDraft({ ...draft, tenantId: event.target.value })}
-              />
-            </OwnField>
-            <OwnField label={t('fields.clientId')}>
-              <input
-                className="inp mn font-mono text-[12.5px]"
-                autoComplete="off"
-                placeholder="00000000-0000-0000-0000-000000000000"
-                value={draft.clientId}
-                onChange={(event) => setDraft({ ...draft, clientId: event.target.value })}
-              />
-            </OwnField>
-            <OwnField label={t('fields.clientSecret')}>
-              <input
-                className="inp mn font-mono text-[12.5px]"
-                type="password"
-                autoComplete="new-password"
-                value={draft.clientSecret}
-                onChange={(event) => setDraft({ ...draft, clientSecret: event.target.value })}
-              />
-            </OwnField>
+            <Field label={t('fields.organization')}>
+              {(control) => (
+                <input
+                  {...control}
+                  className="inp mn font-mono text-[12.5px]"
+                  autoComplete="off"
+                  placeholder="example-org"
+                  value={draft.organization}
+                  onChange={(event) => setDraft({ ...draft, organization: event.target.value })}
+                />
+              )}
+            </Field>
+            <Field label={t('fields.tenantId')}>
+              {(control) => (
+                <input
+                  {...control}
+                  className="inp mn font-mono text-[12.5px]"
+                  autoComplete="off"
+                  placeholder="00000000-0000-0000-0000-000000000000"
+                  value={draft.tenantId}
+                  onChange={(event) => setDraft({ ...draft, tenantId: event.target.value })}
+                />
+              )}
+            </Field>
+            <Field label={t('fields.clientId')}>
+              {(control) => (
+                <input
+                  {...control}
+                  className="inp mn font-mono text-[12.5px]"
+                  autoComplete="off"
+                  placeholder="00000000-0000-0000-0000-000000000000"
+                  value={draft.clientId}
+                  onChange={(event) => setDraft({ ...draft, clientId: event.target.value })}
+                />
+              )}
+            </Field>
+            <Field label={t('fields.clientSecret')}>
+              {(control) => (
+                <input
+                  {...control}
+                  className="inp mn font-mono text-[12.5px]"
+                  type="password"
+                  autoComplete="new-password"
+                  value={draft.clientSecret}
+                  onChange={(event) => setDraft({ ...draft, clientSecret: event.target.value })}
+                />
+              )}
+            </Field>
           </div>
           <div className="mt-[10px] flex items-start gap-[6px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
             <Icon name="users" size={13} className="mt-[2px] flex-none" />
@@ -415,15 +428,18 @@ export default function AzureDevOpsCard({ canWrite }: { canWrite: boolean }) {
           )}
           {canWrite && panel === 'secret' && own && (
             <div data-azure-devops-secret="" className="border-b border-(--border-subtle) px-4 py-[13px]">
-              <OwnField label={t('fields.newClientSecret')}>
-                <input
-                  className="inp mn font-mono text-[12.5px]"
-                  type="password"
-                  autoComplete="new-password"
-                  value={secret}
-                  onChange={(event) => setSecret(event.target.value)}
-                />
-              </OwnField>
+              <Field label={t('fields.newClientSecret')}>
+                {(control) => (
+                  <input
+                    {...control}
+                    className="inp mn font-mono text-[12.5px]"
+                    type="password"
+                    autoComplete="new-password"
+                    value={secret}
+                    onChange={(event) => setSecret(event.target.value)}
+                  />
+                )}
+              </Field>
               <div className="mt-3 flex flex-wrap items-center gap-[10px]">
                 <Button
                   size="sm"
@@ -647,14 +663,5 @@ function RepositoryRow({
         )}
       </span>
     </div>
-  )
-}
-
-function OwnField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="fld">
-      <span className="fldlbl">{label}</span>
-      {children}
-    </label>
   )
 }

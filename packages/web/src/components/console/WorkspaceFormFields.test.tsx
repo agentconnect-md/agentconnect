@@ -9,6 +9,7 @@ import {
   GithubPrivateReposNotice,
   GithubRepositoryField,
   GithubRepositoryOption,
+  GitUrlTileFields,
   RepositoryAccessField,
   WorkspaceModeField
 } from './WorkspaceFormFields'
@@ -51,6 +52,29 @@ describe('WorkspaceFormFields', () => {
     expect(link?.textContent).toBe('Link your GitHub profile')
     expect(link?.getAttribute('href')).toBe('/acme/profile#sign-in-methods')
     expect(container?.querySelector('[class*="status-error"]')).toBeNull()
+  })
+
+  it('names the clone URL field by its label alone and describes it with the hint', async () => {
+    await render(
+      <GitUrlTileFields
+        url="ftp://example.test/repo.git"
+        urlHint="Enter a full https:// or ssh:// clone URL."
+        branch=""
+        agentDir=""
+        worktree={false}
+        worktreeLabel="Worktree"
+        onUrlChange={() => undefined}
+        onBranchChange={() => undefined}
+        onAgentDirChange={() => undefined}
+        onWorktreeChange={() => undefined}
+      />
+    )
+
+    const input = container!.querySelector<HTMLInputElement>('input[value="ftp://example.test/repo.git"]')!
+    expect([...(input.labels ?? [])].map((label) => label.textContent)).toEqual(['Clone URL'])
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toBe(
+      'Enter a full https:// or ssh:// clone URL.'
+    )
   })
 
   it('uses one workspace source picker for create and edit flows', async () => {

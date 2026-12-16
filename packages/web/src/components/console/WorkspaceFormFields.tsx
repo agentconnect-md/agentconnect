@@ -1,4 +1,5 @@
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { Field } from '@/components/ui/Field'
 import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -1124,21 +1125,28 @@ export function GitUrlTileFields({
   const t = useTranslations('Integrations.dialog.workspaceFields')
   return (
     <div className="grid grid-cols-1 gap-[14px] desktop:col-span-2 desktop:grid-cols-2 desktop:gap-x-7">
-      <label className="fld desktop:col-span-2">
-        <span className="fldlbl">{t('cloneUrl')}</span>
-        <input
-          className="inp mn font-mono text-[12.5px]"
-          placeholder={t('cloneUrlPlaceholder')}
-          value={url}
-          onChange={(event) => onUrlChange(event.target.value)}
-        />
-        {urlHint && (
-          <span className="mt-[6px] inline-flex items-start gap-[6px] font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-            <Icon name="info" size={13} className="mt-[1px] flex-none" />
-            {urlHint}
-          </span>
+      <Field
+        label={t('cloneUrl')}
+        className="desktop:col-span-2"
+        hint={
+          urlHint && (
+            <span className="inline-flex items-start gap-[6px]">
+              <Icon name="info" size={13} className="mt-[1px] flex-none" />
+              {urlHint}
+            </span>
+          )
+        }
+      >
+        {(control) => (
+          <input
+            {...control}
+            className="inp mn font-mono text-[12.5px]"
+            placeholder={t('cloneUrlPlaceholder')}
+            value={url}
+            onChange={(event) => onUrlChange(event.target.value)}
+          />
         )}
-      </label>
+      </Field>
       <div className="grid grid-cols-1 gap-[14px] desktop:col-span-2 desktop:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px] desktop:gap-x-[14px]">
         <WorkspaceBranchField
           repositorySelected={!!url.trim()}

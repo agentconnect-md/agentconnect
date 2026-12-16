@@ -9,6 +9,7 @@ import { MOCK_MODE } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { Button, Toggle } from '@/components/ui'
+import { Field } from '@/components/ui/Field'
 import {
   clearWeComApp,
   clearWeComArchive,
@@ -266,33 +267,37 @@ function ArchiveForm({
       >
         <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
           <Field label={t('address')} error={fieldError?.field === 'address' ? fieldError.text : null}>
-            <input
-              className={`inp mn ${fieldError?.field === 'address' ? 'border-(--status-error)' : ''}`}
-              type="text"
-              inputMode="url"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              maxLength={1024}
-              placeholder="https://archive.example.test"
-              value={address}
-              aria-invalid={fieldError?.field === 'address' || undefined}
-              onChange={(event) => setAddress(event.target.value)}
-              disabled={busy}
-            />
+            {(control) => (
+              <input
+                {...control}
+                className={`inp mn ${fieldError?.field === 'address' ? 'border-(--status-error)' : ''}`}
+                type="text"
+                inputMode="url"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={1024}
+                placeholder="https://archive.example.test"
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                disabled={busy}
+              />
+            )}
           </Field>
           <Field label={t('token')} error={fieldError?.field === 'token' ? fieldError.text : null}>
-            <input
-              className={`inp mn ${fieldError?.field === 'token' ? 'border-(--status-error)' : ''}`}
-              type="password"
-              autoComplete="new-password"
-              maxLength={1024}
-              placeholder={tokenStored ? t('tokenStored') : saved.tokenSet ? t('tokenAgain') : undefined}
-              value={token}
-              aria-invalid={fieldError?.field === 'token' || undefined}
-              onChange={(event) => setToken(event.target.value)}
-              disabled={busy}
-            />
+            {(control) => (
+              <input
+                {...control}
+                className={`inp mn ${fieldError?.field === 'token' ? 'border-(--status-error)' : ''}`}
+                type="password"
+                autoComplete="new-password"
+                maxLength={1024}
+                placeholder={tokenStored ? t('tokenStored') : saved.tokenSet ? t('tokenAgain') : undefined}
+                value={token}
+                onChange={(event) => setToken(event.target.value)}
+                disabled={busy}
+              />
+            )}
           </Field>
         </div>
         {notes && (
@@ -544,31 +549,36 @@ function AppForm({
         }}
       >
         <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
-          <Field label={t('corpId')} error={null}>
-            <input
-              className="inp mn"
-              type="text"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              maxLength={128}
-              value={corpId}
-              onChange={(event) => setCorpId(event.target.value)}
-              disabled={busy}
-            />
+          <Field label={t('corpId')}>
+            {(control) => (
+              <input
+                {...control}
+                className="inp mn"
+                type="text"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={128}
+                value={corpId}
+                onChange={(event) => setCorpId(event.target.value)}
+                disabled={busy}
+              />
+            )}
           </Field>
           <Field label={t('secret')} error={secretError}>
-            <input
-              className={`inp mn ${secretError ? 'border-(--status-error)' : ''}`}
-              type="password"
-              autoComplete="new-password"
-              maxLength={512}
-              placeholder={secretStored ? t('secretStored') : saved.secretSet ? t('secretAgain') : undefined}
-              value={secret}
-              aria-invalid={secretError ? true : undefined}
-              onChange={(event) => setSecret(event.target.value)}
-              disabled={busy}
-            />
+            {(control) => (
+              <input
+                {...control}
+                className={`inp mn ${secretError ? 'border-(--status-error)' : ''}`}
+                type="password"
+                autoComplete="new-password"
+                maxLength={512}
+                placeholder={secretStored ? t('secretStored') : saved.secretSet ? t('secretAgain') : undefined}
+                value={secret}
+                onChange={(event) => setSecret(event.target.value)}
+                disabled={busy}
+              />
+            )}
           </Field>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -662,20 +672,6 @@ export function WeComAgentCardSettings({ integration, padX }: { integration: Int
     <div className="pt-3" style={{ paddingInline: padX }}>
       <WeComAdvancedSettings botId={integration.botId} />
     </div>
-  )
-}
-
-function Field({ label, error, children }: { label: string; error: string | null; children: ReactNode }) {
-  return (
-    <label className="fld min-w-0">
-      <span className="fldlbl">{label}</span>
-      {children}
-      {error && (
-        <span role="alert" className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--status-error)">
-          {error}
-        </span>
-      )}
-    </label>
   )
 }
 
