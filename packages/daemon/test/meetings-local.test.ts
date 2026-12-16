@@ -1,5 +1,6 @@
 // Meetings joined from the agent's own daemon (meeting-notetaker.md §4.2, §4.3, §5): the probe, the browser and audio it runs, and its lifetime.
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +15,14 @@ import {
 } from '@agentconnect.md/meeting'
 import type { AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../src/assistant/place-access.js'
-import { LocalMeetings, localMeetingSupport, type LocalMeetingAudio, type ProcessPort } from '../src/meetings/local.js'
+import {
+  LocalMeetings,
+  localMeetingSupport,
+  processPort,
+  type LocalMeetingAudio,
+  type ProcessPort,
+  type RunText
+} from '../src/meetings/local.js'
 import { Meetings, type MeetingTranscriptionPort } from '../src/meetings/service.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { openTestStore } from './store-support.js'
@@ -133,7 +141,7 @@ function host(options: { missing?: string; max?: number; proc?: ProcessPort; aud
     pool: () => false,
     log: { info: (m) => lines.push(m), warn: (m) => lines.push(m), debug: () => undefined },
     ...(options.max ? { max: options.max } : {}),
-    proc: options.proc ?? { startTime: (pid) => `start-${pid}`, killGroup: () => undefined },
+    proc: options.proc ?? { startTime: async (pid) => `start-${pid}`, killGroup: async () => undefined },
     join: (joinOptions) => {
       const join = new FakeJoin(joinOptions)
       joins.push(join)
@@ -266,12 +274,16 @@ describe('a join this daemon runs', () => {
       [101, 'start-101'],
       [102, 'start-102']
     ])
-    const proc: ProcessPort = { startTime: (pid) => alive.get(pid), killGroup: (pid) => killed.push(pid) }
+    const proc: ProcessPort = {
+      startTime: async (pid) => alive.get(pid),
+      killGroup: async (pid) => void killed.push(pid)
+    }
     const { local, joins, dataDir } = host({ proc })
     const ledger = () => JSON.parse(readFileSync(join(dataDir, 'meetings', 'children.json'), 'utf8')) as unknown[]
     local.begin(startArgs())
     joins[0]!.options.onChild?.({ kind: 'display', pid: 101 })
     joins[0]!.options.onChild?.({ kind: 'browser', pid: 102 })
+    await flush()
     expect(ledger()).toEqual([
       { meetingId: ID, kind: 'display', pid: 101, start: 'start-101' },
       { meetingId: ID, kind: 'browser', pid: 102, start: 'start-102' }
@@ -284,23 +296,96 @@ describe('a join this daemon runs', () => {
       log: { info: () => undefined, warn: () => undefined, debug: () => undefined },
       proc
     })
-    next.sweep()
+    await next.sweep()
     expect(killed).toEqual([101])
     expect(ledger()).toEqual([])
     // A meeting that ends takes its entries out.
     joins[0]!.options.onChild?.({ kind: 'browser', pid: 101 })
+    await flush()
     expect(ledger()).toHaveLength(3)
     await local.leave(ID)
     expect(ledger()).toEqual([])
   })
 
-  it('sweeps nothing without a ledger', () => {
+  it('sweeps nothing without a ledger', async () => {
     const killed: number[] = []
-    const { local, dataDir } = host({ proc: { startTime: () => 'x', killGroup: (pid) => killed.push(pid) } })
-    local.sweep()
+    const { local, dataDir } = host({
+      proc: { startTime: async () => 'x', killGroup: async (pid) => void killed.push(pid) }
+    })
+    await local.sweep()
     expect(killed).toEqual([])
     expect(existsSync(join(dataDir, 'meetings', 'children.json'))).toBe(false)
   })
+})
+
+describe('the process port of each platform', () => {
+  const runner = (answers: Record<string, string | Error>) => {
+    const calls: string[] = []
+    const run: RunText = async (file, args) => {
+      const call = [file, ...args].join(' ')
+      calls.push(call)
+      const answer = Object.entries(answers).find(([prefix]) => call.startsWith(prefix))?.[1] ?? ''
+      if (answer instanceof Error) throw answer
+      return answer
+    }
+    return { run, calls }
+  }
+
+  it('asks PowerShell for a start time on Windows and stops the whole tree with taskkill', async () => {
+    const { run, calls } = runner({ 'C:\\Windows\\System32\\WindowsPowerShell': '638700000000000000\r\n' })
+    const port = processPort('win32', run, { SystemRoot: 'C:\\Windows' })
+    expect(await port.startTime(4321)).toBe('638700000000000000')
+    await port.killGroup(4321)
+    expect(calls).toEqual([
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -Command (Get-Process -Id 4321 -ErrorAction Stop).StartTime.ToUniversalTime().Ticks',
+      'C:\\Windows\\System32\\taskkill.exe /PID 4321 /T /F'
+    ])
+  })
+
+  it('asks ps on macOS, and reads a process that is gone as undefined', async () => {
+    const { run, calls } = runner({
+      '/bin/ps -o lstart= -p 77': 'Wed Dec 16 06:00:01 2026\n',
+      '/bin/ps': new Error('exit 1')
+    })
+    const port = processPort('darwin', run)
+    expect(await port.startTime(77)).toBe('Wed Dec 16 06:00:01 2026')
+    expect(await port.startTime(78)).toBeUndefined()
+    expect(calls).toHaveLength(2)
+  })
+
+  it("stops a leftover meeting's process tree after a restart, and leaves an unrelated process running", async () => {
+    const idle = () =>
+      spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        detached: process.platform !== 'win32',
+        stdio: 'ignore'
+      })
+    const browser = idle()
+    const unrelated = idle()
+    const exited = new Promise((resolve) => browser.once('exit', resolve))
+    try {
+      const dataDir = scratch()
+      const port = processPort()
+      const start = await port.startTime(browser.pid!)
+      expect(start).toBeTruthy()
+      expect(await port.startTime(browser.pid!)).toBe(start)
+      mkdirSync(join(dataDir, 'meetings'), { recursive: true })
+      writeFileSync(
+        join(dataDir, 'meetings', 'children.json'),
+        JSON.stringify([{ meetingId: ID, kind: 'browser', pid: browser.pid, start }])
+      )
+      const restarted = new LocalMeetings({
+        dataDir: () => dataDir,
+        pool: () => false,
+        log: { info: () => undefined, warn: () => undefined, debug: () => undefined }
+      })
+      await restarted.sweep()
+      await exited
+      expect(await port.startTime(unrelated.pid!)).toBeTruthy()
+    } finally {
+      browser.kill('SIGKILL')
+      unrelated.kill('SIGKILL')
+    }
+  }, 30_000)
 })
 
 describe('the service over a local join', () => {

@@ -1,6 +1,7 @@
 // Meetings joined from this daemon (meeting-notetaker.md §4.2, §4.3, §5): its own Chrome on Xvfb or the desktop, outside the agent's sandbox, recorded in the page.
+import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import {
   PageAudioSession,
   findChrome,
@@ -65,29 +66,78 @@ export interface ChildLedgerEntry {
   start: string
 }
 
-/** Reading and stopping processes by pid (Linux `/proc`); tests pass fakes. */
+/** Reading and stopping processes by pid; tests pass fakes. */
 export interface ProcessPort {
-  startTime(pid: number): string | undefined
-  killGroup(pid: number): void
+  // When the process started, so a reused pid is never taken for it; undefined once it is gone.
+  startTime(pid: number): Promise<string | undefined>
+  // Stops the process and everything it started: its group on POSIX, its tree on Windows.
+  killGroup(pid: number): Promise<void>
 }
 
-export const procPort: ProcessPort = {
-  startTime: (pid) => {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-      // Field 22 (starttime), counted after the command name, which may hold spaces and parentheses.
-      return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
-    } catch {
-      return undefined
-    }
-  },
-  killGroup: (pid) => {
-    try {
-      process.kill(-pid, 'SIGKILL')
-    } catch {
-      // Already gone.
+/** Runs a short command and answers its output. */
+export type RunText = (file: string, args: readonly string[]) => Promise<string>
+
+const runText: RunText = (file, args) =>
+  new Promise((resolve, reject) =>
+    execFile(file, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) =>
+      error ? reject(error) : resolve(String(stdout))
+    )
+  )
+
+const killPosixGroup = async (pid: number): Promise<void> => {
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch {
+    // Already gone.
+  }
+}
+
+const procStartTime = (pid: number): string | undefined => {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    // Field 22 (starttime), counted after the command name, which may hold spaces and parentheses.
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+  } catch {
+    return undefined
+  }
+}
+
+/** The process port of a platform: `/proc` on Linux, `ps` on macOS, PowerShell and `taskkill /T` on Windows. */
+export function processPort(
+  platform: NodeJS.Platform = process.platform,
+  run: RunText = runText,
+  env: NodeJS.ProcessEnv = process.env
+): ProcessPort {
+  const answer = (output: Promise<string>) =>
+    output.then(
+      (text) => text.trim() || undefined,
+      () => undefined
+    )
+  if (platform === 'win32') {
+    const system = win32.join(env.SystemRoot ?? env.windir ?? 'C:\\Windows', 'System32')
+    return {
+      startTime: (pid) =>
+        answer(
+          run(win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`
+          ])
+        ),
+      killGroup: (pid) =>
+        run(win32.join(system, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F']).then(
+          () => undefined,
+          () => undefined
+        )
     }
   }
+  if (platform === 'darwin')
+    return {
+      startTime: (pid) => answer(run('/bin/ps', ['-o', 'lstart=', '-p', String(pid)])),
+      killGroup: killPosixGroup
+    }
+  return { startTime: async (pid) => procStartTime(pid), killGroup: killPosixGroup }
 }
 
 export interface LocalMeetingsDeps {
@@ -122,6 +172,7 @@ export class LocalMeetings implements MeetingLocalPort {
   private support: LocalMeetingSupport | undefined
   private readonly entries = new Map<string, Entry>()
   private ledger: ChildLedgerEntry[] = []
+  private port: ProcessPort | undefined
 
   constructor(private readonly deps: LocalMeetingsDeps) {}
 
@@ -152,17 +203,18 @@ export class LocalMeetings implements MeetingLocalPort {
   }
 
   /** Startup: stop the browsers and displays of meetings a daemon that died left behind (§5 "Lifetime"). */
-  sweep(): void {
+  async sweep(): Promise<void> {
     let leftovers: ChildLedgerEntry[]
     try {
       leftovers = JSON.parse(readFileSync(this.ledgerPath(), 'utf8')) as ChildLedgerEntry[]
     } catch {
       return
     }
-    const proc = this.deps.proc ?? procPort
+    const proc = this.proc()
     for (const child of Array.isArray(leftovers) ? leftovers : []) {
-      if (typeof child?.pid !== 'number' || proc.startTime(child.pid) !== child.start) continue
-      proc.killGroup(child.pid)
+      if (!Number.isSafeInteger(child?.pid) || child.pid <= 0) continue
+      if ((await proc.startTime(child.pid)) !== child.start) continue
+      await proc.killGroup(child.pid)
       this.deps.log.warn(`meetings: stopped the ${child.kind} a stopped daemon left for meeting ${child.meetingId}`)
     }
     this.ledger = []
@@ -270,10 +322,20 @@ export class LocalMeetings implements MeetingLocalPort {
   }
 
   private track(meetingId: string, child: { kind: 'display' | 'browser'; pid: number }): void {
-    const start = (this.deps.proc ?? procPort).startTime(child.pid)
-    if (start === undefined) return
-    this.ledger.push({ meetingId, ...child, start })
-    this.writeLedger()
+    void this.proc()
+      .startTime(child.pid)
+      .then((start) => {
+        // A meeting that ended meanwhile has taken its entries out already.
+        const entry = this.entries.get(meetingId)
+        if (start === undefined || !entry || entry.final) return
+        this.ledger.push({ meetingId, ...child, start })
+        this.writeLedger()
+      })
+  }
+
+  private proc(): ProcessPort {
+    this.port ??= this.deps.proc ?? processPort(this.deps.platform ?? process.platform)
+    return this.port
   }
 
   private untrack(meetingId: string): void {

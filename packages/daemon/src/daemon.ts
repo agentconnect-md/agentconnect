@@ -7334,7 +7334,10 @@ export class Daemon {
   private async replayDurableWork(): Promise<void> {
     await this.replayInbox()
     // Meetings this daemon held when it stopped ended with it (meeting-notetaker.md §5), browsers it started included.
-    if (!this.k8s) this.localMeetings.sweep()
+    if (!this.k8s)
+      await this.localMeetings
+        .sweep()
+        .catch((err) => this.log.warn(`meetings: startup sweep failed: ${formatErr(err)}`))
     await this.meetings
       .recover()
       .catch((err) => this.log.warn(`meetings: startup settlement failed: ${formatErr(err)}`))
