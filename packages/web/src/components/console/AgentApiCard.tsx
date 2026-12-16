@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { ApiProtocolMark, MarkSlot } from '@/components/marks'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { ApiKeyFormModal, MY_KEYS, type ApiKeyOwner } from '@/components/console/ApiKeysCard'
@@ -282,7 +283,6 @@ function QuickstartDialog({
   // Service accounts and their keys are owner-managed, so only an owner is offered them.
   const owner = activeOrg?.role === 'owner'
   const [creating, setCreating] = useState(false)
-  const [copied, setCopied] = useState<string | null>(null)
   const [tab, setTab] = useState<QuickstartTab>('curl')
 
   const { data: accounts } = useSWR<ServiceAccountDto[]>(
@@ -322,15 +322,6 @@ function QuickstartDialog({
   const chatUrl = agentChatUrl(protocol, agent.id, agentApiRelayUrl() ?? (MOCK_MODE ? MOCK_RELAY_URL : undefined))
   const examples = chatUrl ? quickstartExamples(protocol, chatUrl) : null
   const docsUrl = API_PROTOCOLS.find((p) => p.id === protocol)?.docsUrl
-  const copy = async (what: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(what)
-      setTimeout(() => setCopied(null), 1500)
-    } catch {
-      /* clipboard unavailable (insecure context) — the text stays selectable */
-    }
-  }
 
   if (creating) {
     return (
@@ -357,9 +348,7 @@ function QuickstartDialog({
       <span className="mono min-w-0 flex-1 truncate text-[12.5px]" title={url}>
         {url}
       </span>
-      <button className="iconbtn flex-none" title={t('copy')} aria-label={label} onClick={() => void copy(label, url)}>
-        <Icon name={copied === label ? 'check' : 'copy'} size={14} />
-      </button>
+      <CopyButton text={url} ariaLabel={label} title={t('copy')} />
     </div>
   )
 
@@ -399,14 +388,12 @@ function QuickstartDialog({
                   <div key={file} className="flex flex-col gap-2">
                     <div className="flex items-center justify-between">
                       <span className="mono text-[12px] text-(--text-secondary)">{file}</span>
-                      <button
-                        className="iconbtn"
+                      <CopyButton
+                        text={code}
+                        ariaLabel={`${t('copySnippet')}: ${file}`}
                         title={t('copy')}
-                        aria-label={`${t('copySnippet')}: ${file}`}
-                        onClick={() => void copy(file, code)}
-                      >
-                        <Icon name={copied === file ? 'check' : 'copy'} size={14} />
-                      </button>
+                        className="iconbtn"
+                      />
                     </div>
                     <SnippetBlock code={code} file={file} />
                   </div>

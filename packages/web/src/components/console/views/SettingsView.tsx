@@ -17,6 +17,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Avatar, Button, Icon, Toggle } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { AgentIconView, LoadingState, PlatformMark } from '@/components/marks'
 import { withIconUrl } from '@/lib/agent-icon'
 import { AgentIconPicker } from '@/components/console/AgentIconPicker'
@@ -606,12 +607,10 @@ function InviteLinksCard({ orgId }: { orgId: string }) {
   } = useSWR<OrgInviteLinkDto | null>(key, ([, id]) => fetchOrgInviteLink(id as string))
   const [revealed, setRevealed] = useState<{ id: string; url: string } | null>(null)
   const [busy, setBusy] = useState<'generate' | 'revoke' | null>(null)
-  const [copied, setCopied] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
     setRevealed(null)
-    setCopied(false)
     setActionError(null)
   }, [orgId])
 
@@ -622,7 +621,6 @@ function InviteLinksCard({ orgId }: { orgId: string }) {
     if (busy || !canGenerate) return
     setBusy('generate')
     setActionError(null)
-    setCopied(false)
     try {
       const created = await createOrgInviteLink(orgId)
       setRevealed({ id: created.id, url: inviteLinkUrl(created.token, window.location.origin) })
@@ -646,17 +644,6 @@ function InviteLinksCard({ orgId }: { orgId: string }) {
       setActionError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(null)
-    }
-  }
-
-  const copy = async () => {
-    if (!revealed) return
-    try {
-      await navigator.clipboard.writeText(revealed.url)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable — the URL stays visible for manual selection */
     }
   }
 
@@ -731,14 +718,14 @@ function InviteLinksCard({ orgId }: { orgId: string }) {
                 <span className="font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim)">
                   {t('copyOnce')}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void copy()}
+                <CopyButton
+                  key={revealed.url}
+                  text={revealed.url}
+                  label={t('copy')}
+                  copiedLabel={t('copied')}
+                  iconSize={12}
                   className="ml-auto inline-flex cursor-pointer items-center gap-[5px] border-0 bg-transparent font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim)"
-                >
-                  <Icon name={copied ? 'check' : 'copy'} size={12} />
-                  {copied ? t('copied') : t('copy')}
-                </button>
+                />
               </div>
               <div className="break-all px-[14px] py-[13px] font-mono text-[12px] leading-[1.7] text-[#cdd6e0]">
                 {revealed.url}

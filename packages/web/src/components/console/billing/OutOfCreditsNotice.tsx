@@ -2,7 +2,6 @@
 
 // A Cloud turn that failed for lack of credit, drawn as its fixes instead of the raw failure text.
 
-import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -17,6 +16,7 @@ import { hasOwnMachine, type OutOfCreditsContext, type OutOfCreditsOffer } from 
 import { consoleKeys } from '@/lib/swr-keys'
 import { useOptionalModal } from '@/components/console/ModalProvider'
 import { Button, Icon } from '@/components/ui'
+import { useCopy } from '@/lib/use-copy'
 
 /** What a turn's out-of-credits failure can offer this viewer, by CloudCreditGate's Cloud test. */
 export function useOutOfCreditsContext(agent: Agent | undefined): OutOfCreditsContext {
@@ -50,7 +50,7 @@ export function OutOfCreditsNotice({
   const machineReady = !!fleet.data && hasOwnMachine(fleet.data)
   const pathname = usePathname()
   const search = useSearchParams().toString()
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopy()
   const billingHref = orgPath('/billing')
   const move = offer.moveToOwnMachine && agent && modal
   const openMove = () => {
@@ -59,15 +59,7 @@ export function OutOfCreditsNotice({
   const owner = offer.addCredits === 'link'
   const neverFunded = offer.code === 'never_funded'
 
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(new URL(billingHref, window.location.origin).toString())
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1700)
-    } catch {
-      /* clipboard unavailable */
-    }
-  }
+  const copyLink = () => copy(new URL(billingHref, window.location.origin).toString())
 
   return (
     <div

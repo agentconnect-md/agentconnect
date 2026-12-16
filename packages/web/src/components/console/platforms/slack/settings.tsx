@@ -5,6 +5,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import type { BotDto, SlackBotRefreshDto } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
 import type { WebBotSettingsFragments } from '../contract'
@@ -229,18 +230,7 @@ function SlackRefreshNotice({
     scopeFragment
   } = slackRefreshNoticeState(result, { builtin })
   const t = useTranslations('Platforms.slack.settings')
-  const [copied, setCopied] = useState(false)
   const message = builtin && result.authorization === 'invalid' ? t('builtinRejected') : defaultMessage
-  const copyScopes = async () => {
-    if (!scopeFragment) return
-    try {
-      await navigator.clipboard.writeText(scopeFragment)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable (insecure context) — the list stays selectable in the notice */
-    }
-  }
 
   return (
     <div
@@ -264,9 +254,13 @@ function SlackRefreshNotice({
       {(scopeFragment || action) && (
         <span className="flex flex-none items-center gap-3">
           {scopeFragment && (
-            <button type="button" className="lnk border-0 bg-transparent p-0" onClick={() => void copyScopes()}>
-              {copied ? t('copied') : t('copyScopes')}
-            </button>
+            <CopyButton
+              text={scopeFragment}
+              icon={null}
+              label={t('copyScopes')}
+              copiedLabel={t('copied')}
+              className="lnk border-0 bg-transparent p-0"
+            />
           )}
           {action?.label === 'Reinstall workspace' && onReinstall ? (
             <button

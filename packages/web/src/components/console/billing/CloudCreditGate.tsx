@@ -19,6 +19,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { useCardSetupReturn } from '@/lib/use-card-setup-return'
 import { AddCardDialog } from '@/components/console/billing/CardBinding'
 import { Button, Icon } from '@/components/ui'
+import { useCopy } from '@/lib/use-copy'
 
 export function CloudCreditGate({ agent, agentName }: { agent: Agent | undefined; agentName: string }) {
   const t = useTranslations('Billing.gate')
@@ -36,22 +37,14 @@ export function CloudCreditGate({ agent, agentName }: { agent: Agent | undefined
   // Add card returns to this page, so the return is claimed here and the account re-read once it settles.
   const cardReturn = useCardSetupReturn({ orgId, enabled: onCloud, onSaved: () => void account.mutate() })
   const [dialog, setDialog] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopy()
 
   const gate = account.data ? cloudCreditGate(account.data, myRole === 'owner') : null
   if (!onCloud || !orgId || !gate) return null
   const billingHref = orgPath('/billing')
   const checking = cardReturn.state?.phase === 'checking'
 
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(new URL(billingHref, window.location.origin).toString())
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1700)
-    } catch {
-      /* clipboard unavailable */
-    }
-  }
+  const copyLink = () => copy(new URL(billingHref, window.location.origin).toString())
 
   return (
     <div

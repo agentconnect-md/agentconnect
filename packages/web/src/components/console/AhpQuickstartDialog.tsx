@@ -1,8 +1,8 @@
 'use client'
 
-import { useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { Button, Icon } from '@/components/ui'
+import { Button } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { agentLabel, type Agent } from '@/lib/data'
 import { agentApiRelayUrl, agentChatUrl, ahpDeploymentAccess, ahpQuickstart } from '@/lib/agent-api'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
@@ -10,7 +10,6 @@ import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 // AHP uses approved full keys; never list or create chat-only keys for this endpoint.
 export function AhpQuickstartDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) {
   const t = useTranslations('Integrations.api')
-  const [copied, setCopied] = useState(false)
   const url = agentChatUrl('ahp', agent.id, agentApiRelayUrl())
   const example = url ? ahpQuickstart(url) : undefined
   const access = ahpDeploymentAccess()
@@ -30,18 +29,7 @@ export function AhpQuickstartDialog({ agent, onClose }: { agent: Agent; onClose:
           <>
             <div className="flex items-center justify-between">
               <span className="mono text-[12px]">{example.file}</span>
-              <button
-                className="iconbtn"
-                title={t('copySnippet')}
-                onClick={() => {
-                  void navigator.clipboard.writeText(example.code).then(
-                    () => setCopied(true),
-                    () => {}
-                  )
-                }}
-              >
-                <Icon name={copied ? 'check' : 'copy'} size={14} />
-              </button>
+              <CopyButton text={example.code} ariaLabel={t('copySnippet')} className="iconbtn" />
             </div>
             <pre className="overflow-x-auto rounded-md bg-(--surface-sunken) p-3 font-mono text-[12px]">
               <code>{example.code}</code>

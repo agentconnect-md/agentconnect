@@ -12,7 +12,7 @@ import { useDeploymentConfig } from '../deployment-config'
 import { usePublishedFooter, usePublishedIdentityChrome } from '../publish'
 import { googleChatApi } from './api'
 import { useGoogleChatMarketplaceUrl } from './deployment-app'
-import { CopyField } from './fields'
+import { CopyField } from '@/components/console/CopyField'
 import { GoogleChatMark } from './mark'
 import {
   GOOGLE_CHAT_CONFIG_URL,

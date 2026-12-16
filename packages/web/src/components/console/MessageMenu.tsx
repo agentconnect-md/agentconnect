@@ -2,33 +2,26 @@
 
 // The hover menu every message and task card shares: Reply in its thread, Copy of its text and Share, each where it applies.
 
-import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { HOVER_TOOL_BUTTON, HOVER_TOOL_ICON, HoverToolbar } from '@/components/console/HoverToolbar'
 import { ReplyInThreadButton } from '@/components/console/ThreadRootActions'
 
 // Copy for a finished turn's answer: inline under it on a phone, or as an action in its hover menu.
 export function CopyTurnButton({ text, className }: { text: string; className?: string }) {
   const t = useTranslations('Sessions.detail')
-  const [copied, setCopied] = useState(false)
   return (
-    <button
-      type="button"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text)?.catch?.(() => {})
-        setCopied(true)
-        setTimeout(() => setCopied(false), 1600)
-      }}
-      title={copied ? t('copied') : t('copyMessage')}
-      aria-label={copied ? t('copied') : t('copyMessage')}
+    <CopyButton
+      text={text}
+      ariaLabel={t('copyMessage')}
+      copiedLabel={t('copied')}
+      iconSize={className ? HOVER_TOOL_ICON : 12}
       className={
         className ??
         'inline-flex h-[20px] w-[20px] flex-none items-center justify-center rounded-sm border-0 bg-transparent p-0 text-(--text-tertiary) opacity-0 transition-opacity hover:text-(--text-secondary) focus-visible:opacity-100 group-hover/turn:opacity-100 max-desktop:opacity-100'
       }
-    >
-      <Icon name={copied ? 'check' : 'copy'} size={className ? HOVER_TOOL_ICON : 12} />
-    </button>
+    />
   )
 }
 

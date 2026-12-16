@@ -120,7 +120,9 @@
       "delete": "删除",
       "loading": "加载中…",
       "retry": "重试",
-      "close": "关闭"
+      "close": "关闭",
+      "copy": "复制",
+      "copied": "已复制"
     },
     "attachedList": {
       "add": "添加"
@@ -7838,9 +7840,7 @@
         "visibility": "可见性",
         "visibilityValue": "可以使用该应用的人员和群组",
         "commands": "命令",
-        "commandsValue": "名为 /help 的斜杠命令，说明填“Show how to use this app”，命令 ID 填 1（或任意未占用的 ID）",
-        "copy": "复制",
-        "copied": "已复制"
+        "commandsValue": "名为 /help 的斜杠命令，说明填“Show how to use this app”，命令 ID 填 1（或任意未占用的 ID）"
       },
       "credentials": {
         "title": "粘贴应用的凭据",
@@ -7982,8 +7982,6 @@
       },
       "checking": "正在检查当前部署…",
       "relayRequired": "Microsoft Teams 仅支持 HTTPS 回调，需要公开的回调地址。请管理员配置后再连接机器人。",
-      "copy": "复制",
-      "copied": "已复制",
       "register": {
         "title": "注册机器人",
         "open": "打开 Teams 开发人员门户",
@@ -8357,8 +8355,6 @@
       "done": "完成",
       "created": "成员使用登录邮箱发往此地址的邮件将送达该 Agent。",
       "createdAnyone": "任何人发往此地址的邮件都将送达该 Agent。",
-      "copy": "复制",
-      "copied": "已复制",
       "copyAddress": "复制地址",
       "remove": "将移除 <name></name>，其地址会永久停用，之后无法再次分配。",
       "retired": "该地址会永久停用，之后无法再次分配。",

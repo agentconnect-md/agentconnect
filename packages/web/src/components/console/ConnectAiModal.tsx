@@ -13,6 +13,7 @@ import { Dialog } from '@/components/ui/Dialog'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { LogoMark } from '@/components/marks'
 import { mcpEndpointUrl } from '@/lib/endpoints'
 
@@ -121,24 +122,11 @@ function Frame({ on, children }: { on: boolean; children: ReactNode }) {
   )
 }
 
-type CopyTarget = 'url' | 'cli'
-
 export default function ConnectAiModal({ onClose, moreUrl }: { onClose: () => void; moreUrl: string }) {
   const t = useTranslations('Shell.connectAi')
-  const [copied, setCopied] = useState<CopyTarget | null>(null)
   const [keyOpen, setKeyOpen] = useState(false)
   const url = mcpEndpointUrl()
   const cli = `claude mcp add --transport http agentconnect ${url}`
-
-  const copy = async (target: CopyTarget, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(target)
-      setTimeout(() => setCopied(null), 1600)
-    } catch {
-      /* Insecure contexts may deny clipboard access; the text remains selectable. */
-    }
-  }
 
   return (
     <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[520px]" ariaLabel={t('title')}>
@@ -165,14 +153,12 @@ export default function ConnectAiModal({ onClose, moreUrl }: { onClose: () => vo
             <span className="mono min-w-0 flex-1 truncate text-[13px] tracking-[-0.01em] text-(--text-primary) desktop:text-[14px]">
               {url}
             </span>
-            <button
-              type="button"
+            <CopyButton
+              text={url}
+              label={t('copy')}
+              copiedLabel={t('copied')}
               className="iconbtn h-[30px] w-auto gap-[6px] px-[10px] font-sans text-[12px] font-medium leading-normal"
-              onClick={() => void copy('url', url)}
-            >
-              <Icon name={copied === 'url' ? 'check' : 'copy'} size={14} />
-              {copied === 'url' ? t('copied') : t('copy')}
-            </button>
+            />
           </div>
         </div>
 
@@ -195,15 +181,13 @@ export default function ConnectAiModal({ onClose, moreUrl }: { onClose: () => vo
           <div className="flex flex-col gap-[7px]">
             <div className="relative">
               <div className="codedark pr-11">{cli}</div>
-              <button
-                type="button"
+              <CopyButton
+                text={cli}
+                ariaLabel={t('copyCommand')}
+                copiedLabel={t('commandCopied')}
+                iconSize={13}
                 className="absolute top-2 right-2 flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[5px] border border-white/15 bg-white/5 text-[#c9cfd8] transition-colors hover:bg-white/10"
-                title={copied === 'cli' ? t('copied') : t('copyCommand')}
-                aria-label={copied === 'cli' ? t('commandCopied') : t('copyCommand')}
-                onClick={() => void copy('cli', cli)}
-              >
-                <Icon name={copied === 'cli' ? 'check' : 'copy'} size={13} />
-              </button>
+              />
             </div>
             <span className="font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
               {t('signInHint')}

@@ -1,8 +1,8 @@
 // No 'use client' here: rendered only by ModalProvider (the client boundary).
 
-import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { npxCommand } from '@/lib/npx'
 import { DialogHeader } from '@/components/ui/Dialog'
 
@@ -33,21 +33,10 @@ export function runtimeLoginCommand(runtimeId: string): string {
  */
 export default function RuntimeLoginModal({ target, onClose }: { target: RuntimeLoginTarget; onClose: () => void }) {
   const t = useTranslations('Daemons.runtimeLogin')
-  const [copied, setCopied] = useState(false)
   const label = target.runtimeLabel || target.runtimeId
   const command = runtimeLoginCommand(target.runtimeId)
   const hosts = target.daemonNames && target.daemonNames.length > 1 ? target.daemonNames : undefined
   const hostName = target.daemonName ?? hosts?.join(', ')
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable (insecure context) — the text is still selectable */
-    }
-  }
 
   return (
     <>
@@ -70,14 +59,13 @@ export default function RuntimeLoginModal({ target, onClose }: { target: Runtime
             <span className="font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim)">
               {hostName ? t('terminal', { daemon: hostName }) : t('daemonTerminal')}
             </span>
-            <button
-              type="button"
-              onClick={copy}
+            <CopyButton
+              text={command}
+              label={t('copy')}
+              copiedLabel={t('copied')}
+              iconSize={12}
               className="ml-auto inline-flex cursor-pointer items-center gap-[5px] border-0 bg-transparent font-mono text-[11px] font-medium leading-normal text-(--text-inverse-dim)"
-            >
-              <Icon name={copied ? 'check' : 'copy'} size={12} />
-              {copied ? t('copied') : t('copy')}
-            </button>
+            />
           </div>
           <div className="break-all px-[14px] py-[13px] font-mono text-[12px] leading-[1.7] text-[#cdd6e0]">
             <span className="text-(--magenta-300)">$</span> {command}

@@ -2,9 +2,9 @@
 
 // What Jev actually returned for one evaluation: the distribution, the trigger marks, usage, and the raw JSON (decisions.md §9.5).
 
-import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { CopyButton } from '@/components/ui/CopyButton'
 import { answerParts, latencyText } from '@/lib/decisions/evaluations'
 import { distributionRows, modelLine, prettyJson, type DistributionRow } from '@/lib/decisions/model-result'
 import type {
@@ -70,7 +70,6 @@ function Bar({ row, note }: { row: DistributionRow; note?: string }) {
 
 function RawBlock({ label, raw }: { label: string; raw: DecisionRawJson | null }) {
   const t = useTranslations('Decisions.evaluations.model')
-  const [copied, setCopied] = useState(false)
   if (!raw)
     return (
       <div className="flex items-baseline justify-between gap-3 font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
@@ -78,15 +77,6 @@ function RawBlock({ label, raw }: { label: string; raw: DecisionRawJson | null }
         <span>{t('rawMissing')}</span>
       </div>
     )
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(raw.text)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      setCopied(false)
-    }
-  }
   return (
     <details className="group rounded-md border border-(--border-subtle)">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-[11px] [&::-webkit-details-marker]:hidden py-[7px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary) hover:bg-(--surface-hover)">
@@ -102,10 +92,13 @@ function RawBlock({ label, raw }: { label: string; raw: DecisionRawJson | null }
           <span className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
             {raw.truncated ? t('rawTruncated', { count: raw.text.length }) : ''}
           </span>
-          <button type="button" className="lnk gap-[5px] text-[11.5px] font-medium" onClick={() => void copy()}>
-            <Icon name={copied ? 'check' : 'copy'} size={12} />
-            {copied ? t('copied') : t('copy')}
-          </button>
+          <CopyButton
+            text={raw.text}
+            label={t('copy')}
+            copiedLabel={t('copied')}
+            iconSize={12}
+            className="lnk gap-[5px] text-[11.5px] font-medium"
+          />
         </div>
         <pre className="mono m-0 max-h-[320px] overflow-auto whitespace-pre rounded-sm bg-(--surface-sunken) px-[10px] py-[8px] text-[11px] leading-[1.5] text-(--text-primary)">
           {raw.truncated ? raw.text : prettyJson(raw.text)}
