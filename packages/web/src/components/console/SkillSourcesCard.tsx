@@ -495,6 +495,7 @@ export function CreateGitUrlSkillSourceModal({
       .pop() ||
     ''
   const addressOk = isHttpsGitAddress(source)
+  const sourceInvalid = !!source.trim() && !addressOk
   const valid = !!(derivedName && addressOk)
   const scanned = preview !== null && preview !== 'checking' && preview.resolvable !== false ? preview : null
   const unresolvable = preview !== null && preview !== 'checking' && preview.resolvable === false
@@ -566,24 +567,22 @@ export function CreateGitUrlSkillSourceModal({
 
       <div className="modalbody">
         <div className="flex flex-col gap-[14px]">
-          <div className="fld">
-            <label className="fldlbl" htmlFor={`${fid}-source`}>
-              {t('source')}
-            </label>
-            <input
-              id={`${fid}-source`}
-              className="inp mn"
-              placeholder={t('sourcePlaceholder')}
-              value={source}
-              onChange={(e) => edit(setSource)(e.target.value)}
-              autoFocus
-            />
-            <span
-              className={`mt-1 font-sans text-[11.5px] font-normal leading-normal ${source.trim() && !addressOk ? 'text-(--status-error)' : 'text-(--text-tertiary)'}`}
-            >
-              {source.trim() && !addressOk ? t('sourceInvalid') : t('sourceHint')}
-            </span>
-          </div>
+          <Field
+            label={t('source')}
+            hint={sourceInvalid ? undefined : t('sourceHint')}
+            error={sourceInvalid && t('sourceInvalid')}
+          >
+            {(control) => (
+              <input
+                {...control}
+                className="inp mn"
+                placeholder={t('sourcePlaceholder')}
+                value={source}
+                onChange={(e) => edit(setSource)(e.target.value)}
+                autoFocus
+              />
+            )}
+          </Field>
           <div className="fld">
             <label className="fldlbl" htmlFor={`${fid}-name`}>
               {createT('name')}

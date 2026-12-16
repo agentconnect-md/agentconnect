@@ -372,8 +372,15 @@ describe('organization Skills library', () => {
       ['Subdir (optional)'],
       ['Skills (optional)']
     ])
+    const described = () =>
+      (inputs()[0]!.getAttribute('aria-describedby') ?? '')
+        .split(' ')
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent)
+    expect(described()).toEqual([expect.stringContaining('One folder per SKILL.md')])
     await typeInto(inputs()[0]!, 'http://git.example.test/ops/kit')
-    expect(host.querySelector('.modalbody')?.textContent).toContain('Enter a plain https:// URL')
+    expect(described()).toEqual(['Enter a plain https:// URL with no username or token.'])
+    expect(inputs()[0]!.getAttribute('aria-invalid')).toBe('true')
     expect(buttonWithText('Check repository', '.modalbody').disabled).toBe(true)
 
     await typeInto(inputs()[0]!, 'https://git.example.test/ops/kit')
