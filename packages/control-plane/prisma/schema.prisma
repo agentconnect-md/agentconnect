@@ -418,6 +418,12 @@ enum AgentKnowledgeScope {
   selected
 }
 
+// Who an agent answers in a channel or group chat (resource-visibility.md §14.11).
+enum AgentChatAccess {
+  conversation
+  restricted
+}
+
 model Membership {
   id                  String            @id @default(cuid())
   orgId               String
@@ -1186,6 +1192,7 @@ model Agent {
   // ── visibility / sharing (docs/designs/resource-visibility.md) ──
   visibility                   ResourceVisibility   @default(org) // 'org' = all members; 'restricted' = the complete sharedWith audience
   sharedWith                   String[]             @default([]) // complete app_user.id audience when visibility='restricted'
+  chatAccess                   AgentChatAccess      @default(conversation) // 'restricted' ⇒ in chat it answers only people with access (§14.11)
   // ── inbound agent-call policy (UI: Agent visibility) ──
   callPolicy                   AgentCallPolicy      @default(all) // 'all' = any org peer agent may call this as a sub-agent
   allowedCallerAgentIds        String[]             @default([]) // agent.id set used when callPolicy='selected'

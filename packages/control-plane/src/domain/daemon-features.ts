@@ -19,6 +19,7 @@
 import {
   AGENT_MODEL_PROVIDER_FEATURE,
   AGENT_MODEL_PROVIDER_AUTO_FEATURE,
+  CHAT_ACCESS_V1_FEATURE,
   CODE_HOST_PROVIDERS,
   HOOK_DECISION_ROUTING_V1_FEATURE,
   DECISION_CHAIN_V1_FEATURE,
@@ -45,6 +46,7 @@ type WorkspaceShapedAgent = {
   giteaHost?: string
   modelProvider?: string | null
   modelSelection?: { steps?: readonly unknown[] } | null
+  chatAccess?: string
 }
 
 export { isSelfManagedGitlabHost }
@@ -74,6 +76,8 @@ export function requiredDaemonFeatures(
   if (agent.modelProvider) features.push(AGENT_MODEL_PROVIDER_FEATURE)
   if (agent.modelProvider === 'auto') features.push(AGENT_MODEL_PROVIDER_AUTO_FEATURE)
   if (agent.modelSelection?.steps?.length) features.push(DECISION_CHAIN_V1_FEATURE)
+  // Not frame-fatal, but an older daemon would ignore it and answer everyone, so it must never serve the agent (§14.11).
+  if (agent.chatAccess === 'restricted') features.push(CHAT_ACCESS_V1_FEATURE)
   for (const provider of CODE_HOST_PROVIDERS) {
     const host = codeHosts[provider].features
     // Three sources of a consumer, not one. A vouched workspace (git-workspace-model.md

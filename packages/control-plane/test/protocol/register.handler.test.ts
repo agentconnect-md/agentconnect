@@ -280,6 +280,7 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
       showFooter: true,
       showStatusBar: false,
       chatActions: 'talk',
+      chatAccess: 'conversation',
       env: {}, // always shipped — an absent env would read as "leave alone" on the daemon
       secrets: {}, // write-only secrets ride the same wire as env; always shipped (even {})
       liveSecrets: [], // live secrets ride beside env, always shipped so a removal replicates

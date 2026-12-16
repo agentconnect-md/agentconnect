@@ -961,8 +961,9 @@ way it handles an enumerated channel.
 **Trust model — authorize places, not people.** Enabling a channel entrusts
 that channel's **entire current and future membership**. That is a deliberate
 trade-off: the unit of authorization is the conversation, and Slack-native
-membership (especially private channels) governs who is inside it. The daemon
-does not add a separate per-user allowlist at ingress.
+membership (especially private channels) governs who is inside it. Authorizing
+the place is the default; an agent can opt in to answering only people with
+access to it inside the places it is enabled in (§14.11).
 
 **Inbound only.** Gating governs **inbound activation** exclusively. Outbound
 deliveries — cron and hook targets posting into a conversation — are already
@@ -1158,7 +1159,8 @@ Mention.
   the same set of people on every surface — remains out of scope as a general
   mechanism. §14.8 takes the one case where the mapping is an identity
   ASSERTION rather than an inference, and applies it to a default rather than to
-  admission. Conversation gating neither depends on nor conflicts with the rest.
+  admission. §14.11 takes the admission case for agents that opt in, on the same
+  assertion. Conversation gating neither depends on nor conflicts with the rest.
 - **Auto-leave policy** (bot automatically leaves channels it is not enabled
   in), **user-group-based grants**, and webchat/GitHub surfaces (already gated
   by Console auth / repo authorization respectively).
@@ -1434,3 +1436,49 @@ is answered that nothing needs settling, and sends nothing more.
 is pushed to. During it, a person's message in another room the bot owns that has no route
 is redelivered once before it is refused. If code-channel discovery fails for a message,
 it is not recognized as being in an owned room and is refused as before.
+
+### 14.11 Answering only people with access
+
+**Status:** Control Plane and wire contract implemented; daemon enforcement pending.
+
+**Rule.** An agent has one setting, shown in the console as **In chat**, for who it
+answers in a conversation it is turned on in:
+
+- **Everyone in the conversation** (`conversation`, the default). Today's behavior: the
+  place is authorized, and so is everyone in it (§14.2).
+- **Only people with access** (`restricted`). In any channel or group chat, the agent
+  answers only people who have access to it. Anyone else who addresses it is told they do
+  not have access, and no turn starts.
+
+The setting is the agent's. It is not a conversation's or an integration's, and it reads the
+same on every platform and bot the agent is installed on.
+
+**Who has access.** The people who can edit the agent (`canEdit`, §4): organization owners,
+members of an org-visible agent, and the members on a restricted agent's `sharedWith`, never
+an organization Viewer. In chat a person is recognized by the chat account they linked, through
+the chat-member verification approvals already use ([slack-approval-dm.md](slack-approval-dm.md)
+§4.2, `chat-actor-v1`). Someone who cannot be recognized, because they linked no account or the
+answer cannot be had, is treated as having no access. That verification does not read the
+organization's session access sync switch, and neither does this setting.
+
+**What it does not change.** A conversation's own trigger (Off, Mention, All) still decides
+where and when the agent answers; this setting only narrows who. A conversation that is Off
+stays silent, and one on Mention still needs the mention. Gating (§14.2) and the private
+DM's default (§14.8) are unchanged.
+
+**Storage and wire.** `agent.chatAccess` (enum `AgentChatAccess`, default `conversation`)
+is written by `PUT /agents/:id/sharing` beside the visibility, in the same transaction, and
+an omitted value leaves it unchanged. The agent DTO always carries it, and `agentRecordToSpec`
+always ships it on `AgentSpec.chatAccess`; an `agent.json` without it reads as `conversation`.
+A change hot-syncs the agent's spec to the daemons that serve it.
+
+**Mixed versions fail closed.** An older daemon ignores the field and keeps answering
+everyone, so `restricted` requires `chat-access-v1` from every daemon that serves the agent.
+The write is refused with 409 `CHAT_ACCESS_UNSUPPORTED` while one does not advertise it.
+The projection gate (`requiredDaemonFeatures`,
+[gitlab-com-integration.md](gitlab-com-integration.md) §17.3) also withholds a restricted
+agent from any daemon without it: in the roster, live upserts, activation and a pool member's
+`duty/fetch`. An agent no daemon serves yet is accepted. Setting `conversation` is always
+accepted.
+
+**Enforcement** at the daemon is specified with the daemon change.

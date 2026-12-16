@@ -218,6 +218,28 @@ describe('handleDutyFetch', () => {
     expect(reply.bundle.integrations.map((i) => i.integrationId)).toEqual([INTEGRATION])
   })
 
+  it('installs nothing on a member lacking a feature the spec requires, such as chat access enforcement (§14.11)', async () => {
+    const restricted = { ...BUNDLE, spec: { ...BUNDLE.spec, chatAccess: 'restricted' } }
+    const agentBundle = vi.fn(async () => restricted)
+    const older = fakeConn()
+    const scopes = fakeScopes()
+    const frame = fetchFrame()
+    await handleDutyFetch(frame, older, fakeDeps({ agent: AGENT_RECORD, holdsAgent: true, agentBundle }, scopes))
+    expect(older.replyTo).toHaveBeenCalledWith(frame, 'duty/fetch/ok', {})
+    expect(scopes.orgByAgent.size).toBe(0)
+
+    const capable = fakeConn()
+    const enforcing = Object.assign(fakeScopes(), { capabilities: { features: ['chat-access-v1'] } })
+    await handleDutyFetch(
+      fetchFrame(),
+      capable,
+      fakeDeps({ agent: AGENT_RECORD, holdsAgent: true, agentBundle }, enforcing)
+    )
+    expect((capable.replyTo.mock.calls[0]![2] as { bundle: typeof restricted }).bundle.spec.chatAccess).toBe(
+      'restricted'
+    )
+  })
+
   it('leaves out an agent-scoped MCP definition for a member that cannot layer it (mcp-tool-permissions.md §8)', async () => {
     const shared = { name: 'docs' }
     const own = { name: 'docs', agentId: AGENT }

@@ -15,6 +15,7 @@ import type {
   SkillSourceFailureCode,
   AgentModelProvider,
   AgentApiGates,
+  AgentChatAccess,
   ChatActions,
   AgentApiProtocol,
   AuthReq,
@@ -2220,6 +2221,7 @@ export interface AgentRecord {
   createdByUserId: string | null
   visibility: ResourceVisibility
   sharedWith: string[] // complete app_user.id audience when visibility='restricted'
+  chatAccess: AgentChatAccess // who it answers in chat (resource-visibility.md §14.11)
   callPolicy: AgentCallPolicy
   allowedCallerAgentIds: string[] // agent.id set; meaningful only when callPolicy='selected'
   outboundPolicy: AgentCallPolicy
@@ -2376,7 +2378,7 @@ export interface AgentRepo {
   setSharing(
     orgId: OrgId,
     agentId: AgentId,
-    sharing: { visibility: ResourceVisibility; sharedWith: string[] },
+    sharing: { visibility: ResourceVisibility; sharedWith: string[]; chatAccess?: AgentChatAccess },
     byUserId?: string
   ): Promise<AgentRecord>
   /** Set both directions of the agent-call policy. Stamps last-modified audit

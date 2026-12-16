@@ -205,7 +205,7 @@ import {
   SetAgentWorkspaceBody,
   UpdateAgentBody,
   SetAgentDaemonBody,
-  SetSharingBody,
+  SetAgentSharingBody,
   SetAgentCallPolicyBody,
   AgentDto,
   AgentPermissionRequestPageDto,
@@ -366,6 +366,9 @@ function badRequest(reply: FastifyReply, message: string) {
  *  message, and the DTO projection lets the console hide the panel outright. */
 const DREAMING_FEATURE = 'memory-dreaming-v1'
 
+/** 409 code for `chatAccess: 'restricted'` while a serving daemon does not advertise `chat-access-v1` (§14.11). */
+export const CHAT_ACCESS_UNSUPPORTED = 'CHAT_ACCESS_UNSUPPORTED'
+
 function dreamingSupportedOn(daemon: DaemonView | null): boolean {
   return !!daemon?.capabilities.features.includes(DREAMING_FEATURE)
 }
@@ -481,6 +484,7 @@ function toDto(
     lastModifiedBy: a.lastModifiedBy && !isSyntheticEmail(a.lastModifiedBy.email) ? a.lastModifiedBy.userId : null,
     visibility: a.visibility,
     sharedWith: a.sharedWith,
+    chatAccess: a.chatAccess,
     canEdit: canEdit(a, ctx),
     canManageSharing: canManageSharing(a, ctx),
     callPolicy: a.callPolicy,
@@ -3936,13 +3940,7 @@ export function agentRoutes(deps: HttpDeps) {
       }
     )
 
-    // Set who can see this agent (visibility + complete Selected audience).
-    // Gated exactly like a content edit (§13.3): viewers can't, and a
-    // collaborator who can't view a restricted agent 404s. Identities never
-    // ride the wire, but the DERIVED conversation-gating flag does (§14/§9): a
-    // visibility flip re-converges every integration of the agent — direct installs
-    // get a fresh spec push, HTTP bots a route recompile — best-effort, with the
-    // reconcile roster as the durable backstop.
+    // Who can see the agent and who it answers in chat (§14.11), gated like a content edit; a visibility flip re-converges its integrations.
     r.put(
       '/agents/:id/sharing',
       {
@@ -3950,10 +3948,10 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Set agent sharing',
           description:
-            'Set an agent’s visibility (Everyone vs Selected) and complete Selected audience. Requires edit rights; Selected must retain at least one current organization member, and sharedWith is intersected with current membership.',
+            'Set an agent’s visibility (Everyone vs Selected) and complete Selected audience, and optionally who it answers in chat. Requires edit rights; Selected must retain at least one current organization member, and sharedWith is intersected with current membership. `chatAccess` `conversation` lets the agent answer anyone in a conversation it is turned on in; `restricted` makes it answer only people with access to it in channels and group chats, recognized by the chat account they linked, and tell anyone else they do not have access. Omitting `chatAccess` leaves it unchanged. Setting `restricted` answers 409 `CHAT_ACCESS_UNSUPPORTED` while a daemon serving the agent does not enforce it; an agent no daemon serves yet is accepted, and is then sent to no daemon that does not.',
           operationId: 'setAgentSharing',
           params: IdParam,
-          body: SetSharingBody,
+          body: SetAgentSharingBody,
           response: { 200: AgentDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
         }
       },
@@ -3976,13 +3974,32 @@ export function agentRoutes(deps: HttpDeps) {
               .code(409)
               .send({ error: 'Conflict', statusCode: 409, message: 'agent changed; refresh and retry the edit' })
           }
+          // An older daemon would ignore `restricted` and answer everyone, so every serving daemon must enforce it.
+          if (req.body.chatAccess === 'restricted') {
+            const serving = await deps.agentDelivery.daemonsFor(existing)
+            const daemons = await Promise.all(serving.map((id) => deps.registry.getAvailable(orgOf(req), DaemonId(id))))
+            const required = requiredDaemonFeatures({ chatAccess: req.body.chatAccess })
+            if (daemons.some((daemon) => !advertises(daemon?.capabilities.features, required))) {
+              return reply.code(409).send({
+                error: 'Conflict',
+                statusCode: 409,
+                message: 'upgrade the serving daemons before limiting chat to people with access',
+                code: CHAT_ACCESS_UNSUPPORTED
+              })
+            }
+          }
           const sharedWith = await resolveShareSet(deps.repos.user, orgOf(req), req.body.sharedWith)
           const agent = await deps.repos.agent.setSharing(
             orgOf(req),
             AgentId(req.params.id),
-            { visibility: req.body.visibility, sharedWith },
+            {
+              visibility: req.body.visibility,
+              sharedWith,
+              ...(req.body.chatAccess !== undefined ? { chatAccess: req.body.chatAccess } : {})
+            },
             req.principal?.userId
           )
+          if (agent.chatAccess !== existing.chatAccess) await replicateUpsert(agent)
           if (agent.visibility !== existing.visibility) {
             await convergeIntegrationGating(deps, agent, req.log)
           }

@@ -66,6 +66,7 @@ const AGENT: AgentRecord = {
   createdByUserId: null,
   visibility: 'org',
   sharedWith: [],
+  chatAccess: 'conversation',
   callPolicy: 'all',
   allowedCallerAgentIds: [],
   outboundPolicy: 'all',
@@ -231,6 +232,12 @@ describe('AgentSpecAssembler', () => {
     expect(vm.execution).toBe('microsandbox')
     expect(specs.project(AGENT, {}, []).execution).toBe('host')
     expect('runInSandbox' in vm).toBe(false)
+  })
+
+  it('always ships who the agent answers in chat, so a return to conversation replicates (§14.11)', () => {
+    const specs = new AgentSpecAssembler(storeWith({}))
+    expect(AgentSpec.parse(specs.project(AGENT, {}, [])).chatAccess).toBe('conversation')
+    expect(AgentSpec.parse(specs.project({ ...AGENT, chatAccess: 'restricted' }, {}, [])).chatAccess).toBe('restricted')
   })
 
   it('ships the onboarding record only once one is written (assistant-mode.md §5.15)', () => {

@@ -27,6 +27,7 @@ import {
   SkillSourceFailureCode,
   AgentModelProvider,
   AgentDecisionIds,
+  AgentChatAccess,
   ChatActions,
   AssistantModeAdmission,
   AssistantModePolicy,
@@ -131,6 +132,14 @@ export const SetSharingBody = z
   })
   .strict()
 export type SetSharingBodyT = z.infer<typeof SetSharingBody>
+
+// Who an agent answers in a channel or group chat (resource-visibility.md §14.11).
+export const AgentChatAccessEnum = AgentChatAccess.describe(
+  '`conversation`: the agent answers anyone in a conversation it is turned on in. `restricted`: in a channel or group chat it answers only people with access to it, recognized by the chat account they linked, and tells anyone else they do not have access.'
+)
+// An agent's sharing adds who it answers in chat; omitted ⇒ unchanged.
+export const SetAgentSharingBody = SetSharingBody.extend({ chatAccess: AgentChatAccessEnum.optional() }).strict()
+export type SetAgentSharingBodyT = z.infer<typeof SetAgentSharingBody>
 
 // ── Agent visibility UI / directional sub-agent call policy ──
 export const AgentCallPolicyEnum = z.enum(['all', 'selected'])
@@ -1055,6 +1064,7 @@ export const AgentDto = z.object({
   // ── visibility / sharing (docs/designs/resource-visibility.md) ──
   visibility: ResourceVisibilityEnum,
   sharedWith: z.array(z.string()), // explicit app_user.id audience; owners also have access
+  chatAccess: AgentChatAccessEnum,
   canEdit: z.boolean(), // visible + non-viewer; gates non-sharing edits
   canManageSharing: z.boolean(), // visible + non-viewer; gates sharing
   callPolicy: AgentCallPolicyEnum, // which peer agents may call this agent as a sub-agent

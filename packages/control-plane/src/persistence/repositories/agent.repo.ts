@@ -458,6 +458,7 @@ function toRecord(a: AgentWithUsers): AgentRecord {
     createdByUserId: a.createdByUserId,
     visibility: a.visibility,
     sharedWith: a.sharedWith,
+    chatAccess: a.chatAccess,
     callPolicy: a.callPolicy as AgentCallPolicy,
     allowedCallerAgentIds: a.allowedCallerAgentIds,
     outboundPolicy: a.outboundPolicy as AgentCallPolicy,
@@ -1235,7 +1236,7 @@ export class PgAgentRepo implements AgentRepo {
   async setSharing(
     orgId: OrgId,
     agentId: AgentId,
-    sharing: { visibility: AgentRecord['visibility']; sharedWith: string[] },
+    sharing: { visibility: AgentRecord['visibility']; sharedWith: string[]; chatAccess?: AgentRecord['chatAccess'] },
     byUserId?: string
   ): Promise<AgentRecord> {
     return this.transaction(async (tx) => {
@@ -1273,6 +1274,7 @@ export class PgAgentRepo implements AgentRepo {
         data: {
           visibility: sharing.visibility,
           sharedWith: memberships.sharedWith ?? [],
+          ...(sharing.chatAccess !== undefined ? { chatAccess: sharing.chatAccess } : {}),
           lastModifiedAt: new Date(),
           ...(byUserId ? { lastModifiedByUserId: byUserId } : {})
         },

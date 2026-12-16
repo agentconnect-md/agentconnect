@@ -5,7 +5,7 @@
 // for an agent this daemon currently holds an unexpired lease on.
 import { isFrame, type DutyAgentBundle } from '@agentconnect.md/protocol'
 import { AgentId, DaemonId } from '../../domain/ids.js'
-import { encodeAgentSpecForPeer } from '../../domain/daemon-features.js'
+import { daemonSupportsAgent, encodeAgentSpecForPeer } from '../../domain/daemon-features.js'
 import { mcpDefsForPeer } from '../../orchestrator/agentDefinitions.js'
 import { encodeIntegrationSpecForPeer, integrationDeliverableToPeer } from '../../domain/decision-trigger-features.js'
 import type { DaemonWsDeps } from '../deps.js'
@@ -41,6 +41,11 @@ export const handleDutyFetch: Handler = async (frame, conn, deps) => {
   const state = deps.connReg.get(conn.daemonId)
   const features = state?.capabilities?.features
   const bundle = await deps.agentBundle(agent, features)
+  // §17.3 at the pull too: a member lacking a feature the spec requires installs nothing, like the roster's withholding.
+  if (!daemonSupportsAgent(bundle.spec, features)) {
+    conn.replyTo(frame, 'duty/fetch/ok', {})
+    return
+  }
   rememberScopes(conn.daemonId, deps, bundle)
   // An integration the member cannot take is removed rather than sent, so no earlier copy of it survives there.
   for (const i of bundle.integrations)

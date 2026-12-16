@@ -4,6 +4,7 @@ import {
   DECISION_CHAIN_V1_FEATURE,
   AGENT_MODEL_PROVIDER_FEATURE,
   AGENT_MODEL_PROVIDER_AUTO_FEATURE,
+  CHAT_ACCESS_V1_FEATURE,
   GITLAB_DEFAULT_BASE_URL,
   GITLAB_INSTANCE_V1_FEATURE,
   WORKSPACE_GIT_V1_FEATURE,
@@ -30,6 +31,12 @@ describe('§17.3 snapshot projection gate predicate', () => {
     expect(
       daemonSupportsAgent({ modelProvider: 'auto' }, [AGENT_MODEL_PROVIDER_FEATURE, AGENT_MODEL_PROVIDER_AUTO_FEATURE])
     ).toBe(true)
+  })
+  it('requires chat access enforcement only for an agent restricted to people with access (§14.11)', () => {
+    expect(requiredDaemonFeatures({ chatAccess: 'conversation' })).toEqual([])
+    expect(requiredDaemonFeatures({ chatAccess: 'restricted' })).toEqual([CHAT_ACCESS_V1_FEATURE])
+    expect(daemonSupportsAgent({ chatAccess: 'restricted' }, [])).toBe(false)
+    expect(daemonSupportsAgent({ chatAccess: 'restricted' }, [CHAT_ACCESS_V1_FEATURE])).toBe(true)
   })
   it('requires chain support only for model selections with additional steps', () => {
     expect(daemonSupportsAgent({ modelSelection: {} }, [])).toBe(true)
