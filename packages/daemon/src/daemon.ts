@@ -2849,7 +2849,7 @@ export class Daemon {
     },
     log: { debug: (message) => this.log.debug(message), warn: (message) => this.log.warn(message) }
   })
-  /** Meetings joined from this daemon itself (meeting-notetaker.md §4.2): Chrome, Xvfb and audio as children that end with it. */
+  /** Meetings joined from this daemon itself (meeting-notetaker.md §4.2): Chrome and any Xvfb as children that end with it. */
   private readonly localMeetings = new LocalMeetings({
     dataDir: () => this.root,
     pool: () => this.k8s,
@@ -2894,7 +2894,14 @@ export class Daemon {
         return (await this.cpClient.requestProviderCredentials({ agentId, provider: 'openai' })).credentials
       },
       transcribe: (credentials, audio, prompt, signal) =>
-        transcribeChunk({ credentials, model: this.meetingTranscriptionModel, audio, prompt, signal })
+        transcribeChunk({
+          credentials,
+          model: this.meetingTranscriptionModel,
+          audio: audio.data,
+          mime: audio.mime,
+          prompt,
+          signal
+        })
     },
     transcriptDone: () =>
       void this.meetingNotes.sweep().catch((err) => this.log.warn(`meeting notes: ${formatErr(err)}`)),

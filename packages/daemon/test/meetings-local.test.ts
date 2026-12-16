@@ -9,12 +9,12 @@ import {
   type CaptionBatch,
   type JoinMeetingOptions,
   type JoinStatus,
-  type MeetingAudioSession,
-  type MeetingJoin
+  type MeetingJoin,
+  type PageAudioChunk
 } from '@agentconnect.md/meeting'
 import type { AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../src/assistant/place-access.js'
-import { LocalMeetings, localMeetingSupport, type ProcessPort } from '../src/meetings/local.js'
+import { LocalMeetings, localMeetingSupport, type LocalMeetingAudio, type ProcessPort } from '../src/meetings/local.js'
 import { Meetings, type MeetingTranscriptionPort } from '../src/meetings/service.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { openTestStore } from './store-support.js'
@@ -68,23 +68,26 @@ class FakeJoin implements MeetingJoin {
   }
 }
 
-/** A meeting's audio that holds the chunks the test adds. */
-class FakeAudio implements MeetingAudioSession {
-  readonly env = { PULSE_SERVER: 'unix:/home/agent/.agentconnect/meetings/pulse/native', PULSE_SINK: 'meeting_fake' }
-  readonly ready = Promise.resolve()
+/** A meeting's audio that holds the chunks the join hands over, or that the test adds with a gap. */
+class FakeAudio implements LocalMeetingAudio {
   readonly store = new ChunkStore()
-  captures = 0
   closes = 0
   private captions: CaptionBatch['captions'] = []
   private settledBefore: string | undefined
 
   chunk(seq: number): void {
     while (this.store.reserve() < seq);
-    this.store.add({ seq, startedAt: T0 + (seq - 1) * 10_000, durationMs: 10_000, data: Buffer.from(`chunk-${seq}`) })
+    this.store.add({
+      seq,
+      startedAt: T0 + (seq - 1) * 10_000,
+      durationMs: 10_000,
+      mime: 'audio/webm',
+      data: Buffer.from(`chunk-${seq}`)
+    })
   }
 
-  startCapture(): void {
-    this.captures++
+  addChunk(chunk: PageAudioChunk): void {
+    this.store.add({ seq: this.store.reserve(), mime: 'audio/webm', ...chunk })
   }
 
   addCaptions(batch: CaptionBatch): void {
@@ -157,40 +160,51 @@ const startArgs = (meetingId = ID) => ({
 })
 
 describe('the probe', () => {
-  it('never offers a pool daemon or another OS', () => {
+  const PACKAGES = ' (packages: google-chrome-stable or chromium, xvfb)'
+
+  it('never offers a pool daemon or an OS other than Linux, macOS and Windows', () => {
     expect(localMeetingSupport({ pool: true, platform: 'linux' })).toEqual({
       missing: 'a daemon of the managed pool joins from a Computer'
     })
-    expect(localMeetingSupport({ pool: false, platform: 'darwin' })).toEqual({
-      missing: 'it joins meetings on Linux only'
+    expect(localMeetingSupport({ pool: false, platform: 'freebsd' })).toEqual({
+      missing: 'it joins meetings on Linux, macOS and Windows only'
     })
   })
 
-  it('says every part a Linux daemon lacks', () => {
+  it('says every part a Linux daemon lacks, and needs no audio tools', () => {
     expect(localMeetingSupport({ pool: false, platform: 'linux', env: { PATH: scratch() } }).missing).toBe(
-      'Chrome or Chromium, Xvfb, pulseaudio, pactl, parec, opusenc are not installed (packages: google-chrome-stable or chromium, xvfb, pulseaudio, pulseaudio-utils, opus-tools)'
+      `no Chrome or Chromium is installed, and neither Xvfb nor a desktop session is available${PACKAGES}`
     )
   })
 
-  it.skipIf(process.platform === 'win32')('finds Chrome, Xvfb, the PulseAudio tools and opusenc on PATH', () => {
+  it.skipIf(process.platform === 'win32')('takes Chrome with Xvfb on PATH, or with a desktop session', () => {
     const bin = scratch()
-    for (const name of ['chromium', 'Xvfb', 'pulseaudio', 'pactl', 'parec']) {
+    const tool = (name: string) => {
       writeFileSync(join(bin, name), '#!/bin/sh\n')
       chmodSync(join(bin, name), 0o755)
     }
+    tool('chromium')
     expect(localMeetingSupport({ pool: false, platform: 'linux', env: { PATH: bin } }).missing).toBe(
-      'opusenc is not installed (packages: google-chrome-stable or chromium, xvfb, pulseaudio, pulseaudio-utils, opus-tools)'
+      `neither Xvfb nor a desktop session is available${PACKAGES}`
     )
-    writeFileSync(join(bin, 'opusenc'), '#!/bin/sh\n')
-    chmodSync(join(bin, 'opusenc'), 0o755)
-    expect(localMeetingSupport({ pool: false, platform: 'linux', env: { PATH: bin } })).toEqual({
-      chrome: join(bin, 'chromium')
+    const chrome = { chrome: join(bin, 'chromium') }
+    expect(localMeetingSupport({ pool: false, platform: 'linux', env: { PATH: bin, DISPLAY: ':0' } })).toEqual(chrome)
+    expect(
+      localMeetingSupport({ pool: false, platform: 'linux', env: { PATH: bin, WAYLAND_DISPLAY: 'wayland-0' } })
+    ).toEqual(chrome)
+    tool('Xvfb')
+    expect(localMeetingSupport({ pool: false, platform: 'linux', env: { PATH: bin } })).toEqual(chrome)
+  })
+
+  it.skipIf(process.platform === 'darwin')('on macOS asks for a browser only, the desktop being there', () => {
+    expect(localMeetingSupport({ pool: false, platform: 'darwin', env: { HOME: scratch() } })).toEqual({
+      missing: 'no Chrome or Chromium is installed'
     })
   })
 })
 
 describe('a join this daemon runs', () => {
-  it("starts the browser on the meeting's own sink, records once in the call, posts the chat line, and closes it all on leave", async () => {
+  it('starts the browser recording in the page, posts the chat line, and closes it all on leave', async () => {
     const { local, joins, audios } = host()
     expect(local.begin(startArgs())).toMatchObject({ meetingId: ID, state: 'joining' })
     expect(local.begin(startArgs())).toMatchObject({ meetingId: ID, state: 'joining' })
@@ -200,19 +214,19 @@ describe('a join this daemon runs', () => {
       chrome: '/usr/bin/google-chrome-stable',
       code: 'abc-defg-hij',
       displayName: 'Notetaker',
-      env: { PULSE_SERVER: expect.stringMatching(/^unix:/), PULSE_SINK: 'meeting_fake' }
+      onAudio: expect.any(Function)
     })
+    expect(join.options).not.toHaveProperty('env')
     join.emit({ state: 'in_call', joinedAt: new Date(T0).toISOString() })
     join.emit({ state: 'in_call', detail: 'still here' })
-    expect(audios[0]!.captures).toBe(2)
     expect(join.chats).toEqual(["I'm Alice's notetaker agent, transcribing this meeting"])
     join.options.onCaptions?.({
       captions: [{ at: new Date(T0 + 1000).toISOString(), speaker: 'Grace', text: 'hello' }],
       settledBefore: new Date(T0 + 2000).toISOString()
     })
-    audios[0]!.chunk(1)
+    join.options.onAudio?.({ startedAt: T0, durationMs: 10_000, data: Buffer.from('chunk-1') })
     expect(local.read(ID, 0)).toMatchObject({
-      chunks: [{ seq: 1, mime: 'audio/ogg', data: Buffer.from('chunk-1').toString('base64'), durationMs: 10_000 }],
+      chunks: [{ seq: 1, mime: 'audio/webm', data: Buffer.from('chunk-1').toString('base64'), durationMs: 10_000 }],
       captions: [{ speaker: 'Grace', text: 'hello' }],
       final: false
     })
@@ -244,20 +258,6 @@ describe('a join this daemon runs', () => {
       detail: 'this daemon cannot join meetings: Xvfb is not installed'
     })
     expect(none.joins).toEqual([])
-  })
-
-  it('fails the join when its audio cannot be set up', async () => {
-    const failing = new FakeAudio()
-    ;(failing as { ready: Promise<void> }).ready = Promise.reject(new Error('the PulseAudio server exited at start'))
-    const { local, joins } = host({ audio: () => failing })
-    local.begin(startArgs())
-    await joins[0]!.ended
-    await vi.waitFor(() =>
-      expect(local.status(ID)).toMatchObject({
-        state: 'failed',
-        detail: "the meeting's audio could not be set up: the PulseAudio server exited at start"
-      })
-    )
   })
 
   it('keeps a ledger of the browsers and displays it started, and at the next start stops only those still running', async () => {
@@ -314,7 +314,7 @@ describe('the service over a local join', () => {
     const notices: string[] = []
     const transcription: MeetingTranscriptionPort = {
       credentials: async () => KEY,
-      transcribe: async (_key, audio) => `said ${audio.toString()}`
+      transcribe: async (_key, audio) => `said ${audio.data.toString()}`
     }
     meetings = new Meetings({
       records: () => s.meetings,

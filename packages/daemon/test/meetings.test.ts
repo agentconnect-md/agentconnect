@@ -716,7 +716,7 @@ describe('the transcript', () => {
   })
   const port = (transcribe?: MeetingTranscriptionPort['transcribe']): MeetingTranscriptionPort => ({
     credentials: async () => KEY,
-    transcribe: transcribe ?? (async (_key, audio) => `said ${audio.toString()}`)
+    transcribe: transcribe ?? (async (_key, audio) => `said ${audio.data.toString()}`)
   })
 
   // A desktop that is in the call until `end()`, holds `held` chunks, and is final once ended and every chunk was read.
@@ -747,9 +747,9 @@ describe('the transcript', () => {
 
   it('pulls audio every 10 s while in the call, transcribes it, and reads the rest once the meeting ends', async () => {
     const d = desktop()
-    const transcribe = vi.fn(async (_key: unknown, audio: Buffer, prompt: string | undefined) => {
+    const transcribe = vi.fn(async (_key: unknown, audio: { data: Buffer }, prompt: string | undefined) => {
       expect(prompt).toBe('Names: Notetaker, Ada. focus on the release')
-      return `said ${audio.toString()}`
+      return `said ${audio.data.toString()}`
     })
     const h = await harness({ handler: d.handler, transcription: port(transcribe) })
     const id = await joined(h, { instructions: 'focus on the release' })
@@ -800,7 +800,7 @@ describe('the transcript', () => {
       handler: d.handler,
       transcription: port(async (_key, audio) => {
         if (refuse) throw new TranscriptionError('refused', 'The OpenAI endpoint answered 401 to transcription.')
-        return `said ${audio.toString()}`
+        return `said ${audio.data.toString()}`
       })
     })
     const id = await joined(h)

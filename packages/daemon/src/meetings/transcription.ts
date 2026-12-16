@@ -1,5 +1,10 @@
 // A meeting chunk's transcription (meeting-notetaker.md §4.3): OpenAI's transcription endpoint with the organization's `openai` connection (D3).
-import { PROVIDER_KEY_PROFILES, ProviderEndpoint, type ProviderCredential } from '@agentconnect.md/protocol'
+import {
+  PROVIDER_KEY_PROFILES,
+  ProviderEndpoint,
+  type MeetingAudioChunk,
+  type ProviderCredential
+} from '@agentconnect.md/protocol'
 
 /** The transcription model; `MEETING_TRANSCRIPTION_MODEL` overrides it. */
 export const MEETING_TRANSCRIPTION_MODEL = 'gpt-transcribe'
@@ -29,8 +34,9 @@ export class TranscriptionError extends Error {
 export interface TranscribeRequest {
   credentials: ProviderCredential
   model: string
-  /** One standalone Ogg Opus file. */
+  /** One standalone file: Ogg Opus from a Computer, webm (Opus) from this daemon's own join. */
   audio: Buffer
+  mime?: MeetingAudioChunk['mime']
   /** A short glossary of names and terms the speech may use. */
   prompt?: string | undefined
   signal?: AbortSignal | undefined
@@ -45,7 +51,12 @@ export async function transcribeChunk(req: TranscribeRequest): Promise<string> {
   const headers = new Headers(req.credentials.headers)
   headers.set('authorization', `Bearer ${req.credentials.apiKey}`)
   const form = new FormData()
-  form.append('file', new Blob([new Uint8Array(req.audio)], { type: 'audio/ogg' }), 'chunk.ogg')
+  const mime = req.mime ?? 'audio/ogg'
+  form.append(
+    'file',
+    new Blob([new Uint8Array(req.audio)], { type: mime }),
+    mime === 'audio/webm' ? 'chunk.webm' : 'chunk.ogg'
+  )
   form.append('model', req.model)
   form.append('response_format', 'json')
   if (req.prompt) form.append('prompt', req.prompt)
