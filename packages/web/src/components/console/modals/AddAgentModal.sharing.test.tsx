@@ -34,7 +34,17 @@ vi.mock('@/lib/data-context', () => ({
     saveAgentSharing: mocks.saveAgentSharing,
     daemons: [mocks.daemon],
     agents: [],
-    members: [],
+    members: [
+      {
+        userId: 'u-ana',
+        email: 'ana@example.test',
+        name: 'Ana',
+        picture: null,
+        role: 'collaborator',
+        isCurrentUser: false,
+        joinedAt: '2026-01-01T00:00:00Z'
+      }
+    ],
     memberSets: [],
     orgSetIds: new Set<string>()
   })
@@ -100,7 +110,35 @@ it('leaves In chat out of the create body while it keeps its default', async () 
   await act(async () => create().click())
   await vi.waitFor(() => expect(mocks.onClose).toHaveBeenCalled())
   expect(mocks.createAgent.mock.calls[0]![0]).not.toHaveProperty('chatAccess')
+  expect(mocks.createAgent.mock.calls[0]![0]).toMatchObject({ chatOnly: [], orgAccess: 'edit' })
   expect(mocks.saveAgentSharing).not.toHaveBeenCalled()
+})
+
+it('creates the agent with the roles picked for a person and for everyone in the organization', async () => {
+  await open()
+  const field = block().querySelector<HTMLInputElement>('input[role="combobox"]')!
+  await act(async () => field.focus())
+  await act(async () =>
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  )
+  expect(block().querySelector('[data-share-person="u-ana"] [data-share-menu="role"]')?.textContent).toBe('Can edit')
+  await act(async () =>
+    block().querySelector<HTMLButtonElement>('[data-share-person="u-ana"] [data-share-menu="role"]')!.click()
+  )
+  await frame()
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-share-choice="chat"]')!.click())
+  await act(async () => block().querySelector<HTMLButtonElement>('[data-share-menu="org-role"]')!.click())
+  await frame()
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-share-choice="chat"]')!.click())
+  expect(mocks.saveAgentSharing).not.toHaveBeenCalled()
+  await act(async () => create().click())
+  await vi.waitFor(() => expect(mocks.onClose).toHaveBeenCalled())
+  expect(mocks.createAgent.mock.calls[0]![0]).toMatchObject({
+    visibility: 'org',
+    sharedWith: ['u-ana'],
+    chatOnly: ['u-ana'],
+    orgAccess: 'chat'
+  })
 })
 
 it('sends In chat in the create body, with no second call', async () => {

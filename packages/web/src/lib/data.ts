@@ -44,6 +44,7 @@ import type {
 } from '@agentconnect.md/protocol'
 import type {
   AgentChatAccess,
+  AgentOrgAccess,
   ChannelDecisionView,
   DaemonSessionRetention,
   ManagedMemoryHome,
@@ -706,6 +707,10 @@ export interface Agent {
   canManageSharing: boolean
   /** Who the agent answers in a conversation it is added to. */
   chatAccess: AgentChatAccess
+  /** Members of sharedWith who can chat with the agent but not edit it. */
+  chatOnly: string[]
+  /** What everyone in the organization gets when the agent is shared with them. */
+  orgAccess: AgentOrgAccess
   /** Which peer agents may call this agent as a sub-agent. */
   callPolicy: AgentCallPolicy
   /** Agent ids allowed to call this agent when callPolicy='selected'. */
@@ -1715,6 +1720,8 @@ export const AGENTS: Agent[] = (
       canEdit: true,
       canManageSharing: false,
       chatAccess: 'conversation',
+      chatOnly: [],
+      orgAccess: 'edit',
       callPolicy: 'all',
       allowedCallerAgentIds: [],
       outboundPolicy: 'all',
@@ -1771,6 +1778,8 @@ export const AGENTS: Agent[] = (
       canEdit: true,
       canManageSharing: true,
       chatAccess: 'restricted',
+      chatOnly: ['u_noah'],
+      orgAccess: 'edit',
       callPolicy: 'all',
       allowedCallerAgentIds: [],
       outboundPolicy: 'all',
@@ -1872,6 +1881,8 @@ export const AGENTS: Agent[] = (
       canEdit: true,
       canManageSharing: true,
       chatAccess: 'conversation',
+      chatOnly: [],
+      orgAccess: 'edit',
       callPolicy: 'selected',
       allowedCallerAgentIds: ['deploy'],
       outboundPolicy: 'all',
@@ -1956,6 +1967,8 @@ export const AGENTS: Agent[] = (
       canEdit: true,
       canManageSharing: true,
       chatAccess: 'restricted',
+      chatOnly: [],
+      orgAccess: 'edit',
       callPolicy: 'all',
       allowedCallerAgentIds: [],
       outboundPolicy: 'selected',
@@ -2027,6 +2040,8 @@ export const AGENTS: Agent[] = (
       canEdit: true,
       canManageSharing: true,
       chatAccess: 'conversation',
+      chatOnly: [],
+      orgAccess: 'edit',
       callPolicy: 'selected',
       allowedCallerAgentIds: ['deploy', 'review'],
       outboundPolicy: 'selected',

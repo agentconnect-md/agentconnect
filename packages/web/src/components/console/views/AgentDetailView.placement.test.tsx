@@ -256,7 +256,7 @@ describe('AgentDetailView, execution strategy row by placement', () => {
 describe('AgentDetailView, platform grid by placement', () => {
   it("greys out a bot platform the POOL's members do not advertise", async () => {
     mocks.tab = ''
-    mocks.agent = agentOn({ daemon: 'pool', placementKind: 'set', setId: null })
+    mocks.agent = agentOn({ daemon: 'pool', placementKind: 'set', setId: null, canEdit: true })
     mocks.daemons = [
       daemon({
         daemonId: 'pod-1',
@@ -280,7 +280,8 @@ describe('AgentDetailView, platform grid by placement', () => {
       placementKind: 'daemon',
       setId: null,
       status: 'offline',
-      placementReady: false
+      placementReady: false,
+      canEdit: true
     })
     mocks.daemons = []
     await render()

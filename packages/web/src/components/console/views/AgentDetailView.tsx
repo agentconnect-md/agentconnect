@@ -1327,7 +1327,7 @@ function AgentDetail() {
           runtime={da.runtime}
           onCommit={(icon) => void updateAgent(da.id, { icon }).catch(() => {})}
           onUploadImage={onUploadIcon}
-          disabled={!!da.builtin}
+          disabled={!!da.builtin || !da.canEdit}
           size={52}
           radiusClass="rounded-[12px]"
         />
@@ -1403,49 +1403,51 @@ function AgentDetail() {
             <Icon name="message-square-text" size={15} />
             {t('actions.playground')}
           </Button>
-          <div className="relative">
-            <button
-              className="iconbtn"
-              aria-expanded={actionsOpen}
-              onClick={toggleActions}
-              title={t('actions.agentActions')}
-            >
-              <Icon name="ellipsis" size={16} />
-            </button>
-            {actionsOpen && (
-              <>
-                <div onClick={() => setActionsOpen(false)} className="fixed inset-0 z-[45]" />
-                <div ref={menuRef} className="dmenu" onClick={(e) => e.stopPropagation()}>
-                  {/* Edit lives on the General card now, not here. */}
-                  <button className="dmi" onClick={() => void togglePause()} disabled={actionSaving}>
-                    <Icon name={pauseActionIcon} size={15} />
-                    {actionSaving ? t('actions.saving') : pauseActionLabel}
-                  </button>
-                  {actionErr && (
-                    <div className="px-[14px] py-[8px] font-sans text-[12px] font-normal leading-normal text-(--red-600)">
-                      {actionErr}
-                    </div>
-                  )}
-                  {/* Built-in preset agents are permanent — no Delete (the CP refuses it too). */}
-                  {!da.builtin && (
-                    <>
-                      <div className="dmsep" />
-                      <button
-                        className="dmi danger"
-                        onClick={() => {
-                          setActionsOpen(false)
-                          openModal('deleteAgent', da)
-                        }}
-                      >
-                        <Icon name="trash" size={15} />
-                        {t('actions.delete')}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
+          {da.canEdit && (
+            <div className="relative">
+              <button
+                className="iconbtn"
+                aria-expanded={actionsOpen}
+                onClick={toggleActions}
+                title={t('actions.agentActions')}
+              >
+                <Icon name="ellipsis" size={16} />
+              </button>
+              {actionsOpen && (
+                <>
+                  <div onClick={() => setActionsOpen(false)} className="fixed inset-0 z-[45]" />
+                  <div ref={menuRef} className="dmenu" onClick={(e) => e.stopPropagation()}>
+                    {/* Edit lives on the General card now, not here. */}
+                    <button className="dmi" onClick={() => void togglePause()} disabled={actionSaving}>
+                      <Icon name={pauseActionIcon} size={15} />
+                      {actionSaving ? t('actions.saving') : pauseActionLabel}
+                    </button>
+                    {actionErr && (
+                      <div className="px-[14px] py-[8px] font-sans text-[12px] font-normal leading-normal text-(--red-600)">
+                        {actionErr}
+                      </div>
+                    )}
+                    {/* Built-in preset agents are permanent — no Delete (the CP refuses it too). */}
+                    {!da.builtin && (
+                      <>
+                        <div className="dmsep" />
+                        <button
+                          className="dmi danger"
+                          onClick={() => {
+                            setActionsOpen(false)
+                            openModal('deleteAgent', da)
+                          }}
+                        >
+                          <Icon name="trash" size={15} />
+                          {t('actions.delete')}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1456,7 +1458,7 @@ function AgentDetail() {
           runtime={da.runtime}
           onCommit={(icon) => void updateAgent(da.id, { icon }).catch(() => {})}
           onUploadImage={onUploadIcon}
-          disabled={!!da.builtin}
+          disabled={!!da.builtin || !da.canEdit}
           size={48}
           radiusClass="rounded-[12px]"
         />
@@ -1473,9 +1475,11 @@ function AgentDetail() {
               <span className="h-[6px] w-[6px] rounded-full" style={{ background: ds.dot }} />
               {ds.label}
             </span>
-            <button className="iconbtn ml-auto flex-none" onClick={openActions} title={t('actions.agentActions')}>
-              <Icon name="ellipsis" size={18} />
-            </button>
+            {da.canEdit && (
+              <button className="iconbtn ml-auto flex-none" onClick={openActions} title={t('actions.agentActions')}>
+                <Icon name="ellipsis" size={18} />
+              </button>
+            )}
           </div>
           <div className="mt-2 flex flex-wrap gap-x-[14px] gap-y-[6px]">
             <span className="inline-flex items-center gap-[6px] font-mono text-[12px] font-medium leading-normal whitespace-nowrap text-(--text-secondary)">
@@ -1499,13 +1503,15 @@ function AgentDetail() {
           <Icon name="message-square-text" size={18} />
           {t('actions.playground')}
         </button>
-        <button
-          onClick={openActions}
-          title={t('actions.agentAction', { action: pauseActionLabel })}
-          className="flex h-11 w-11 flex-none cursor-pointer items-center justify-center rounded-md border border-(--border-default) bg-(--surface-card) text-(--text-secondary)"
-        >
-          <Icon name={pauseActionIcon} size={18} />
-        </button>
+        {da.canEdit && (
+          <button
+            onClick={openActions}
+            title={t('actions.agentAction', { action: pauseActionLabel })}
+            className="flex h-11 w-11 flex-none cursor-pointer items-center justify-center rounded-md border border-(--border-default) bg-(--surface-card) text-(--text-secondary)"
+          >
+            <Icon name={pauseActionIcon} size={18} />
+          </button>
+        )}
       </div>
 
       {playgroundFailed && (
@@ -2067,22 +2073,26 @@ function AgentDetail() {
           <div className="card overflow-hidden max-desktop:rounded-lg">
             <div className="flex min-h-[53px] items-center justify-between border-b border-(--border-subtle) px-4 py-3 desktop:min-h-[55px] desktop:py-[13px]">
               <span className="font-sans text-[14px] font-semibold leading-normal">{t('integrations.title')}</span>
-              <button
-                onClick={() => openModal('integration', da)}
-                className="flex h-7 cursor-pointer items-center gap-[6px] border-0 bg-transparent px-0 py-0 font-sans text-[14px] font-semibold leading-normal text-(--brand-soft-text) desktop:hidden"
-              >
-                <Icon name="plus" size={14} />
-                {t('integrations.add')}
-              </button>
-              <Button
-                variant="secondary"
-                size="xs"
-                className="hidden desktop:inline-flex"
-                onClick={() => openModal('integration', da)}
-              >
-                <Icon name="plus" size={14} />
-                {t('integrations.addIntegration')}
-              </Button>
+              {da.canEdit && (
+                <>
+                  <button
+                    onClick={() => openModal('integration', da)}
+                    className="flex h-7 cursor-pointer items-center gap-[6px] border-0 bg-transparent px-0 py-0 font-sans text-[14px] font-semibold leading-normal text-(--brand-soft-text) desktop:hidden"
+                  >
+                    <Icon name="plus" size={14} />
+                    {t('integrations.add')}
+                  </button>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    className="hidden desktop:inline-flex"
+                    onClick={() => openModal('integration', da)}
+                  >
+                    <Icon name="plus" size={14} />
+                    {t('integrations.addIntegration')}
+                  </Button>
+                </>
+              )}
             </div>
             {/* A connect still waiting on someone outside the console leads the list, drawn as the integration it becomes. */}
             {agentPending.length > 0 && (
@@ -2851,16 +2861,18 @@ function AgentDetail() {
                             </div>
                           )
                         })}
-                        <div className="px-[14px] py-2">
-                          {/* Straight to the GitHub pane — this button adds a repo, not a bot. */}
-                          <button
-                            className="lnk text-[12px]"
-                            onClick={() => openModal('integration', da, { platform: 'github' })}
-                          >
-                            <Icon name="plus" size={13} />
-                            {t('integrations.addRepository')}
-                          </button>
-                        </div>
+                        {da.canEdit && (
+                          <div className="px-[14px] py-2">
+                            {/* Straight to the GitHub pane — this button adds a repo, not a bot. */}
+                            <button
+                              className="lnk text-[12px]"
+                              onClick={() => openModal('integration', da, { platform: 'github' })}
+                            >
+                              <Icon name="plus" size={13} />
+                              {t('integrations.addRepository')}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -3002,16 +3014,18 @@ function AgentDetail() {
                             </div>
                           )
                         })}
-                        <div className="px-[14px] py-2">
-                          {/* Straight to the GitLab pane — this button adds a project, not a bot. */}
-                          <button
-                            className="lnk text-[12px]"
-                            onClick={() => openModal('integration', da, { platform: 'gitlab' })}
-                          >
-                            <Icon name="plus" size={13} />
-                            {t('integrations.addProject')}
-                          </button>
-                        </div>
+                        {da.canEdit && (
+                          <div className="px-[14px] py-2">
+                            {/* Straight to the GitLab pane — this button adds a project, not a bot. */}
+                            <button
+                              className="lnk text-[12px]"
+                              onClick={() => openModal('integration', da, { platform: 'gitlab' })}
+                            >
+                              <Icon name="plus" size={13} />
+                              {t('integrations.addProject')}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -3152,16 +3166,18 @@ function AgentDetail() {
                             </div>
                           )
                         })}
-                        <div className="px-[14px] py-2">
-                          {/* Straight to the Gitea pane — this button adds a repository, not a bot. */}
-                          <button
-                            className="lnk text-[12px]"
-                            onClick={() => openModal('integration', da, { platform: 'gitea' })}
-                          >
-                            <Icon name="plus" size={13} />
-                            {t('integrations.addRepository')}
-                          </button>
-                        </div>
+                        {da.canEdit && (
+                          <div className="px-[14px] py-2">
+                            {/* Straight to the Gitea pane — this button adds a repository, not a bot. */}
+                            <button
+                              className="lnk text-[12px]"
+                              onClick={() => openModal('integration', da, { platform: 'gitea' })}
+                            >
+                              <Icon name="plus" size={13} />
+                              {t('integrations.addRepository')}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -3299,15 +3315,17 @@ function AgentDetail() {
                             </div>
                           )
                         })}
-                        <div className="px-[14px] py-2">
-                          <button
-                            className="lnk text-[12px]"
-                            onClick={() => openModal('integration', da, { platform: 'azure-devops' })}
-                          >
-                            <Icon name="plus" size={13} />
-                            {t('integrations.addRepository')}
-                          </button>
-                        </div>
+                        {da.canEdit && (
+                          <div className="px-[14px] py-2">
+                            <button
+                              className="lnk text-[12px]"
+                              onClick={() => openModal('integration', da, { platform: 'azure-devops' })}
+                            >
+                              <Icon name="plus" size={13} />
+                              {t('integrations.addRepository')}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -3349,49 +3367,51 @@ function AgentDetail() {
                     {t('integrations.noneDescription', { agent: da.name })}
                   </div>
                 </div>
-                <div className="mt-4">
-                  <IntegrationPlatformGroups
-                    // Tiles stop at 132px; past that the block centers instead of stretching.
-                    className="mx-auto max-w-[calc(var(--tile-cols)_*_--spacing(33)_+_(var(--tile-cols)_-_1)_*_--spacing(2))]"
-                    renderTile={(p) => {
-                      const available = integrationPlatformAvailable(p.key)
-                      return (
-                        <div
-                          key={p.key}
-                          className={`ptile ${PLATFORM_TILE_WIDTH} flex-none flex-col justify-center gap-[6px] px-2 text-center ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
-                          aria-disabled={!available}
-                          title={available ? INTEGRATION_BLURB[p.key] : 'Not supported by this daemon'}
-                          onClick={available ? () => openModal('integration', da, { platform: p.key }) : undefined}
-                        >
-                          <span className="flex h-[26px] w-[26px] flex-none items-center justify-center">
-                            <PlatformMark platform={p.key} fillPct={100} />
-                          </span>
-                          {/* Mobile tiles are icon-only (the name stays for screen readers); a label area a line and a half tall keeps a two-line name from lifting its icon much. */}
-                          <span className="flex items-center justify-center desktop:min-h-[29px]">
-                            {p.key === 'feishu' ? (
-                              <>
-                                <span className="flex max-desktop:hidden">
-                                  <LarkFeishuSwitcher
-                                    value="lark"
-                                    disabled={!available}
-                                    onSwitch={(feishuRegion) =>
-                                      openModal('integration', da, { platform: 'feishu', feishuRegion })
-                                    }
-                                  />
+                {da.canEdit && (
+                  <div className="mt-4">
+                    <IntegrationPlatformGroups
+                      // Tiles stop at 132px; past that the block centers instead of stretching.
+                      className="mx-auto max-w-[calc(var(--tile-cols)_*_--spacing(33)_+_(var(--tile-cols)_-_1)_*_--spacing(2))]"
+                      renderTile={(p) => {
+                        const available = integrationPlatformAvailable(p.key)
+                        return (
+                          <div
+                            key={p.key}
+                            className={`ptile ${PLATFORM_TILE_WIDTH} flex-none flex-col justify-center gap-[6px] px-2 text-center ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
+                            aria-disabled={!available}
+                            title={available ? INTEGRATION_BLURB[p.key] : 'Not supported by this daemon'}
+                            onClick={available ? () => openModal('integration', da, { platform: p.key }) : undefined}
+                          >
+                            <span className="flex h-[26px] w-[26px] flex-none items-center justify-center">
+                              <PlatformMark platform={p.key} fillPct={100} />
+                            </span>
+                            {/* Mobile tiles are icon-only (the name stays for screen readers); a label area a line and a half tall keeps a two-line name from lifting its icon much. */}
+                            <span className="flex items-center justify-center desktop:min-h-[29px]">
+                              {p.key === 'feishu' ? (
+                                <>
+                                  <span className="flex max-desktop:hidden">
+                                    <LarkFeishuSwitcher
+                                      value="lark"
+                                      disabled={!available}
+                                      onSwitch={(feishuRegion) =>
+                                        openModal('integration', da, { platform: 'feishu', feishuRegion })
+                                      }
+                                    />
+                                  </span>
+                                  <span className="sr-only desktop:hidden">{p.label}</span>
+                                </>
+                              ) : (
+                                <span className="font-sans text-[13px] font-semibold leading-normal max-desktop:sr-only">
+                                  {p.label}
                                 </span>
-                                <span className="sr-only desktop:hidden">{p.label}</span>
-                              </>
-                            ) : (
-                              <span className="font-sans text-[13px] font-semibold leading-normal max-desktop:sr-only">
-                                {p.label}
-                              </span>
-                            )}
-                          </span>
-                        </div>
-                      )
-                    }}
-                  />
-                </div>
+                              )}
+                            </span>
+                          </div>
+                        )
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

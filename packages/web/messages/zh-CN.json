@@ -4449,7 +4449,7 @@
       "orgOwners": "组织所有者",
       "alwaysHaveAccess": "始终有权访问",
       "you": "{name}（你）",
-      "remove": "移除 {name}",
+      "remove": "移除",
       "generalAccess": "常规访问权限",
       "restricted": "受限",
       "everyoneIn": "{org} 的所有人",
@@ -4464,7 +4464,13 @@
       "copyLink": "复制链接",
       "copied": "已复制",
       "copyFailed": "未能复制，请选中链接并手动复制。",
-      "done": "完成"
+      "done": "完成",
+      "roleOf": "{name} 的角色",
+      "orgRole": "常规访问权限的角色",
+      "role": {
+        "edit": "可编辑",
+        "chat": "可聊天"
+      }
     }
   },
   "Tools": {
