@@ -20,7 +20,7 @@ interface Track {
 }
 
 // The page as the function sees it: peer connections whose receivers hold tracks, and a recorder per chunk.
-function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number } = {}) {
+function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number; failConnect?: () => boolean } = {}) {
   let now = EPOCH
   const peers: { getReceivers(): { track: Track | null }[] }[] = []
   const connected: string[] = []
@@ -42,7 +42,12 @@ function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number
       return { stream: { mixed: true } }
     }
     createMediaStreamSource(stream: FakeMediaStream) {
-      return { connect: () => connected.push(stream.tracks[0]!.id) }
+      return {
+        connect: () => {
+          if (options.failConnect?.()) throw new Error('InvalidStateError')
+          connected.push(stream.tracks[0]!.id)
+        }
+      }
     }
   }
   class FakeAudio {
@@ -140,6 +145,22 @@ describe('the in-page audio function (meeting-notetaker.md §4.3)', () => {
     ])
     expect([first.tracks, second.tracks, kept.tracks]).toEqual([1, 2, 2])
     expect(second.state).toBe('running')
+  })
+
+  it('tries a track that failed to connect again at the next lookup, and records nothing until one connects', async () => {
+    let fail = true
+    const page = sandbox({ failConnect: () => fail })
+    page.connect(audio('a'))
+    const failed = (await page.call()) as Taken
+    expect([failed.tracks, failed.error, page.recorders.length, page.players.length]).toEqual([
+      0,
+      'InvalidStateError',
+      0,
+      0
+    ])
+    fail = false
+    const retried = (await page.call()) as Taken
+    expect([retried.tracks, page.connected, page.recorders.length, page.players.length]).toEqual([1, ['a'], 1, 1])
   })
 
   it('starts no recorder before a track, so no chunk is a header without audio', async () => {

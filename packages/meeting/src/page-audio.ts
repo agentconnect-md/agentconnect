@@ -39,20 +39,25 @@ export const PAGE_AUDIO_FUNCTION = String.raw`async function (peers, flush) {
     for (const r of receivers) {
       const track = r && r.track;
       if (!track || track.kind !== 'audio' || track.readyState !== 'live' || s.tapped.has(track.id)) continue;
-      s.tapped.add(track.id);
+      // Counted only once connected, so a failed one is tried again at the next lookup.
+      let player = null;
       try {
         const stream = new MediaStream([track]);
+        s.ctx.createMediaStreamSource(stream).connect(s.mix);
         // Chrome feeds a remote track to Web Audio only while a media element plays it: a muted one of our own, in no document.
         if (typeof Audio === 'function') {
-          const player = new Audio();
+          player = new Audio();
           player.muted = true;
           player.srcObject = stream;
           const played = player.play();
           if (played && played.catch) played.catch((e) => { s.error = message(e); });
           s.players.push(player);
         }
-        s.ctx.createMediaStreamSource(stream).connect(s.mix);
-      } catch (e) { s.error = message(e); }
+        s.tapped.add(track.id);
+      } catch (e) {
+        s.error = message(e);
+        if (player) { try { player.srcObject = null; } catch (_) {} s.players = s.players.filter((p) => p !== player); }
+      }
     }
   }
   if (s.ctx.state === 'suspended') s.ctx.resume().catch(() => {});
