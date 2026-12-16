@@ -238,7 +238,7 @@ describe('GoogleChatWizardBody', () => {
     mocks.create.mockRejectedValue(new ApiError('raw', 400, 'GOOGLE_CHAT_CRM_FORBIDDEN'))
     const state = await render()
     await type(field('Project number'), 'abc')
-    expect(field('Project number').className).toContain('border-(--status-error)')
+    expect(field('Project number').getAttribute('aria-invalid')).toBe('true')
     await type(field('Project number'), '123456789012')
     await type(field('Service account key'), KEY)
     await act(async () => footer?.onSubmit())

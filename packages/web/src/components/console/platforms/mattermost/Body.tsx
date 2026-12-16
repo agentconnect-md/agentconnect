@@ -227,7 +227,8 @@ export function MattermostWizardBody({ agent, host }: { agent: Agent; host: Wiza
             <label className="fld">
               <span className="fldlbl">{edition === 'cloud' ? t('cloud.workspaceOrUrl') : t('fields.serverUrl')}</span>
               <input
-                className={`inp mn ${serverUrlTrim !== '' && !serverUrlOk ? 'border-(--status-error)' : ''}`}
+                className="inp mn"
+                aria-invalid={serverUrlTrim !== '' && !serverUrlOk ? true : undefined}
                 placeholder={
                   edition === 'cloud' ? t('cloud.workspaceOrUrlPlaceholder') : t('fields.serverUrlPlaceholder')
                 }

@@ -335,7 +335,8 @@ export function MsTeamsWizardBody({ agent, host }: { agent: Agent; host: WizardH
           <label className="fld">
             <span className="fldlbl">{t('credentials.appId')}</span>
             <input
-              className={`inp mn ${appId.trim() && !appIdOk ? 'border-(--status-error)' : ''}`}
+              className="inp mn"
+              aria-invalid={appId.trim() && !appIdOk ? true : undefined}
               placeholder={ID_PLACEHOLDER}
               value={appId}
               onChange={(e) => setAppId(e.target.value)}
@@ -344,7 +345,8 @@ export function MsTeamsWizardBody({ agent, host }: { agent: Agent; host: WizardH
           <label className="fld">
             <span className="fldlbl">{t('credentials.tenantId')}</span>
             <input
-              className={`inp mn ${tenantId.trim() && !tenantIdOk ? 'border-(--status-error)' : ''}`}
+              className="inp mn"
+              aria-invalid={tenantId.trim() && !tenantIdOk ? true : undefined}
               placeholder={ID_PLACEHOLDER}
               value={tenantId}
               onChange={(e) => setTenantId(e.target.value)}

@@ -669,7 +669,8 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                           <div className="fld">
                             <input
                               aria-labelledby={`${fid}-app-token-title`}
-                              className={`inp mn ${showErrors && !appOk ? 'border-(--status-error)' : ''}`}
+                              className="inp mn"
+                              aria-invalid={showErrors && !appOk ? true : undefined}
                               placeholder={t('appToken.placeholder')}
                               value={appToken}
                               onChange={(e) => setAppToken(e.target.value)}
@@ -796,7 +797,8 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                       </label>
                       <input
                         id={`${fid}-access-token`}
-                        className={`inp mn ${showErrors && !cfgAccess.trim() ? 'border-(--status-error)' : ''}`}
+                        className="inp mn"
+                        aria-invalid={showErrors && !cfgAccess.trim() ? true : undefined}
                         placeholder={t('config.accessPlaceholder')}
                         value={cfgAccess}
                         onChange={(e) => setCfgAccess(e.target.value)}
@@ -878,7 +880,8 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                           </label>
                           <input
                             id={`${fid}-signing-secret`}
-                            className={`inp mn ${showErrors && !signingOk ? 'border-(--status-error)' : ''}`}
+                            className="inp mn"
+                            aria-invalid={showErrors && !signingOk ? true : undefined}
                             placeholder={t('tokens.signingPlaceholder')}
                             value={signingSecret}
                             onChange={(e) => setSigningSecret(e.target.value)}
@@ -891,7 +894,8 @@ export function SlackWizardBody({ agent, host }: { agent: Agent; host: WizardHos
                           </label>
                           <input
                             id={`${fid}-app-level-token`}
-                            className={`inp mn ${showErrors && !appOk ? 'border-(--status-error)' : ''}`}
+                            className="inp mn"
+                            aria-invalid={showErrors && !appOk ? true : undefined}
                             placeholder={t('tokens.appPlaceholder')}
                             value={appToken}
                             onChange={(e) => setAppToken(e.target.value)}

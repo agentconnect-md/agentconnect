@@ -100,7 +100,7 @@ describe('SlackReplaceTokenModal', () => {
     expect(byText('Replace')?.disabled).toBe(true)
     await typeInto(tokenInput(), 'xapp-1-A0CUSTOM01-1-abc')
     expect(byText('Replace')?.disabled).toBe(true)
-    expect(tokenInput().className).toContain('border-(--status-error)')
+    expect(tokenInput().getAttribute('aria-invalid')).toBe('true')
 
     await typeInto(tokenInput(), '  xoxb-new-token  ')
     expect(byText('Replace')?.disabled).toBe(false)

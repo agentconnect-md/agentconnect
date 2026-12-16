@@ -1375,6 +1375,11 @@
     border-color: var(--border-strong);
     box-shadow: var(--focus-shadow);
   }
+  /* After :focus-within so an invalid field stays red while focused; :has covers a wrapper div.inp. */
+  .inp[aria-invalid='true'],
+  .inp:has([aria-invalid='true']) {
+    border-color: var(--status-error);
+  }
   /* The border step above is the focus cue; the UA outline would add the browser's blue ring. */
   .inp:focus,
   .inp :focus {

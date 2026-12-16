@@ -383,7 +383,8 @@ export function TokenGuidePane({
             <div key={field.label} className="fld">
               <span className="fldlbl">{field.label}</span>
               <input
-                className={`inp mn ${field.invalid ? 'border-(--status-error)' : ''}`}
+                className="inp mn"
+                aria-invalid={field.invalid ? true : undefined}
                 placeholder={field.placeholder}
                 value={field.value}
                 onChange={(e) => field.onChange(e.target.value)}

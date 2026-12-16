@@ -258,7 +258,8 @@ export function WeChatLoginView({
           <label className="fld w-40">
             <span className="fldlbl">{t('verify.label')}</span>
             <input
-              className={`inp mn ${state.codeRejected ? 'border-(--status-error)' : ''}`}
+              className="inp mn"
+              aria-invalid={state.codeRejected ? true : undefined}
               inputMode="numeric"
               autoComplete="one-time-code"
               value={code}

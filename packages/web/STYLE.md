@@ -234,6 +234,11 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     - A bordered form field uses `.inp`, with `.inp mn` for mono text. Search
       boxes (`.fsearch`), a bare input inside a `div.inp` and the waitlist's
       `wl-input` are the exceptions.
+    - An invalid field sets `aria-invalid` on the control (`Field` does it from
+      `error`) and `.inp` draws the red border from that, on the control or a
+      wrapping `div.inp`. Never write `border-(--status-error)` on an `.inp`,
+      and set `aria-invalid` only once the field has been validated, not on an
+      untouched empty field.
     - A button with the `dsbtn` look is `<Button>`. It takes `title` and
       `data-*`, so do not write the classes by hand.
     - There is no testing-library: a test checks a field's name through

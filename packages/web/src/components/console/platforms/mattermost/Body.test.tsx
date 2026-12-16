@@ -153,11 +153,11 @@ describe('MattermostWizardBody', () => {
     const state = await render()
     await type(field('Server URL'), 'ftp://bad.example.com')
     await type(field('Bot Token'), ' mm-token-123 ')
-    expect(field('Server URL').className).toContain('border-(--status-error)')
+    expect(field('Server URL').getAttribute('aria-invalid')).toBe('true')
     expect(footer?.enabled).toBe(false)
 
     await type(field('Server URL'), ' http://10.0.0.8:8065/mattermost/ ')
-    expect(field('Server URL').className).not.toContain('border-(--status-error)')
+    expect(field('Server URL').getAttribute('aria-invalid')).toBeNull()
     expect(footer?.enabled).toBe(true)
     await act(async () => footer?.onSubmit())
     expect(state.createIntegration).toHaveBeenCalledWith({
@@ -228,11 +228,11 @@ describe('MattermostWizardBody', () => {
 
     await type(field('Workspace or URL'), 'http://acme.cloud.mattermost.com')
     await type(field('Bot Token'), 'mm-cloud-tok')
-    expect(field('Workspace or URL').className).toContain('border-(--status-error)')
+    expect(field('Workspace or URL').getAttribute('aria-invalid')).toBe('true')
     expect(footer?.enabled).toBe(false)
 
     await type(field('Workspace or URL'), 'bytetime-demo')
-    expect(field('Workspace or URL').className).not.toContain('border-(--status-error)')
+    expect(field('Workspace or URL').getAttribute('aria-invalid')).toBeNull()
     expect(host.querySelector('[data-testid="mm-cloud-resolved"]')?.textContent).toBe(
       '→ https://bytetime-demo.cloud.mattermost.com'
     )

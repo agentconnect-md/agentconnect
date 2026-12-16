@@ -75,7 +75,8 @@ export function GoogleChatBotSettings({ bot, canWrite }: { bot: BotDto; canWrite
           <label className="fld min-w-0 flex-1">
             <span className="fldlbl">{t('settings.newKey')}</span>
             <input
-              className={`inp mn ${keyTrim && !keyOk ? 'border-(--status-error)' : ''}`}
+              className="inp mn"
+              aria-invalid={keyTrim && !keyOk ? true : undefined}
               type="password"
               autoComplete="new-password"
               placeholder={t('credentials.keyPlaceholder')}

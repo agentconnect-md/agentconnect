@@ -125,7 +125,6 @@ export function ExternalMemoryBindingFields({
           value={value.connectionId}
           onChange={(event) => onChange({ ...value, connectionId: event.target.value, captureMode: 'manual' })}
           required
-          aria-invalid={!value.connectionId}
         >
           <option value="" disabled={emptySelectionDisabled}>
             {t('selectConnection')}

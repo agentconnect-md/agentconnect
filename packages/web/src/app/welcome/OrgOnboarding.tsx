@@ -150,12 +150,13 @@ export default function OrgOnboarding() {
               <div className="mt-7 grid grid-cols-1 items-start gap-4 desktop:grid-cols-2">
                 <Field label={t('slug')} hint={t('slugHelp')}>
                   {(control) => (
-                    <div className={`inp justify-start gap-0 ${err ? 'border-(--status-error)' : ''}`}>
+                    <div className="inp justify-start gap-0">
                       <span className="flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
                         {orgUrlPrefix()}
                       </span>
                       <input
                         {...control}
+                        aria-invalid={err ? true : undefined}
                         autoFocus
                         className="mono min-w-0 flex-1 border-0 bg-transparent text-[12.5px] normal-nums outline-0 [font-family:inherit]"
                         value={slug}

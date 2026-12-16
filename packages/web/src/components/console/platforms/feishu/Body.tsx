@@ -356,7 +356,8 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                     </label>
                     <input
                       id={`${fid}-app-id`}
-                      className={`inp mn ${showErrors && !appIdOk ? 'border-(--status-error)' : ''}`}
+                      className="inp mn"
+                      aria-invalid={showErrors && !appIdOk ? true : undefined}
                       placeholder={t('manual.appIdPlaceholder')}
                       value={appId}
                       onChange={(e) => setAppId(e.target.value)}
@@ -368,7 +369,8 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                     </label>
                     <input
                       id={`${fid}-app-secret`}
-                      className={`inp mn ${showErrors && !secretOk ? 'border-(--status-error)' : ''}`}
+                      className="inp mn"
+                      aria-invalid={showErrors && !secretOk ? true : undefined}
                       placeholder={t('manual.appSecretPlaceholder')}
                       value={appSecret}
                       onChange={(e) => setAppSecret(e.target.value)}
@@ -392,7 +394,8 @@ export function FeishuWizardBody({ agent, host }: { agent: Agent; host: WizardHo
                         </label>
                         <input
                           id={`${fid}-verification-token`}
-                          className={`inp mn ${showErrors && !verificationOk ? 'border-(--status-error)' : ''}`}
+                          className="inp mn"
+                          aria-invalid={showErrors && !verificationOk ? true : undefined}
                           placeholder={t('manual.fromEventSubscriptions')}
                           value={verificationToken}
                           onChange={(e) => setVerificationToken(e.target.value)}

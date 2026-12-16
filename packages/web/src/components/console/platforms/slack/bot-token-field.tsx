@@ -24,7 +24,8 @@ export function SlackBotTokenField({
     <label className="fld">
       <span className="fldlbl">{t('botToken')}</span>
       <input
-        className={`inp mn ${invalid ? 'border-(--status-error)' : ''}`}
+        className="inp mn"
+        aria-invalid={invalid ? true : undefined}
         placeholder={t('botPlaceholder')}
         value={value}
         autoFocus={autoFocus}

@@ -67,7 +67,7 @@ export default function OrgSsoDomainModal({
         <div className="modalbody">
           <label className="fld">
             <span className="fldlbl">{t('domain')}</span>
-            <div className={error ? 'inp mn border-(--status-error)' : 'inp mn'}>
+            <div className="inp mn">
               <input
                 autoFocus
                 className="min-w-0 flex-1 border-0 bg-transparent font-[inherit] text-[12.5px] outline-none placeholder:text-(--text-disabled)"

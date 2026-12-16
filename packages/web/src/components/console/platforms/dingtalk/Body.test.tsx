@@ -93,11 +93,11 @@ describe('DingTalkWizardBody', () => {
     const state = await render({ region: 'international' })
     await type(field('Client ID'), 'ding app')
     await type(field('Client Secret'), ' s3cret ')
-    expect(field('Client ID').className).toContain('border-(--status-error)')
+    expect(field('Client ID').getAttribute('aria-invalid')).toBe('true')
     expect(footer?.enabled).toBe(false)
 
     await type(field('Client ID'), ' dingexample0001 ')
-    expect(field('Client ID').className).not.toContain('border-(--status-error)')
+    expect(field('Client ID').getAttribute('aria-invalid')).toBeNull()
     expect(footer?.enabled).toBe(true)
     await act(async () => footer?.onSubmit())
     expect(state.createIntegration).toHaveBeenCalledWith({
