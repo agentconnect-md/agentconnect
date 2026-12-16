@@ -695,11 +695,11 @@ describe('admitting a reply to a started thread under Members (§4 step 3, §5.3
       thread: `${TAG}>${BOB}`,
       sessionTriggerId: 'user:user-alice'
     })
-    // With nobody who asked, a member's own thread stays theirs.
+    // With nobody who asked, a member's own thread stays theirs, as the account step 3 admitted.
     const scheduled = admitWith({ ...started, owner: BOB })
     const theirs = delivery(reply(BOB, { cc: [], messageId: 'bob-r2' }))
     expect(await scheduled.strategy.admit!(theirs.msg, theirs.normalized)).toBe('admit')
-    expect(theirs.normalized.sessionTriggerId).toBeUndefined()
+    expect(theirs.normalized.sessionTriggerId).toBe(`user:user-${BOB}`)
     expect(theirs.normalized.text).toContain('none of the others sees this thread')
     const shared = admitWith(started, { together: new Set(), alone: new Set([STRANGER]) })
     const all = delivery(reply(BOB, { cc: [{ address: STRANGER }] }))

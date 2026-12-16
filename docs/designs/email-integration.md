@@ -483,9 +483,13 @@ row is put on `auto` and assistant mode has no place to force onto one session.
 A session of a direct conversation is `private` to its member and owned as
 `user:<member>`, the rule an install-bound sender already follows
 ([session-visibility.md §4.2](session-visibility.md#42-default-rules)). The
-Control Plane provider's `dmOwnerMember` resolves the member from the address
-at ingest. No match, or a failed read, leaves the row private to the address,
-visible to no one, never `org`.
+daemon names the member step 3 admitted as the session's trigger,
+`user:<member>`, and the Control Plane provider's `dmOwnerMember` accepts it
+while that user is an active member, so an address several members hold
+cannot admit one of them and give the session to another. A trigger that is an
+address, which an outside sender's is, is resolved from the address at ingest.
+No match, or a failed read, leaves the row private to the address, visible to
+no one, never `org`.
 
 Under Members a non-member's message is admitted only when it answers a mail
 the agent started and sent them: into the started thread, or into their own

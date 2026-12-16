@@ -183,6 +183,8 @@ export function emailRelayIngress(host: EmailModuleHost): RelayIngressStrategy {
       const owner = placement.started?.own ? placement.started.owner : undefined
       const requested = owner?.startsWith(EMAIL_STARTED_OWNER_PREFIX) === true
       if (requested) normalized.sessionTriggerId = owner
+      // A member's session is owned by the member step 3 admitted, never by a second read of an address several members hold.
+      else if (sender?.allowed) normalized.sessionTriggerId = `${EMAIL_STARTED_OWNER_PREFIX}${sender.consoleUserId}`
       // The daemon's own mark of how the sender was admitted, which the reply and the index read; never the relay's.
       const marked: EmailExt = { ...ext }
       if (outsider) marked.outsider = true
