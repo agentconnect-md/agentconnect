@@ -46,7 +46,13 @@ import {
 import type { CoordinatorModel } from '@agentconnect.md/protocol/coordinator-model'
 import { editAgentCapabilitySource, editAgentDaemonChoices, preselectPlacementReset } from './edit-agent-daemon-choice'
 import { storedModelAfterPick } from './fallback-model'
-import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
+import {
+  AgentSharingFields,
+  agentSharingBody,
+  agentSharingOf,
+  sameAgentSharing,
+  type AgentSharingValue
+} from '@/components/console/AgentShareDialog'
 import { AgentCallVisibility } from '@/components/console/AgentCallVisibility'
 import {
   EnvSecretsFields,
@@ -155,7 +161,7 @@ export default function EditAgentModal({
   const {
     updateAgent,
     moveAgent,
-    saveSharing,
+    saveAgentSharing,
     saveAgentCallPolicy,
     daemons,
     agents,
@@ -169,8 +175,8 @@ export default function EditAgentModal({
   const { myRole, orgPath } = useOrgs()
   const { openModal } = useModal()
   const [loaded, setLoaded] = useState(false)
-  const [sharing, setSharing] = useState<SharingValue>({ visibility: agent.visibility, sharedWith: agent.sharedWith })
-  const initialSharing = useRef<SharingValue>({ visibility: agent.visibility, sharedWith: agent.sharedWith })
+  const [sharing, setSharing] = useState<AgentSharingValue>(() => agentSharingOf(agent))
+  const initialSharing = useRef<AgentSharingValue>(agentSharingOf(agent))
   const [name, setName] = useState(agent.name)
   const [displayName, setDisplayName] = useState(agent.displayName ?? '')
   const initialDisplayName = useRef(agent.displayName ?? '')
@@ -321,7 +327,7 @@ export default function EditAgentModal({
         setExecution(storedExecution)
         initialExecution.current = storedExecution
         setSavedStrategies(agentStrategies({ strategies: dto.strategies ?? HOST_ONLY_TABLE }, false))
-        const fresh: SharingValue = { visibility: dto.visibility, sharedWith: dto.sharedWith }
+        const fresh: AgentSharingValue = agentSharingOf(dto)
         setSharing(fresh)
         initialSharing.current = fresh
         // A chained Add-daemon lands the form on a brand-new machine — reset the runtime/model
@@ -705,7 +711,7 @@ export default function EditAgentModal({
       : {})
   }
   const hasSpecChanges = Object.keys(patch).length > 0
-  const hasSharingChanges = !sameSharing(sharing, initialSharing.current)
+  const hasSharingChanges = !sameAgentSharing(sharing, initialSharing.current)
   const hasCallPolicyChanges =
     inboundMode !== initialInboundMode.current ||
     outboundMode !== initialOutboundMode.current ||
@@ -809,7 +815,7 @@ export default function EditAgentModal({
       // Sharing uses canManageSharing and may intentionally remove this editor's
       // own visibility. Apply it only after every operation that still needs the
       // editor's authorization, including placement.
-      if (hasSharingChanges) await saveSharing('agents', agent.id, sharing)
+      if (hasSharingChanges) await saveAgentSharing(agent.id, agentSharingBody(initialSharing.current, sharing))
       onSaved?.()
       onClose()
     } catch (e) {
@@ -1042,12 +1048,12 @@ export default function EditAgentModal({
                 {t('sections.access')}
               </div>
               <div className="flex flex-col gap-[14px]">
-                <VisibilityField
-                  value={sharing}
-                  onChange={setSharing}
-                  disabled={!agent.canManageSharing}
-                  label={t('teamVisibility')}
-                />
+                <div
+                  className="flex flex-col gap-5 rounded-lg border border-(--border-default) p-4"
+                  data-agent-sharing-fields=""
+                >
+                  <AgentSharingFields value={sharing} editable={agent.canManageSharing} onChange={setSharing} />
+                </div>
                 <div className="fld">
                   <span className="fldlbl">{t('agentVisibility')}</span>
                   <div className="flex flex-col gap-3">

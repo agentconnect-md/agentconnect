@@ -43,6 +43,8 @@ vi.mock('@/lib/use-session-list', () => ({ useSessionList: () => ({ sessions: []
 vi.mock('@/lib/acp-registry', () => ({ useAcpRegistry: () => ({ runtimes: [] }), acpRuntime: () => null }))
 vi.mock('@/lib/data-context', () => ({
   useConsoleData: () => ({
+    members: [],
+    serviceAccounts: [],
     agents: [mocks.agent],
     getAgent: () => mocks.agent,
     getSessions: () => [],
