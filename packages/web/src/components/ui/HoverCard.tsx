@@ -12,8 +12,9 @@ const GRACE_MS = 150
 export function useHoverCard({
   width = 250,
   estimatedHeight = 170,
-  interactive = false
-}: { width?: number; estimatedHeight?: number; interactive?: boolean } = {}) {
+  interactive = false,
+  focus = false
+}: { width?: number; estimatedHeight?: number; interactive?: boolean; focus?: boolean } = {}) {
   const id = useId()
   const [style, setStyle] = useState<AnchoredFlyoutStyle | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -52,9 +53,12 @@ export function useHoverCard({
   }, [style, hide])
   return {
     hide,
+    open: style !== null,
     triggerProps: {
       onMouseEnter: (event: { currentTarget: HTMLElement }) => show(event.currentTarget),
       onMouseLeave: leave,
+      // Keyboard focus opens the card too where the caller asks for it.
+      ...(focus ? { onFocus: (event: { currentTarget: HTMLElement }) => show(event.currentTarget), onBlur: hide } : {}),
       'aria-describedby': style ? id : undefined
     },
     card: (content: ReactNode) =>

@@ -152,8 +152,14 @@ it('sends In chat in the create body, with no second call', async () => {
 })
 
 it('shows a 409 refusal of In chat on create and keeps the form as it was', async () => {
-  const message = 'Only people with access is not available on this daemon yet.'
-  mocks.createAgent.mockRejectedValueOnce(new ApiError(message, 409, 'CHAT_ACCESS_UNSUPPORTED'))
+  const message = 'Upgrade the daemons that run this agent before limiting chat to people with access.'
+  mocks.createAgent.mockRejectedValueOnce(
+    new ApiError(
+      'upgrade the serving daemons before limiting chat to people with access',
+      409,
+      'CHAT_ACCESS_UNSUPPORTED'
+    )
+  )
   await open()
   await pickOnlyPeopleWithAccess()
   await act(async () => create().click())

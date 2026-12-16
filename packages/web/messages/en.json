@@ -4470,6 +4470,9 @@
       "role": {
         "edit": "Can edit",
         "chat": "Can chat"
+      },
+      "errors": {
+        "chatAccessUnsupported": "Upgrade the daemons that run this agent before limiting chat to people with access."
       }
     }
   },
