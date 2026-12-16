@@ -1,9 +1,10 @@
 // The Notes watch, its record, a run's prompt and its closed tool set (notes.md §4).
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { NotesSetting } from '@agentconnect.md/protocol'
 import type { PlatformChannelHistoryMessage, PlatformChannelRef } from '../src/platforms/contract.js'
 import { NOTES_RECORD_SCHEMA } from '../src/store/notes-records.js'
-import type { LocalStore } from '../src/store/local-store.js'
+import { LocalStore } from '../src/store/local-store.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
 import { NotesWatch, notesDue, notesServed, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
 import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } from '../src/notes/prompt.js'
@@ -11,12 +12,13 @@ import { NotesRuns, notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { readNotesHistory } from '../src/notes/history.js'
-import { openTestStore } from './store-support.js'
+import { openTestStore, tempStorePath, usingPostgresStore } from './store-support.js'
 
 const AGENT = '00000000-0000-4000-8000-0000000000a1'
 const INT = '00000000-0000-4000-8000-0000000000b1'
 const MIN = 60_000
 const T0 = Date.parse('2026-12-02T08:00:00Z')
+const ART = '33333333-3333-4333-8333-333333333333'
 
 let store: LocalStore | undefined
 afterEach(async () => {
@@ -60,7 +62,7 @@ const ref = (id: string, at: number, direct = false): PlatformChannelRef => ({
 
 async function world(
   refs: () => PlatformChannelRef[],
-  result: (job: NotesJob) => NotesRunResult = () => ({}),
+  result: (job: NotesJob) => NotesRunResult = () => ({ artifactId: ART }),
   available: () => boolean = () => true
 ) {
   store = await openTestStore()
@@ -128,15 +130,45 @@ describe('the Notes watch', () => {
     expect(w.jobs).toEqual([])
   })
 
-  it('starts at the first look with no backfill, and persists that moment', async () => {
+  it('lists the whole archive at its first look, so conversations from before Notes came on get notes from their start', async () => {
     const w = await world(() => [ref('archive:old', T0 - 10 * MIN), ref('archive:chat-example-group', T0 + MIN)])
     await w.sweep()
-    expect(w.conn.asked[0]?.activeSince).toBe(new Date(T0).toISOString())
+    expect(w.conn.asked[0]).not.toHaveProperty('activeSince')
     w.at(T0 + 40 * MIN)
     await w.sweep()
-    expect(w.jobs.map((j) => j.conversationId)).toEqual(['archive:chat-example-group'])
-    expect(w.jobs[0]).toMatchObject({ since: T0, activityAt: T0 + MIN })
+    expect(w.jobs.map((j) => j.conversationId)).toEqual(['archive:old', 'archive:chat-example-group'])
+    expect(w.jobs[0]).toMatchObject({ since: 0, activityAt: T0 - 10 * MIN })
+    expect(w.conn.asked[1]?.activeSince).toBe(new Date(T0 - 60 * MIN).toISOString())
     expect((await store!.notesRecords.watch(AGENT, INT, T0 + 99 * MIN)).startedAt).toBe(T0)
+  })
+
+  it('reads later activity after what the notes cover', async () => {
+    let activity = T0 + MIN
+    const w = await world(() => [ref('archive:c', activity)])
+    await w.sweep()
+    w.at(T0 + 40 * MIN)
+    await w.sweep()
+    activity = T0 + 41 * MIN
+    w.at(T0 + 80 * MIN)
+    await w.sweep()
+    expect(w.jobs.map((j) => [j.since, j.artifactId])).toEqual([
+      [0, undefined],
+      [T0 + MIN, ART]
+    ])
+  })
+
+  it('counts first notes that publish nothing as a failed run', async () => {
+    const w = await world(
+      () => [ref('archive:c', T0 + MIN)],
+      () => ({})
+    )
+    await w.sweep()
+    for (let look = 1; look <= 6; look++) {
+      w.at(T0 + 35 * MIN + look * 5 * MIN)
+      await w.sweep()
+    }
+    expect(w.jobs).toHaveLength(3)
+    expect(await store!.notesRecords.uncovered(AGENT)).toMatchObject([{ artifactId: null, attempts: 3 }])
   })
 
   it('runs one at a time per agent, longest quiet first, and covers each that succeeds', async () => {
@@ -166,7 +198,7 @@ describe('the Notes watch', () => {
       available: () => true,
       connection: (id) => (id === INT ? (away ? undefined : first) : second),
       records: store.notesRecords,
-      run: async (job) => (jobs.push(job), {}),
+      run: async (job) => (jobs.push(job), { artifactId: ART }),
       log: { warn: () => {} }
     })
     const sweep = async () => {
@@ -273,7 +305,7 @@ describe('the Notes watch', () => {
       available: () => true,
       connection: (id) => (id === INT ? first : second),
       records: store.notesRecords,
-      run: async (job) => (jobs.push(job), {}),
+      run: async (job) => (jobs.push(job), { artifactId: ART }),
       log: { warn: () => {} }
     })
     const sweep = async () => {
@@ -294,12 +326,12 @@ describe('the Notes watch', () => {
   it('keeps one set of notes for the conversation across runs, and no message', async () => {
     store = await openTestStore()
     const key = { agentId: AGENT, integrationId: INT, conversationId: 'archive:c' }
-    await store.notesRecords.saw(key, false, T0 + MIN, T0)
+    await store.notesRecords.saw(key, false, T0 + MIN)
     await store.notesRecords.covered(key, T0 + MIN, '11111111-1111-4111-8111-111111111111')
     // A later run that publishes nothing new keeps the same notes.
-    await store.notesRecords.saw(key, false, T0 + 2 * MIN, T0)
+    await store.notesRecords.saw(key, false, T0 + 2 * MIN)
     await store.notesRecords.covered(key, T0 + 2 * MIN)
-    await store.notesRecords.saw(key, false, T0 + 3 * MIN, T0)
+    await store.notesRecords.saw(key, false, T0 + 3 * MIN)
     const [row] = await store.notesRecords.uncovered(AGENT)
     expect(row).toMatchObject({
       artifactId: '11111111-1111-4111-8111-111111111111',
@@ -307,6 +339,34 @@ describe('the Notes watch', () => {
     })
     expect(await store.notesRecords.deleteForAgent(AGENT)).toBe(1)
   })
+
+  it.skipIf(usingPostgresStore())(
+    'upgrades to v96 by listing each watched archive again and reopening conversations without notes',
+    async () => {
+      const path = tempStorePath('ac-notes-v95-')
+      await (await LocalStore.open(path)).close()
+      const old = new DatabaseSync(path)
+      old
+        .prepare('INSERT INTO notes_watch (agentId, integrationId, startedAt, lookedAt) VALUES (?, ?, ?, ?)')
+        .run(AGENT, INT, T0, T0 + 40 * MIN)
+      const insert = old.prepare(
+        `INSERT INTO notes_conversation (agentId, integrationId, conversationId, direct, artifactId, coveredAt, activityAt, attempts)
+         VALUES (?, ?, ?, 0, ?, ?, ?, ?)`
+      )
+      insert.run(AGENT, INT, 'archive:noted', ART, T0 + MIN, T0 + MIN, 0)
+      insert.run(AGENT, INT, 'archive:unnoted', null, T0 + 2 * MIN, T0 + 2 * MIN, 0)
+      insert.run(AGENT, INT, 'archive:failed', null, T0, T0 + 3 * MIN, 3)
+      old.exec('PRAGMA user_version = 95')
+      old.close()
+      store = await LocalStore.open(path)
+      expect(await store.notesRecords.watch(AGENT, INT, T0 + 99 * MIN)).toEqual({ startedAt: T0, lookedAt: 0 })
+      const rows = await store.notesRecords.uncovered(AGENT)
+      expect(rows.map((r) => [r.conversationId, r.coveredAt, r.attempts])).toEqual([
+        ['archive:unnoted', 0, 0],
+        ['archive:failed', 0, 0]
+      ])
+    }
+  )
 
   it('lists every camelCase column in canonicalColumns', () => {
     const names = new Set([...NOTES_RECORD_SCHEMA.matchAll(/\b[a-z]+[A-Z][A-Za-z]*\b/g)].map((m) => m[0]))
@@ -347,7 +407,7 @@ describe('a notes run', () => {
     expect(body).toContain('"senderKind":"outside contact"')
     expect(body).toContain('"kind":"image"')
     expect(body).toContain('"sender":"Alice"')
-    expect(prompt).toContain('Only the newest 400 new messages')
+    expect(prompt).toContain('Only the newest 400 messages')
     expect(prompt).toContain('示例群')
     expect(prompt).toContain('single Markdown file')
     expect(prompt).toContain('Include no images and no links')
@@ -394,6 +454,18 @@ describe('a notes run', () => {
     const update = notesPrompt({ ...job, artifactId: 'art-given' }, reading, 'n0nce')
     expect(update).toContain('`publishArtifact` (artifactId "art-given"); the notes keep their title')
     expect(update).not.toContain('titled')
+  })
+
+  it('always publishes first notes over the whole conversation, and may leave existing notes unchanged', () => {
+    const reading = { name: 'Design review', dropped: false, messages: [] }
+    const first = notesPrompt({ ...job, since: 0 }, reading, 'n0nce')
+    expect(first).toContain('Always publish these first notes')
+    expect(first).not.toContain('publish nothing')
+    expect(first).toContain('the whole conversation as archived')
+    expect(first).not.toContain('1970')
+    const update = notesPrompt({ ...job, artifactId: 'art-given' }, reading, 'n0nce')
+    expect(update).toContain('If nothing is worth changing, publish nothing.')
+    expect(update).toContain(`New messages: 0, from ${new Date(job.since).toISOString()}`)
   })
 
   it('titles a conversation with no readable name by its kind, never its raw key', async () => {
