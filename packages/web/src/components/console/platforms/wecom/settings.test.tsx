@@ -138,6 +138,11 @@ const inputs = () => [...host.querySelectorAll<HTMLInputElement>('input')]
 const addressInput = () => inputs()[0]!
 const tokenInput = () => inputs()[1]!
 const dialog = () => document.body.querySelector('[role="dialog"]')
+// The error that describes the invalid field.
+const fieldError = () => {
+  const ids = host.querySelector('[aria-invalid="true"]')?.getAttribute('aria-describedby')?.split(' ') ?? []
+  return ids.length ? document.getElementById(ids[ids.length - 1]!)?.textContent : undefined
+}
 const statusLine = () => host.querySelector('p[role="status"]')?.textContent
 
 async function type(input: HTMLInputElement, value: string): Promise<void> {
@@ -288,6 +293,7 @@ describe('WeCom conversation archive settings', () => {
     await type(tokenInput(), 'token-placeholder')
     await click(buttonWith('Save', host))
     await click(buttonWith('Connect'))
+    expect(fieldError()).toBe('This archive server address is not allowed.')
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('This archive server address is not allowed.')
     expect(addressInput().getAttribute('aria-invalid')).toBe('true')
     expect(tokenInput().value).toBe('')
@@ -298,7 +304,7 @@ describe('WeCom conversation archive settings', () => {
     await click(buttonWith('Save', host))
     expect(dialog()).toBeNull()
     expect(mocks.saveArchive).toHaveBeenLastCalledWith('bot-1', { serverUrl: SERVER, token: 'token-placeholder' })
-    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(fieldError()).toBeUndefined()
   })
 
   it('needs the token again for a new address', async () => {
@@ -317,7 +323,7 @@ describe('WeCom conversation archive settings', () => {
     await type(tokenInput(), 'token-placeholder')
     await click(buttonWith('Save', host))
     expect(dialog()).toBeNull()
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Enter the access token again for this address.')
+    expect(fieldError()).toBe('Enter the access token again for this address.')
 
     mocks.saveArchive.mockResolvedValue(archive({ serverUrl: 'https://archive-2.example.test', status: null }))
     await type(tokenInput(), 'token-placeholder')
@@ -530,6 +536,7 @@ describe('WeCom app settings', () => {
     mocks.saveApp.mockRejectedValueOnce(new ApiError('Enter the app secret.', 400, 'WECOM_APP_SECRET_REQUIRED'))
     await type(secretInput(), 'secret-placeholder')
     await click(buttonWith('Save', host))
+    expect(fieldError()).toBe('Enter the app secret again for this enterprise ID.')
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Enter the app secret again for this enterprise ID.')
   })
 

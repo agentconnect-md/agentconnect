@@ -222,10 +222,15 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       give the control that id, from one `useId()` per component with a suffix
       per field (`${fid}-name`, or `${fid}-${i}` in a list). With no visible
       label, give the control an `aria-label`.
+    - A field with a hint or an error is `Field` from `components/ui/Field.tsx`:
+      `<Field label hint error>{(control) => <input {...control} />}</Field>`.
+      It names the control, links the hint and error through
+      `aria-describedby`, sets `aria-invalid` and owns their styles. New fields
+      use it too; a non-function child gets a `span` caption for a group.
     - Do not wrap the whole `.fld` in a `label`: its hint, error and prefix text
-      would join the field's name. Existing `label.fld` wrappers and wrapping
-      field components are fine. A `fldlbl` over a button or radio group stays
-      a `span`; name the group as rules 18 and 19 say.
+      would join the field's name. Existing `label.fld` wrappers with nothing
+      but the label and the control are fine. A `fldlbl` over a button or radio
+      group stays a `span`; name the group as rules 18 and 19 say.
     - A bordered form field uses `.inp`, with `.inp mn` for mono text. Search
       boxes (`.fsearch`), a bare input inside a `div.inp` and the waitlist's
       `wl-input` are the exceptions.

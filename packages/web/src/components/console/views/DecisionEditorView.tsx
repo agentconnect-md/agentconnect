@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { Field } from '@/components/ui/Field'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { AgentIconView, LoadingState, PlatformMark } from '@/components/marks'
 import { useOrgs } from '@/lib/org-context'
@@ -132,40 +133,6 @@ function questionFrom(draft: Draft): DecisionQuestion {
     instructions: draft.instructions.trim(),
     criteria: draft.criteria.map((criterion) => criterion.description.trim())
   }
-}
-
-// A label names only its input via htmlFor; button groups keep a plain span so a click on it presses nothing.
-function Field({
-  label,
-  htmlFor,
-  hint,
-  children
-}: {
-  label: string
-  htmlFor?: string
-  hint?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <div className="fld">
-      {htmlFor ? (
-        <label className="fldlbl" htmlFor={htmlFor}>
-          {label}
-        </label>
-      ) : (
-        <span className="fldlbl">{label}</span>
-      )}
-      {children}
-      {hint && (
-        <span
-          id={htmlFor ? `${htmlFor}-hint` : undefined}
-          className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--text-tertiary)"
-        >
-          {hint}
-        </span>
-      )}
-    </div>
-  )
 }
 
 export default function DecisionEditorView() {
@@ -746,15 +713,16 @@ function DecisionEditor() {
 
           <fieldset disabled={!editable || saving} className="card min-w-0 flex flex-col gap-[15px] p-4">
             <div className="grid grid-cols-1 gap-3 desktop:grid-cols-2">
-              <Field label={t('name')} htmlFor={`${fid}-name`}>
-                <input
-                  id={`${fid}-name`}
-                  value={draft.name}
-                  onChange={(event) => patch({ name: event.target.value })}
-                  placeholder={t('namePlaceholder')}
-                  className="inp min-h-9"
-                />
-                {issueFor('name') && <IssueLine>{issueFor('name')}</IssueLine>}
+              <Field label={t('name')} error={issueFor('name') && <IssueLine>{issueFor('name')}</IssueLine>}>
+                {(control) => (
+                  <input
+                    {...control}
+                    value={draft.name}
+                    onChange={(event) => patch({ name: event.target.value })}
+                    placeholder={t('namePlaceholder')}
+                    className="inp min-h-9"
+                  />
+                )}
               </Field>
               <Field label={t('providerModel')}>
                 <DecisionModelSelect
@@ -782,17 +750,21 @@ function DecisionEditor() {
               />
             </Field>
 
-            <Field label={t('instructions')} htmlFor={`${fid}-instructions`} hint={t('instructionsHelp')}>
-              <textarea
-                id={`${fid}-instructions`}
-                aria-describedby={`${fid}-instructions-hint`}
-                value={draft.instructions}
-                rows={3}
-                onChange={(event) => patch({ instructions: event.target.value })}
-                placeholder={t('instructionsPlaceholder')}
-                className="inp block w-full resize-y leading-[1.55]"
-              />
-              {issueFor('question.instructions') && <IssueLine>{issueFor('question.instructions')}</IssueLine>}
+            <Field
+              label={t('instructions')}
+              hint={t('instructionsHelp')}
+              error={issueFor('question.instructions') && <IssueLine>{issueFor('question.instructions')}</IssueLine>}
+            >
+              {(control) => (
+                <textarea
+                  {...control}
+                  value={draft.instructions}
+                  rows={3}
+                  onChange={(event) => patch({ instructions: event.target.value })}
+                  placeholder={t('instructionsPlaceholder')}
+                  className="inp block w-full resize-y leading-[1.55]"
+                />
+              )}
             </Field>
           </fieldset>
 
