@@ -30,7 +30,15 @@ function meetScenes(overrides: Scenes = {}): Scenes {
       text: 'Meeting details',
       controls: [
         { label: 'Leave call', text: 'call_end', rect: box() },
-        { label: 'Chat with everyone', text: 'chat', rect: box(), press: (page) => page.hidden.delete('chat-field') }
+        {
+          label: 'Chat with everyone',
+          text: 'chat',
+          rect: box(),
+          press: (page) => {
+            if (page.hidden.has('chat-field')) page.hidden.delete('chat-field')
+            else page.hidden.add('chat-field')
+          }
+        }
       ],
       after: { ms: 120_000, next: 'removed' }
     },
@@ -195,7 +203,7 @@ describe('joinMeeting', () => {
     expect(await join.ended).toMatchObject({ state: 'ended', detail: 'the call controls disappeared' })
   })
 
-  it('posts a chat line in the call, then leaves through Leave call', async () => {
+  it('posts a chat line in the call, closes the chat panel, then leaves through Leave call', async () => {
     const scenes = meetScenes()
     delete scenes.call!.after
     scenes.call!.controls!.push({
@@ -222,7 +230,9 @@ describe('joinMeeting', () => {
     const page = launcher.pages[0]!
     expect(page.values.get('chat-field')).toBe("I'm Ada's notetaker agent, transcribing this meeting")
     expect(page.keyEvents().some((event) => event.key === 'Enter' && event.type === 'keyDown')).toBe(true)
-    expect(page.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'call_end'])
+    expect(page.pressed.slice(-4)).toEqual(['chat', 'Send a message', 'chat', 'call_end'])
+    // Closed after posting, so the captions shortcut never types into it.
+    expect(page.hidden.has('chat-field')).toBe(true)
   })
 
   it('rejects a chat line before the call', async () => {

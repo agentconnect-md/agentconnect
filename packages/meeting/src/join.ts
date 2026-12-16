@@ -237,6 +237,10 @@ class JoinRunner implements MeetingJoin {
       await this.pauseBetween(200, 500)
       await hand.pressKey('Enter')
       this.log('chat-sent', { length: line.length })
+      // A person closes the panel after posting; a field left open would take the captions shortcut's keystroke.
+      await this.pauseBetween(600, 1500)
+      const after = (await this.click(CHAT)) ? await page.snapshot() : null
+      if (!after || find(after, CHAT_FIELD)) this.log('chat-left-open')
     })
   }
 
