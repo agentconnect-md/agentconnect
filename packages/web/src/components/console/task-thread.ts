@@ -296,6 +296,20 @@ export function threadRows(messages: readonly SessionMessageDto[], live: readonl
   })
 }
 
+/** Live steps a page with earlier rows unread can place: a saved one observed before its oldest row is that earlier history. */
+export function withinLoadedWindow(
+  live: readonly SessionStep[],
+  messages: readonly SessionMessageDto[],
+  hasEarlier: boolean
+): readonly SessionStep[] {
+  if (!hasEarlier) return live
+  const oldest = Math.min(...messages.map((m) => Date.parse(messageTime(m) ?? '')).filter(Number.isFinite))
+  if (!Number.isFinite(oldest)) return live
+  return live.filter(
+    (step) => step.laneDoneAtMs === undefined || step.observedAtMs === undefined || step.observedAtMs >= oldest
+  )
+}
+
 /** This visit's live steps less the prompts already on the record: a person's row saying the same since it was sent, which the poll reads while the reply still runs. */
 export function unsavedLive(
   live: readonly SessionStep[],

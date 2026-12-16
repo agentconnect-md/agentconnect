@@ -25,6 +25,7 @@ import {
   useTaskRow,
   useTaskThread,
   useThreadRecord,
+  withinLoadedWindow,
   withoutAttribution,
   type ThreadRecordRef
 } from '@/components/console/task-thread'
@@ -237,9 +238,14 @@ export function ThreadPanel({
   const live = liveOverlay(
     ownThread ? getPgThreadSteps(ownThread.sessionId, ownThread.rootId) : holderId ? getLiveSteps(id) : EMPTY
   )
+  const earlierUnread = fromRecord ? thread.hasEarlier : Boolean(session.page?.nextCursor)
   // Already this thread's own, so no step is left out as another thread's.
   const liveShown = unsavedLive(
-    platform === 'webchat' || platform === 'playground' ? live.filter((step) => !step.taskReply) : live,
+    withinLoadedWindow(
+      platform === 'webchat' || platform === 'playground' ? live.filter((step) => !step.taskReply) : live,
+      messages,
+      earlierUnread
+    ),
     messages,
     agentId
   ).map(({ thread: _thread, ...step }) => step)
@@ -286,7 +292,6 @@ export function ThreadPanel({
   // The webchat conversation the task's questions wait in: the one its coordinator's conversation and its tasks share.
   const taskConversation = detail?.channel ?? undefined
   // The root leads the thread; the coordinator's work on it from the main timeline sits under it, ahead of the replies.
-  const earlierUnread = fromRecord ? thread.hasEarlier : Boolean(session.page?.nextCursor)
   const threadRoot = turns[0]?.kind === 'user' && !earlierUnread ? turns.slice(0, 1) : []
   const threadReplies = turns.slice(threadRoot.length)
   // A message's link: the holding task's own page, else this thread's address on the conversation, each with the message's anchor.
