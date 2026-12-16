@@ -117,6 +117,7 @@ export class AgentDelivery {
     // rather than sent a frame it would decode into the wrong host.
     const shaped = {
       modelProvider: spec.modelProvider,
+      chatAccess: spec.chatAccess,
       workspace: spec.workspace ?? agent.workspace,
       ...(spec.gitlabHost !== undefined ? { gitlabHost: spec.gitlabHost } : {}),
       ...(spec.giteaHost !== undefined ? { giteaHost: spec.giteaHost } : {})

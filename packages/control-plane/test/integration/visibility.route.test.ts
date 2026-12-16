@@ -12,8 +12,12 @@ import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
+import { PgAgentRepo } from '../../src/persistence/repositories/agent.repo.js'
+import { AgentId, OrgId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { SYNTHETIC_EMAIL_SUFFIX, type OrgMemberRole } from '../../src/persistence/ports.js'
+import { CHAT_ACCESS_V1_FEATURE, type AgentUpsert } from '@agentconnect.md/protocol'
+import type { ControlSender } from '../../src/orchestrator/outbound.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const users = () => new PgUserRepo(prisma)
@@ -197,6 +201,222 @@ describe('agent sharing endpoint (canManageSharing === canEdit)', () => {
       visibility: 'restricted',
       sharedWith: [editor]
     })
+  })
+})
+
+describe('agent sharing — who the agent answers in chat (§14.11)', () => {
+  const CAPS = { platforms: ['slack'], runtimes: ['claude'], acp: true, features: [] as string[] }
+  const share = (app: HttpApp, id: string, chatAccess?: 'conversation' | 'restricted') =>
+    app.app.inject({
+      method: 'PUT',
+      url: `${ORG}/agents/${id}/sharing`,
+      payload: { visibility: 'org', ...(chatAccess ? { chatAccess } : {}) }
+    })
+
+  it('defaults to conversation, sets and reads back restricted, and an omitted value leaves it unchanged', async () => {
+    const owner = await makeUser('ca-owner', 'owner')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { createdByUserId: owner })
+    const app = appAs(owner)
+
+    const initial = await app.app.inject({ method: 'GET', url: `${ORG}/agents/${R}` })
+    expect(initial.json()).toMatchObject({ chatAccess: 'conversation' })
+
+    const set = await share(app, R, 'restricted') // unplaced: no serving daemon to refuse it
+    expect(set.statusCode).toBe(200)
+    expect(set.json()).toMatchObject({ chatAccess: 'restricted' })
+    expect((await app.app.inject({ method: 'GET', url: `${ORG}/agents/${R}` })).json()).toMatchObject({
+      chatAccess: 'restricted'
+    })
+
+    const omitted = await share(app, R)
+    expect(omitted.statusCode).toBe(200)
+    expect(omitted.json()).toMatchObject({ chatAccess: 'restricted' })
+
+    expect((await share(app, R, 'conversation')).json()).toMatchObject({ chatAccess: 'conversation' })
+  })
+
+  it('refuses a viewer', async () => {
+    const viewer = await makeUser('ca-viewer', 'viewer')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'restricted', sharedWith: [viewer], createdByUserId: DEFAULT_OWNER_ID })
+    const res = await appAs(viewer).app.inject({
+      method: 'PUT',
+      url: `${ORG}/agents/${R}/sharing`,
+      payload: { visibility: 'restricted', sharedWith: [viewer], chatAccess: 'restricted' }
+    })
+    expect(res.statusCode).toBe(403)
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id: R } })).toMatchObject({ chatAccess: 'conversation' })
+  })
+
+  it('refuses restricted while the serving daemon does not enforce it, and always accepts conversation', async () => {
+    const owner = await makeUser('ca-old-owner', 'owner')
+    const daemon = randomUUID()
+    await seedDaemon(prisma, daemon, { capabilities: CAPS })
+    const R = randomUUID()
+    await seedAgent(prisma, R, { daemonId: daemon, createdByUserId: owner })
+    const app = appAs(owner)
+
+    const refused = await share(app, R, 'restricted')
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json()).toMatchObject({ code: 'CHAT_ACCESS_UNSUPPORTED' })
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id: R } })).toMatchObject({ chatAccess: 'conversation' })
+
+    expect((await share(app, R, 'conversation')).statusCode).toBe(200)
+  })
+
+  it('accepts restricted where the serving daemon advertises chat-access-v1', async () => {
+    const owner = await makeUser('ca-new-owner', 'owner')
+    const daemon = randomUUID()
+    await seedDaemon(prisma, daemon, { capabilities: { ...CAPS, features: [CHAT_ACCESS_V1_FEATURE] } })
+    const R = randomUUID()
+    await seedAgent(prisma, R, { daemonId: daemon, createdByUserId: owner })
+
+    const res = await share(appAs(owner), R, 'restricted')
+    expect(res.statusCode).toBe(200)
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id: R } })).toMatchObject({ chatAccess: 'restricted' })
+  })
+
+  it('advances the config revision and pushes the spec only when the value changes', async () => {
+    const daemon = randomUUID()
+    await seedDaemon(prisma, daemon, { capabilities: CAPS })
+    const R = randomUUID()
+    await seedAgent(prisma, R, { daemonId: daemon })
+    await prisma.agent.update({ where: { id: R }, data: { chatAccess: 'restricted' } })
+    const upserts: AgentUpsert[] = []
+    const control = { agentUpsert: async (_daemonId: string, u: AgentUpsert) => void upserts.push(u) }
+    const app = buildHttpApp(prisma, undefined, undefined, control as unknown as ControlSender)
+    opened.push(app)
+    const revision = async () => (await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision
+    const before = await revision()
+
+    expect((await share(app, R)).statusCode).toBe(200) // omitted
+    const audienceOnly = await app.app.inject({
+      method: 'PUT',
+      url: `${ORG}/agents/${R}/sharing`,
+      payload: { visibility: 'restricted', sharedWith: [DEFAULT_OWNER_ID] }
+    })
+    expect(audienceOnly.statusCode).toBe(200)
+    expect(upserts).toHaveLength(0)
+    expect(await revision()).toBe(before)
+
+    expect((await share(app, R, 'conversation')).statusCode).toBe(200)
+    expect(await revision()).toBe(before + 1n)
+    expect(upserts.map((u) => [u.agentId, u.spec.chatAccess, u.spec.configRevision])).toEqual([
+      [R, 'conversation', String(before + 1n)]
+    ])
+    expect(BigInt(upserts[0]!.spec.configRevision!)).toBeGreaterThan(before)
+
+    expect((await share(app, R, 'conversation')).statusCode).toBe(200) // the same value
+    expect(upserts).toHaveLength(1)
+    expect(await revision()).toBe(before + 1n)
+  })
+
+  it('creates an agent restricted on a daemon that enforces it, and ships the value in its first spec', async () => {
+    const daemon = randomUUID()
+    const features = [CHAT_ACCESS_V1_FEATURE]
+    await seedDaemon(prisma, daemon, { capabilities: { ...CAPS, features } })
+    const upserts: AgentUpsert[] = []
+    const control = { agentUpsert: async (_daemonId: string, u: AgentUpsert) => void upserts.push(u) }
+    const app = buildHttpApp(prisma, undefined, undefined, control as unknown as ControlSender, {
+      daemonFeatures: () => features
+    })
+    opened.push(app)
+
+    const res = await app.app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'ca-create-restricted', runtime: 'claude', daemonId: daemon, chatAccess: 'restricted' }
+    })
+    expect(res.statusCode).toBe(201)
+    const { id, chatAccess } = res.json() as { id: string; chatAccess: string }
+    expect(chatAccess).toBe('restricted')
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id } })).toMatchObject({ chatAccess: 'restricted' })
+    expect(upserts[0]).toMatchObject({ agentId: id, spec: { chatAccess: 'restricted' } })
+  })
+
+  it('refuses to create an agent restricted on a daemon that does not enforce it, and creates nothing', async () => {
+    const daemon = randomUUID()
+    await seedDaemon(prisma, daemon, { capabilities: CAPS })
+    const res = await appAs(DEFAULT_OWNER_ID).app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'ca-create-refused', runtime: 'claude', daemonId: daemon, chatAccess: 'restricted' }
+    })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ code: 'CHAT_ACCESS_UNSUPPORTED' })
+    expect(await prisma.agent.findFirst({ where: { name: 'ca-create-refused' } })).toBeNull()
+  })
+
+  it('creates an agent that answers the whole conversation when the field is omitted', async () => {
+    const res = await appAs(DEFAULT_OWNER_ID).app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'ca-create-default', runtime: 'claude' }
+    })
+    expect(res.statusCode).toBe(201)
+    const { id } = res.json() as { id: string }
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id } })).toMatchObject({ chatAccess: 'conversation' })
+  })
+
+  it('reports a chat access change only when the stored value changes, judged inside the write', async () => {
+    const R = randomUUID()
+    await seedAgent(prisma, R)
+    const repo = new PgAgentRepo(prisma)
+    const write = (chatAccess?: 'conversation' | 'restricted') =>
+      repo.setSharing(OrgId(DEFAULT_ORG_ID), AgentId(R), {
+        visibility: 'org',
+        sharedWith: [],
+        ...(chatAccess ? { chatAccess } : {})
+      })
+    const before = (await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision
+
+    expect((await write()).chatAccessChanged).toBe(false)
+    expect((await write('conversation')).chatAccessChanged).toBe(false)
+    const changed = await write('restricted')
+    expect(changed.chatAccessChanged).toBe(true)
+    expect(changed.agent).toMatchObject({ chatAccess: 'restricted', configRevision: before + 1n })
+    expect((await write('restricted')).chatAccessChanged).toBe(false)
+    expect((await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision).toBe(before + 1n)
+  })
+
+  it('pushes a save whose value matches the route snapshot but not the row an overlapping save left', async () => {
+    const daemon = randomUUID()
+    const features = [CHAT_ACCESS_V1_FEATURE]
+    await seedDaemon(prisma, daemon, { capabilities: { ...CAPS, features } })
+    const R = randomUUID()
+    await seedAgent(prisma, R, { daemonId: daemon })
+    await prisma.agent.update({ where: { id: R }, data: { chatAccess: 'restricted' } })
+    const upserts: AgentUpsert[] = []
+    const control = { agentUpsert: async (_daemonId: string, u: AgentUpsert) => void upserts.push(u) }
+    const app = buildHttpApp(prisma, undefined, undefined, control as unknown as ControlSender, {
+      daemonFeatures: () => features
+    })
+    opened.push(app)
+    // Another save lands between this route's snapshot and its write: the daemon lookup sits exactly there.
+    const registry = app.deps.registry
+    const getAvailable = registry.getAvailable.bind(registry)
+    let overlapped = false
+    registry.getAvailable = async (orgId, daemonId) => {
+      if (!overlapped) {
+        overlapped = true
+        await app.deps.repos.agent.setSharing(OrgId(DEFAULT_ORG_ID), AgentId(R), {
+          visibility: 'org',
+          sharedWith: [],
+          chatAccess: 'conversation'
+        })
+      }
+      return getAvailable(orgId, daemonId)
+    }
+    const overlapping = (await prisma.agent.findUniqueOrThrow({ where: { id: R } })).configRevision + 1n
+
+    expect((await share(app, R, 'restricted')).statusCode).toBe(200)
+    expect(overlapped).toBe(true)
+    const stored = await prisma.agent.findUniqueOrThrow({ where: { id: R } })
+    expect(stored).toMatchObject({ chatAccess: 'restricted', configRevision: overlapping + 1n })
+    expect(upserts.map((u) => [u.spec.chatAccess, u.spec.configRevision])).toEqual([
+      ['restricted', String(overlapping + 1n)]
+    ])
   })
 })
 

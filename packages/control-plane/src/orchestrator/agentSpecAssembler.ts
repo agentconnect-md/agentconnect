@@ -571,6 +571,7 @@ export function agentRecordToSpec(
     showFooter: a.showFooter,
     showStatusBar: a.showStatusBar,
     chatActions: a.chatActions,
+    chatAccess: a.chatAccess,
     // Guarded (not just non-null): the wire field is an enum, and outputMode is a
     // plain string in the runtimeOverrides JSON — never let a stray value kill the frame.
     ...(a.outputMode === 'none' ||

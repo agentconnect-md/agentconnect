@@ -404,6 +404,10 @@ export type ManagedSkillEntry = z.infer<typeof ManagedSkillEntry>
 export const ChatActions = z.enum(['talk', 'approve', 'settings'])
 export type ChatActions = z.infer<typeof ChatActions>
 
+/** Who the agent answers in a channel or group chat: everyone in the conversation, or only people with access to the agent (resource-visibility.md §14.11). */
+export const AgentChatAccess = z.enum(['conversation', 'restricted'])
+export type AgentChatAccess = z.infer<typeof AgentChatAccess>
+
 /** Who a webchat author is to the agent, as the Control Plane verified it: one of its editors, the conversation's owner, or anyone else who may continue it. */
 export const ChatCallerRole = z.enum(['editor', 'owner', 'participant'])
 export type ChatCallerRole = z.infer<typeof ChatCallerRole>
@@ -456,6 +460,8 @@ export const AgentSpec = z.object({
   permissionMode: z.string().nullable().optional(), // runtime permission/approval mode (ACP `mode` selector); absent ⇒ leave alone, null ⇒ clear
   // What people can do in chat (product-conventions.md); absent ⇒ leave agent.json unchanged, and an agent.json without it reads as 'talk'.
   chatActions: ChatActions.optional(),
+  // Who the agent answers in chat (§14.11); absent ⇒ leave agent.json unchanged, and an agent.json without it reads as 'conversation'.
+  chatAccess: AgentChatAccess.optional(),
   // Operational message-processing toggle (orthogonal to placement). When true the
   // agent stays placed/connected but the daemon skips ALL turn dispatch (platform,
   // webchat, cron). Optional (not defaulted) so an absent value leaves the on-disk

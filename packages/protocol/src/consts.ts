@@ -653,3 +653,6 @@ export const TASK_PAGE_MESSAGES_FEATURE = 'task-page-messages-v1'
 
 /** Daemon answers `session/history` with `view: 'roots'` and `session/thread` (webchat-threads.md §8); the CP sends neither to a daemon without it. */
 export const SESSION_THREAD_READS_FEATURE = 'session-thread-reads-v1'
+
+/** Daemon enforces an agent's `chatAccess: 'restricted'` (resource-visibility.md §14.11); the CP refuses that value, and withholds such an agent, where a serving daemon lacks it, since an older one would answer everyone. */
+export const CHAT_ACCESS_V1_FEATURE = 'chat-access-v1'

@@ -15,6 +15,7 @@ import type {
   SkillSourceFailureCode,
   AgentModelProvider,
   AgentApiGates,
+  AgentChatAccess,
   ChatActions,
   AgentApiProtocol,
   AuthReq,
@@ -2087,6 +2088,8 @@ export interface CreateAgentInput {
   visibility?: ResourceVisibility
   /** Initial complete audience (app_user.id); only meaningful with visibility='restricted'. */
   sharedWith?: string[]
+  /** Who it answers in chat (absent ⇒ DB default 'conversation', resource-visibility.md §14.11). */
+  chatAccess?: AgentChatAccess
   /** Initial agent-call policy (absent ⇒ the organization's default). */
   callPolicy?: AgentCallPolicy
   /** Initial caller allow-list (agent.id set); only meaningful with callPolicy='selected'. */
@@ -2220,6 +2223,7 @@ export interface AgentRecord {
   createdByUserId: string | null
   visibility: ResourceVisibility
   sharedWith: string[] // complete app_user.id audience when visibility='restricted'
+  chatAccess: AgentChatAccess // who it answers in chat (resource-visibility.md §14.11)
   callPolicy: AgentCallPolicy
   allowedCallerAgentIds: string[] // agent.id set; meaningful only when callPolicy='selected'
   outboundPolicy: AgentCallPolicy
@@ -2372,13 +2376,14 @@ export interface AgentRepo {
    *  separate from content `update`). An org→restricted transition atomically
    *  closes known direct-conversation rows. Stamps the last-modified audit;
    *  `byUserId` is the editing WebUI principal (absent under devAuth).
+   *  `chatAccessChanged` says this write changed the stored chatAccess, and so advanced configRevision.
    *  Org-fenced: a cross-org id surfaces as the missing-row error. */
   setSharing(
     orgId: OrgId,
     agentId: AgentId,
-    sharing: { visibility: ResourceVisibility; sharedWith: string[] },
+    sharing: { visibility: ResourceVisibility; sharedWith: string[]; chatAccess?: AgentChatAccess },
     byUserId?: string
-  ): Promise<AgentRecord>
+  ): Promise<{ agent: AgentRecord; chatAccessChanged: boolean }>
   /** Set both directions of the agent-call policy. Stamps last-modified audit
    *  because it is a human configuration edit. Org-fenced: a cross-org id
    *  surfaces as the missing-row error. */
