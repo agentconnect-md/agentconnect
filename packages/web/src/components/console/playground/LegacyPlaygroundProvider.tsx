@@ -1855,6 +1855,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
                             turnId: post.postId,
                             // Saved before this frame arrives: its row retires this step by `postId` (#753).
                             postId: post.postId,
+                            // So a later read of its place retires it even when that row is outside the read's page.
+                            laneDoneAtMs: Date.now(),
                             agentId,
                             ...(participantName(id, agentId) ? { who: participantName(id, agentId) } : {}),
                             text: post.text,

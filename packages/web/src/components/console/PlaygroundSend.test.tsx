@@ -550,6 +550,42 @@ describe('agent-initiated post frames', () => {
     expect(posts).toHaveLength(1)
     expect(posts[0]).toMatchObject({ kind: 'done', agentId: 'agent-2', text: 'hi from B' })
   })
+
+  it('retires a thread post on its thread’s next read, even when that read’s page lacks its row', async () => {
+    CapturingSocket.instances = []
+    Reflect.set(globalThis, 'WebSocket', CapturingSocket)
+    const api = await import('@/lib/api')
+    vi.mocked(api.webchatWsUrl).mockResolvedValue('wss://relay.test/ws')
+    await act(async () => {
+      pgSend('s1', 'agent-1', 'hello', 'c1')
+    })
+    const sock = CapturingSocket.instances[0]!
+    await act(async () => {
+      sock.readyState = 1
+      sock.onopen?.()
+      sock.onmessage?.({ data: JSON.stringify({ type: 'ready' }) })
+    })
+    const before = Date.now() - 1
+    await act(async () => {
+      sock.onmessage?.({
+        data: JSON.stringify({
+          type: 'post',
+          initiator: 'agent',
+          post: { postId: 'post-old', author: { kind: 'agent', agentId: 'agent-2' }, text: 'Done.', thread: 'root-1' }
+        })
+      })
+    })
+    const posted = () => getLiveSteps('s1').filter((step) => step.postId === 'post-old')
+    const newest = [
+      { seq: 300, ts: String(Date.now()), sender: 'agent-2', kind: 'text', text: 'later', postId: 'p-300' }
+    ]
+    // A read begun before the post arrived, or of another place, leaves it.
+    act(() => reconcileLiveSteps('s1', newest, 'agent-1', { thread: 'root-1', readStartedAtMs: before }))
+    act(() => reconcileLiveSteps('s1', newest, 'agent-1', { readStartedAtMs: Date.now() + 1 }))
+    expect(posted()).toHaveLength(1)
+    act(() => reconcileLiveSteps('s1', newest, 'agent-1', { thread: 'root-1', readStartedAtMs: Date.now() + 1 }))
+    expect(posted()).toEqual([])
+  })
 })
 
 describe('stream text delta batching', () => {

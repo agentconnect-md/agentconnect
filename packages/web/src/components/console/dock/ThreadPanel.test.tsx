@@ -1314,6 +1314,43 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     expect(wire.drafts['ses_coordinator#post-root']).toBe('')
   })
 
+  it('draws no saved live post older than a page with earlier rows unread, which belongs to that earlier history', async () => {
+    wire.record = recordPage({
+      messages: [reply(2, 'agent_1', 'The cache misses on every build.')],
+      nextCursor: 'c-older'
+    })
+    withTask = false
+    props = { record: ref, writer }
+    const before = Date.parse('2026-11-03T09:01:00.000Z')
+    const after = Date.parse('2026-11-03T09:05:00.000Z')
+    wire.live = [
+      step({
+        kind: 'done',
+        text: 'An earlier post',
+        turnId: 'p-old',
+        postId: 'p-old',
+        thread: 'post-root',
+        observedAtMs: before,
+        laneDoneAtMs: before
+      }),
+      step({ kind: 'done', text: 'Still streaming', turnId: 't-run', thread: 'post-root', observedAtMs: before }),
+      step({
+        kind: 'done',
+        text: 'A new post',
+        turnId: 'p-new',
+        postId: 'p-new',
+        thread: 'post-root',
+        observedAtMs: after,
+        laneDoneAtMs: after
+      })
+    ]
+    await render()
+    const panel = container.querySelector('[data-thread-panel="post-root"]')!
+    expect(panel.textContent).not.toContain('An earlier post')
+    expect(panel.textContent).toContain('Still streaming')
+    expect(panel.textContent).toContain('A new post')
+  })
+
   const held = (state: 'open' | 'done' = 'open') => ({
     rootId: 'post-root',
     replies: 2,

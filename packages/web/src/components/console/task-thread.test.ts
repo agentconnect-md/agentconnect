@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionHistoryDto, SessionMessageDto } from '@/lib/api'
 import type { SessionStep } from '@/lib/data'
-import { threadMessages, threadPollMs, threadRows, unsavedLive, withoutAttribution } from './task-thread'
+import {
+  threadMessages,
+  threadPollMs,
+  threadRows,
+  unsavedLive,
+  withinLoadedWindow,
+  withoutAttribution
+} from './task-thread'
 
 const row = (seq: number, sender: string, text: string, kind = 'text'): SessionMessageDto => ({
   seq,
@@ -71,6 +78,25 @@ describe('unsavedLive', () => {
     // An earlier message with the same words is not this visit's prompt.
     const older = [row(1, 'user_dana', 'which computer?')]
     expect(unsavedLive(live, older, 'agent_1').map((step) => step.kind)).toEqual(['msg', 'tool'])
+  })
+})
+
+describe('withinLoadedWindow', () => {
+  it('leaves out a saved live step older than the page only where earlier rows are unread', () => {
+    const oldest = Date.UTC(2026, 10, 3, 9, 4)
+    const saved: SessionStep = {
+      kind: 'done',
+      turnId: 'p1',
+      text: 'old',
+      observedAtMs: oldest - 1,
+      laneDoneAtMs: oldest
+    }
+    const streaming: SessionStep = { kind: 'done', turnId: 't2', text: 'running', observedAtMs: oldest - 1 }
+    const fresh: SessionStep = { ...saved, turnId: 'p3', observedAtMs: oldest }
+    const rows = [row(5, 'agent_1', 'later'), row(4, 'user_dana', 'go')]
+    expect(withinLoadedWindow([saved, streaming, fresh], rows, true)).toEqual([streaming, fresh])
+    const live = [saved, streaming, fresh]
+    expect(withinLoadedWindow(live, rows, false)).toBe(live)
   })
 })
 
