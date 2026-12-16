@@ -1,6 +1,6 @@
 import { Script, createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { CAPTIONS_SCRIPT, captionsTake, readTaken, type CaptionBatch } from '../src/captions.js'
+import { CAPTION_ASKS, CAPTIONS_SCRIPT, captionsTake, readTaken, type CaptionBatch } from '../src/captions.js'
 import { joinMeeting } from '../src/join.js'
 import { CdpMeetPage, type CdpTransport } from '../src/page.js'
 import { box, EPOCH, FakeClock, FakeLauncher, seededRng, type FakePage, type Scenes } from './fakes.js'
@@ -198,20 +198,34 @@ describe('readTaken', () => {
 })
 
 // A call whose captions button shows the region when pressed, and that ends after two minutes.
-function callScenes(withButton: boolean, chatOpen = false): Scenes {
+function callScenes(withButton: boolean, chatOpen = false, chatToggle = false, buttonCovered = false): Scenes {
+  const ccRect = box()
   return {
     call: {
       text: 'Meeting details',
       controls: [
         { label: 'Leave call', text: 'call_end', rect: box() },
-        ...(chatOpen ? [{ role: 'textbox' as const, label: 'Send a message', rect: box() }] : []),
+        ...(chatOpen ? [{ id: 'chat-field', role: 'textbox' as const, label: 'Send a message', rect: box() }] : []),
+        ...(chatToggle
+          ? [
+              {
+                label: 'Chat with everyone',
+                text: 'chat',
+                rect: box(),
+                press: (page: FakePage) => {
+                  if (page.hidden.has('chat-field')) page.hidden.delete('chat-field')
+                  else page.hidden.add('chat-field')
+                }
+              }
+            ]
+          : []),
         ...(withButton
           ? [
               {
                 id: 'cc-on',
                 label: 'Turn on captions (c)',
                 text: 'closed_caption_off',
-                rect: box(),
+                rect: ccRect,
                 press: (page: FakePage) => {
                   page.hidden.add('cc-on')
                   page.hidden.delete('cc-off')
@@ -219,7 +233,9 @@ function callScenes(withButton: boolean, chatOpen = false): Scenes {
               },
               { id: 'cc-off', label: 'Turn off captions (c)', text: 'closed_caption', rect: box(), hidden: true }
             ]
-          : [])
+          : []),
+        // Something over the captions button, so a click on it misses.
+        ...(buttonCovered ? [{ label: 'Tooltip', text: 'tooltip', rect: ccRect }] : [])
       ],
       after: { ms: 120_000, next: 'removed' }
     },
@@ -228,19 +244,40 @@ function callScenes(withButton: boolean, chatOpen = false): Scenes {
 }
 
 // The page's caption world as the join sees it: injected once, then one batch per read.
-function captionWorld(page: FakePage, clock: FakeClock, shown: boolean, onRead: (flush: boolean) => Taken['captions']) {
+function captionWorld(
+  page: FakePage,
+  clock: FakeClock,
+  shown: (page: FakePage) => boolean,
+  onRead: (flush: boolean) => Taken['captions']
+) {
   let installed = false
   page.isolated = (expression) => {
     if (expression === CAPTIONS_SCRIPT) return (installed = true)
     if (!installed) return null
     const flush = expression.includes('take(true)')
-    return { region: shown && !page.hidden.has('cc-off'), captions: onRead(flush), settledBefore: clock.now() }
+    return { region: shown(page), captions: onRead(flush), settledBefore: clock.now() }
   }
 }
 
-function captionJoin(withButton: boolean, options: { leaveAfterMs?: number; chatOpen?: boolean } = {}) {
+// Meet's `c` shortcut, pressed with nothing focused, shows the caption region.
+const shortcutPressed = (page: FakePage) =>
+  page.keyEvents().some((event) => event.type === 'keyDown' && event.key === 'c')
+
+function captionJoin(
+  withButton: boolean,
+  options: {
+    leaveAfterMs?: number
+    chatOpen?: boolean
+    chatToggle?: boolean
+    shortcutShows?: boolean
+    buttonCovered?: boolean
+  } = {}
+) {
   const clock = new FakeClock()
-  const launcher = new FakeLauncher(clock, () => ({ scenes: callScenes(withButton, options.chatOpen), start: 'call' }))
+  const launcher = new FakeLauncher(clock, () => ({
+    scenes: callScenes(withButton, options.chatOpen, options.chatToggle, options.buttonCovered),
+    start: 'call'
+  }))
   const batches: CaptionBatch[] = []
   const events: string[] = []
   const reads: boolean[] = []
@@ -258,10 +295,15 @@ function captionJoin(withButton: boolean, options: { leaveAfterMs?: number; chat
     poll()
   })
   void opened.then((page) =>
-    captionWorld(page, clock, withButton, (flush) => {
-      reads.push(flush)
-      return reads.length === 4 ? [{ at: clock.now() - 3000, speaker: 'Ada', text: 'Hello' }] : []
-    })
+    captionWorld(
+      page,
+      clock,
+      (page) => (withButton && !page.hidden.has('cc-off')) || (options.shortcutShows === true && shortcutPressed(page)),
+      (flush) => {
+        reads.push(flush)
+        return reads.length === 4 ? [{ at: clock.now() - 3000, speaker: 'Ada', text: 'Hello' }] : []
+      }
+    )
   )
   if (options.leaveAfterMs)
     void opened.then(async () => {
@@ -288,20 +330,51 @@ describe('captions in the call', () => {
     expect(page.isolatedScripts.at(-1)).toBe(captionsTake(true))
   })
 
-  it("presses Meet's shortcut when no button shows, and only logs captions that never appear", async () => {
+  it("presses Meet's shortcut when no button shows, asks again, and only logs captions that never appear", async () => {
     const { join, events, opened } = captionJoin(false)
     await join.ended
     const page = await opened
-    expect(page.keyEvents().some((event) => event.type === 'keyDown' && event.key === 'c')).toBe(true)
-    expect(events).toEqual(expect.arrayContaining(['captions-asked', 'captions-unavailable']))
+    const presses = page.keyEvents().filter((event) => event.type === 'keyDown' && event.key === 'c')
+    expect(presses).toHaveLength(CAPTION_ASKS)
+    expect(events.filter((event) => event === 'captions-asked')).toHaveLength(CAPTION_ASKS)
+    expect(events).toContain('captions-unavailable')
+  })
+
+  it('turns captions on with the shortcut when a later ask works', async () => {
+    const { join, events, opened } = captionJoin(false, { shortcutShows: true })
+    await join.ended
+    expect(events).toEqual(expect.arrayContaining(['captions-asked', 'captions-on']))
+    expect(events).not.toContain('captions-unavailable')
+    expect((await opened).keyEvents().filter((event) => event.type === 'keyDown' && event.key === 'c')).toHaveLength(1)
   })
 
   it('never presses the shortcut while a chat field shows, which it would type into', async () => {
     const { join, events, opened } = captionJoin(false, { chatOpen: true })
     await join.ended
     expect((await opened).keyEvents()).toEqual([])
-    expect(events).toContain('captions-unavailable')
+    expect(events).toContain('captions-blocked')
     expect(events).not.toContain('captions-asked')
+  })
+
+  it('never falls back to the shortcut while a chat field shows and a captions button click misses', async () => {
+    const { join, events, opened } = captionJoin(true, { chatOpen: true, buttonCovered: true })
+    await join.ended
+    const page = await opened
+    expect(page.keyEvents().filter((event) => event.type === 'keyDown')).toEqual([])
+    expect(page.values.get('chat-field')).toBeUndefined()
+    expect(events).toContain('captions-blocked')
+    expect(events).not.toContain('captions-asked')
+  })
+
+  it('closes a chat panel left open after the notice, then turns captions on with the shortcut', async () => {
+    const { join, events, opened } = captionJoin(false, { chatOpen: true, chatToggle: true, shortcutShows: true })
+    await join.ended
+    const page = await opened
+    expect(page.pressed).toContain('chat')
+    expect(page.hidden.has('chat-field')).toBe(true)
+    expect(events).toEqual(expect.arrayContaining(['captions-blocked', 'captions-asked', 'captions-on']))
+    // The keystroke reached the page, not the chat field.
+    expect(page.values.get('chat-field')).toBeUndefined()
   })
 
   it('settles the blocks on screen before leaving on request', async () => {

@@ -1,6 +1,6 @@
 // Meet's live captions, read only for speaker names (meeting-notetaker.md §2.5, §4.3): turned on once, observed in a world of the join's own.
 import type { Clock } from './input.js'
-import { CHAT_FIELD, find, type Matcher } from './meet-ui.js'
+import { CHAT, CHAT_FIELD, find, type Matcher } from './meet-ui.js'
 import type { MeetPage, PageSnapshot } from './page.js'
 
 /** One settled caption block: who spoke from `at`, and what Meet heard. */
@@ -155,8 +155,11 @@ export function readTaken(value: unknown): { region: boolean; batch: CaptionBatc
   return { region: taken.region === true, batch: { captions, settledBefore: iso(settled) } }
 }
 
-// How long after asking the captions must show before they count as unavailable.
+// How long after asking the captions must show before the ask counts as failed.
 const CONFIRM_MS = 15_000
+// Asks before the captions count as unavailable, and the wait between them.
+export const CAPTION_ASKS = 3
+const RETRY_MS = 20_000
 
 /** What the watch needs of the join: its human-like click and the captions shortcut. */
 export interface CaptionHands {
@@ -164,10 +167,13 @@ export interface CaptionHands {
   shortcut(): Promise<void>
 }
 
-/** Turns captions on once in the call, then hands the settled blocks over at each tick; its failures are logged only. */
+/** Turns captions on in the call, asking again when an ask shows nothing, then hands the settled blocks over at each tick; its failures are logged only. */
 export class CaptionWatch {
   private state: 'off' | 'asked' | 'on' | 'unavailable' = 'off'
   private askedAt = 0
+  private asks = 0
+  private nextAskAt: number
+  private blocked = false
   private injected = false
 
   constructor(
@@ -179,7 +185,9 @@ export class CaptionWatch {
       deliver: (batch: CaptionBatch) => void
       log: (event: string, fields?: Record<string, unknown>) => void
     }
-  ) {}
+  ) {
+    this.nextAskAt = options.askAt
+  }
 
   /** One in-call tick, inside the join's exclusive page work; a failure here is logged and never ends the call. */
   async tick(snapshot: PageSnapshot, hands: CaptionHands): Promise<void> {
@@ -195,24 +203,29 @@ export class CaptionWatch {
     if (!this.injected) this.injected = (await this.page.evaluateIsolated(CAPTIONS_SCRIPT)) === true
     const read = this.injected ? await this.take(false) : null
     const shown = !!find(snapshot, CAPTIONS_OFF) || !!read?.region
-    if (this.state === 'off' && now >= this.options.askAt) {
+    if (this.state === 'off' && now >= this.nextAskAt) {
       if (shown) return this.turnedOn('already-on')
-      // The shortcut would type into a focused chat field, so it waits while one shows.
-      const how =
-        find(snapshot, CAPTIONS_ON) && (await hands.click(CAPTIONS_ON))
-          ? 'button'
-          : find(snapshot, CHAT_FIELD)
-            ? undefined
-            : 'shortcut'
-      if (how === 'shortcut') await hands.shortcut()
-      if (how) {
-        this.state = 'asked'
-        this.askedAt = now
-        this.options.log('captions-asked', { how })
-      } else if (now - this.options.askAt > CONFIRM_MS) this.unavailable('the chat field stayed open')
+      const clicked = !!find(snapshot, CAPTIONS_ON) && (await hands.click(CAPTIONS_ON))
+      if (!clicked && find(snapshot, CHAT_FIELD)) {
+        // The shortcut would type into an open chat field, so the chat is closed first and the ask waits for it.
+        if (!this.blocked) this.options.log('captions-blocked', { why: 'the chat field is open' })
+        this.blocked = true
+        if (find(snapshot, CHAT)) await hands.click(CHAT)
+        return
+      }
+      const how = clicked ? 'button' : 'shortcut'
+      if (!clicked) await hands.shortcut()
+      this.state = 'asked'
+      this.askedAt = now
+      this.asks++
+      this.options.log('captions-asked', { how, ask: this.asks })
     } else if (this.state === 'asked') {
       if (shown) this.turnedOn('asked')
-      else if (now - this.askedAt > CONFIRM_MS) this.unavailable('no caption region appeared')
+      else if (now - this.askedAt > CONFIRM_MS) {
+        if (this.asks >= CAPTION_ASKS) return this.unavailable('no caption region appeared')
+        this.state = 'off'
+        this.nextAskAt = now + RETRY_MS
+      }
     }
   }
 
