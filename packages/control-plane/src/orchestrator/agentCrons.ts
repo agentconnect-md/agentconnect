@@ -53,6 +53,10 @@ const NOT_FROM_CHAT =
 const NOT_EDITABLE =
   'only someone who can edit this scheduled task in the console can change or delete it; they can do it there under Schedules'
 
+/** A person behind the save who may not edit the agent in the console, as the console's own schedule write requires (resource-visibility.md §14.12). */
+const NOT_AGENT_EDITOR =
+  'only someone who can edit this agent can create or change its scheduled tasks; they can do it in the console under Schedules'
+
 /** A cron that is not the agent's, or that the people behind the turn may not see: its existence is not revealed. */
 const NO_SUCH_CRON = 'no cron with that id is bound to you'
 
@@ -192,6 +196,8 @@ export class AgentCronService {
     if (input.cronId && (existing?.agentId !== agent.id || !visibleTo(existing, reader))) return refused(NO_SUCH_CRON)
     const notEditable = existing ? await this.notEditableBy(agent, existing, editedBy) : undefined
     if (notEditable) return notEditable
+    const notAgentEditor = await this.notAgentEditorOf(agent, editedBy)
+    if (notAgentEditor) return notAgentEditor
 
     let targetIntegrationId: IntegrationId | undefined
     let targetPlatform = existing?.targetPlatform
@@ -291,6 +297,20 @@ export class AgentCronService {
       if (viewer === undefined) return refused(UNCONFIRMED)
       if (!visibleTo(cron, viewer)) return refused(NO_SUCH_CRON)
       if (!viewer || !canEdit(cron, viewer)) return refused(NOT_EDITABLE)
+    }
+    return undefined
+  }
+
+  /** A refusal unless every person named may edit the agent itself, as creating or changing its schedule in the console needs. */
+  private async notAgentEditorOf(
+    agent: AgentRecord,
+    editedBy: readonly ReadAccessAsker[] = []
+  ): Promise<AgentCronResult | undefined> {
+    for (const person of editedBy) {
+      const resolve = this.deps.consoleUserOf
+      const viewer = resolve ? await resolve(agent, person).catch(() => undefined) : undefined
+      if (viewer === undefined) return refused(UNCONFIRMED)
+      if (!viewer || !canEdit(agent, viewer)) return refused(NOT_AGENT_EDITOR)
     }
     return undefined
   }

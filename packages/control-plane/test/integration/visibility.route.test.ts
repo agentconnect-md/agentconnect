@@ -534,6 +534,78 @@ describe('agent access roles (§14.12)', () => {
     expect((await patch(editor)).statusCode).toBe(200)
   })
 
+  it('needs edit rights on the agent to schedule it, and keeps reading and deleting as before', async () => {
+    const editor = await makeUser('ar-cron-editor', 'collaborator')
+    const chatter = await makeUser('ar-cron-chat', 'collaborator')
+    const R = randomUUID()
+    const other = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'restricted', sharedWith: [editor, chatter] })
+    await seedAgent(prisma, other, { visibility: 'restricted', sharedWith: [editor, chatter] })
+    await prisma.agent.update({ where: { id: R }, data: { chatOnly: [chatter] } })
+    const cron = (agentId: string) => ({
+      agentId,
+      schedule: '0 9 * * 1-5',
+      timezone: 'UTC',
+      trigger: 'post the standup summary',
+      enabled: true
+    })
+    const put = (u: string, id: string, agentId: string) =>
+      appAs(u).app.inject({ method: 'PUT', url: `${ORG}/crons/${id}`, payload: cron(agentId) })
+
+    const created = randomUUID()
+    expect((await put(chatter, created, R)).statusCode).toBe(403)
+    expect(await prisma.cronDef.findUnique({ where: { id: created } })).toBeNull()
+    expect((await put(editor, created, R)).statusCode).toBe(200)
+    // The task is shared with everyone, so the person who can only chat sees it and may still delete it.
+    expect((await appAs(chatter).app.inject({ method: 'GET', url: `${ORG}/crons/${created}` })).statusCode).toBe(200)
+    expect((await put(chatter, created, R)).json()).toMatchObject({ message: 'cannot edit this agent' })
+    // Nor can they move a task they could edit elsewhere onto the agent, or off it.
+    const theirs = randomUUID()
+    expect((await put(chatter, theirs, other)).statusCode).toBe(200)
+    expect((await put(chatter, theirs, R)).statusCode).toBe(403)
+    expect((await put(editor, theirs, R)).statusCode).toBe(200)
+    expect((await put(chatter, theirs, other)).statusCode).toBe(403)
+    expect((await put(editor, created, R)).statusCode).toBe(200)
+    const removed = await appAs(chatter).app.inject({ method: 'DELETE', url: `${ORG}/crons/${created}` })
+    expect(removed.statusCode).toBe(204)
+  })
+
+  it('needs edit rights on the agent to create, change or resume a hook, and keeps reading and deleting as before', async () => {
+    const editor = await makeUser('ar-hook-editor', 'collaborator')
+    const chatter = await makeUser('ar-hook-chat', 'collaborator')
+    const R = randomUUID()
+    await seedAgent(prisma, R, { visibility: 'restricted', sharedWith: [editor, chatter] })
+    await prisma.agent.update({ where: { id: R }, data: { chatOnly: [chatter] } })
+    await prisma.relay.create({
+      data: {
+        id: randomUUID(),
+        name: `relay-${randomUUID().slice(0, 8)}`,
+        daemonUrl: 'wss://relay-0',
+        lastSeenAt: new Date()
+      }
+    })
+    const as = (u: string) => {
+      const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: u, PUBLIC_RELAY_URL: 'https://relay.example.test' })
+      opened.push(app)
+      return app.app
+    }
+    const hook = { agentId: R, kind: 'webhook', name: 'ci-webhook', hmac: true }
+
+    const refused = await as(chatter).inject({ method: 'POST', url: `${ORG}/hooks`, payload: hook })
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toMatchObject({ message: 'cannot edit this agent' })
+    const created = await as(editor).inject({ method: 'POST', url: `${ORG}/hooks`, payload: hook })
+    expect(created.statusCode).toBe(200)
+    const { id } = created.json() as { id: string }
+    expect((await as(chatter).inject({ method: 'GET', url: `${ORG}/agents/${R}/hooks` })).statusCode).toBe(200)
+    const changed = (u: string) =>
+      as(u).inject({ method: 'PUT', url: `${ORG}/hooks/${id}`, payload: { ...hook, name: 'renamed' } })
+    expect((await changed(chatter)).statusCode).toBe(403)
+    expect((await as(chatter).inject({ method: 'POST', url: `${ORG}/hooks/${id}/resume` })).statusCode).toBe(403)
+    expect((await changed(editor)).statusCode).toBe(200)
+    expect((await as(chatter).inject({ method: 'DELETE', url: `${ORG}/hooks/${id}` })).statusCode).toBe(204)
+  })
+
   it('creates an agent with both fields, and with today’s defaults when they are absent', async () => {
     const owner = await makeUser('ar-create-owner', 'owner')
     const chatter = await makeUser('ar-create-chat', 'collaborator')

@@ -279,6 +279,68 @@ describe('capability request routes', () => {
     expect(again.json()).toMatchObject({ status: 'completed' })
   })
 
+  it('lets only an editor of the agent complete a scheduled-task request, new or a change (§14.12)', async () => {
+    await seedDaemon(prisma, DAEMON)
+    const agentId = randomUUID()
+    const editor = await member('collaborator', 'Ana')
+    const chatter = await member('collaborator', 'Cy')
+    await seedAgent(prisma, agentId, {
+      daemonId: DAEMON,
+      runtime: 'claude-acp',
+      visibility: 'restricted',
+      sharedWith: [editor, chatter]
+    })
+    await prisma.agent.update({ where: { id: agentId }, data: { chatOnly: [chatter] } })
+    const cronId = randomUUID()
+    await prisma.cronDef.create({
+      data: { id: cronId, orgId: DEFAULT_ORG_ID, agentId, schedule: '0 9 * * *', timezone: 'UTC', trigger: 'old' }
+    })
+    const capabilityRequests = service({ reopened: [], forwarded: [] })
+    const agent = (await new PgAgentRepo(prisma).get(OrgId(DEFAULT_ORG_ID), AgentId(agentId)))!
+    const cronAsk = (want: Record<string, unknown>): CapabilityRequestReq => ({
+      ...ask(agentId, {}),
+      ask: { kind: 'cron', want } as CapabilityRequestReq['ask']
+    })
+    const asChatter = buildHttpApp(prisma, { DEFAULT_OWNER_ID: chatter }, undefined, undefined, { capabilityRequests })
+    const asEditor = buildHttpApp(prisma, { DEFAULT_OWNER_ID: editor }, undefined, undefined, { capabilityRequests })
+    running.push(asChatter, asEditor)
+
+    for (const want of [
+      { schedule: '0 8 * * *', timezone: 'UTC', trigger: 'post the summary' },
+      { cronId, schedule: '0 10 * * *', timezone: 'UTC', trigger: 'post the summary' }
+    ]) {
+      const asked = await capabilityRequests.request(agent, cronAsk(want))
+      expect(asked.status, JSON.stringify(asked)).toBe('pending')
+      const id = asked.requestId!
+      const page = await asChatter.app.inject({ method: 'GET', url: `${ORG}/capability-requests/${id}` })
+      expect(page.statusCode).toBe(200)
+      expect(page.json()).toMatchObject({
+        status: 'open',
+        viewer: { canComplete: false, canDecline: false, canForward: true }
+      })
+      expect(page.json().viewer.whoCan.map((w: { userId: string }) => w.userId)).not.toContain(chatter)
+      const refused = await asChatter.app.inject({
+        method: 'POST',
+        url: `${ORG}/capability-requests/${id}/settle`,
+        payload: {}
+      })
+      expect(refused.statusCode).toBe(403)
+      expect(
+        (await asChatter.app.inject({ method: 'GET', url: `${ORG}/capability-requests/${id}` })).json()
+      ).toMatchObject({ status: 'open' })
+      expect(
+        (await asEditor.app.inject({ method: 'GET', url: `${ORG}/capability-requests/${id}` })).json().viewer
+      ).toMatchObject({ canComplete: true })
+      const settled = await asEditor.app.inject({
+        method: 'POST',
+        url: `${ORG}/capability-requests/${id}/settle`,
+        payload: {}
+      })
+      expect(settled.statusCode, settled.body).toBe(200)
+      expect(settled.json()).toMatchObject({ status: 'completed' })
+    }
+  })
+
   it('names a webchat asker by their member name, and an unknown one by no name rather than their id', async () => {
     await seedDaemon(prisma, DAEMON)
     const agentId = randomUUID()

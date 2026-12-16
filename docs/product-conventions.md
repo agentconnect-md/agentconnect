@@ -73,7 +73,8 @@ organization owner only where the audience would otherwise become empty.
 
 An Agent's sharing also gives each person a role, **Can edit** or **Can chat**, and
 **Everyone** has one too. Can chat means the person sees the agent and talks to it but
-changes neither its configuration nor its sharing. A person named Can edit can edit even
+changes neither its configuration nor its sharing, and cannot create or change its scheduled
+tasks or hooks, in the console or from chat. A person named Can edit can edit even
 when Everyone can only chat. Owners can always edit.
 
 This convention governs human Console access only. The independently configured
@@ -234,9 +235,10 @@ The agent's scheduled tasks, the console's Schedules, are settings in this sense
 Only a person's own message can have the agent change one, so a turn no person is behind,
 such as a schedule's run, a hook, another agent's message or a task's report, changes none, and
 every person whose message the turn answers must be allowed. Where the product can tell who someone
-is, on a synced platform and in webchat, changing or deleting an existing scheduled task also needs
-the console's own permission to edit it, so one shared with Selected people changes only for them;
-creating one needs only the level. A refused change says who may change scheduled tasks and that
+is, on a synced platform and in webchat, each such person must also be able to edit the agent, to
+create a scheduled task as to change one, and changing or deleting an existing scheduled task also
+needs the console's own permission to edit it, so one shared with Selected people changes only for
+them. A refused change says who may change scheduled tasks and that
 they can in the console's Schedules, and tells someone linked to no console account how to link one.
 Below the third level the agent only lists its scheduled tasks, and tells people to change them in
 the console.

@@ -13,7 +13,16 @@ const NOW = new Date('2026-11-11T00:00:00Z')
 const CRON_A = '7f3a1c56-8a2b-4c3d-9e4f-0a1b2c3d4e5f'
 const CRON_B = '8a4b2d67-9b3c-4d4e-8f5a-1b2c3d4e5f6a'
 
-const agent = { id: AGENT, orgId: ORG, lastModifiedAt: NOW, chatActions: 'settings' } as unknown as AgentRecord
+const agent = {
+  id: AGENT,
+  orgId: ORG,
+  lastModifiedAt: NOW,
+  chatActions: 'settings',
+  visibility: 'org',
+  sharedWith: [],
+  chatOnly: [],
+  orgAccess: 'edit'
+} as unknown as AgentRecord
 
 function row(input: UpsertCronInput): CronRecord {
   return {
@@ -274,6 +283,21 @@ describe('an agent’s own crons', () => {
         expect((await service.remove(agent, selected.id, as(id), [as(id)])).status).toBe('ok')
         expect(crons.size).toBe(0)
       }
+    })
+
+    it('creates or changes a schedule only for people who can edit the agent, and deletes as before (§14.12)', async () => {
+      const chatOnly = { ...agent, orgAccess: 'chat' } as AgentRecord
+      const create = { schedule: '0 8 * * *', timezone: 'UTC', trigger: 'c' }
+      const edit = { cronId: everyone.id, schedule: '0 10 * * *', timezone: 'UTC', trigger: 'z' }
+      const refusal = { status: 'refused', message: expect.stringContaining('can edit this agent') }
+      const { service, crons } = harness([everyone], resolve)
+      expect(await service.save(chatOnly, create, as('u-other'), [as('u-other')])).toMatchObject(refusal)
+      expect(await service.save(chatOnly, edit, as('u-other'), [as('u-other')])).toMatchObject(refusal)
+      expect([...crons.keys()]).toEqual([everyone.id])
+      expect((await service.save(chatOnly, create, as('u-owner'), [as('u-owner')])).status).toBe('ok')
+      // No one identified behind the turn keeps today's rule, and so does a delete.
+      expect((await service.save(chatOnly, create, member('U-OUTSIDER'))).status).toBe('ok')
+      expect((await service.remove(chatOnly, everyone.id, as('u-other'), [as('u-other')])).status).toBe('ok')
     })
   })
 

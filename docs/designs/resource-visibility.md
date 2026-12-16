@@ -1583,6 +1583,10 @@ Can edit outranks a named Can chat. `canManageSharing` follows `canEdit`. A Can 
 in the state an organization Viewer is in on an agent visible to everyone, so `canView` and
 `visibilityWhere` are unchanged, and webchat gives them a non-editor's role as it does a
 Viewer. Roles are the agent's only; other resources set neither field and keep §4's rule.
+Beyond the agent's own settings, Can edit is also what it takes to create or change a
+scheduled task or a hook that targets the agent, in the console or from chat, to complete a
+capability request for such a task, and to add or remove its chat APIs and its repository
+grants; reading, deleting and running stay as they were.
 
 **Storage and API.** `agent.chatOnly` (the members of `sharedWith` who can only chat, always a
 subset of it) and `agent.orgAccess` (enum `AgentOrgAccess`, `edit` or `chat`, default `edit`).
@@ -1598,5 +1602,6 @@ pushes nothing to daemons: roles are read at the Control Plane when a daemon ask
 **The `access` reply.** The anonymous chat-member verify (`chat-actor-v1`) also answers
 `access`: whether the chat member is linked to an organization member who can see the agent,
 in either role. `allowed` still means an editor, and `linked` is unchanged. `access` follows
-the same lookup as `linked` and is left unsaid where `linked` is. An agent that answers only
-people with access (§14.11) admits a person in chat by `access`.
+the same lookup as `linked` and is left unsaid where `linked` is. The daemon admits a person in
+chat to an agent that answers only people with access by `access` rather than `allowed`
+(§14.11).
