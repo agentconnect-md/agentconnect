@@ -332,7 +332,8 @@ against that warm pool, the way a daemon pool member claims a managed Computer
   own Unix user, filesystem, process tree and `/tmp`, and runs one runner with one Xvfb display,
   one PulseAudio null sink, one Chrome profile and one audio recorder. A browser that crashes,
   records, or is taken over by a page cannot reach another meeting's files or processes in the
-  same pod; its token is the open gap (§17). When the meeting ends the runner deletes all of it
+  same pod, nor speak for another slot: each container's token names its own slot (§9.1). When
+  the meeting ends the runner deletes all of it
   and the slot is free.
 - **Deployment settings, not fixed rules:** browsers per pod and a browser's CPU and memory are
   chart values (§4.4); the minimum, warm and maximum pod counts and recycling after N meetings
@@ -904,11 +905,14 @@ checked by TokenReview and preferred wherever the Control Plane can review it, o
 secret of at least 32 bytes compared in constant time. With neither configured the route is
 not registered.
 
-**The runner's credential.** A projected ServiceAccount token of its pod, with the audience
-`ac-meeting-service`, that `meeting-api` checks by TokenReview with the five checks the Control
-Plane applies to an in-cluster daemon (`cluster/projected-token.ts`): authenticated, the
-audience the API server echoes, a ServiceAccount subject, the expected account and namespace,
-and bound to a pod. The pod it attests must be one the service claimed. A claim carries no
+**The runner's credential.** A projected ServiceAccount token of its pod, mounted into its own
+browser container only, with the audience `ac-meeting-service:slot-<n>` of that container's slot,
+that `meeting-api` checks by TokenReview with the five checks the Control Plane applies to an
+in-cluster daemon (`cluster/projected-token.ts`): authenticated, exactly one slot audience echoed
+by the API server, a ServiceAccount subject, the expected account and namespace, and bound to a
+pod. The pod it attests must be one the service claimed, and the runner may speak only for the
+slot its token names: a hello for another slot is refused with 4401, and an upload for another
+slot's attempt with 403. A claim carries no
 environment, so nothing secret is handed to a pod.
 
 **The sign-in ticket.** 32 random bytes, base64url. The database holds its SHA-256, the attempt,
@@ -1821,9 +1825,8 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - **A second caller of the key server** (§7.2): part of the external work, not built here.
 - **Chrome without its sandbox** (§5.1): a `restricted` pod has no user namespaces and no
   setuid helper, so the browser runs with `--no-sandbox` under its runner's uid. A page that
-  takes it over can read that container's projected token, which attests the pod and not the
-  slot, so it could say hello as a sibling slot. Open: a token per container that the service
-  binds to its slot, or `browsersPerPod: 1`, before a pod runs more than one browser.
+  takes it over can read that container's projected token, which names only its own slot, so it
+  cannot say hello or upload as a sibling slot (§9.1).
 
 ## 18. Test plan
 

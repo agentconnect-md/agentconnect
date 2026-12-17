@@ -2,6 +2,7 @@
 import {
   RUNNER_CLOSE_NOT_CLAIMED,
   RUNNER_CLOSE_REPLAY,
+  RUNNER_CLOSE_UNAUTHORIZED,
   RunnerToService,
   SlotAudio,
   meetUrl,
@@ -161,6 +162,11 @@ export class RunnerHub {
       where: { podName: identity.podName, state: { in: ['starting', 'ready', 'draining'] } }
     })
     // A warm pod before its claim is recorded: the runner waits and dials again (§9.4).
+    // A container's token names its slot; a runner that claims another slot is refused, not told to wait.
+    if (hello.slot !== identity.slot) {
+      socket.close(RUNNER_CLOSE_UNAUTHORIZED, 'not this slot')
+      return undefined
+    }
     if (!pod || (pod.podUid && pod.podUid !== identity.podUid) || hello.podName !== identity.podName) {
       socket.close(RUNNER_CLOSE_NOT_CLAIMED, 'not claimed')
       return undefined

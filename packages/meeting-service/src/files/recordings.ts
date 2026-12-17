@@ -40,6 +40,7 @@ export class Recordings {
     if (!attempt) throw new UploadError(404, 'no such attempt')
     if (attempt.pod.podName !== identity.podName || (attempt.pod.podUid && attempt.pod.podUid !== identity.podUid))
       throw new UploadError(403, 'not this pod')
+    if (attempt.slot !== identity.slot) throw new UploadError(403, 'not this slot')
     if (attempt.meeting.purgedAt) throw new UploadError(409, 'purged')
     return attempt
   }
