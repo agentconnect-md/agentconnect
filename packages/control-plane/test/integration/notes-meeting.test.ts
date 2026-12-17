@@ -10,9 +10,13 @@ import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { DEFAULT_DAEMON_CAPABILITIES } from '../fixtures/seed.js'
 import { NoConnection, type ControlSender } from '../../src/orchestrator/outbound.js'
 import { PgArtifactRepo } from '../../src/persistence/index.js'
+import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import {
+  ARTIFACT_MAX_BYTES,
   MEETING_TRANSCRIPT_READS_FEATURE,
   NOTES_SOURCE_READS_FEATURE,
+  type ArtifactManifest,
+  type ArtifactManifestFile,
   type NotesSourceMeetingPage,
   type NotesSourceMeetingReq
 } from '@agentconnect.md/protocol'
@@ -169,6 +173,90 @@ describe('the meeting notes publisher', () => {
     // Deleting the notes takes their member list with them.
     await prisma.artifact.delete({ where: { id: meeting.artifactId } })
     expect(await prisma.artifactNotesMember.count({ where: { artifactId: meeting.artifactId } })).toBe(0)
+  })
+})
+
+describe('the call recording in meeting notes', () => {
+  const doc = notesDoc().files[0]!
+  // Larger than a whole revision may be, which only a recording is allowed.
+  const recording = (path = 'recording.webm', mediaType = 'audio/webm'): ArtifactManifestFile => ({
+    path,
+    sha256: 'a'.repeat(64),
+    bytes: ARTIFACT_MAX_BYTES + 1,
+    mediaType,
+    role: 'recording'
+  })
+  const withRecording = (...files: ArtifactManifestFile[]): ArtifactManifest => ({
+    entry: 'notes.md',
+    files: [doc, ...files]
+  })
+  const refusal = async (p: Promise<unknown>) => {
+    const err = await p.catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ArtifactRefusal)
+    return (err as ArtifactRefusal).reason
+  }
+
+  it('files the recording beside the notes, outside the revision limit but inside the organization total', async () => {
+    const h = harness()
+    const { agent, agentId } = await agentAndSession()
+    const meetingId = randomUUID()
+    const manifest = withRecording(recording('recording.ogg', 'audio/ogg'))
+    const notes = await publish(h, agent, await meetingRun(agentId, meetingId), { manifest })
+    const revision = await prisma.artifactRevision.findFirstOrThrow({ where: { artifactId: notes.artifactId } })
+    expect(revision).toMatchObject({ manifest, fileCount: 2, totalBytes: doc.bytes + ARTIFACT_MAX_BYTES + 1 })
+
+    // A later run may file the notes alone, and the organization's total still counts the recording.
+    const limited = harness(undefined, undefined, { orgBytesLimit: async () => ARTIFACT_MAX_BYTES })
+    const begin = (sessionId: string, files: ArtifactManifest) =>
+      limited.service.begin(DEFAULT_ORG_ID, agent, {
+        agentId,
+        sessionId,
+        title: 'Meeting',
+        manifest: files,
+        idempotencyKey: `notes-${randomUUID()}`,
+        network: 'cluster'
+      })
+    expect(await refusal(begin(await meetingRun(agentId, randomUUID()), withRecording(recording())))).toBe('org-limit')
+    expect(
+      (await publish(h, agent, await meetingRun(agentId, meetingId), { manifest: notesDoc('# Two') })).revision
+    ).toBe(2)
+  })
+
+  it('is refused outside a meeting’s notes, twice, as the entry, without its role, and at any other path or type', async () => {
+    const h = harness()
+    const { agent, agentId, sessionId } = await agentAndSession()
+    const begin = (session: string, manifest: ArtifactManifest) =>
+      refusal(
+        h.service.begin(DEFAULT_ORG_ID, agent, {
+          agentId,
+          sessionId: session,
+          title: 'Meeting',
+          manifest,
+          idempotencyKey: `notes-${randomUUID()}`,
+          network: 'cluster',
+          initiator: { kind: 'console', userId: DEFAULT_OWNER_ID }
+        })
+      )
+    const meeting = () => meetingRun(agentId, randomUUID())
+    expect(await begin(await archiveRun(agentId), withRecording(recording()))).toBe('notes-format')
+    expect(await begin(sessionId, withRecording(recording()))).toBe('notes-format')
+    const page = { entry: 'index.html', files: [{ ...doc, path: 'index.html', mediaType: 'text/html' }, recording()] }
+    expect(await begin(sessionId, page)).toBe('notes-format')
+    expect(await begin(await meeting(), withRecording(recording(), recording('recording.ogg', 'audio/ogg')))).toBe(
+      'notes-format'
+    )
+    expect(await begin(await meeting(), { ...withRecording(recording()), entry: 'recording.webm' })).toBe(
+      'notes-format'
+    )
+    const { role: _role, ...unmarked } = recording()
+    expect(await begin(await meeting(), withRecording({ ...unmarked, bytes: 10 }))).toBe('notes-format')
+    expect(await begin(await meeting(), withRecording(recording('recording.mp3', 'audio/mpeg')))).toBe('notes-format')
+    expect(await begin(await meeting(), withRecording(recording('audio/recording.webm')))).toBe('notes-format')
+    expect(await begin(await meeting(), withRecording(recording('recording.webm', 'video/webm')))).toBe('notes-format')
+    expect(await begin(await meeting(), withRecording(recording('recording.ogg', 'audio/webm')))).toBe('notes-format')
+    expect(await begin(await meeting(), { entry: 'recording.webm', files: [recording()] })).toBe('notes-format')
+    // A recording past what one transfer carries is refused for size, so the run can file the notes alone.
+    expect(await begin(await meeting(), withRecording({ ...recording(), bytes: 2 ** 31 }))).toBe('too-large')
   })
 })
 

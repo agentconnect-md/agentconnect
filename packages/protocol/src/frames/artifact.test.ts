@@ -6,6 +6,7 @@ import {
   artifactRevisionLimitProblem,
   formatArtifactBytes,
   ArtifactManifest,
+  ArtifactManifestFile,
   ArtifactPublishBeginOk,
   ArtifactListEntry,
   ArtifactPublishBeginReq,
@@ -130,6 +131,27 @@ describe('ArtifactManifest', () => {
       message: `a revision holds at most 200 MB, and this one has ${2 * half} bytes`
     })
     expect(artifactRevisionLimitProblem({ files: [file('a', ARTIFACT_MAX_BYTES)] })).toBeUndefined()
+  })
+
+  it('leaves a recording out of the revision bytes but counts it as a file', () => {
+    const notes = file('notes.md', 1024)
+    const recording = { ...file('recording.webm', ARTIFACT_MAX_BYTES), mediaType: 'audio/webm', role: 'recording' }
+    expect(ArtifactManifest.parse({ entry: 'notes.md', files: [notes, recording] }).files[1]?.role).toBe('recording')
+    expect(artifactRevisionLimitProblem({ files: [notes, ArtifactManifestFile.parse(recording)] })).toBeUndefined()
+    expect(artifactRevisionLimitProblem({ files: [notes, { ...recording, role: undefined }] })).toMatchObject({
+      rule: 'bytes',
+      actual: ARTIFACT_MAX_BYTES + 1024
+    })
+    const many = Array.from({ length: ARTIFACT_MAX_FILES }, (_, i) => file(`f${i}.txt`))
+    expect(artifactRevisionLimitProblem({ files: [...many, ArtifactManifestFile.parse(recording)] })).toMatchObject({
+      rule: 'files',
+      actual: ARTIFACT_MAX_FILES + 1
+    })
+  })
+
+  it('parses a file with no role, as older manifests have, and refuses a role it does not know', () => {
+    expect(ArtifactManifestFile.parse(file('a.md')).role).toBeUndefined()
+    expect(ArtifactManifestFile.safeParse({ ...file('a.md'), role: 'video' }).success).toBe(false)
   })
 
   it('formats whole megabytes and leaves other sizes in bytes', () => {

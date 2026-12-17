@@ -16,9 +16,9 @@ Tracking: [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894).
 [email-integration.md](email-integration.md) (inviting the agent, phase 2, §7) and
 [assistant-mode.md](assistant-mode.md) (`followUp` for a scheduled join, §7).
 
-Phase 1 only **listens**: the agent joins a Google Meet call as an anonymous guest, transcribes
-it, and writes the meeting's notes in Notes afterwards. Speaking, Zoom, Teams and joining with
-a signed-in Google account are not in phase 1.
+Phase 1 only **listens**: the agent joins a Google Meet call as an anonymous guest, records and
+transcribes it, and writes the meeting's notes in Notes afterwards, with the call's recording
+attached. Speaking, Zoom, Teams and joining with a signed-in Google account are not in phase 1.
 
 ## 1. Decisions
 
@@ -132,8 +132,8 @@ joinMeeting
 ```
 
 The display name defaults to the agent's name and can be changed in settings. On joining, the
-agent posts one line in the meeting chat: "I'm X's notetaker agent, transcribing this meeting".
-The reply to the requester's conversation says that organization owners and attending members
+agent posts one line in the meeting chat: "I'm X's notetaker agent, recording and transcribing
+this meeting". The reply to the requester's conversation says that organization owners and attending members
 can read the notes. On failure the conversation is told the reason and the next step (ask the host to admit it, or
 to allow guests). Only a Google Meet link is accepted; the browser never opens the URL as given.
 
@@ -220,6 +220,7 @@ displays it starts, so a start after a crash stops any it left behind.
 | Audio (Computer) | Give the meeting browser a virtual output device (a PulseAudio null sink) and record its playback, the mixed call. This is the path proven in a live meeting; moving it to in-page capture is a possible follow-up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Audio server     | The Computer's desktop daemon starts a user-mode PulseAudio server of its own on a private socket in its data dir with the first meeting (the desktop session runs or spawns none); each meeting gets its own null sink, recorded in memory as 10 s Ogg Opus chunks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Transcription    | The agent's daemon sends each chunk, webm or Ogg Opus, to OpenAI's transcription endpoint with the credential of D3; no deployment gateway serves transcription today, so that is the organization's `openai` key ([decisions.md](decisions.md)). From a Computer, the agent's daemon pulls the audio (§4.1); the credential never goes to the Computer. Transcription is built as the first implementer of the voice design's speech seam (§5.1 there).                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Recording        | The agent's daemon also writes the call's audio as it arrives, from its own meeting page or pulled from a Computer, to one file on disk for the whole call: `recording.webm` from its page, `recording.ogg` from a Computer. It keeps the file until the notes run has attached it to the notes (§6), then deletes it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Speakers         | Read the names in caption blocks from the DOM and align them with the audio by time. Not yet verified.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | In the call      | Stay in, detect the meeting ending or the agent being removed, and leave on request. It also leaves, recording `ended`, when no one needs it there. Once the number on the People control's badge has read 1, the agent alone, for `ALONE_LEAVE_MS` (2 minutes) in a row ("everyone else left"); a higher count, or a badge that shows no number, restarts that clock. And once nobody has spoken for `SILENCE_LEAVE_MS` (10 minutes) ("nobody has spoken for 10 minutes"). Speech is read from captions, the only speech signal the join reads reliably today: new or still-changing caption text from any speaker counts. The ten minutes count only while captions are on and read; a failed read or captions turned off restart them, and in a call where captions never came on the rule does not apply. Both are decided after the tick's caption read. Notes run as for any other end. |
 
@@ -246,7 +247,8 @@ for the agent's sessions:
 **The record** lives in the agent's daemon store: meeting code, requester, state, location and
 the transcript, appended as segments arrive. The Control Plane sees only the state and link it
 needs for the Notes source (D6). The transcript is deleted with that daemon's session
-retention; audio is never written to disk.
+retention. The call's audio is written to disk only as the recording (§4.3), which the daemon
+deletes once it is attached to the notes.
 
 **Lifetime.** A meeting ends with the daemon process that holds it. A restart, upgrade, drain
 or fence ends its meetings: the browser children exit, a Computer leaves when the grant lapses,
@@ -280,6 +282,15 @@ the second Notes source and reuses the rest of Notes.
   notes. The product keeps it as it keeps Notes (Notes D12): top level, Restricted, no owner,
   viewed by organization owners and changed by no one, and the notes in it are not moved out.
   Attending members read the notes and not the folder.
+- **The recording.** The whole call's audio is one more file of the notes revision, in the
+  artifact store beside the Markdown file: `recording.webm` (`audio/webm`) or `recording.ogg`
+  (`audio/ogg`), marked with the manifest role `recording`. It has the notes' access, sharing and
+  lifetime; there is no separate switch, link or retention for it. It is left out of a
+  revision's 200 MB limit ([artifacts.md](artifacts.md) §10.2) but counts toward the
+  organization's artifact bytes (`artifactBytesLimit`), and has no cap of its own beyond the
+  deployment's file-transfer maximum. If the publish is refused for size, the run publishes the
+  notes without it. A meeting with no transcript still files a one-line note, so its recording
+  is kept. Joins from the agent's daemon and from a Computer both record.
 - **Setting.** The Meetings tool's settings decide whether notes are written, not an archive
   setting (Notes D9). A deployment without the artifact store has no Notes (Notes D11) and no
   meetings.
@@ -311,6 +322,9 @@ the second Notes source and reuses the rest of Notes.
    meeting.
 6. A Control Plane feature, `notes-meeting-v1`, without which a daemon starts no meeting notes
    run, so a newer daemon never reports a source an older Control Plane cannot file.
+7. A notes revision of a meeting may hold its recording beside the one Markdown file
+   ([notes.md](notes.md) §5). The Control Plane advertises `notes-meeting-recording-v1` with
+   `notes-meeting-v1`; a daemon attaches no recording without it.
 
 ## 7. Starting a join
 

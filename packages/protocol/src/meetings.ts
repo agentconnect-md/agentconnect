@@ -11,6 +11,8 @@ export const COMPUTER_MEETING_FEATURE = 'computer-meeting-v1'
 export const NOTES_MEETING_FEATURE = 'notes-meeting-v1'
 /** The CP resolves a meeting source's `attendees` (§6), advertised with `notes-meeting-v1`; a daemon sends none without it. */
 export const NOTES_MEETING_ATTENDEES_FEATURE = 'notes-meeting-attendees-v1'
+/** The CP takes a meeting's call recording as a `recording` file of its notes revision (§6), advertised with `notes-meeting-v1`; a daemon attaches none without it. */
+export const NOTES_MEETING_RECORDING_FEATURE = 'notes-meeting-recording-v1'
 /** A daemon that answers `notes/source/meeting`; the CP proxies a transcript read only to one reporting it. */
 export const MEETING_TRANSCRIPT_READS_FEATURE = 'meeting-transcript-reads-v1'
 
