@@ -1057,7 +1057,8 @@ async function recordingsOf(
 /** What an update that left out its base revision's recordings tells the agent: they now live only in older revisions. */
 function droppedRecordingsNotice(paths: string[], served: boolean): string {
   const why = served
-    ? 'If they should stay, put them back in the directory beside a Markdown or HTML entry that links to them and publish again.'
+    ? 'If they should stay, put them back beside the entry that links to them and publish again naming them in ' +
+      '`recordings`: this revision no longer marks them, so an update built on it does not keep them by itself.'
     : 'Recordings cannot be published again here, so tell the person.'
   return (
     `This revision does not have the meeting recordings ${quoted(paths)} of the revision it builds on; they stay ` +

@@ -790,7 +790,7 @@ describe('fetching and publishing again keeps an artifact’s recordings (google
     const h = roundTrip(true, { 'notes.md': NOTES })
     const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
     expect(result.notice).toMatch(
-      /does not have the meeting recordings "audio-1.ogg" of the revision it builds on; they stay only in older revisions, which expire\. If they should stay, put them back/
+      /does not have the meeting recordings "audio-1.ogg" of the revision it builds on; they stay only in older revisions, which expire\. If they should stay, put them back .*naming them in `recordings`/
     )
   })
 
