@@ -436,3 +436,61 @@ export const MeetingServiceEventsResult = z.object({
   )
 })
 export type MeetingServiceEventsResult = z.infer<typeof MeetingServiceEventsResult>
+
+// ---------------------------------------------------------------- daemon wire (§9.1, §9.3)
+
+/** Why the CP refused a grant; only `unavailable` is worth asking again soon. */
+export const MEETING_GRANT_REFUSALS = [
+  'not_enabled',
+  'org_suspended',
+  'standing_unavailable',
+  'no_requester',
+  'unavailable'
+] as const
+export type MeetingGrantRefusal = (typeof MEETING_GRANT_REFUSALS)[number]
+
+// D→C REQ behind `meeting-service-v1`: a session token for one session's calls to the service.
+export const MeetingGrantRequest = z.object({
+  agentId: z.string().uuid(),
+  sessionId: Id,
+  scope: z.enum(MEETING_TOKEN_SCOPES),
+  // `join` only: the active turn's person; a turn with no person is refused `no_requester`.
+  requesterUserId: Id.optional()
+})
+export type MeetingGrantRequest = z.infer<typeof MeetingGrantRequest>
+
+// C→D REP: the token is a bearer credential for the service's `/mcp`, never logged.
+export const MeetingGrantResult = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    token: z.string().min(1).max(4096),
+    expiresAt: Iso,
+    serviceUrl: z.string().url().max(2048)
+  }),
+  z.object({ ok: z.literal(false), code: z.enum(MEETING_GRANT_REFUSALS), message: z.string().max(500) })
+])
+export type MeetingGrantResult = z.infer<typeof MeetingGrantResult>
+
+/** Why a daemon did not deliver an event: `session_gone` drops it, `unavailable` is retried. */
+export const MEETING_EVENT_REFUSALS = ['session_gone', 'unavailable'] as const
+export type MeetingEventRefusal = (typeof MEETING_EVENT_REFUSALS)[number]
+
+// C→D REQ to a daemon advertising `meeting-service-v1`: a body-free wake; ticket, session, agent and requester come from the ticket.
+export const SessionMeetingEvent = z.object({
+  eventId: z.string().uuid(),
+  ticketId: z.string().uuid(),
+  sessionId: Id,
+  agentId: z.string().uuid(),
+  meetingId: MeetingId,
+  seq: z.number().int().positive(),
+  kind: MeetingEventKind,
+  requesterUserId: Id,
+  at: Iso
+})
+export type SessionMeetingEvent = z.infer<typeof SessionMeetingEvent>
+
+export const SessionMeetingEventResult = z.discriminatedUnion('ok', [
+  z.object({ eventId: z.string().uuid(), ok: z.literal(true) }),
+  z.object({ eventId: z.string().uuid(), ok: z.literal(false), code: z.enum(MEETING_EVENT_REFUSALS) })
+])
+export type SessionMeetingEventResult = z.infer<typeof SessionMeetingEventResult>

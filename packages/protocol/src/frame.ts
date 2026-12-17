@@ -39,6 +39,12 @@ import { AuthReq, AuthOk } from './frames/auth.js'
 import { ComputerLeaseAcquire, ComputerLeaseAcquireResult, ComputerLeaseRelease } from './frames/computer-lease.js'
 import { ComputerChannelGrantRequest, ComputerChannelGrantResult } from './frames/computer-channel.js'
 import {
+  MeetingGrantRequest,
+  MeetingGrantResult,
+  SessionMeetingEvent,
+  SessionMeetingEventResult
+} from './meeting-service.js'
+import {
   ComputerPoolAcquire,
   ComputerPoolAcquireResult,
   ComputerPoolOp,
@@ -455,6 +461,9 @@ export const FRAME_SCHEMAS = {
   // Computer data-plane tokens (computer-use.md §3.7), behind COMPUTER_CHANNEL_FEATURE.
   'computer-channel/grant': ComputerChannelGrantRequest,
   'computer-channel/grant/result': ComputerChannelGrantResult,
+  // Meeting service tokens (google-meeting-service.md §9.1), behind MEETING_SERVICE_FEATURE.
+  'meeting/grant': MeetingGrantRequest,
+  'meeting/grant/result': MeetingGrantResult,
   // Managed computers (computer-use.md §15.1): acquire behind COMPUTER_POOL_FEATURE, claims behind COMPUTER_POOL_MEMBER_FEATURE.
   'computer-pool/acquire': ComputerPoolAcquire,
   'computer-pool/acquire/result': ComputerPoolAcquireResult,
@@ -642,6 +651,9 @@ export const FRAME_SCHEMAS = {
   'session/visibility/snapshot': SessionVisibilitySnapshot,
   'session/pull-request-feedback': SessionPullRequestFeedback,
   'session/pull-request-feedback/result': SessionPullRequestFeedbackResult,
+  // A meeting service event for the session that started the meeting (google-meeting-service.md §9.3).
+  'session/meeting-event': SessionMeetingEvent,
+  'session/meeting-event/result': SessionMeetingEventResult,
   // ── channel agent directory (agent collaboration; D→C REQ → REP) ──
   'channel/agents': ChannelAgentsReq,
   'channel/agents/ok': ChannelAgentsOk,
@@ -948,6 +960,8 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('computer-lease/release', FRAME_SCHEMAS['computer-lease/release']),
   frame('computer-channel/grant', FRAME_SCHEMAS['computer-channel/grant']),
   frame('computer-channel/grant/result', FRAME_SCHEMAS['computer-channel/grant/result']),
+  frame('meeting/grant', FRAME_SCHEMAS['meeting/grant']),
+  frame('meeting/grant/result', FRAME_SCHEMAS['meeting/grant/result']),
   frame('computer-pool/acquire', FRAME_SCHEMAS['computer-pool/acquire']),
   frame('computer-pool/acquire/result', FRAME_SCHEMAS['computer-pool/acquire/result']),
   frame('computer-pool/op', FRAME_SCHEMAS['computer-pool/op']),
@@ -1089,6 +1103,8 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('session/visibility/snapshot', FRAME_SCHEMAS['session/visibility/snapshot']),
   frame('session/pull-request-feedback', FRAME_SCHEMAS['session/pull-request-feedback']),
   frame('session/pull-request-feedback/result', FRAME_SCHEMAS['session/pull-request-feedback/result']),
+  frame('session/meeting-event', FRAME_SCHEMAS['session/meeting-event']),
+  frame('session/meeting-event/result', FRAME_SCHEMAS['session/meeting-event/result']),
   frame('channel/agents', FRAME_SCHEMAS['channel/agents']),
   frame('channel/agents/ok', FRAME_SCHEMAS['channel/agents/ok']),
   frame('workspace/list', FRAME_SCHEMAS['workspace/list']),
