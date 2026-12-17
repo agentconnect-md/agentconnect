@@ -371,7 +371,11 @@ export function sendMessageGuide(
 }
 
 /** When to publish an artifact rather than share a file, and how revisions, links and fetches work (artifacts.md §2.1, §7). */
-export function artifactGuide(offered: boolean, foldersOffered = false): Record<string, unknown> {
+export function artifactGuide(
+  offered: boolean,
+  foldersOffered = false,
+  recordingsOffered = false
+): Record<string, unknown> {
   return {
     tool: 'publishArtifact',
     ...(offered ? {} : { availability: 'Unavailable here: this session is not offered the artifact tools.' }),
@@ -431,6 +435,14 @@ export function artifactGuide(offered: boolean, foldersOffered = false): Record<
               'their edit on the folder. When it cannot go in, it is published at their top level anyway and ' +
               '`folderNotice` says why; tell them. A new revision stays where the artifact is.'
           ]
+        : []),
+      ...(recordingsOffered
+        ? [
+            "To keep a meeting's audio past the meeting service's 7 days, download it from getRecording into your " +
+              'session files, put it in the directory you publish beside a Markdown or HTML `entry`, link to it ' +
+              'from the entry by its path, and name it in `recordings`. Recordings stand outside the 200 MB limit ' +
+              'but count as files. Never embed the audio in the document; only meeting recordings belong there.'
+          ]
         : [])
     ],
     examples: [
@@ -462,6 +474,19 @@ export function artifactGuide(offered: boolean, foldersOffered = false): Record<
             }
           ]
         : []),
+      ...(recordingsOffered
+        ? [
+            {
+              use: "Publish a meeting's notes with its audio, which notes.md links to as `audio-1.ogg`",
+              arguments: {
+                path: 'files:outputs/meeting',
+                title: 'Planning meeting',
+                entry: 'notes.md',
+                recordings: ['audio-1.ogg']
+              }
+            }
+          ]
+        : []),
       {
         use: 'Replace the latest revision with a report regenerated from scratch',
         arguments: {
@@ -479,7 +504,11 @@ export const getToolGuide: ToolHandler<TaskReachDeps> = async (ctx, args, deps) 
   if (tool === 'publishArtifact')
     return artifactGuide(
       ctx.tools.some((t) => t.name === 'publishArtifact'),
-      ctx.tools.some((t) => t.name === 'createArtifactFolder')
+      ctx.tools.some((t) => t.name === 'createArtifactFolder'),
+      ctx.tools.some(
+        (t) =>
+          t.name === 'publishArtifact' && 'recordings' in ((t.inputSchema as { properties?: object }).properties ?? {})
+      )
     )
   return sendMessageGuide(ctx, action, await taskReachOf(ctx, deps))
 }

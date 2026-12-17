@@ -25,6 +25,7 @@ import {
   publishArtifact,
   PUBLISH_ARTIFACT_FOLDER_TOOL,
   PUBLISH_ARTIFACT_TOOL,
+  publishArtifactTool,
   shareArtifact,
   shareLinksNotice,
   SHARE_ARTIFACT_ACCESS_TOOL,
@@ -86,6 +87,7 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
     forkServed: () => true,
     sharingServed: () => false,
     foldersServed: () => false,
+    recordingsServed: () => false,
     turn: async () => ({ sessionId: 'session-1', turn: 'msg-1', initiator: { kind: 'console', userId: 'user-1' } }),
     begin: async (req) => {
       begins.push(req)
@@ -129,6 +131,7 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
     },
     network: () => 'public',
     maxFileBytes: () => 50 * 1024 * 1024,
+    maxRecordingBytes: () => 500 * 1024 * 1024,
     normalizePath: async (_ctx, path) => path,
     source: async () => ({ ok: true, tree }),
     recordCard: async (_ctx, text) => {
@@ -602,6 +605,118 @@ describe('publishArtifact of a meeting’s notes with its recording (meeting-not
     })
     await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, failing.deps)
     expect(failing.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['notes.md'])
+  })
+})
+
+describe('publishArtifact with an agent’s recordings (google-meeting-service.md §7.3)', () => {
+  const NOTES = '# Planning\n\n[Part 1](audio-1.ogg) · [Part 2](audio-2.ogg)\n'
+  const meeting = { 'notes.md': NOTES, 'audio-1.ogg': 'OggS part one', 'audio-2.ogg': 'OggS part two' }
+  const args = {
+    path: 'files:outputs/meeting',
+    title: 'Planning',
+    entry: 'notes.md',
+    recordings: ['audio-1.ogg', 'audio-2.ogg']
+  }
+  const served = (overrides: Partial<ArtifactPort> = {}) =>
+    harness(meeting, { recordingsServed: () => true, ...overrides })
+
+  it('offers `recordings` only toward a CP that takes them, and never in a notes run', () => {
+    const publish = (tools: { name: string }[]) => JSON.stringify(tools.find((t) => t.name === 'publishArtifact'))
+    expect(publish(artifactToolsFor(true, { thread: 'T1' }, true, true, true, false))).not.toContain('recordings')
+    const offered = artifactToolsFor(true, { thread: 'T1' }, true, true, true, false, true)
+    expect(publish(offered)).toContain('"recordings"')
+    expect(publish(offered)).toMatch(/download it from getRecording into your session files/)
+    expect(publish(offered)).toMatch(/Never embed the audio in the document; only meeting recordings belong there/)
+    expect(publish(artifactToolsFor(true, { thread: 'T1' }, true, true, true, true, true))).toContain('"folderId"')
+    expect(publish(artifactToolsFor(true, { thread: 'notes:run-1' }, true, true, true, false, true))).not.toContain(
+      'recordings'
+    )
+    expect(publishArtifactTool(false, false)).toBe(PUBLISH_ARTIFACT_TOOL)
+  })
+
+  it('publishes the marked audio as `recording` files beside the document and uploads every file', async () => {
+    const h = served()
+    const result = (await publishArtifact(ctx(), args, h.deps)) as { files: number; entry: string }
+    expect(h.begins[0]!.manifest).toEqual({
+      entry: 'notes.md',
+      files: [
+        { path: 'audio-1.ogg', sha256: sha('OggS part one'), bytes: 13, mediaType: 'audio/ogg', role: 'recording' },
+        { path: 'audio-2.ogg', sha256: sha('OggS part two'), bytes: 13, mediaType: 'audio/ogg', role: 'recording' },
+        expect.objectContaining({ path: 'notes.md', mediaType: 'text/markdown' })
+      ]
+    })
+    expect(h.puts.map((put) => put.body).sort()).toEqual(['OggS part one', 'OggS part two', NOTES].sort())
+    expect(h.completes).toHaveLength(1)
+    expect([result.entry, result.files]).toEqual(['notes.md', 3])
+  })
+
+  it('refuses recordings toward a CP that does not take them, and in a notes run, before anything uploads', async () => {
+    const off = harness(meeting)
+    await expect(publishArtifact(ctx(), args, off.deps)).rejects.toThrow(
+      /recordings cannot be published into an artifact here; leave out `recordings`/
+    )
+    const notes = served()
+    await expect(publishArtifact(ctx('notes:run-1'), args, notes.deps)).rejects.toThrow(
+      /notes carry the meeting's recording themselves; leave out `recordings`/
+    )
+    expect([...off.begins, ...notes.begins, ...off.puts, ...notes.puts]).toEqual([])
+  })
+
+  it('refuses a marked file that is not audio, or a single-file publish, with how to publish a recording', async () => {
+    const h = served()
+    await expect(publishArtifact(ctx(), { ...args, recordings: ['notes.md'] }, h.deps)).rejects.toThrow(
+      /the entry "notes.md" is the document, not a recording.*Download a meeting's audio from getRecording/
+    )
+    await expect(
+      publishArtifact(
+        ctx(),
+        { path: 'files:outputs/a.ogg', title: 'A', recordings: ['a.ogg'] },
+        harness('x', { recordingsServed: () => true }).deps
+      )
+    ).rejects.toThrow(/go in a directory beside the document that links to them/)
+    expect(h.begins).toEqual([])
+  })
+
+  it('validates the argument as a non-empty list of paths', async () => {
+    const h = served()
+    for (const recordings of [[], 'audio-1.ogg', [''], [3]])
+      await expect(publishArtifact(ctx(), { ...args, recordings }, h.deps)).rejects.toThrow(/argument recordings/)
+    expect(h.begins).toEqual([])
+  })
+
+  it('reports the control plane’s refusal of the recordings clearly, without retrying', async () => {
+    const h = served({
+      begin: async (req) => {
+        h.begins.push(req)
+        throw new WireError(
+          'BAD_PAYLOAD',
+          'recordings ride an artifact only while the organization has Google Meeting on',
+          false,
+          {
+            reason: 'notes-format'
+          }
+        )
+      }
+    })
+    await expect(publishArtifact(ctx(), args, h.deps)).rejects.toThrow(
+      'publishArtifact: the recordings were refused (recordings ride an artifact only while the organization has ' +
+        'Google Meeting on); nothing was published. To publish the document anyway, leave out `recordings` and ' +
+        'move the audio out of the directory.'
+    )
+    expect(h.begins).toHaveLength(1)
+    expect(h.puts).toEqual([])
+  })
+
+  it('explains recordings in the tool guide only where they are offered', async () => {
+    const tools = artifactToolsFor(true, { thread: 'T1' }, true, true, true, false, true)
+    const guide = (await getToolGuide({ ...ctx(), tools }, { tool: 'publishArtifact' }, {})) as {
+      rules: string[]
+      examples: Array<{ arguments: Record<string, unknown> }>
+    }
+    expect(guide.rules.some((rule) => rule.includes('name it in `recordings`'))).toBe(true)
+    expect(guide.examples.some((example) => 'recordings' in example.arguments)).toBe(true)
+    const plain = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
+    expect(plain.rules.some((rule) => rule.includes('`recordings`'))).toBe(false)
   })
 })
 

@@ -1262,7 +1262,9 @@ the last of them.
   each an audio file, when the deployment has the meeting service, the organization has Google
   Meeting on, and the entry is a Markdown or HTML document without a role; the document links
   to them and never embeds them. The CP then advertises `artifact-recordings-v1`. Any other
-  `recording` is refused as `notes-format`.
+  `recording` is refused as `notes-format`. Toward such a CP the daemon offers `publishArtifact`
+  a `recordings` argument naming audio files of the published directory; it gives them the role,
+  leaves them out of its own 200 MB check, and holds each to the transfer cap.
 - An organization may have a total artifact size: the bytes of every ready and pending
   revision it holds. A publish that would pass it is refused at step 3 with `org-limit`,
   the limit and the bytes in use; nothing old is evicted. The check runs under a lock per

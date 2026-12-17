@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { WireError } from '@agentconnect.md/connection'
 import {
+  ARTIFACT_MAX_FILES,
   ARTIFACT_PATH_MAX_BYTES,
   ARTIFACT_TITLE_MAX,
   ArtifactManifest,
@@ -98,6 +99,8 @@ export interface ArtifactPort {
   sharingServed(): boolean
   /** Whether it takes a publish's `folderId` and answers `artifact/folder/create|list` (artifacts.md §15). */
   foldersServed(): boolean
+  /** Whether it takes `recording` files beside an artifact's document (`artifact-recordings-v1`, google-meeting-service.md §7.3). */
+  recordingsServed(): boolean
   turn(ctx: SessionContext): Promise<ArtifactTurn | undefined>
   /** Trusted platform visibility and memory audience evidence, never a model-supplied tool argument. */
   organizationConversation?(ctx: SessionContext): Promise<boolean>
@@ -115,6 +118,8 @@ export interface ArtifactPort {
   network(): TransferNetwork
   /** The largest file one transfer carries here, clamped to the revision limit. */
   maxFileBytes(): number
+  /** The largest recording one transfer carries: the transfer cap, which the revision limit does not clamp. */
+  maxRecordingBytes(): number
   /** The recording a meeting's notes run publishes beside its file (meeting-notetaker.md §6); undefined for any other publish. */
   recording?(ctx: SessionContext): Promise<ArtifactRecording | undefined>
   /** The `files:` name of a session-file path, so results never carry a host path. */
@@ -180,7 +185,18 @@ export const PUBLISH_ARTIFACT_ARGS = z.object({
     .positive('argument baseRevision must be 1 or more')
     .optional(),
   replace: z.boolean('argument replace must be true or false').optional(),
-  folderId: FOLDER_ID('folderId').optional()
+  folderId: FOLDER_ID('folderId').optional(),
+  recordings: z
+    .array(
+      z
+        .string('argument recordings must list file paths')
+        .min(1, 'argument recordings must not hold an empty path')
+        .max(ARTIFACT_PATH_MAX_BYTES),
+      'argument recordings must be a list of file paths'
+    )
+    .min(1, 'argument recordings must name at least one file; leave it out otherwise')
+    .max(ARTIFACT_MAX_FILES, `argument recordings may name at most ${ARTIFACT_MAX_FILES} files`)
+    .optional()
 })
 
 export const FETCH_ARTIFACT_ARGS = z.object({
@@ -319,6 +335,34 @@ export const PUBLISH_ARTIFACT_FOLDER_TOOL: ToolDescriptor = {
     },
     ['path']
   )
+}
+
+/** `recordings` toward a CP with `artifact-recordings-v1`: a meeting's audio beside the document, outside the 200 MB limit. */
+const RECORDINGS_PROPERTY = {
+  type: 'array',
+  minItems: 1,
+  maxItems: ARTIFACT_MAX_FILES,
+  items: { type: 'string', minLength: 1 },
+  description:
+    'For a directory with a Markdown or HTML `entry`: the paths, relative to it, of meeting audio files ' +
+    '(downloaded from getRecording) that the entry links to. They stand outside the 200 MB limit.'
+} as const
+
+/** publishArtifact as a session is offered it: `folderId` toward `artifact-folders-v1`, `recordings` toward `artifact-recordings-v1`. */
+export function publishArtifactTool(folders: boolean, recordings: boolean): ToolDescriptor {
+  const tool = folders ? PUBLISH_ARTIFACT_FOLDER_TOOL : PUBLISH_ARTIFACT_TOOL
+  if (!recordings) return tool
+  return {
+    ...tool,
+    description:
+      tool.description +
+      " To keep a meeting's audio, download it from getRecording into your session files, put it in the directory " +
+      'beside a Markdown or HTML `entry` that links to it by its path, and name it in `recordings`: it stands outside ' +
+      'the 200 MB limit. Never embed the audio in the document; only meeting recordings belong there.',
+    inputSchema: obj({ ...(tool.inputSchema as ObjectToolSchema).properties, recordings: RECORDINGS_PROPERTY }, [
+      'path'
+    ])
+  }
 }
 
 export const LIST_ARTIFACT_FOLDERS_ARGS = z.object({
@@ -539,13 +583,13 @@ export function artifactToolsFor(
   sharesServed = false,
   deleteServed = false,
   sharingServed = false,
-  foldersServed = false
+  foldersServed = false,
+  recordingsServed = false
 ): ToolDescriptor[] {
   if (!served || narrowed(at.thread)) return []
+  const publish = publishArtifactTool(foldersServed, recordingsServed && !isNotesCoordinate(at.thread))
   return [
-    ...(foldersServed
-      ? ARTIFACT_TOOLS.map((tool) => (tool === PUBLISH_ARTIFACT_TOOL ? PUBLISH_ARTIFACT_FOLDER_TOOL : tool))
-      : ARTIFACT_TOOLS),
+    ...ARTIFACT_TOOLS.map((tool) => (tool === PUBLISH_ARTIFACT_TOOL ? publish : tool)),
     ...(sharesServed ? (sharingServed ? ARTIFACT_SHARING_TOOLS : ARTIFACT_SHARE_TOOLS) : []),
     ...(deleteServed ? ARTIFACT_DELETE_TOOLS : []),
     ...(foldersServed ? ARTIFACT_FOLDER_TOOLS : [])
@@ -978,6 +1022,13 @@ async function withRecording(
   return { manifest: checked.data, file, bytes: found.bytes, ...(found.without ? { without: found.without } : {}) }
 }
 
+/** A refusal of the agent's own recordings: the control plane's reason, then how to publish them. */
+const RECORDING_REFUSALS_TEXT: Record<string, Refusal> = {
+  'notes-format': (name, err) =>
+    `${name}: the recordings were refused (${err.message}); nothing was published. To publish the document ` +
+    'anyway, leave out `recordings` and move the audio out of the directory.'
+}
+
 /** Mark a card as written, keeping the set bounded; false when this process already wrote it. */
 function firstCard(cards: Set<string>, key: string): boolean {
   if (cards.has(key)) return false
@@ -1016,6 +1067,15 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
       'publishArtifact: folders are not available on this control plane; leave out `folderId` to publish at the ' +
         'top level. Nothing was published.'
     )
+  if (a.recordings && isNotesCoordinate(ctx.thread))
+    throw new Error(
+      "publishArtifact: notes carry the meeting's recording themselves; leave out `recordings`. Nothing was published."
+    )
+  if (a.recordings && !port.recordingsServed())
+    throw new Error(
+      'publishArtifact: recordings cannot be published into an artifact here; leave out `recordings` and keep the ' +
+        'audio out of the published directory. Nothing was published.'
+    )
   // An older CP checks no base, so an update there publishes as it always did and nothing is sent (artifacts.md §5.6).
   const checked = port.baseServed()
   if (a.artifactId && checked && a.baseRevision === undefined && !replace)
@@ -1037,7 +1097,8 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     built = await buildArtifactManifest(source.tree, {
       label,
       ...(a.entry !== undefined ? { entry: a.entry } : {}),
-      maxFileBytes: port.maxFileBytes()
+      maxFileBytes: port.maxFileBytes(),
+      ...(a.recordings ? { recordings: a.recordings, maxRecordingBytes: port.maxRecordingBytes() } : {})
     })
   } catch (err) {
     if (err instanceof ArtifactToolError) throw err
@@ -1089,23 +1150,27 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
       network: port.network(),
       ...(turn.initiator ? { initiator: turn.initiator } : {})
     })
-  const begun = await cp('publishArtifact', async () => {
-    if (!recording) return await beginWith(built.manifest)
-    try {
-      return await beginWith(recording.manifest)
-    } catch (err) {
-      // A refused recording is left out and the notes published without it, so they are never lost with it.
-      if (!(err instanceof WireError) || !RECORDING_REFUSALS.has(String(err.details?.reason))) throw err
-      recordingRefused = String(err.details?.reason)
-      const without = await rewrittenWithout(source.tree, built, recording.without, port.maxFileBytes())
-      recording = undefined
-      if (!without) return await beginWith(built.manifest)
-      // A note that said the recording is attached says instead that it could not be, before anything is published.
-      built = { ...built, manifest: without.manifest, files: without.files }
-      rewritten.set(without.files[0]!.path, without.bytes)
-      return await beginWith(built.manifest)
-    }
-  })
+  const begun = await cp(
+    'publishArtifact',
+    async () => {
+      if (!recording) return await beginWith(built.manifest)
+      try {
+        return await beginWith(recording.manifest)
+      } catch (err) {
+        // A refused recording is left out and the notes published without it, so they are never lost with it.
+        if (!(err instanceof WireError) || !RECORDING_REFUSALS.has(String(err.details?.reason))) throw err
+        recordingRefused = String(err.details?.reason)
+        const without = await rewrittenWithout(source.tree, built, recording.without, port.maxFileBytes())
+        recording = undefined
+        if (!without) return await beginWith(built.manifest)
+        // A note that said the recording is attached says instead that it could not be, before anything is published.
+        built = { ...built, manifest: without.manifest, files: without.files }
+        rewritten.set(without.files[0]!.path, without.bytes)
+        return await beginWith(built.manifest)
+      }
+    },
+    a.recordings ? RECORDING_REFUSALS_TEXT : {}
+  )
 
   let published: ArtifactPublished
   if (begun.state === 'ready') {

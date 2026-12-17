@@ -8,6 +8,7 @@ import {
   ARTIFACT_SHARES_FEATURE,
   ARTIFACT_SHARING_FEATURE,
   ARTIFACT_FOLDERS_FEATURE,
+  ARTIFACT_RECORDINGS_FEATURE,
   ARTIFACTS_FEATURE,
   buildEnvelope
 } from '@agentconnect.md/protocol'
@@ -242,6 +243,18 @@ describe('CpClient artifact requests', () => {
     const { client } = await ready([ARTIFACTS_FEATURE, ARTIFACT_FORK_FEATURE])
     expect(client.supportsArtifactFork()).toBe(true)
     client.stop()
+  })
+
+  it('takes recordings only toward a CP that serves artifacts and advertises artifact-recordings-v1', async () => {
+    for (const [features, served] of [
+      [[ARTIFACTS_FEATURE], false],
+      [[ARTIFACT_RECORDINGS_FEATURE], false],
+      [[ARTIFACTS_FEATURE, ARTIFACT_RECORDINGS_FEATURE], true]
+    ] as const) {
+      const { client } = await ready([...features])
+      expect(client.supportsArtifactRecordings()).toBe(served)
+      client.stop()
+    }
   })
 
   it('sets general access only toward a CP that also advertises artifact-sharing-v1', async () => {
