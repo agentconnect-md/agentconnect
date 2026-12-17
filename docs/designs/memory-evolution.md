@@ -161,6 +161,22 @@ registry, for example Claude's `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, Codex's
 semantics have not been verified fails closed for `none` rather than silently
 retaining its own memory.
 
+A runtime can keep the switch in a settings file instead of a variable. Qwen Code
+does: `memory.enableManagedAutoMemory` and `memory.enableManagedAutoDream` exist
+only as settings. The daemon writes both as `false` into a system-settings file of
+its own and names it in `QWEN_CODE_SYSTEM_SETTINGS_PATH`. The system scope outranks
+the user's and the workspace's settings, so neither turns the memory back on. The
+file starts from the machine's own system settings, so what an operator set there
+still applies, and `QWEN_CODE_SYSTEM_DEFAULTS_PATH` keeps the system defaults where
+they were. The daemon finds those settings through its own environment and the
+runtime's definition alone. A variable the agent sets could name any file on the
+machine and have it copied to where the agent's sandbox reads, so it is not
+followed. For a runtime that reads this machine's disk the file is under the
+agent root's `.agentconnect/runtime-policy`. A pool pod or an executor reads
+another filesystem, so the file travels with the launch and the launch's driver
+writes it there, as it writes the session's Git config; it starts empty, because
+the daemon cannot read that machine's system settings.
+
 This mode fits stateless or privacy-sensitive agents, and agents that should
 start every session from a blank slate. Existing memory files are not deleted
 and become available again after switching back to their original provider.
@@ -168,9 +184,10 @@ and become available again after switching back to their original provider.
 ### 3.1 native — Use the Runtime's Built-In Memory
 
 The runtime already has memory: Claude Code has **auto-memory**
-(`~/.claude/projects/<proj>/memory/MEMORY.md` plus the CLAUDE.md hierarchy), and
-Codex has **AGENTS.md**. The native provider **neither injects nor distills**, and it
-moves nothing:
+(`~/.claude/projects/<proj>/memory/MEMORY.md` plus the CLAUDE.md hierarchy),
+Codex has **AGENTS.md**, and Qwen Code keeps a project layer
+(`~/.qwen/projects/<proj>/memory`) and a user layer (`~/.qwen/memories`). The
+native provider **neither injects nor distills**, and it moves nothing:
 
 - `runtimeEnv()` adds no variable. It sets no off-switch, so the runtime's
   own memory stays on, and no directory redirect, so the memory lives wherever
@@ -179,7 +196,10 @@ moves nothing:
   with the host user, login included. Claude keys its auto-memory by working
   directory, so agents still keep separate entries. Codex consolidates one
   global memory per `CODEX_HOME` and has no project scoping. Under a sandbox
-  it is the agent's private HOME.
+  it is the agent's private HOME. A microsandbox session whose HOME is its own
+  mounts the runtime's memory directories from the agent's HOME, so the
+  agent's sessions share one memory; a runtime names every directory it keeps
+  memory in, which for Qwen Code is two.
 - The console shows no native memory. The runtime owns its format and
   location.
 

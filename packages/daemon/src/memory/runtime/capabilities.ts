@@ -10,7 +10,7 @@ export interface RuntimeMemoryCapabilities {
 
 /** Where a native harness keeps its memory under a HOME, so a VM can share it across an agent's sessions. */
 export interface NativeRuntimeMemorySpec {
-  readRoot: (home: string) => string
+  readRoots: (home: string) => string[]
 }
 
 interface RuntimeMemoryPolicy {
@@ -107,7 +107,7 @@ const RUNTIME_MEMORY_POLICIES: RuntimeMemoryPolicy[] = [
     disabledEnv: () => ({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
     native: {
       // Claude keys auto-memory by a cwd-derived project subdirectory.
-      readRoot: (root) => join(root, '.claude', 'projects')
+      readRoots: (root) => [join(root, '.claude', 'projects')]
     }
   },
   {
@@ -115,7 +115,17 @@ const RUNTIME_MEMORY_POLICIES: RuntimeMemoryPolicy[] = [
     sig: /(?:^|[\\/])codex(?:-acp)?(?:@[^\\/]*)?$/,
     disabledEnv: (env) => ({ CODEX_CONFIG: codexConfigWithMemories(env.CODEX_CONFIG, false) }),
     native: {
-      readRoot: (root) => join(root, '.codex', 'memories')
+      readRoots: (root) => [join(root, '.codex', 'memories')]
+    }
+  },
+  {
+    // QwenLM/qwen-code@v0.30.0: memory.enableManagedAutoMemory and memory.enableManagedAutoDream are settings only, so compose.ts sets them in the system scope.
+    id: 'qwen-code',
+    sig: /(?:^|[\\/])qwen(?:-code)?(?:@[^\\/]*)?$/,
+    disabledEnv: () => ({}),
+    native: {
+      // Project memory sits beside each project's sessions; the user layer is one directory for every project.
+      readRoots: (root) => [join(root, '.qwen', 'projects'), join(root, '.qwen', 'memories')]
     }
   },
   {

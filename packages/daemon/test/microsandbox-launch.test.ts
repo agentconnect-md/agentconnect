@@ -589,28 +589,37 @@ describe('prepareMicrosandboxLaunch', () => {
     expect(existsSync(join(opts.scopeDir, 'sessions'))).toBe(false)
   })
 
-  it.each(['claude-acp', 'codex-acp'])('keeps %s native memory shared across shared-workspace VMs', (runtimeId) => {
-    const opts = fixture()
-    const runtime = { command: runtimeId, args: [], env: [] }
-    const agentHome = join(opts.scopeDir, 'home')
-    const memory = nativeRuntimeMemorySpecFor(runtime, runtimeId)!
-    const source = memory.readRoot(agentHome)
-    for (const session of ['first', 'second']) {
-      const { launch } = composeRuntimeLaunch({
-        ...opts,
-        runtimeId,
-        runtime,
-        provider: 'native',
-        hostKey: sessionHostKey('agent', session),
-        runInSandbox: true,
-        microsandbox: { mounts: [] }
-      })
-      const mounts = launch.microsandbox!.mounts
-      expect(mounts).toContainEqual({ source, target: memory.readRoot(launch.runtimeHome!), mode: 'writable' })
-      expect(mounts.some((mount) => mount.source === agentHome)).toBe(false)
-      expect(mounts.some((mount) => mount.source === join(agentHome, '.codex'))).toBe(false)
+  it.each(['claude-acp', 'codex-acp', 'qwen-code'])(
+    'keeps %s native memory shared across shared-workspace VMs',
+    (runtimeId) => {
+      const opts = fixture()
+      const runtime = { command: runtimeId, args: [], env: [] }
+      const agentHome = join(opts.scopeDir, 'home')
+      const memory = nativeRuntimeMemorySpecFor(runtime, runtimeId)!
+      const sources = memory.readRoots(agentHome)
+      expect(sources.length).toBe(runtimeId === 'qwen-code' ? 2 : 1)
+      for (const session of ['first', 'second']) {
+        const { launch } = composeRuntimeLaunch({
+          ...opts,
+          runtimeId,
+          runtime,
+          provider: 'native',
+          hostKey: sessionHostKey('agent', session),
+          runInSandbox: true,
+          microsandbox: { mounts: [] }
+        })
+        const mounts = launch.microsandbox!.mounts
+        const targets = memory.readRoots(launch.runtimeHome!)
+        for (const [index, source] of sources.entries()) {
+          expect(mounts).toContainEqual({ source, target: targets[index], mode: 'writable' })
+        }
+        expect(mounts.some((mount) => mount.source === agentHome)).toBe(false)
+        for (const state of ['.codex', '.qwen']) {
+          expect(mounts.some((mount) => mount.source === join(agentHome, state))).toBe(false)
+        }
+      }
     }
-  })
+  )
 
   it('preserves the host Git helper and protects its guest alias and nested Git config as read-only mounts', () => {
     const opts = fixture()

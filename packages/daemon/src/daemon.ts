@@ -10736,6 +10736,7 @@ export class Daemon {
     const providerSpawn: Partial<ProviderSpawn> = {}
     let mcpGrantSpawn: McpGrantSpawn | undefined
     let launchConfigFiles: { dir: string; files: SpawnFile[] } | undefined
+    let policyFiles: SpawnFile[] = []
     let cliStateDirs: string[] = []
     let cliStateFiles: SpawnFile[] = []
     // Writable roots come from the trusted agent dir, never agent.json's workspace.path, and an un-sandboxable layout (SandboxError) refuses rather than runs unconfined.
@@ -10777,6 +10778,7 @@ export class Daemon {
           : launchFilesRoot !== undefined
             ? { configFileLaunchDir: shimPaths(launchFilesRoot).configFilesDir }
             : { configFileDir: agent.dir }),
+        ...(launchFilesRoot !== undefined ? { policyFileLaunchDir: shimPaths(launchFilesRoot).runtimePolicyDir } : {}),
         finalizeLaunchEnv: (launchEnv) => {
           if (this.k8s)
             applyRuntimeEnvironment(this.runtimeEnvironment, runtimeEntry?.aliasOf ?? agent.runtime, launchEnv)
@@ -10871,6 +10873,7 @@ export class Daemon {
         }
       }
       launch = assembled.launch
+      policyFiles = assembled.policyFiles ?? []
       // qwen-code's plan mode refuses a tool that would ask before ACP sees it, so a qwen launch pre-allows the daemon's own by name.
       launchRuntime = withQwenPlanPassTools(target, assembled.runtime)
       if (this.credentialProxy && !localProxyRoute && (proxied || guestCodehost)) {
@@ -10997,6 +11000,7 @@ export class Daemon {
             ]
           : []),
         ...(launchConfigFiles?.files ?? []),
+        ...policyFiles,
         ...cliStateFiles
       ],
       clearDirs: [...(launchConfigFiles ? [launchConfigFiles.dir] : []), ...cliStateDirs],

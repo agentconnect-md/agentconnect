@@ -24,6 +24,7 @@ describe('shimPaths', () => {
       dshPresetDir: '/opt/agentconnect/dsh/agent-presets/standard-no-search',
       gitConfigDir: '/run/agentconnect/git',
       configFilesDir: '/run/agentconnect/config-files',
+      runtimePolicyDir: '/run/agentconnect/runtime-policy',
       skillStagingDir: '/run/agentconnect/skills-staging',
       bundleStagingDir: '/run/agentconnect/bundle-staging',
       tunnels: {
@@ -46,7 +47,7 @@ describe('shimPaths', () => {
     const flat = (value: object): string[] =>
       Object.values(value).flatMap((entry) => (typeof entry === 'string' ? [entry] : flat(entry as object)))
     const all = flat(paths)
-    expect(all).toHaveLength(16)
+    expect(all).toHaveLength(17)
     expect(all.every((path) => path.startsWith('/tmp/rt/') || path.startsWith('/srv/helpers/'))).toBe(true)
     expect(all.some((path) => path.includes('/run/agentconnect') || path.includes('/opt/agentconnect'))).toBe(false)
     expect(paths.tunnels).toEqual({
