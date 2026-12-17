@@ -13,6 +13,7 @@ import {
 import { buildApp, type MeetingServiceApp } from '../src/app.js'
 import { loadConfig } from '../src/config/env.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
+import { memoryNotifier } from '../src/runner/notifier.js'
 import { prisma } from './setup.db.js'
 
 const POD = { podName: 'meeting-pod-1', podUid: 'uid-1' }
@@ -39,6 +40,7 @@ let base: string
 let store: ReturnType<typeof memoryObjectStore>
 let offsetMs: number
 let downloadKey: Buffer | undefined
+let kicksFail: boolean
 const clock = { now: () => new Date(Date.now() + offsetMs) }
 
 class Runner {
@@ -140,9 +142,19 @@ async function joined(): Promise<{ runner: Runner; meetingId: string; attemptId:
   return { runner, meetingId: result.structuredContent!.meetingId as string, attemptId: start.attemptId }
 }
 
+async function eventually<T>(read: () => Promise<T>, ok: (value: T) => boolean): Promise<T> {
+  for (let i = 0; i < 100; i++) {
+    const value = await read()
+    if (ok(value)) return value
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error('condition never held')
+}
+
 beforeEach(async () => {
   offsetMs = 0
   downloadKey = DOWNLOAD_KEY
+  kicksFail = false
   await prisma.botAccount.create({
     data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
   })
@@ -154,6 +166,13 @@ beforeEach(async () => {
     clock,
     review: async (bearer) => (bearer === 'pod-token' ? POD : null),
     objectStore: store,
+    notifier: (() => {
+      const inner = memoryNotifier()
+      return {
+        ...inner,
+        publish: (kick) => (kicksFail ? Promise.reject(new Error('notify failed')) : inner.publish(kick))
+      }
+    })(),
     secrets: { tokenKeys: () => [KEY!], downloadKey: () => downloadKey },
     chatResultTimeoutMs: 3_000
   })
@@ -297,6 +316,32 @@ describe('POST /mcp (§9.2)', () => {
     await prisma.meeting.update({ where: { id: meetingId }, data: { chatSentCount: 30 } })
     offsetMs = 40_000
     expect(await call(token('use'), 'sendChat', { meetingId, text: 'more' })).toMatchObject(refusal('rate_limited'))
+  })
+
+  it("still posts when the kick fails, through the runner's heartbeat, and never posts a message past its window", async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    await runner.state(attemptId, 'in_call')
+    const stale = await prisma.chatMessage.create({
+      data: {
+        meetingId,
+        kind: 'agent',
+        text: '[Helper] old',
+        state: 'queued',
+        createdAt: new Date(Date.now() - 60_000)
+      }
+    })
+    kicksFail = true
+    const sending = call(token('use'), 'sendChat', { meetingId, text: 'late kick' })
+    await eventually(
+      () => prisma.chatMessage.count({ where: { state: 'queued' } }),
+      (n) => n === 2
+    )
+    runner.ws.send(JSON.stringify({ type: 'runner/heartbeat', attemptId, state: 'in_call' }))
+    const chat = await runner.until('slot/chat')
+    expect(chat.text).toBe('[Helper] late kick')
+    runner.send({ type: 'slot/chat/result', attemptId, chatId: chat.chatId, ok: true })
+    expect((await sending).structuredContent).toMatchObject({ sent: true })
+    expect(runner.frames.some((f) => f.type === 'slot/chat' && f.chatId === stale.id)).toBe(false)
   })
 
   it('pages the live transcript, then the final one with speakers and participants, and answers expired after purge', async () => {

@@ -12,6 +12,9 @@ export interface ChatMeeting {
   lastChatAt: Date | null
 }
 
+/** How long a queued message may still be posted; `sendChat` stops waiting then, and the hub delivers nothing older. */
+export const CHAT_DELIVERY_WINDOW_MS = 20_000
+
 export type ChatRefusal = 'not_in_call' | 'too_long' | 'rate_limited'
 
 /** Characters as a reader counts them, so an emoji is one and not two. */

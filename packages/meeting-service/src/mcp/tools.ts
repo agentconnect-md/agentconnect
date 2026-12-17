@@ -12,13 +12,11 @@ import type { Secrets } from '../auth/secrets.js'
 import type { Clock } from '../clock.js'
 import { signDownloadUrl } from '../files/downloads.js'
 import type { Meeting } from '../generated/prisma/client.js'
-import { chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
+import { CHAT_DELIVERY_WINDOW_MS, chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
 import type { Kick, Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 
 export const DEFAULT_TRANSCRIPT_LIMIT = 200
-/** How long `sendChat` waits for the runner's `slot/chat/result`. */
-export const CHAT_RESULT_TIMEOUT_MS = 20_000
 const CHAT_POLL_MS = 150
 
 export class ToolError extends Error {
@@ -212,13 +210,15 @@ export class MeetingTools {
       return { ok: true as const, chatId: chat.id, attempt }
     })
     if (!queued.ok) throw chatError(queued.refusal, this.deps.chat.maxChars)
-    if (queued.attempt) await this.deps.kick(queued.attempt.podId, queued.attempt.slot)
-    return this.awaitChat(queued.chatId)
+    const deadline =
+      Date.now() + Math.min(this.deps.chatResultTimeoutMs ?? CHAT_DELIVERY_WINDOW_MS, CHAT_DELIVERY_WINDOW_MS)
+    // The kick is best effort: a runner's next heartbeat also delivers the message, and the wait below withdraws it either way.
+    if (queued.attempt) await this.deps.kick(queued.attempt.podId, queued.attempt.slot).catch(() => undefined)
+    return this.awaitChat(queued.chatId, deadline)
   }
 
   /** Waits for the runner's result, which any replica may store; a message never confirmed is withdrawn. */
-  private async awaitChat(chatId: string): Promise<{ sent: true; at: string }> {
-    const deadline = Date.now() + (this.deps.chatResultTimeoutMs ?? CHAT_RESULT_TIMEOUT_MS)
+  private async awaitChat(chatId: string, deadline: number): Promise<{ sent: true; at: string }> {
     for (;;) {
       const chat = await this.deps.prisma.chatMessage.findUnique({ where: { id: chatId } })
       if (chat?.state === 'sent') return { sent: true, at: (chat.sentAt ?? this.deps.clock.now()).toISOString() }

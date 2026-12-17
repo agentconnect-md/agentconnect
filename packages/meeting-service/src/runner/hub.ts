@@ -12,6 +12,7 @@ import type { Clock } from '../clock.js'
 import type { MeetingServiceConfig } from '../config/env.js'
 import { newTicket } from '../idp/tickets.js'
 import type { RunnerIdentity } from '../k8s/token-review.js'
+import { CHAT_DELIVERY_WINDOW_MS } from '../meetings/chat.js'
 import type { Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 import type { Notifier } from './notifier.js'
@@ -390,8 +391,14 @@ export class RunnerHub {
         this.log('slot-start', { attempt: attempt.id, pod: slot.podId, slot: slot.slot })
       }
       if (attempt.state === 'in_call') {
+        // A message past its window was already answered as unavailable, so it is never posted late.
+        const fresh = new Date(clock.now().getTime() - CHAT_DELIVERY_WINDOW_MS)
         const chats = await prisma.chatMessage.findMany({
-          where: { meetingId: attempt.meetingId, state: 'queued' },
+          where: {
+            meetingId: attempt.meetingId,
+            state: 'queued',
+            OR: [{ kind: 'notice' }, { createdAt: { gt: fresh } }]
+          },
           orderBy: { createdAt: 'asc' }
         })
         for (const chat of chats) {
