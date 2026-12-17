@@ -1264,7 +1264,10 @@ the last of them.
   to them and never embeds them. The CP then advertises `artifact-recordings-v1`. Any other
   `recording` is refused as `notes-format`. Toward such a CP the daemon offers `publishArtifact`
   a `recordings` argument naming audio files of the published directory; it gives them the role,
-  leaves them out of its own 200 MB check, and holds each to the transfer cap.
+  leaves them out of its own 200 MB check, and holds each to the transfer cap. `fetchArtifact`
+  downloads them there too, and an update keeps the recordings of its base revision that are
+  still in the directory, so a fetched copy published again does not lose them; an update that
+  leaves them out says so. Elsewhere, and in a notes run, a fetch leaves recordings out.
 - An organization may have a total artifact size: the bytes of every ready and pending
   revision it holds. A publish that would pass it is refused at step 3 with `org-limit`,
   the limit and the bytes in use; nothing old is evicted. The check runs under a lock per

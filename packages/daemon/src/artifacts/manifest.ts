@@ -157,6 +157,8 @@ export async function buildArtifactManifest(
     maxFileBytes: number
     /** Paths in the directory the agent marked as a meeting's recordings, outside the revision's byte limit (google-meeting-service.md §7.3). */
     recordings?: readonly string[]
+    /** Paths that were recordings in the revision an update builds on; each still here as audio beside a document stays one. */
+    keptRecordings?: readonly string[]
     /** The largest recording one transfer carries: the transfer cap, not the revision limit. */
     maxRecordingBytes?: number
   }
@@ -196,6 +198,12 @@ export async function buildArtifactManifest(
 
   const entry = pickEntry(entries, opts.entry, kind === 'dir', label)
   const recordings = recordingTypes(entries, entry, opts.recordings, kind === 'dir', label)
+  if (kind === 'dir' && isLinkingDocument(entry))
+    for (const path of opts.keptRecordings ?? []) {
+      const audio = artifactAudioType(path)
+      if (audio && path !== entry && entries.some((e) => e.path === path) && !recordings.has(path))
+        recordings.set(path, audio)
+    }
   const maxRecordingBytes = opts.maxRecordingBytes ?? opts.maxFileBytes
 
   const files: ArtifactSourceFile[] = []
@@ -254,6 +262,12 @@ function pickEntry(entries: { path: string }[], given: string | undefined, isDir
 export const RECORDING_HINT =
   "Download a meeting's audio from getRecording into your session files first, put it in the directory you publish, and link to it from the Markdown or HTML entry by its path; never embed the audio. Only meeting recordings belong in `recordings`."
 
+/** Whether an entry is a document that may link to recordings: Markdown or HTML. */
+function isLinkingDocument(entry: string): boolean {
+  const type = artifactMediaType(entry)
+  return type === 'text/markdown' || type === 'text/html'
+}
+
 /** Each marked recording's audio type, checked before any read: audio files of a directory beside a Markdown or HTML entry. */
 function recordingTypes(
   entries: { path: string }[],
@@ -267,8 +281,7 @@ function recordingTypes(
   const refuse = (why: string) =>
     new ArtifactToolError(`publishArtifact: ${why}; nothing was uploaded. ${RECORDING_HINT}`)
   if (!isDir) throw refuse('`recordings` go in a directory beside the document that links to them, not a single file')
-  const entryType = artifactMediaType(entry)
-  if (entryType !== 'text/markdown' && entryType !== 'text/html')
+  if (!isLinkingDocument(entry))
     throw refuse(`recordings ride beside a Markdown or HTML entry, and "${entry}" is neither`)
   for (const given of marked) {
     const path = given.replace(/^\.\//, '')

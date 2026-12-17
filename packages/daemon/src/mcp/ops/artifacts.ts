@@ -358,7 +358,9 @@ export function publishArtifactTool(folders: boolean, recordings: boolean): Tool
       tool.description +
       " To keep a meeting's audio, download it from getRecording into your session files, put it in the directory " +
       'beside a Markdown or HTML `entry` that links to it by its path, and name it in `recordings`: it stands outside ' +
-      'the 200 MB limit. Never embed the audio in the document; only meeting recordings belong there.',
+      'the 200 MB limit. Never embed the audio in the document; only meeting recordings belong there. An update ' +
+      'keeps the recordings of the revision it builds on that are still in the directory, so a fetched copy ' +
+      'published again keeps them without `recordings`.',
     inputSchema: obj({ ...(tool.inputSchema as ObjectToolSchema).properties, recordings: RECORDINGS_PROPERTY }, [
       'path'
     ])
@@ -1029,6 +1031,41 @@ const RECORDING_REFUSALS_TEXT: Record<string, Refusal> = {
     'anyway, leave out `recordings` and move the audio out of the directory.'
 }
 
+/** The recording paths of the revision an update builds on, the latest without a base; none when it cannot be read. */
+async function recordingsOf(
+  port: ArtifactPort,
+  ctx: SessionContext,
+  turn: ArtifactTurn,
+  artifactId: string,
+  revision: number | undefined
+): Promise<string[]> {
+  try {
+    const got = await port.fetch({
+      agentId: ctx.agentId,
+      sessionId: turn.sessionId,
+      artifactId,
+      ...(revision !== undefined ? { revision } : {}),
+      network: port.network(),
+      ...(turn.initiator ? { initiator: turn.initiator } : {})
+    })
+    return got.manifest.files.filter((file) => file.role === 'recording').map((file) => file.path)
+  } catch {
+    return []
+  }
+}
+
+/** What an update that left out its base revision's recordings tells the agent: they now live only in older revisions. */
+function droppedRecordingsNotice(paths: string[], served: boolean): string {
+  const why = served
+    ? 'If they should stay, put them back beside the entry that links to them and publish again naming them in ' +
+      '`recordings`: this revision no longer marks them, so an update built on it does not keep them by itself.'
+    : 'Recordings cannot be published again here, so tell the person.'
+  return (
+    `This revision does not have the meeting recordings ${quoted(paths)} of the revision it builds on; they stay ` +
+    `only in older revisions, which expire. ${why}`
+  )
+}
+
 /** Mark a card as written, keeping the set bounded; false when this process already wrote it. */
 function firstCard(cards: Set<string>, key: string): boolean {
   if (cards.has(key)) return false
@@ -1091,6 +1128,12 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   const label = await port.normalizePath(ctx, a.path).catch(() => a.path)
   const source = await port.source(ctx, a.path)
   if (!source.ok) throw new Error(SOURCE_REFUSALS[source.reason](label))
+  // An update keeps its base revision's recordings, so a fetched copy published again does not lose them (google-meeting-service.md §7.3).
+  const baseRecordings =
+    a.artifactId && !isNotesCoordinate(ctx.thread)
+      ? await recordingsOf(port, ctx, turn, a.artifactId, replace ? undefined : a.baseRevision)
+      : []
+  const kept = port.recordingsServed() ? baseRecordings : []
 
   let built: BuiltArtifactManifest
   try {
@@ -1098,7 +1141,9 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
       label,
       ...(a.entry !== undefined ? { entry: a.entry } : {}),
       maxFileBytes: port.maxFileBytes(),
-      ...(a.recordings ? { recordings: a.recordings, maxRecordingBytes: port.maxRecordingBytes() } : {})
+      ...(a.recordings ? { recordings: a.recordings } : {}),
+      ...(kept.length ? { keptRecordings: kept } : {}),
+      ...(a.recordings || kept.length ? { maxRecordingBytes: port.maxRecordingBytes() } : {})
     })
   } catch (err) {
     if (err instanceof ArtifactToolError) throw err
@@ -1169,7 +1214,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
         return await beginWith(built.manifest)
       }
     },
-    a.recordings ? RECORDING_REFUSALS_TEXT : {}
+    built.manifest.files.some((file) => file.role === 'recording') ? RECORDING_REFUSALS_TEXT : {}
   )
 
   let published: ArtifactPublished
@@ -1202,6 +1247,10 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     notices.push(`A new revision keeps the artifact’s title "${published.title}"; only people rename it.`)
   if (built.skipped.length) notices.push(`Left out: ${built.skipped.join(', ')}.`)
   if (recordingRefused) notices.push(`${MEETING_RECORDING_NOT_ATTACHED} (${recordingRefused}).`)
+  const dropped = baseRecordings.filter(
+    (path) => !built.manifest.files.some((file) => file.path === path && file.role === 'recording')
+  )
+  if (dropped.length) notices.push(droppedRecordingsNotice(dropped, port.recordingsServed()))
   if (!forkedFrom && a.baseRevision !== undefined && !checked)
     notices.push(
       'This control plane does not check base revisions yet, so this revision became the latest without checking ' +
@@ -1284,8 +1333,10 @@ export const fetchArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
     })
   )
   const urls = new Map(got.downloads.map((d) => [d.path, d.url]))
-  // A meeting's recording stays in the store: the agent works on the notes' own files only (meeting-notetaker.md §6).
-  const files = got.manifest.files.filter((file) => file.role !== 'recording')
+  // Recordings come along where they can be published again; a notes run works on the notes' own files only (meeting-notetaker.md §6).
+  const withRecordings = port.recordingsServed() && !isNotesCoordinate(ctx.thread)
+  const files = got.manifest.files.filter((file) => withRecordings || file.role !== 'recording')
+  const recordings = got.manifest.files.filter((file) => file.role === 'recording').map((file) => file.path)
   for (const file of files) {
     if (artifactPathProblem(file.path) || !urls.has(file.path))
       throw new Error(`fetchArtifact: the control plane answered an unusable file list for this revision.`)
@@ -1321,7 +1372,21 @@ export const fetchArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
     title: got.title,
     path: written.name,
     entry: `${written.name}/${got.manifest.entry}`,
-    files: files.length
+    files: files.length,
+    ...(recordings.length && !isNotesCoordinate(ctx.thread)
+      ? withRecordings
+        ? {
+            recordings,
+            notice:
+              `The meeting recordings ${quoted(recordings)} came along. Publishing this directory again with ` +
+              '`baseRevision` keeps them as recordings; link to them from the document, never embed them.'
+          }
+        : {
+            notice:
+              `The meeting recordings ${quoted(recordings)} were not downloaded: they cannot be published again ` +
+              'here, so a new revision published from this copy will not have them. Tell the person before you do.'
+          }
+      : {})
   }
 }
 

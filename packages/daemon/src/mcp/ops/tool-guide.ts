@@ -441,7 +441,9 @@ export function artifactGuide(
             "To keep a meeting's audio past the meeting service's 7 days, download it from getRecording into your " +
               'session files, put it in the directory you publish beside a Markdown or HTML `entry`, link to it ' +
               'from the entry by its path, and name it in `recordings`. Recordings stand outside the 200 MB limit ' +
-              'but count as files. Never embed the audio in the document; only meeting recordings belong there.'
+              'but count as files. Never embed the audio in the document; only meeting recordings belong there. ' +
+              'fetchArtifact downloads them, and an update keeps those of the revision it builds on that are ' +
+              'still in the directory.'
           ]
         : [])
     ],
