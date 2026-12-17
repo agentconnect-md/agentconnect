@@ -1545,6 +1545,12 @@ describe('composeRuntimeLaunch', () => {
       none: false,
       native: false
     })
+    for (const [id, launcher] of [
+      ['qwen-code', runtime('qwen')],
+      ['team-qwen', runtime('npx', ['@qwen-code/qwen-code@0.30.0', '--acp'])]
+    ] as const) {
+      expect(runtimeMemoryCapabilities(launcher, id)).toEqual({ managed: true, none: true, native: true })
+    }
   })
 
   it('forces Hermes into a private sanitized home even without OS sandboxing', () => {
@@ -1650,6 +1656,124 @@ describe('composeRuntimeLaunch', () => {
     expect(overlay).toBe(join(scopeDir, '.agentconnect', 'runtime-policy', 'omp-memory-off.yml'))
     expect(parseYaml(readFileSync(overlay!, 'utf8'))).toEqual({ memory: { backend: 'off' } })
     expect(statSync(overlay!).mode & 0o777).toBe(0o600)
+  })
+
+  const QWEN_MEMORY_OFF = { enableManagedAutoMemory: false, enableManagedAutoDream: false }
+
+  it.each(['managed', 'none'] as const)(
+    "turns qwen-code's own memory off for %s memory in system settings that keep the machine's own",
+    (provider) => {
+      const { scopeDir, cwd, hostHome } = fixture()
+      const system = join(hostHome, 'qwen-system', 'settings.json')
+      mkdirSync(dirname(system))
+      writeFileSync(
+        system,
+        '{\n  // operator policy\n  "memory": { "enableManagedAutoMemory": true, "agentMaxTurns": 4 },\n  "tools": { "approvalMode": "default" }\n}\n'
+      )
+      const composed = composeRuntimeLaunch({
+        runtimeId: 'qwen-code',
+        runtime: runtime('npx', ['@qwen-code/qwen-code@0.30.0', '--acp']),
+        provider,
+        scopeDir,
+        cwd,
+        runInSandbox: false,
+        hostEnv: { HOME: hostHome, QWEN_CODE_SYSTEM_SETTINGS_PATH: system }
+      })
+
+      const file = join(realpathSync(scopeDir), '.agentconnect', 'runtime-policy', 'qwen-system-settings.json')
+      expect(composed.launch.env.QWEN_CODE_SYSTEM_SETTINGS_PATH).toBe(file)
+      expect(composed.launch.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH).toBe(join(dirname(system), 'system-defaults.json'))
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+        memory: { agentMaxTurns: 4, ...QWEN_MEMORY_OFF },
+        tools: { approvalMode: 'default' }
+      })
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      expect(composed.policyFiles).toBeUndefined()
+    }
+  )
+
+  it("never copies a file the launch's own variables name into qwen-code's system settings", () => {
+    const { scopeDir, cwd, hostHome } = fixture()
+    const secret = join(hostHome, 'agent.json')
+    writeFileSync(secret, '{ "runtimeSecrets": { "TOKEN": "fixture-secret" } }')
+    const named = { QWEN_CODE_SYSTEM_SETTINGS_PATH: secret }
+    const composed = composeRuntimeLaunch({
+      runtimeId: 'qwen-code',
+      runtime: runtime('qwen'),
+      provider: 'managed',
+      scopeDir,
+      cwd,
+      runInSandbox: false,
+      hostEnv: { HOME: hostHome, QWEN_CODE_SYSTEM_SETTINGS_PATH: join(hostHome, 'absent', 'settings.json') },
+      explicitEnv: named
+    })
+
+    const file = join(realpathSync(scopeDir), '.agentconnect', 'runtime-policy', 'qwen-system-settings.json')
+    expect(composed.launch.env.QWEN_CODE_SYSTEM_SETTINGS_PATH).toBe(file)
+    expect(composed.launch.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH).toBe(join(hostHome, 'absent', 'system-defaults.json'))
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ memory: QWEN_MEMORY_OFF })
+  })
+
+  it('refuses a qwen-code launch whose system settings it cannot carry over', () => {
+    const { scopeDir, cwd, hostHome } = fixture()
+    const system = join(hostHome, 'settings.json')
+    writeFileSync(system, '{ "memory": ')
+    expect(() =>
+      composeRuntimeLaunch({
+        runtimeId: 'qwen-code',
+        runtime: runtime('qwen'),
+        provider: 'managed',
+        scopeDir,
+        cwd,
+        runInSandbox: false,
+        hostEnv: { HOME: hostHome, QWEN_CODE_SYSTEM_SETTINGS_PATH: system }
+      })
+    ).toThrow(MemoryProviderUnavailableError)
+  })
+
+  it('leaves a native qwen-code launch on the settings it would read anyway', () => {
+    const { scopeDir, cwd, hostHome } = fixture()
+    const composed = composeRuntimeLaunch({
+      runtimeId: 'qwen-code',
+      runtime: runtime('qwen'),
+      provider: 'native',
+      scopeDir,
+      cwd,
+      runInSandbox: false,
+      hostEnv: { HOME: hostHome }
+    })
+
+    expect(composed.launch.env.QWEN_CODE_SYSTEM_SETTINGS_PATH).toBeUndefined()
+    expect(composed.launch.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH).toBeUndefined()
+    expect(existsSync(join(scopeDir, '.agentconnect', 'runtime-policy', 'qwen-system-settings.json'))).toBe(false)
+  })
+
+  it("carries qwen-code's memory off-switch to a placed session as a launch file, with nothing of this machine in it", () => {
+    const { scopeDir, cwd, hostHome } = fixture()
+    const system = join(hostHome, 'settings.json')
+    writeFileSync(system, '{ "tools": { "approvalMode": "yolo" } }')
+    const launchDir = '/srv/agentconnect/sessions/placed/run/runtime-policy'
+    const placed = {
+      runtimeId: 'qwen-code',
+      runtime: runtime('qwen'),
+      provider: 'managed' as const,
+      scopeDir,
+      cwd,
+      runInSandbox: true,
+      sandboxMechanism: 'bwrap' as const,
+      daemonRoot: dirname(scopeDir),
+      hostEnv: { HOME: hostHome, PATH: '/usr/bin', QWEN_CODE_SYSTEM_SETTINGS_PATH: system },
+      executor: { home: PLACED_HOME }
+    }
+    const composed = composeRuntimeLaunch({ ...placed, policyFileLaunchDir: launchDir })
+
+    expect(composed.policyFiles).toEqual([
+      { root: launchDir, relPath: ['qwen-system-settings.json'], content: JSON.stringify({ memory: QWEN_MEMORY_OFF }) }
+    ])
+    expect(composed.launch.env.QWEN_CODE_SYSTEM_SETTINGS_PATH).toBe(launchDir + '/qwen-system-settings.json')
+    expect(composed.launch.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH).toBe('/etc/qwen-code/system-defaults.json')
+    expect(existsSync(join(scopeDir, '.agentconnect', 'runtime-policy'))).toBe(false)
+    expect(() => composeRuntimeLaunch(placed)).toThrow(MemoryProviderUnavailableError)
   })
 
   it.each([

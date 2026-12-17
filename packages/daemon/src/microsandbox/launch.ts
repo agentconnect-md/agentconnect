@@ -151,10 +151,13 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
   const nativeMemory = opts.nativeMemory && nativeRuntimeMemorySpecFor(opts.runtime, opts.runtimeId)
   const memoryMounts: SandboxMount[] = []
   if (nativeMemory && !sessionDir && runtimeHome !== join(scopeDir, 'home')) {
-    const source = scopePath(nativeMemory.readRoot(join(scopeDir, 'home')))
-    const target = scopePath(nativeMemory.readRoot(runtimeHome))
-    for (const path of [source, target]) mkdirSync(path, { recursive: true, mode: 0o700 })
-    memoryMounts.push({ source, target, mode: 'writable' })
+    const targets = nativeMemory.readRoots(runtimeHome).map(scopePath)
+    for (const [index, root] of nativeMemory.readRoots(join(scopeDir, 'home')).entries()) {
+      const source = scopePath(root)
+      const target = targets[index]!
+      for (const path of [source, target]) mkdirSync(path, { recursive: true, mode: 0o700 })
+      memoryMounts.push({ source, target, mode: 'writable' })
+    }
   }
   const automatic: SandboxMount[] = [
     ...compactReadRoots([...configDirs, ...readRoots].map(automaticSource))

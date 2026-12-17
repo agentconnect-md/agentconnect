@@ -3961,7 +3961,7 @@
         "homeAssistantModeReason": "助理模式下，Agent 的托管记忆保存在 AgentConnect 中。如需更改，请先关闭助理模式。",
         "homeControlPlaneFixed": "保存在 AgentConnect 中的记忆会留在这里。如需移回 Daemon，请使用下方单独的强制操作。",
         "externalDescription": "由组织所有者审核的外部插件，可在下方配置允许检索和记录的内容。",
-        "nativeDescription": "Runtime 自带的记忆（Claude / Codex），保存在它自己的目录里。",
+        "nativeDescription": "Runtime 自带的记忆（Claude / Codex / Qwen Code），保存在它自己的目录里。",
         "noneDescription": "不会加载或保存持久记忆。",
         "managedDescription": "为 Agent 维护的托管记忆目录。它在公开频道中学到的内容会共享给所服务的成员，而每个人的私信和私密对话则各自独立保存。",
         "autoDistillLabel": "每轮对话后自动提炼长期事实（会额外调用一次模型）。",

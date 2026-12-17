@@ -36,6 +36,8 @@ export const MIC_OFF = button(/^Turn off microphone/i)
 export const CAMERA_OFF = button(/^Turn off camera/i)
 export const CHAT = button(/^Chat with everyone/i)
 export const CHAT_FIELD: Matcher = { role: 'textbox', name: /^Send a message/i }
+/** The People control of the call's toolbar; its badge counts who is in the call, the agent included. */
+export const PEOPLE = button(/^(People|Show everyone)/i)
 
 /** Dialogs before the call; the controls under them are not touched until they are gone. */
 export const OVERLAYS = [
@@ -68,4 +70,11 @@ export function deniedReason(text: string): { reason: MeetingFailureReason; deta
     if (match) return { reason, detail: match[0] }
   }
   return undefined
+}
+
+/** How many are in the call, the agent included, as the People control's badge shows; undefined when it shows no number. */
+export function participantCount(snapshot: PageSnapshot): number | undefined {
+  const people = find(snapshot, PEOPLE)
+  const badge = people && /\d+/.exec(`${people.label} ${people.text}`)
+  return badge ? Number(badge[0]) : undefined
 }

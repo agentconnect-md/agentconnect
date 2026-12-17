@@ -41,6 +41,7 @@ interface Taken {
   region: boolean
   captions: { at: number; speaker: string; text: string }[]
   settledBefore: number
+  pending: boolean
 }
 
 // The caption script in a sandbox whose clock, region and timers the test drives.
@@ -89,12 +90,13 @@ describe('the caption script (meeting-notetaker.md §2.5)', () => {
     ada.say('Hello everyone, welcome')
     p.scan()
     p.at(2000)
-    expect(p.take()).toEqual({ region: true, captions: [], settledBefore: EPOCH })
+    expect(p.take()).toEqual({ region: true, captions: [], settledBefore: EPOCH, pending: true })
     p.at(2600)
     expect(p.take()).toEqual({
       region: true,
       captions: [{ at: EPOCH, speaker: 'Ada Lovelace', text: 'Hello everyone, welcome' }],
-      settledBefore: EPOCH + 2600
+      settledBefore: EPOCH + 2600,
+      pending: false
     })
     // Taken once: the next read holds nothing new.
     p.at(5000)
@@ -134,7 +136,8 @@ describe('the caption script (meeting-notetaker.md §2.5)', () => {
     expect(p.take()).toEqual({
       region: false,
       captions: [{ at: EPOCH, speaker: 'Ada', text: 'We ship on Friday, after review' }],
-      settledBefore: EPOCH + 1000
+      settledBefore: EPOCH + 1000,
+      pending: false
     })
   })
 
@@ -152,6 +155,7 @@ describe('the caption script (meeting-notetaker.md §2.5)', () => {
     expect(read.captions).toEqual([{ at: EPOCH, speaker: 'Ada', text: 'Over to you' }])
     // Grace's block is still being spoken, so blocks from before it began may yet arrive.
     expect(read.settledBefore).toBe(EPOCH + 800)
+    expect(read.pending).toBe(true)
     p.at(1000)
     expect(p.take(true).captions).toEqual([{ at: EPOCH + 800, speaker: 'Grace', text: 'Thanks Ada' }])
   })
@@ -192,7 +196,8 @@ describe('readTaken', () => {
       batch: {
         captions: [{ at: new Date(EPOCH).toISOString(), speaker: 'A'.repeat(128), text: 'hi' }],
         settledBefore: new Date(EPOCH + 1000).toISOString()
-      }
+      },
+      pending: false
     })
   })
 })

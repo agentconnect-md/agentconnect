@@ -28,6 +28,8 @@ export interface ShimPaths {
   gitConfigDir: string
   /** Where a launch's config-file secrets (`KUBECONFIG_DATA`, …) are written; per launch, like the Git config. */
   configFilesDir: string
+  /** Where a launch's generated runtime policy files are written, as the agent root's `.agentconnect/runtime-policy` is on the daemon's own disk. */
+  runtimePolicyDir: string
   skillStagingDir: string
   /** Shim-owned 0700 directory the only admitted `git bundle create` writes into. */
   bundleStagingDir: string
@@ -50,6 +52,7 @@ export function shimPaths(runtimeRoot = DEFAULT_SHIM_RUNTIME_ROOT, helperRoot = 
     dshPresetDir: `${helperRoot}/dsh/agent-presets/${SANDBOX_DSH_PRESET_ID}`,
     gitConfigDir: `${runtimeRoot}/git`,
     configFilesDir: `${runtimeRoot}/config-files`,
+    runtimePolicyDir: `${runtimeRoot}/runtime-policy`,
     skillStagingDir: `${runtimeRoot}/skills-staging`,
     bundleStagingDir: `${runtimeRoot}/bundle-staging`,
     tunnels: Object.freeze({

@@ -1,11 +1,22 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
+import stripJsonComments from 'strip-json-comments'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { prepareRuntimeLaunch, type PreparedRuntimeLaunch } from './prepare.js'
 import { readRegularFileSync } from '../fs/regular-file.js'
 import { MAX_SEED_FILE_BYTES } from '../runtimes/runtime-seeded-credentials.js'
 import type { SandboxMechanism } from '../acp/sandbox.js'
+import type { SpawnFile } from '../acp/spawn-driver.js'
 import type { HostKey } from '../acp/host-key.js'
 import {
   describeRuntime,
@@ -25,6 +36,8 @@ import { isRecognizedCredentialEnv, type MicrosandboxCredentials } from '../micr
 export interface ComposedRuntimeLaunch {
   runtime: RuntimeDef
   launch: PreparedRuntimeLaunch
+  /** Generated policy files a runtime on another filesystem reads, written there by the launch's driver. */
+  policyFiles?: SpawnFile[]
 }
 
 export function runtimeSandboxReadRoots(
@@ -140,6 +153,69 @@ function writeOmpOverlay(scopeDir: string): string {
   return path
 }
 
+const QWEN_SYSTEM_SETTINGS_ENV = 'QWEN_CODE_SYSTEM_SETTINGS_PATH'
+const QWEN_SYSTEM_DEFAULTS_ENV = 'QWEN_CODE_SYSTEM_DEFAULTS_PATH'
+const QWEN_SYSTEM_SETTINGS_FILE = 'qwen-system-settings.json'
+
+/** Where qwen-code reads its system settings on a platform when no variable names another file. */
+function qwenSystemSettingsDefault(platform: NodeJS.Platform): string {
+  if (platform === 'darwin') return '/Library/Application Support/QwenCode/settings.json'
+  if (platform === 'win32') return 'C:\\ProgramData\\qwen-code\\settings.json'
+  return '/etc/qwen-code/settings.json'
+}
+
+/** A machine's own system settings with qwen-code's memory and its dream off; that scope outranks user and workspace settings. */
+function qwenSystemSettings(existing?: string): string {
+  let settings: unknown = {}
+  if (existing !== undefined) {
+    try {
+      settings = JSON.parse(stripJsonComments(existing))
+    } catch {
+      settings = undefined
+    }
+  }
+  if (!isObject(settings)) throw new Error('Qwen Code system settings must contain a JSON object')
+  const memory = isObject(settings.memory) ? settings.memory : {}
+  return JSON.stringify({
+    ...settings,
+    memory: { ...memory, enableManagedAutoMemory: false, enableManagedAutoDream: false }
+  })
+}
+
+/** Point a qwen-code launch at system settings that turn its memory off: on this disk, or carried to a runtime that reads another filesystem. */
+function applyQwenMemoryOff(
+  launch: PreparedRuntimeLaunch,
+  opts: { scopeDir: string; trustedEnv?: NodeJS.ProcessEnv; launchDir?: string }
+): SpawnFile[] {
+  // No trusted environment: a VM, a pod and an executor are Linux and see none of this machine's variables or system files.
+  const local = opts.trustedEnv !== undefined
+  const path = local && process.platform === 'win32' ? win32 : posix
+  // Daemon-owned variables alone name the file read below: the launch's own could name any file here and have it copied to where a sandbox reads.
+  const replaced =
+    opts.trustedEnv?.[QWEN_SYSTEM_SETTINGS_ENV] || qwenSystemSettingsDefault(local ? process.platform : 'linux')
+  // qwen-code looks for its system defaults beside the system settings, so the move would take them along.
+  launch.env[QWEN_SYSTEM_DEFAULTS_ENV] ||=
+    opts.trustedEnv?.[QWEN_SYSTEM_DEFAULTS_ENV] || path.join(path.dirname(replaced), 'system-defaults.json')
+  if (opts.launchDir !== undefined) {
+    launch.env[QWEN_SYSTEM_SETTINGS_ENV] = posix.join(opts.launchDir, QWEN_SYSTEM_SETTINGS_FILE)
+    return [{ root: opts.launchDir, relPath: [QWEN_SYSTEM_SETTINGS_FILE], content: qwenSystemSettings() }]
+  }
+  let existing: string | undefined
+  if (local) {
+    try {
+      existing = readRegularFileSync(replaced, MAX_SEED_FILE_BYTES).toString('utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  // The real path: a sandbox or a VM is given the agent root's canonical directories, not a link that leads to them.
+  const scopeDir = realpathSync(resolve(opts.scopeDir))
+  const file = join(scopeDir, '.agentconnect', 'runtime-policy', QWEN_SYSTEM_SETTINGS_FILE)
+  atomicPrivateWrite(scopeDir, file, qwenSystemSettings(existing))
+  launch.env[QWEN_SYSTEM_SETTINGS_ENV] = file
+  return []
+}
+
 /** Compose the complete per-runtime memory launch mutation. Runtime/home env is
  * prepared first; verified memory env/argv/generated-file controls are applied
  * last so operator config cannot silently re-enable persistent harness memory. */
@@ -170,6 +246,8 @@ export function composeRuntimeLaunch(opts: {
   allowModelToolUnixSockets?: boolean
   /** True in --k8s: the runtime runs in a sandbox pod, so this daemon's env must not travel. */
   k8s?: boolean
+  /** A pod's or an executor's directory for generated policy files, which only the launch's driver can write. */
+  policyFileLaunchDir?: string
   /** Probe launches only — keep npx/uvx on the host package cache. */
   hostPackageCache?: boolean
   microsandbox?: {
@@ -256,6 +334,7 @@ export function composeRuntimeLaunch(opts: {
 
   if (!protectedMemory) return { runtime: composed, launch }
 
+  let policyFiles: SpawnFile[] = []
   try {
     // A placed launch inherits nothing, so its own env is all the runtime reads.
     const effectiveEnv: NodeJS.ProcessEnv = { ...(opts.executor ? {} : (opts.hostEnv ?? process.env)), ...launch.env }
@@ -270,10 +349,28 @@ export function composeRuntimeLaunch(opts: {
     if (policyId === 'hermes-agent') sanitizeHermesConfig(opts.scopeDir, launch)
     if (policyId === 'open-interpreter') composed.args.push('--disable', 'memories')
     if (policyId === 'omp') composed.args.push('--config', writeOmpOverlay(opts.scopeDir))
+    if (policyId === 'qwen-code') {
+      const otherFilesystem = opts.k8s === true || opts.executor !== undefined
+      if (otherFilesystem && opts.policyFileLaunchDir === undefined) {
+        throw new MemoryProviderUnavailableError(
+          `${describeRuntime(opts.runtime, opts.runtimeId)} keeps its memory off-switch in a file, and this launch names no directory for it on the runtime's filesystem`
+        )
+      }
+      // This daemon's environment and the runtime's definition, as runtimeSandboxReadRoots trusts them; never the agent's variables.
+      const trustedEnv: NodeJS.ProcessEnv = {
+        ...stateSourceEnv,
+        ...Object.fromEntries(opts.runtime.env.map(({ name, value }) => [name, value]))
+      }
+      policyFiles = applyQwenMemoryOff(launch, {
+        scopeDir: opts.scopeDir,
+        ...(otherFilesystem || opts.microsandbox ? {} : { trustedEnv }),
+        ...(otherFilesystem ? { launchDir: opts.policyFileLaunchDir } : {})
+      })
+    }
   } catch (error) {
     if (error instanceof MemoryProviderUnavailableError) throw error
     throw new MemoryProviderUnavailableError(error instanceof Error ? error.message : String(error))
   }
 
-  return { runtime: composed, launch }
+  return { runtime: composed, launch, ...(policyFiles.length > 0 ? { policyFiles } : {}) }
 }

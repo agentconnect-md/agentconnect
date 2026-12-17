@@ -3961,7 +3961,7 @@
         "homeAssistantModeReason": "Agents in assistant mode keep managed memory in AgentConnect. Turn assistant mode off to change this.",
         "homeControlPlaneFixed": "Memory stored in AgentConnect stays there. To move it back to a daemon, use the forced reset action below.",
         "externalDescription": "An owner-reviewed external plugin. Configure what can be recalled and captured below.",
-        "nativeDescription": "The runtime's own memory (Claude / Codex), kept in its own directories.",
+        "nativeDescription": "The runtime's own memory (Claude / Codex / Qwen Code), kept in its own directories.",
         "noneDescription": "No persistent memory is loaded or saved.",
         "managedDescription": "A memory directory managed for the agent. What it learns in public channels is shared across everyone it serves, while each person's DMs and private conversations stay separate.",
         "autoDistillLabel": "Automatically distill durable facts after each turn (uses an additional model call).",

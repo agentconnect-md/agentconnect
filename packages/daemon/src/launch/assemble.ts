@@ -43,6 +43,8 @@ export interface AssembleRuntimeLaunchOptions {
   configFileDir?: string
   /** Instead of `configFileDir`: a directory in the runtime's own filesystem (a pool pod, another machine), written by the launch's driver. */
   configFileLaunchDir?: string
+  /** The directory there for generated runtime policy files (see composeRuntimeLaunch). */
+  policyFileLaunchDir?: string
   /** Last mutation of the merged launch env before read roots and compose (k8s model credentials). */
   finalizeLaunchEnv?: (launchEnv: Record<string, string>) => void
   /** Daemon-owned code/socket/config carve-backs; a function receives the final launch env. */
@@ -131,6 +133,7 @@ export function assembleRuntimeLaunch(opts: AssembleRuntimeLaunchOptions): Assem
     stateSourceEnv: opts.stateSourceEnv,
     hostEnv: opts.hostEnv,
     ...(opts.k8s ? { k8s: true as const } : {}),
+    ...(opts.policyFileLaunchDir !== undefined ? { policyFileLaunchDir: opts.policyFileLaunchDir } : {}),
     ...(opts.hostPackageCache ? { hostPackageCache: true as const } : {})
   })
   return { ...composed, launchEnv, ...(configFiles ? { configFiles } : {}) }
