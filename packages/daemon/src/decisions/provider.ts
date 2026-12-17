@@ -23,6 +23,14 @@ export class DecisionProviderError extends Error {
   }
 }
 
+function rejectionReason(status: number, message: string | undefined): UnavailableReason {
+  if ([400, 404, 422].includes(status) && isUnknownModelMessage(message)) return 'unknown_model'
+  if ([401, 403].includes(status)) return 'credentials'
+  if ([429, 529].includes(status)) return 'capacity'
+  if ([400, 413, 422].includes(status)) return 'unsupported_input'
+  return 'provider'
+}
+
 async function readText(response: Response): Promise<string> {
   const reader = response.body?.getReader()
   if (!reader) throw new DecisionProviderError('invalid_response')
@@ -59,20 +67,10 @@ export async function requestDecision(
   headers.set('content-type', 'application/json')
   const response = await fetcher(url, { method: 'POST', headers, body, signal, redirect: 'error' })
   if (!response.ok) {
-    // An error body is kept best effort for the evaluation record; the status decides the reason, and a named unknown model is its own.
+    // An error body is kept best effort for the evaluation record; the status and its message decide the reason.
     const text = await readText(response).catch(() => null)
     if (text !== null) onRawResponse?.(text)
-    const unknownModel =
-      [400, 404, 422].includes(response.status) && isUnknownModelMessage(decisionProviderErrorMessage(text))
-    const reason = unknownModel
-      ? 'unknown_model'
-      : [401, 403].includes(response.status)
-        ? 'credentials'
-        : [429, 529].includes(response.status)
-          ? 'capacity'
-          : [400, 413, 422].includes(response.status)
-            ? 'unsupported_input'
-            : 'provider'
+    const reason = rejectionReason(response.status, decisionProviderErrorMessage(text))
     throw new DecisionProviderError(reason)
   }
   const text = await readText(response)

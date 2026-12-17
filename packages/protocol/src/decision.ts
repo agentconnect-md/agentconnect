@@ -529,26 +529,28 @@ export type DecisionEvaluation = z.infer<typeof DecisionEvaluation>
 /** The longest provider error message the console shows. */
 export const DECISION_PROVIDER_ERROR_MAX_CHARS = 300
 
-/** A provider error body's own message (`error.message`, `message` or `detail`), trimmed for display. */
+/** A provider error body's own message (`error.message`, `message`, `detail` or a string `error`), trimmed for display. */
 export function decisionProviderErrorMessage(raw: string | null | undefined): string | undefined {
-  if (!raw) return undefined
-  let body: unknown
-  try {
-    body = JSON.parse(raw)
-  } catch {
-    return undefined
-  }
-  if (!body || typeof body !== 'object') return undefined
-  const record = body as Record<string, unknown>
-  const nested = record.error && typeof record.error === 'object' ? (record.error as Record<string, unknown>) : null
-  const message = [nested?.message, record.message, record.detail, record.error].find(
-    (value): value is string => typeof value === 'string' && value.trim().length > 0
+  const body = parseJsonObject(raw)
+  if (!body) return undefined
+  const nested = body.error && typeof body.error === 'object' ? (body.error as Record<string, unknown>) : undefined
+  const message = [nested?.message, body.message, body.detail, body.error].find(
+    (value): value is string => typeof value === 'string' && value.trim() !== ''
   )
   if (!message) return undefined
   const text = message.trim().replace(/\s+/g, ' ')
-  return text.length > DECISION_PROVIDER_ERROR_MAX_CHARS
-    ? `${text.slice(0, DECISION_PROVIDER_ERROR_MAX_CHARS - 1)}…`
-    : text
+  const max = DECISION_PROVIDER_ERROR_MAX_CHARS
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+function parseJsonObject(raw: string | null | undefined): Record<string, unknown> | undefined {
+  if (!raw) return undefined
+  try {
+    const value: unknown = JSON.parse(raw)
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Whether a provider error message says the requested model doesn't exist. */

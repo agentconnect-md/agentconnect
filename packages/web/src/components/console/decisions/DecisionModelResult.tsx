@@ -6,7 +6,6 @@ import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { CopyButton } from '@/components/ui/CopyButton'
 import { answerParts, latencyText } from '@/lib/decisions/evaluations'
-import { decisionProviderErrorMessage } from '@agentconnect.md/protocol/decision'
 import { distributionRows, modelLine, prettyJson, type DistributionRow } from '@/lib/decisions/model-result'
 import type {
   DecisionAnswer,
@@ -15,6 +14,7 @@ import type {
   DecisionQuestion,
   DecisionRawJson
 } from '@agentconnect.md/protocol/decision'
+import { decisionProviderErrorMessage } from '@agentconnect.md/protocol/decision'
 import { Section } from './EvaluationParts'
 
 const pct = (value: number) => `${Math.round(value * 100)}%`
