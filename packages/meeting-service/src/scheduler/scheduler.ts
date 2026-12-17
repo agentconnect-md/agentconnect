@@ -2,15 +2,22 @@
 import { randomUUID } from 'node:crypto'
 import type { Clock } from '../clock.js'
 import type { MeetingServiceConfig } from '../config/env.js'
+import type { EventSender } from '../events/outbox.js'
 import type { Recordings } from '../files/recordings.js'
 import type { Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 import { ASSIGNED_TIMEOUT_MS } from '../runner/hub.js'
 import type { Pod, PodSlot } from '../generated/prisma/client.js'
+import type { Finalizer } from '../transcription/final.js'
 import { claimName, type ClusterPod, type PoolCluster } from './cluster.js'
 
 /** How often the leader sweeps. */
 export const SWEEP_INTERVAL_MS = 10_000
+/** How often the leader sends due events, and looks for meetings to finalize. */
+export const EVENTS_INTERVAL_MS = 2_000
+export const FINALIZE_INTERVAL_MS = 15_000
+/** Outbox lag above this is logged for the alert (§16). */
+export const OUTBOX_LAG_ALERT_SEC = 300
 /** An upload whose attempt ended this long ago, on a pod still known, is finished with what arrived. */
 export const UPLOAD_GRACE_MS = 30 * 60_000
 
@@ -24,6 +31,10 @@ export interface SchedulerDeps {
   cluster: PoolCluster
   /** Finishes uploads left open; absent where no object store is configured. */
   recordings?: Recordings
+  /** The final transcript and `ready` (§12.6); absent where no object store is configured. */
+  finalizer?: Finalizer
+  /** The outbox's sender to the Control Plane (§9.3). */
+  events?: EventSender
   /** Whether a meeting-api replica is up to hear runners; the fence clock stands still while none is. */
   apiUp(): Promise<boolean>
   log?: (event: string, fields?: Record<string, unknown>) => void
@@ -40,6 +51,8 @@ export class Scheduler {
   private readonly restarts = new Map<string, number>()
   /** Pods whose claim this replica deleted for silence, waiting for the cluster to report them gone. */
   private readonly fencedPods = new Set<string>()
+  /** When outbox lag was last logged, at most once a minute. */
+  private lagLoggedAt = 0
 
   constructor(private readonly deps: SchedulerDeps) {}
 
@@ -69,6 +82,25 @@ export class Scheduler {
     await this.scale()
     await this.sweepClaims(claims)
     await this.finishUploads(now)
+  }
+
+  /** Final transcripts of meetings that ended; a loop of its own, since one can take minutes. */
+  async finalize(): Promise<number> {
+    if (!this.leading || !this.deps.finalizer) return 0
+    return this.deps.finalizer.run()
+  }
+
+  /** One batch of due events to the Control Plane. */
+  async sendEvents(): Promise<number> {
+    if (!this.leading || !this.deps.events) return 0
+    const delivered = await this.deps.events.send()
+    const lag = await this.deps.events.lagSeconds()
+    const now = this.deps.clock.now().getTime()
+    if (lag > OUTBOX_LAG_ALERT_SEC && now - this.lagLoggedAt >= 60_000) {
+      this.lagLoggedAt = now
+      this.log('outbox-lag', { seconds: Math.round(lag) })
+    }
+    return delivered
   }
 
   private async rows(): Promise<PodRow[]> {

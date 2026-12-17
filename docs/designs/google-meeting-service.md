@@ -1388,18 +1388,20 @@ Index: (`meeting_id`, `created_at`).
 Indexes: unique (`meeting_id`, `seq`); (`next_attempt_at`) where `delivered_at` and
 `dropped_reason` are null.
 
-**`meeting_usage`**: the meter. One row per meeting that was admitted, written when it ends.
+**`meeting_usage`**: the meter. One row per meeting that was admitted, written when it ends;
+transcription is counted as it is made, so the row can come earlier, with `ended_at` null until
+the end.
 
-| Column             | Type        | Notes                                                                 |
-| ------------------ | ----------- | --------------------------------------------------------------------- |
-| `meeting_id`       | uuid PK     |                                                                       |
-| `org_id`           | text        |                                                                       |
-| `agent_id`         | uuid        |                                                                       |
-| `admitted_at`      | timestamptz |                                                                       |
-| `ended_at`         | timestamptz |                                                                       |
-| `in_call_seconds`  | int         |                                                                       |
-| `audio_seconds`    | int         | Audio sent to transcription.                                          |
-| `transcribe_calls` | int         | Transcription calls made, to set beside the gateway's records (§7.2). |
+| Column             | Type        | Notes                                                                     |
+| ------------------ | ----------- | ------------------------------------------------------------------------- |
+| `meeting_id`       | uuid PK     |                                                                           |
+| `org_id`           | text        |                                                                           |
+| `agent_id`         | uuid        |                                                                           |
+| `admitted_at`      | timestamptz |                                                                           |
+| `ended_at`         | timestamptz | null while the meeting is live.                                           |
+| `in_call_seconds`  | int         |                                                                           |
+| `audio_seconds`    | int         | Audio sent to transcription.                                              |
+| `transcribe_calls` | int         | Transcription calls answered, to set beside the gateway's records (§7.2). |
 
 Index: (`org_id`, `ended_at`).
 

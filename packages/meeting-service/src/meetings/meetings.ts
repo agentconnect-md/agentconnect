@@ -9,6 +9,7 @@ import type { Clock } from '../clock.js'
 import { Prisma, type Db, type PrismaClient } from '../persistence/prisma.js'
 import type { Meeting, MeetingAttempt } from '../generated/prisma/client.js'
 import { step, type AttemptReport } from './state.js'
+import { recordEnd } from './usage.js'
 
 export interface JoinRequest {
   orgId: string
@@ -281,23 +282,12 @@ export class Meetings {
       }
     })
     await this.history(tx, meeting.id, attemptId, meeting.state, to, reason, actor)
-    if (event) await tx.eventOutbox.create({ data: { meetingId: meeting.id, seq, kind: event, nextAttemptAt: now } })
-    if (final && updated.admittedAt) {
-      await tx.meetingUsage.upsert({
-        where: { meetingId: meeting.id },
-        create: {
-          meetingId: meeting.id,
-          orgId: meeting.orgId,
-          agentId: meeting.agentId,
-          admittedAt: updated.admittedAt,
-          endedAt: now,
-          inCallSeconds: updated.inCallSeconds,
-          audioSeconds: 0,
-          transcribeCalls: 0
-        },
-        update: { endedAt: now, inCallSeconds: updated.inCallSeconds }
+    if (event)
+      await tx.eventOutbox.create({
+        data: { meetingId: meeting.id, seq, kind: event, createdAt: now, nextAttemptAt: now }
       })
-    }
+    if (final && updated.admittedAt)
+      await recordEnd(tx, { ...meeting, admittedAt: updated.admittedAt }, now, updated.inCallSeconds)
   }
 
   private async markAccountUnhealthy(
@@ -409,7 +399,8 @@ export class Meetings {
           kind: 'gap',
           startMs: clockOffsetMs,
           endMs: clockOffsetMs,
-          gapReason: gap
+          gapReason: gap,
+          createdAt: now
         }
       })
     }

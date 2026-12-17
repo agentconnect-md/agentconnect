@@ -10,7 +10,9 @@ import { createObjectStore } from './files/object-store.js'
 import { tokenReviewer } from './k8s/token-review.js'
 import { API_LISTENER, pgNotifier } from './runner/notifier.js'
 import { k8sPoolCluster } from './scheduler/cluster.js'
-import { SWEEP_INTERVAL_MS, type Scheduler } from './scheduler/scheduler.js'
+import { EVENTS_INTERVAL_MS, FINALIZE_INTERVAL_MS, SWEEP_INTERVAL_MS, type Scheduler } from './scheduler/scheduler.js'
+import { errorName } from './errors.js'
+import { KEY_IDLE_MS } from './transcription/live.js'
 
 /** How often an IdP replica records its serving key, and how long a record counts as live. */
 export const SPKI_REFRESH_MS = 60_000
@@ -36,19 +38,23 @@ async function apiListening(prisma: PrismaClient): Promise<boolean> {
   return Number(rows[0]?.n ?? 0) > 0
 }
 
-/** The leader sweeps every 10 seconds; a sweep never overlaps the one before. */
-function runSweeps(scheduler: Scheduler, log: (error: unknown) => void): () => void {
+/** Runs `work` every `ms` while the replica leads; a run never overlaps the one before. */
+function every(
+  ms: number,
+  scheduler: Scheduler,
+  work: () => Promise<unknown>,
+  log: (error: unknown) => void
+): () => void {
   let running = false
   const timer = setInterval(() => {
     if (running || !scheduler.leading) return
     running = true
-    scheduler
-      .sweep()
+    work()
       .catch(log)
       .finally(() => {
         running = false
       })
-  }, SWEEP_INTERVAL_MS)
+  }, ms)
   return () => clearInterval(timer)
 }
 
@@ -83,6 +89,10 @@ export async function startRole(role: Exclude<Role, 'cli'>): Promise<void> {
   }
   const app = await buildApp(deps)
   await app.http.listen({ host: config.HOST, port: config.PORT })
+  if (app.live) {
+    const live = app.live
+    timers.push(setInterval(() => void live.releaseIdle().catch(() => undefined), KEY_IDLE_MS / 5))
+  }
   const stops: (() => void | Promise<void>)[] = []
   if (app.scheduler && k8s) {
     const scheduler = app.scheduler
@@ -101,7 +111,10 @@ export async function startRole(role: Exclude<Role, 'cli'>): Promise<void> {
       }
     })
     void elector.start()
-    stops.push(runSweeps(scheduler, (error) => app.http.log.error({ event: 'sweep-failed', error: String(error) })))
+    const failed = (event: string) => (error: unknown) => app.http.log.error({ event, error: errorName(error) })
+    stops.push(every(SWEEP_INTERVAL_MS, scheduler, () => scheduler.sweep(), failed('sweep-failed')))
+    stops.push(every(EVENTS_INTERVAL_MS, scheduler, () => scheduler.sendEvents(), failed('events-failed')))
+    stops.push(every(FINALIZE_INTERVAL_MS, scheduler, () => scheduler.finalize(), failed('finalize-failed')))
     stops.push(() => elector.stop())
   }
   let stopping = false

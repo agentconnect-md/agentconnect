@@ -342,12 +342,28 @@ describe('a meeting through its runner', () => {
     const second = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
     expect(second.part).toBe(2)
     expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'rejoining', restarts: 1 })
+    // The meeting's clock started a minute ago, so the rejoin's audio lands a minute in.
+    await prisma.meeting.update({ where: { id: meeting.id }, data: { admittedAt: new Date(Date.now() - 60_000) } })
     await runner.acked(
       runner.send({ type: 'slot/state', attemptId: second.attemptId, state: 'in_call', at: Date.now() })
     )
     expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'in_call' })
+    const offset = (await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: second.attemptId } })).clockOffsetMs
+    expect(offset).toBeGreaterThanOrEqual(60_000)
+    const audio = Buffer.from('OggS-after-rejoin')
+    const header = runner.send({
+      type: 'slot/audio',
+      attemptId: second.attemptId,
+      seq: 0,
+      startMs: 2_000,
+      durationMs: 10_000,
+      bytes: audio.length
+    })
+    runner.ws.send(audio)
+    await runner.acked(header)
+    expect(chunks.at(-1)).toMatchObject({ attemptId: second.attemptId, startMs: offset + 2_000 })
     expect(await prisma.transcriptSegment.findMany()).toEqual([
-      expect.objectContaining({ kind: 'gap', gapReason: 'browser_restarted' })
+      expect.objectContaining({ kind: 'gap', gapReason: 'browser_restarted', endMs: offset })
     ])
     expect((await prisma.eventOutbox.findMany()).map((e) => e.kind)).toEqual(['admitted'])
   })
