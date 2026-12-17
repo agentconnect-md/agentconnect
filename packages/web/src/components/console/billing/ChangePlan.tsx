@@ -66,14 +66,13 @@ function featuresOf(options: BillingPlanOption[]): PlanFeature[] {
 // Null retention is unlimited, which keeps at least as much as any window.
 const keepsAtLeast = (days: number | null, than: number | null) => days === null || (than !== null && days >= than)
 
-/** What a card lists beyond its own terms: the lower tier it fully contains, what it adds, and whether its history differs. */
+/** What a card lists beyond its own terms: the lower tier it fully contains and what it adds. */
 export interface TierFeatureLine {
   includes: string | null
   added: PlanFeature[]
-  history: boolean
 }
 
-/** A lower tier whose features and history a tier all has is named instead of repeated. */
+/** A lower tier whose features and history a tier all has, and adds to, is named instead of repeated. */
 export function tierFeatureLines(tiers: PlanTier[]): Map<string, TierFeatureLine> {
   const lines = new Map<string, TierFeatureLine>()
   let previous: { tierName: string; features: PlanFeature[]; retentionDays: number | null } | null = null
@@ -83,13 +82,13 @@ export function tierFeatureLines(tiers: PlanTier[]): Map<string, TierFeatureLine
     const contains =
       !!previous &&
       previous.features.length > 0 &&
+      own.length > previous.features.length &&
       previous.features.every((f) => own.includes(f)) &&
       keepsAtLeast(retentionDays, previous.retentionDays)
     const base = contains ? previous : null
     lines.set(tier.tierId, {
       includes: base?.tierName ?? null,
-      added: own.filter((f) => !base?.features.includes(f)),
-      history: base === null || base.retentionDays !== retentionDays
+      added: own.filter((f) => !base?.features.includes(f))
     })
     previous = { tierName: tier.tierName, features: own, retentionDays }
   }
@@ -237,6 +236,7 @@ const usd = (cents: number) => fmtMicroUsd(cents * 10_000)
 
 const CARD = 'row-span-4 grid min-w-0 grid-rows-subgrid gap-3 rounded-lg border p-3 text-left desktop:p-4'
 const CARD_BUTTON = 'w-full justify-center'
+const CARD_ROW = 'flex min-h-4 min-w-0 items-center gap-1.5'
 const DETAIL_ROW =
   'flex items-baseline justify-between gap-3 border-b border-(--border-subtle) px-3.5 py-2.5 text-[13px] leading-5 last:border-b-0'
 const NOTE = {
@@ -752,8 +752,12 @@ export function ChangePlanDialog({
                       )}
                     </div>
                     <div className="grid w-full content-start gap-1 text-[11px] leading-4 text-(--text-secondary)">
-                      <span>{custom ? t('customCredits') : creditText(o.grantMicro)}</span>
-                      <span>
+                      <span className={CARD_ROW}>
+                        <Icon name="coins" size={12} color="var(--text-tertiary)" className="flex-none" />
+                        {custom ? t('customCredits') : creditText(o.grantMicro)}
+                      </span>
+                      <span className={CARD_ROW}>
+                        <Icon name="message-circle" size={12} color="var(--text-tertiary)" className="flex-none" />
                         {custom ? (
                           t('customSessions')
                         ) : x.options.length > 1 ? (
@@ -771,14 +775,26 @@ export function ChangePlanDialog({
                           t('sessions', { sessions: compact(o.sessionLimit) })
                         )}
                       </span>
-                      {line?.history !== false && <span>{historyText(o.retentionDays)}</span>}
-                      {line?.includes && <span>{t('features.includes', { plan: line.includes })}</span>}
-                      {line?.added.map((f) => (
-                        <span key={f} data-plan-feature={f} className="flex items-center gap-1.5 text-(--text-primary)">
-                          <Icon name="check" size={12} color="var(--status-online)" className="flex-none" />
-                          {t(`features.${f}`)}
-                        </span>
-                      ))}
+                      <span className={CARD_ROW}>
+                        <Icon name="clock" size={12} color="var(--text-tertiary)" className="flex-none" />
+                        {historyText(o.retentionDays)}
+                      </span>
+                      {line && line.added.length > 0 && (
+                        <div
+                          data-plan-features={x.tierId}
+                          className="mt-2 grid gap-1 border-t border-(--border-subtle) pt-3"
+                        >
+                          <span className="text-(--text-tertiary)">
+                            {line.includes ? t('features.includes', { plan: line.includes }) : t('features.heading')}
+                          </span>
+                          {line.added.map((f) => (
+                            <span key={f} data-plan-feature={f} className={`${CARD_ROW} text-(--text-primary)`}>
+                              <Icon name="check" size={12} color="var(--status-online)" className="flex-none" />
+                              {t(`features.${f}`)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="grid content-end gap-1.5" data-plan-actions={x.tierId}>
                       {actions(x, o)}

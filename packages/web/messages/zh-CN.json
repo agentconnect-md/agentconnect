@@ -6035,7 +6035,8 @@
         "customCredits": "定制额度",
         "customSessions": "定制会话数",
         "features": {
-          "includes": "包含 {plan} 全部功能，以及：",
+          "heading": "包含",
+          "includes": "包含 {plan} 全部功能，以及",
           "email": "Agent 邮箱",
           "organizationSso": "单点登录（SSO）",
           "scim": "SCIM 用户同步",
