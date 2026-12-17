@@ -34,8 +34,18 @@ describe('runtime config route', () => {
       config: null,
       fileTransfer: null,
       artifacts: { enabled: false, contentDomain: null },
-      computerViewer: { appVideo: true }
+      computerViewer: { appVideo: true },
+      meetingService: { enabled: false }
     })
+    await app.close()
+  })
+
+  it('says whether the deployment has a meeting service', async () => {
+    const app = Fastify()
+    installZod(app)
+    await app.register(runtimeConfigRoutes({ meetingService: true }), { prefix: '/api/v1' })
+    const response = await app.inject({ method: 'GET', url: '/api/v1/runtime-config' })
+    expect(response.json().meetingService).toEqual({ enabled: true })
     await app.close()
   })
 
@@ -99,7 +109,8 @@ describe('runtime config route', () => {
       },
       fileTransfer: null,
       artifacts: { enabled: false, contentDomain: null },
-      computerViewer: { appVideo: true }
+      computerViewer: { appVideo: true },
+      meetingService: { enabled: false }
     })
   })
 
@@ -121,7 +132,8 @@ describe('runtime config route', () => {
       config: { auth: null, gitlab: { instanceUrl: 'https://gitlab.example.test' } },
       fileTransfer: null,
       artifacts: { enabled: false, contentDomain: null },
-      computerViewer: { appVideo: true }
+      computerViewer: { appVideo: true },
+      meetingService: { enabled: false }
     })
   })
 
@@ -138,7 +150,8 @@ describe('runtime config route', () => {
       config: null,
       fileTransfer: null,
       artifacts: { enabled: false, contentDomain: null },
-      computerViewer: { appVideo: true }
+      computerViewer: { appVideo: true },
+      meetingService: { enabled: false }
     })
   })
 
@@ -155,7 +168,8 @@ describe('runtime config route', () => {
       config: null,
       fileTransfer: { maxBytes: 1024 },
       artifacts: { enabled: false, contentDomain: null },
-      computerViewer: { appVideo: true }
+      computerViewer: { appVideo: true },
+      meetingService: { enabled: false }
     })
   })
 

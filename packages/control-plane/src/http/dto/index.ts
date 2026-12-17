@@ -5311,6 +5311,27 @@ export const LivezDto = z.object({ status: z.literal('ok') })
 /** Readiness (`/readyz`): `ok` when serving; `shutting_down`/`db_unreachable`
  *  accompany a 503 so K8s drops the pod from the Service during a rolling update. */
 export const ReadyzDto = z.object({ status: z.enum(['ok', 'shutting_down', 'db_unreachable']) })
+/** The organization's Google Meeting integration (google-meeting-service.md §14). */
+export const MeetingIntegrationDto = z.object({
+  enabled: z.boolean(),
+  /** When it was last turned on, and by which member; null until then. */
+  enabledAt: z.string().nullable(),
+  enabledByUserId: z.string().nullable(),
+  /** When an owner confirmed the one-time notice; null until then, and turning it on first asks for it. */
+  noticeAcceptedAt: z.string().nullable(),
+  /** Whether the caller may turn it on or off: organization owners only. */
+  canEdit: z.boolean()
+})
+export type MeetingIntegrationDtoT = z.infer<typeof MeetingIntegrationDto>
+
+export const SetMeetingIntegrationBody = z
+  .object({
+    enabled: z.boolean(),
+    /** Confirms the one-time notice; needed only the first time it is turned on. */
+    acceptNotice: z.boolean().optional()
+  })
+  .strict()
+
 export const ErrorDto = z.object({
   error: z.string(),
   statusCode: z.number(),

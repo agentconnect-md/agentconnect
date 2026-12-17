@@ -53,15 +53,20 @@ export function meetingDisplayNameOf(name: string): string {
   return text.length > 0 ? text : 'Agent'
 }
 
-/** The spec's meetings: null unless the switch is on, the setting enabled and a location picked. */
+/** The spec's meetings: null unless the switch is on and the setting enabled, and then the first build's location or the organization's integration. */
 export function agentMeetingsSpecOf(
   enabled: boolean,
   setting: AgentMeetingsSetting | undefined,
-  agent: { name: string; displayName: string | null }
+  agent: { name: string; displayName: string | null },
+  // Set only where a meeting service is configured: the organization's integration switch (google-meeting-service.md §8.1).
+  orgIntegration?: boolean
 ): AgentMeetingsSpec | null {
-  if (!enabled || !setting?.enabled || !setting.location) return null
+  if (!enabled || !setting?.enabled) return null
+  if (orgIntegration === undefined && !setting.location) return null
+  if (orgIntegration === false) return null
   return {
-    location: setting.location,
+    // The service picks where a bot joins; the placeholder keeps the wire's required field for daemons that still parse it.
+    location: setting.location ?? { kind: 'daemon' },
     displayName: setting.displayName ?? meetingDisplayNameOf(agent.displayName ?? agent.name),
     notes: setting.notes
   }

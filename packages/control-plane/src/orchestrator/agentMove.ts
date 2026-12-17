@@ -192,6 +192,8 @@ interface MoveBundle extends Pick<DutyAgentBundle, 'mcpServers' | 'memoryConnect
   gitCommitIdentity?: GitCommitIdentity
   /** The MCP providers the agent is restricted on, pinned so an older target never attaches their shared definition. */
   mcpRestricted: string[]
+  /** The organization's Google Meeting switch, pinned so activation ships the meetings a later upsert would. */
+  meetingIntegration?: boolean
 }
 
 interface ActivationSnapshot {
@@ -966,6 +968,7 @@ export class AgentMoveService {
       computers,
       gitCommitIdentity,
       mcpRestricted,
+      meetingIntegration,
       registries
     ] = await Promise.all([
       this.deps.integrations.listForAgent(agent.id),
@@ -982,6 +985,7 @@ export class AgentMoveService {
       this.deps.specs.computersOf(agent),
       this.deps.specs.gitCommitIdentityOf(agent),
       this.deps.specs.mcpRestrictedOf(agent),
+      this.deps.specs.meetingIntegrationOf(agent),
       this.registryDefinitions(agent, peerFeatures)
     ])
     const specs = await Promise.all(
@@ -1035,6 +1039,7 @@ export class AgentMoveService {
       computers,
       ...(gitCommitIdentity ? { gitCommitIdentity } : {}),
       mcpRestricted,
+      ...(meetingIntegration !== undefined ? { meetingIntegration } : {}),
       ...registries
     }
   }
@@ -1060,7 +1065,8 @@ export class AgentMoveService {
             bundle.additionalInstallations,
             bundle.apiGates,
             bundle.computers,
-            bundle.gitCommitIdentity
+            bundle.gitCommitIdentity,
+            bundle.meetingIntegration
           ),
           liveSecrets: bundle.liveSecrets
         },

@@ -54,6 +54,18 @@ describe('the spec projection', () => {
     expect(agentMeetingsSpecOf(true, { ...computer, displayName: 'Scribe' }, agent)?.displayName).toBe('Scribe')
   })
 
+  it('follows the organization integration where a meeting service is configured, and needs no location there', () => {
+    const noPlace = { enabled: true, location: null, notes: true }
+    expect(agentMeetingsSpecOf(true, noPlace, agent, true)).toEqual({
+      location: { kind: 'daemon' },
+      displayName: 'Notes Bot',
+      notes: true
+    })
+    expect(agentMeetingsSpecOf(true, noPlace, agent, false)).toBeNull()
+    expect(agentMeetingsSpecOf(true, { ...noPlace, enabled: false }, agent, true)).toBeNull()
+    expect(agentMeetingsSpecOf(false, noPlace, agent, true)).toBeNull()
+  })
+
   it('fits a long or multi-line agent name to one line of 64 characters', () => {
     expect(meetingDisplayNameOf('a\nb')).toBe('a b')
     expect(meetingDisplayNameOf('x'.repeat(80))).toHaveLength(64)
