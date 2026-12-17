@@ -1,7 +1,7 @@
 # Google Meeting: a Standalone Meeting Service
 
 **Status:** Draft under review, not built. The decisions of §21 were made by the owner on
-2026-12-17. §22 lists the questions that are still open. Parts that milestone 1 (§20) must
+2026-12-17. No question is open; §22 lists what is decided later. Parts that milestone 1 (§20) must
 prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -22,37 +22,37 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
-**Changes in the sixth revision** (2026-12-17, the owner's answers to the open questions):
+**Changes in the seventh revision** (2026-12-17, the owner's answers to the last four questions):
 
-- Nothing is propagated from the Control Plane to the service. The revocation route, its
-  outbox table and the authorization epoch are gone. The join grant is the one check that the
-  agent exists and the integration is on (§9.1, §9.3).
-- Turning the integration off, or deleting an organization or agent, does not end a meeting in
-  progress. Only new joins are refused (§14).
-- Files and transcripts are temporary: deleted 7 days after the meeting. What the agent
-  publishes as an artifact follows the artifact instead (§7.3).
-- The service and the meeting pods run in the AgentConnect namespace. The signing-key Secret is
-  protected by a Role that names it in `resourceNames` (§4.3, §6.1).
-- Transcription goes through the AI gateway, attributed to the organization, agent and owner
-  session, so that it is billed; §7.2 spells out the link and what the key server side must
-  provide. The service itself makes no credit check. Until the link exists only the test
-  deployment runs, on a static key.
-- The joining line names the agent only (§6). A browser is restarted at most 3 times (§5.5).
+- Meeting pods run in the existing agents namespace, with managed Computers, under its
+  `restricted` Pod Security level and default-deny network policy. The service's three
+  Deployments stay beside the Control Plane. The exception to the control/agents split that the
+  sixth revision described is gone (§4.3).
+- Phase 1 records audio only. Recording the screen moves to phase 2. This changes the first
+  request, which asked for both, by the owner's own decision (§7.1).
+- A recording published into an artifact is not held to the 200 MB revision limit, and the
+  artifact's document only links to it. How a meeting's artifact is organised is decided later
+  (§7.3, §22).
+- A pod created to mount the signing-key Secret is an accepted risk for phase 1, closed when
+  the key moves to a KMS (§4.3).
+- After the integration is turned off, the session that started a meeting keeps every tool but
+  `joinMeeting` for meetings that already exist (§8.1, §14).
 
-**Still in force from earlier revisions:** the Control Plane keeps no row per meeting and
-relays events with a routing ticket; the pool is the existing sandbox with one container per
-browser; a silent runner is never replaced; a crashed browser rejoins the same meeting; an
-invite's join key includes the meeting code and start time; the daemon bounds wakes per ticket
-and per kind.
+**Still in force from earlier revisions:** the Control Plane keeps no row per meeting, relays
+events with a routing ticket, and propagates nothing to the service; files are temporary for 7
+days; transcription goes through the AI gateway so that it is billed; the pool is the existing
+sandbox with one container per browser; a silent runner is never replaced; a crashed browser
+rejoins the same meeting.
 
 ## 1. In one paragraph
 
-Joining, recording audio, recording the screen and transcribing move into one standalone
+Joining, recording audio and transcribing move into one standalone
 service, the **meeting service**. It runs browsers in sandbox pods, several per pod, one
 browser per meeting. It manages Google Workspace bot accounts and is its own SAML identity
 provider (IdP), so a bot signs in to Google without a password. An agent asks a bot to join
 through the service's MCP tools, then downloads the recording and the transcript and writes the
-summary itself. To an organization this is an integration named **Google Meeting**.
+summary itself. Recording the screen is phase 2. To an organization this is an integration named
+**Google Meeting**.
 
 ## 2. What the first build taught us
 
@@ -148,7 +148,7 @@ telemetry `@agentconnect.md/observability`.
 ### 4.2 Processes
 
 The service is deployed in the same cluster, by the same chart and in the same namespace as the
-Control Plane and the relay.
+Control Plane and the relay. Its browser pods run in the agents namespace (§4.3).
 
 | Process             | Runs as                                           | Does                                                                                                                                   |
 | ------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -157,54 +157,43 @@ Control Plane and the relay.
 | `meeting-idp`       | Deployment, two replicas, ClusterIP only          | The SAML endpoints (§9.5). The only process that can read the signing key.                                                             |
 | runner              | One per browser container of a sandbox pod (§5.1) | Runs one slot: display, sink, Chrome, recorder, the join library, the readers and the leave rules (§7).                                |
 
-### 4.3 Namespace and RBAC
+### 4.3 Namespaces and RBAC
 
-The service's three Deployments and the meeting pods run in the AgentConnect namespace, beside
-the Control Plane and the relay. They have no namespace of their own, so what separates them is
-RBAC and NetworkPolicy.
+Two namespaces the install already has, and no new one:
 
-| Subject                             | May                                                                                                                                                                                 |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `meeting-idp` service account       | `get` the signing-key Secret, through a Role whose one rule names that Secret in `resourceNames`. The IdP reads the key from the API when it starts.                                |
-| `meeting-scheduler` service account | Create, get, list, watch and delete SandboxClaims, and read the meeting template, its warm pool, sandboxes and pods: the verbs the daemon pool holds for Computers. Hold its Lease. |
-| `meeting-api` service account       | Create TokenReviews, to check runners.                                                                                                                                              |
-| Meeting pods                        | Nothing. Their service account is bound to no Role.                                                                                                                                 |
+| Namespace         | Holds                                                                                                                                                                                           |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Control namespace | `meeting-api`, `meeting-scheduler`, `meeting-idp` and their Secrets, beside the Control Plane and the relay.                                                                                    |
+| Agents namespace  | The meeting SandboxTemplate, its warm pool, claims and pods, with agent sandboxes and managed Computers, under that namespace's `restricted` Pod Security level and default-deny NetworkPolicy. |
+
+The chart's control/agents split therefore holds: a browser that renders pages and media from
+meetings with outside participants runs where the other untrusted work runs
+(`charts/agentconnect/templates/agents-namespace.yaml`). The pods' namespace is resolved as the
+Computer pool's is, falling back to the agents namespace.
+
+| Subject                             | May                                                                                                                                                                                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meeting-idp` service account       | `get` the signing-key Secret in the control namespace, through a Role whose one rule names that Secret in `resourceNames`. The IdP reads the key from the API when it starts.                                                     |
+| `meeting-scheduler` service account | In the agents namespace: create, get, list, watch and delete SandboxClaims, and read the meeting template, its warm pool, sandboxes and pods, the verbs the daemon pool holds for Computers. In the control namespace: its Lease. |
+| `meeting-api` service account       | Create TokenReviews, to check runners.                                                                                                                                                                                            |
+| Meeting pods                        | Nothing. Their service account is bound to no Role.                                                                                                                                                                               |
 
 - **Only the IdP can get the key.** No Role or ClusterRole the chart renders grants `get` on
   Secrets without `resourceNames`, and none grants `list` or `watch` on Secrets, which
   `resourceNames` cannot narrow. A chart test pins both.
-- **What RBAC does not cover.** Whoever may create a pod in a namespace may mount any Secret in
-  it. Here that is the chart's installer and the sandbox controller. The chart mounts the key
-  into no pod, and the meeting template takes no environment and no volume from a claim
-  (`envVarsInjectionPolicy` and `volumeClaimTemplatesPolicy` are `Disallowed`, as on the Computer
-  template), so a claim cannot ask for it (§22, Q2).
+- **An accepted risk for phase 1.** RBAC stops a read through the API. It does not stop a pod
+  created in the control namespace for the purpose of mounting the Secret. The owner accepts
+  that for phase 1: the only subjects that can create pods there are the chart's installer and,
+  on an install that uses one namespace for both sides, the sandbox controller, and the chart
+  mounts the key nowhere. The risk is closed when the key moves to a KMS (§6.1), which is the
+  follow-up.
 
-**An exception to the control/agents split.** The chart keeps pods that run untrusted work in
-an agents namespace, which carries what the control namespace must not: the `restricted` Pod
-Security level and a default-deny NetworkPolicy floor
-(`charts/agentconnect/templates/agents-namespace.yaml`). A meeting pod is that class of
-workload, a browser signed in to a shared account that renders pages and media from meetings
-with outside participants, and by decision 18 it runs in the control namespace. Three things
-follow, and the design answers each without the namespace:
+The agents namespace's default-deny policy is the floor. Above it, the meeting template's
+managed NetworkPolicy and the policies beside it allow:
 
-- **Nothing enforces `restricted` on these pods.** The template is written to pass it (no
-  root, no privilege escalation, all capabilities dropped, the default seccomp profile), and a
-  chart test renders it and checks it against that level, since the namespace's label cannot.
-- **There is no deny floor under the template's managed policy.** The chart therefore renders a
-  default-deny NetworkPolicy that selects every pod with the meeting label, in both directions,
-  beside the policy that opens the list below. A meeting pod whose managed policy failed to
-  apply is closed, not open.
-- **The sandbox controller creates pods in the control namespace**, where it creates none
-  today on a split install, and the scheduler's service account can list and watch pods there.
-
-The alternative that keeps the split without a namespace of its own is the install's existing
-agents namespace, where managed Computers already go by default; §22, Q3 puts it to the owner.
-
-The meeting template's managed NetworkPolicy and the policies beside it allow:
-
-- **from a meeting pod:** the internet on TCP 443 and Meet's media ports, the IdP, the
-  `meeting-api` runner endpoint, and DNS. Nothing else inside the cluster, and not the object
-  store: recordings are uploaded through the service (§9.4);
+- **from a meeting pod:** the internet on TCP 443 and Meet's media ports, the IdP and the
+  `meeting-api` runner endpoint in the control namespace, and DNS. Nothing else inside the
+  cluster, and not the object store: recordings are uploaded through the service (§9.4);
 - **to the IdP:** meeting pods only;
 - **to `meeting-api`:** the deployment's ingress on `/mcp` and `/v1/files`, and meeting pods on
   the runner endpoint;
@@ -216,19 +205,20 @@ A meeting pod holds no transcription credential and no object-store credential.
 
 `charts/agentconnect/templates/meeting-service.yaml`, rendered when `meetingService.enabled`. It
 renders, in the release namespace, the three Deployments, the migrate Job, the service accounts
-and Roles above, and, as `computer-pool.yaml` does for Computers, the meeting SandboxTemplate,
-its SandboxWarmPool and their policies. It also sets the Control Plane's
+and Roles above, and, in the agents namespace as `computer-pool.yaml` does for Computers, the
+meeting SandboxTemplate, its SandboxWarmPool and their policies. It also sets the Control Plane's
 variables of §4.5 and requires `features.meetings`. Phase 1 has no Compose form.
 
 The pod's shape is chart values, because it is the template that fixes it:
 
-| Value                                   | Default           | Meaning                                                             |
-| --------------------------------------- | ----------------- | ------------------------------------------------------------------- |
-| `meetingService.pool.browsersPerPod`    | `4`               | Browser containers the template renders.                            |
-| `meetingService.pool.warmReplicas`      | `1`               | Unclaimed pods the SandboxWarmPool keeps prewarmed.                 |
-| `meetingService.pool.browser.resources` | 1 CPU, 2Gi memory | Requests and limits of each browser container.                      |
-| `meetingService.pool.image`             | required          | The meeting image: Chrome, Xvfb, PulseAudio, ffmpeg and the runner. |
-| `meetingService.pool.nodeSelector`      | none              | Where meeting pods may run.                                         |
+| Value                                   | Default              | Meaning                                                                                                            |
+| --------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `meetingService.pool.browsersPerPod`    | `4`                  | Browser containers the template renders.                                                                           |
+| `meetingService.pool.warmReplicas`      | `1`                  | Unclaimed pods the SandboxWarmPool keeps prewarmed.                                                                |
+| `meetingService.pool.browser.resources` | 1 CPU, 2Gi memory    | Requests and limits of each browser container.                                                                     |
+| `meetingService.pool.image`             | required             | The meeting image: Chrome, Xvfb, PulseAudio, an audio recorder and the runner. Screen capture joins it in phase 2. |
+| `meetingService.pool.namespace`         | the agents namespace | Where meeting pods run, resolved as `computerPool.namespace` is.                                                   |
+| `meetingService.pool.nodeSelector`      | none                 | Where meeting pods may run.                                                                                        |
 
 ### 4.5 Configuration
 
@@ -245,6 +235,7 @@ the IdP reads from the API (§4.3).
 | `CP_INTERNAL_URL`                  | required                    | The Control Plane's in-cluster origin.                                                                                            |
 | `MEETING_CP_TOKEN_FILE`            | required                    | The projected token or shared secret for the relay route of §9.3.                                                                 |
 | `MEETING_TOKEN_KEY_FILE`           | required                    | The key that verifies session tokens (§9.1), shared with the Control Plane.                                                       |
+| `MEETING_SANDBOX_NAMESPACE`        | required                    | The agents namespace, where claims are created.                                                                                   |
 | `MEETING_WARM_POOL`                | required                    | The name of the meeting SandboxWarmPool.                                                                                          |
 | `MEETING_POOL_MIN_PODS`            | `1`                         | Claimed pods kept even when idle.                                                                                                 |
 | `MEETING_POOL_WARM_PODS`           | `1`                         | Empty claimed pods kept ready beyond the busy ones.                                                                               |
@@ -265,8 +256,7 @@ the IdP reads from the API (§4.3).
 | `MEETING_SILENCE_LEAVE_SEC`        | `600`                       | Leave after this long without sound.                                                                                              |
 | `MEETING_SILENCE_THRESHOLD_DB`     | `-50`                       | A level above this is sound.                                                                                                      |
 | `MEETING_MAX_DURATION_SEC`         | `14400`                     | The longest a bot stays.                                                                                                          |
-| `MEETING_VIDEO_SIZE`               | `1280x720`                  | The display and the recording's size.                                                                                             |
-| `MEETING_VIDEO_FPS`                | `10`                        | Frames a second.                                                                                                                  |
+| `MEETING_DISPLAY_SIZE`             | `1280x720`                  | The size of a browser's display.                                                                                                  |
 | `MEETING_CHUNK_SEC`                | `10`                        | The length of a live audio chunk.                                                                                                 |
 | `MEETING_KEY_SERVER_URL`           | unset                       | The deployment's key server, once it serves transcription. Set, credentials are issued by it and the use is billed there (§7.2).  |
 | `MEETING_KEY_SERVER_TOKEN_FILE`    | unset                       | The projected token the service presents to the key server.                                                                       |
@@ -329,13 +319,13 @@ against that warm pool, the way a daemon pool member claims a managed Computer
   the browser slots of all its claimed pods as one pool, and prefers the emptiest pod.
 - **One container per browser.** The template renders `browsersPerPod` containers. Each has its
   own Unix user, filesystem, process tree and `/tmp`, and runs one runner with one Xvfb display,
-  one PulseAudio null sink, one Chrome profile and one ffmpeg recorder. A browser that crashes,
+  one PulseAudio null sink, one Chrome profile and one audio recorder. A browser that crashes,
   records, or is taken over by a page cannot reach another meeting in the same pod. When the
   meeting ends the runner deletes all of it and the slot is free.
 - **Deployment settings, not fixed rules:** browsers per pod and a browser's CPU and memory are
   chart values (§4.4); the minimum, warm and maximum pod counts and recycling after N meetings
-  are service settings (§4.5). A browser is estimated at one core and 2 GiB, mostly video
-  encoding; the defaults are adjusted after milestone 1.
+  are service settings (§4.5). A browser is estimated at one core and 2 GiB; with no video to
+  encode in phase 1 it may need less, and the defaults are adjusted after milestone 1.
 - **What the sandbox must add.** Nothing in its controller, if a template with several
   containers behaves in a warm pool as one with a single container does. **Not proven;**
   milestone 1 runs it. If it does not, the fallback is `browsersPerPod: 1` and more pods: a
@@ -461,7 +451,7 @@ record continues.
   restart waits in the waiting room like a first join.
 - **How the gap is marked.**
   - _Recording._ Each attempt writes its own files, numbered as parts: `audio-1.ogg`,
-    `video-1.mp4`, then `audio-2.ogg` and so on. `getRecording` lists every part with the
+    then `audio-2.ogg` and so on. `getRecording` lists every part with the
     meeting time it starts and ends at; nothing is spliced.
   - _Transcript._ Segment times are on the meeting's clock, which starts when the bot was first
     admitted. Between two parts the transcript has a gap entry with its start, end and reason
@@ -484,7 +474,7 @@ account. No password is involved. §12.3 has the sequence and §9.5 the endpoint
   at once, a working number for one Google account, and the least loaded one is picked.
 - **The display name is the account's, not the agent's.** Every bot account is named
   "AgentConnect Notetaker". After joining, the bot posts one line in the meeting chat: "I'm X's
-  notetaker agent, recording audio, recording the screen and transcribing this meeting". X is
+  notetaker agent, recording audio and transcribing this meeting". X is
   the agent; the line names nobody else. It uses the send path of `sendChat` (§8.2) and does not count toward its limits. If it cannot be
   posted, for example because the host turned chat off, the bot stays and nothing else
   happens. An organization bringing its own account would add a second set of domain and key
@@ -510,12 +500,12 @@ account. No password is involved. §12.3 has the sequence and §9.5 the endpoint
 
 Whoever holds it can sign in as any user the SSO profile covers.
 
-1. **Where it lives (phase 1, every environment).** A Kubernetes Secret in the AgentConnect
-   namespace. It is not in any secret store that Control Plane pods can decrypt; an operator
+1. **Where it lives (phase 1, every environment).** A Kubernetes Secret in the control
+   namespace, beside the service. It is not in any secret store that Control Plane pods can decrypt; an operator
    creates it directly.
    - **Who can read it.** Only the IdP's service account may `get` it: one Role names it in
      `resourceNames`, and nothing else in the namespace may `get`, `list` or `watch` Secrets
-     without such a name (§4.3). The IdP reads it from the API when it starts, and it is mounted
+     without such a name (§4.3). A pod created to mount it is the accepted risk §4.3 records. The IdP reads it from the API when it starts, and it is mounted
      into no pod.
    - **A later option.** Moving to a non-exportable KMS signing key is possible later and not
      planned now. Signing in the IdP goes through one small interface (XML in, signature out),
@@ -566,12 +556,17 @@ unaffected because they are already signed in.
 
 ### 7.1 Recording
 
-A browser's audio plays into its PulseAudio null sink. ffmpeg captures the Xvfb display with
-`x11grab` and the audio from the sink, and writes a video file (fragmented MP4, so a file cut
-short still plays) and an audio file (Ogg Opus). The runner sends both to the service as they
-grow, in parts (§9.4), and the service writes them to the object store, so a crash loses at
-most the last part. The null sink is the audio path proven in a live meeting
-([meeting-notetaker.md](meeting-notetaker.md) §4.3). **Not proven:** our own screen recording.
+**Phase 1 records audio only.** A browser's audio plays into its PulseAudio null sink, and the
+runner records the sink to an Ogg Opus file. It sends the file to the service as it grows, in
+parts (§9.4), and the service writes them to the object store, so a crash loses at most the
+last part. The null sink is the audio path proven in a live meeting
+([meeting-notetaker.md](meeting-notetaker.md) §4.3).
+
+**Recording the screen is phase 2.** The first request asked for audio and the screen; the owner
+has since moved the screen to phase 2. It will add screen capture to the meeting image (ffmpeg
+`x11grab` on the browser's display), one video file per part beside the audio, and most of a
+browser's CPU. Nothing in phase 1 depends on it: the display exists only because Meet's join
+needs a headful browser ([meeting-notetaker.md](meeting-notetaker.md) §2.1).
 
 ### 7.2 Transcription, and who pays for it
 
@@ -649,25 +644,33 @@ call is the gateway's rule, and the bot records and transcribes to the end.
 ### 7.3 Storage, retention and download
 
 - **Storage.** The deployment's existing object store, under the service's prefix
-  `meetings/<org>/<meetingId>/`: the audio and video parts and `transcript.json`. The service
-  uses an access key of its own that is limited to that prefix; it never holds a credential
-  that reads artifacts. Transcript segments are also rows in the service's database.
+  `meetings/<org>/<meetingId>/`: the audio parts and `transcript.json`. The service uses an
+  access key of its own that is limited to that prefix; it never holds a credential that reads
+  artifacts. Transcript segments are also rows in the service's database.
 - **Temporary.** A meeting's files and transcript are deleted `MEETING_RETENTION_DAYS` after it
   ends, 7 days by default (§10.4). Nothing else deletes them earlier: not turning the
   integration off, and not deleting the organization or the agent.
-- **Kept by becoming an artifact.** What should outlive that, the agent publishes as an
+- **Kept by becoming an artifact.** What should outlive that, the agent publishes into an
   artifact: it downloads the file into its session's files and calls the existing
   `publishArtifact`. From then on that is the artifact's own copy, kept until the artifact is
   deleted and shared by the artifact's rules ([artifacts.md](artifacts.md)); the service's copy
   still expires after 7 days.
-- **This is a copy, and the copy stays because it is the simpler rule.** Both live in the same
-  object store, but the artifact store keeps a full copy per revision under its own keys and
-  deletes by those keys, so an artifact that pointed into the service's prefix would give one
-  object two owners of its lifetime. The cost is one download and one upload through the
+- **A recording is not held to the artifact size limit.** A revision holds at most 200 MB
+  ([artifacts.md](artifacts.md) §10.2), and a recording published into an artifact stands
+  outside that sum. The manifest role `recording`, which that section already defines for the
+  first design's notes, is what carries it: the role is widened from a meeting's notes to an
+  artifact an agent publishes from a meeting. As there, the file still counts as one of the
+  revision's files and toward the organization's total, and the deployment's transfer cap still
+  bounds it.
+- **In the artifact's document a recording is only a link.** The document names the stored
+  file and links to it; it never embeds the bytes.
+- **Publishing is a copy, and the copy stays because it is the simpler rule.** Both live in the
+  same object store, but the artifact store keeps a full copy per revision under its own keys
+  and deletes by those keys, so an artifact that pointed into the service's prefix would give
+  one object two owners of its lifetime. The cost is one download and one upload through the
   agent's daemon and, for at most 7 days, two copies in the store.
-- **A limit that follows.** An artifact revision holds at most 200 MB
-  ([artifacts.md](artifacts.md) §10.2). Audio fits easily; a long meeting's video may not, and
-  then it cannot be kept beyond 7 days (§22, Q1).
+- **Decided later:** how a meeting's artifact is organised, that is its layout, its folder, and
+  whether the notes and the recording are one artifact or two (§22).
 - **Download goes through the service.** `getRecording` returns URLs on the service itself,
   valid for 15 minutes (§9.6). The agent downloads in its own sandbox, and the object store is
   never exposed to it.
@@ -710,6 +713,12 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
 - **When they are listed.** The Control Plane advertises `meeting-service-v1`, the organization
   has the integration on, and the agent has its switch on. The daemon advertises the same
   feature name, and the Control Plane sends the event frame of §8.3 only to such a daemon.
+- **After the integration is turned off.** `joinMeeting` is no longer offered, so no new
+  meeting can start. A session that started a meeting keeps the other five tools,
+  `getMeeting`, `readTranscript`, `getRecording`, `sendChat` and `leaveMeeting`, for the
+  meetings that already exist: the daemon remembers, in the session's own state, the meeting
+  ids `joinMeeting` returned to it, and a `use` grant asks only that the daemon serves the
+  agent (§9.1). The service still admits only the owner session (§3.2).
 - **Why the daemon and not a header on the session.** A token the service verifies itself has a
   fixed expiry. A runtime holds an MCP header for the life of a loaded session and not every
   runtime applies a replaced one, so such a token would lapse there. The daemon asks for a new
@@ -725,7 +734,7 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
 | `getMeeting`     | Returns the state, the reason of an end, and what is ready.                                                                   |
 | `leaveMeeting`   | Leaves the call.                                                                                                              |
 | `readTranscript` | Returns timed text segments, during and after the call. Once final, each carries a `speaker`; the participant list comes too. |
-| `getRecording`   | Returns download URLs for the audio, the video and the transcript.                                                            |
+| `getRecording`   | Returns download URLs for the audio and the transcript. Video joins them in phase 2.                                          |
 | `sendChat`       | Posts one plain-text message in the meeting's chat.                                                                           |
 
 §9.2 has every schema and error.
@@ -914,7 +923,7 @@ input:  { meetingId: string }
 output: {
   partial: boolean,             // true when a part is missing or cut short
   files: {
-    kind: "audio" | "video" | "transcript",
+    kind: "audio" | "transcript",   // "video" joins in phase 2
     part: number,               // 1 unless the browser was restarted (§5.5)
     startMs?: number, endMs?: number,   // on the meeting's clock; absent for the transcript
     url: string, contentType: string, bytes: number, expiresAt: string
@@ -998,20 +1007,20 @@ dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 `@agentconnect.md/connection`. Frames are JSON with a `type`; an audio chunk is a JSON header
 frame followed by one binary frame.
 
-| Direction         | Frame              | Fields                                                                                                                   |
-| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `version`, `attempt?: { attemptId, state }`                                      |
-| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                              |
-| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `reason?`, `at`, `egressIp?`                                                                  |
-| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`                              |
-| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`; then the Ogg Opus chunk as a binary frame                     |
-| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                          |
-| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                |
-| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                            |
-| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }`, `ticket`, `idpUrl`, `notice`, `limits`, `video`, `part`, `clockOffsetMs` |
-| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                            |
-| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                                    |
-| service to runner | `runner/drain`     | Take no new meeting.                                                                                                     |
+| Direction         | Frame              | Fields                                                                                                          |
+| ----------------- | ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `version`, `attempt?: { attemptId, state }`                             |
+| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                     |
+| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `reason?`, `at`, `egressIp?`                                                         |
+| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`                     |
+| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`; then the Ogg Opus chunk as a binary frame            |
+| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                 |
+| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                       |
+| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                   |
+| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }`, `ticket`, `idpUrl`, `notice`, `limits`, `part`, `clockOffsetMs` |
+| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                   |
+| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                           |
+| service to runner | `runner/drain`     | Take no new meeting.                                                                                            |
 
 **Uploads** are HTTP on the same host, with the same credential, so that a pod needs no path to
 the object store:
@@ -1021,7 +1030,7 @@ PUT  /v1/runner/attempts/:attemptId/files/:kind/parts/:n     body: the part's by
 POST /v1/runner/attempts/:attemptId/files/:kind/complete     { parts: number }        → { completed: true }
 ```
 
-`kind` is `audio` or `video`. The service writes each part to a multipart upload in the object
+`kind` is `audio` in phase 1; `video` joins it in phase 2. The service writes each part to a multipart upload in the object
 store. A part sent twice replaces itself. An attempt that ends without `complete` has its
 upload completed with the parts that arrived (§10.4).
 
@@ -1288,7 +1297,7 @@ Primary key: (`meeting_id`, `name`).
 | `id`           | uuid PK     | The `fileId` of a download URL.                       |
 | `meeting_id`   | uuid FK     |                                                       |
 | `attempt_id`   | uuid null   | null for the transcript.                              |
-| `kind`         | enum        | `audio`, `video`, `transcript`.                       |
+| `kind`         | enum        | `audio`, `transcript`; `video` in phase 2.            |
 | `part`         | int         | The attempt's part; 1 for the transcript.             |
 | `start_ms`     | int null    | On the meeting's clock.                               |
 | `end_ms`       | int null    |                                                       |
@@ -1651,7 +1660,7 @@ without the email integration has no such entry.
 
 - The integration shows only in a deployment configured with a meeting service. An
   organization owner opens **Google Meeting** under Integrations and confirms a one-time notice:
-  a signed-in bot joins, records audio and the screen and transcribes; the recording and the
+  a signed-in bot joins, records audio and transcribes; the recording and the
   transcript are kept by the deployment's meeting service for the configured number of days, 7
   by default, unless the agent saves them as an artifact, and deleting the organization does not
   remove them sooner (§7.3); whoever can continue the conversation that started a join can get
@@ -1665,19 +1674,20 @@ without the email integration has no such entry.
   transcription, billed by the deployment's AI gateway once it serves transcription (§7.2). The
   meeting service checks no credits.
 - **One limit.** A full pool answers `busy`.
-- **Turning it off.** Turning the integration off for an organization or an agent, or turning
-  `MEETINGS_ENABLED` off, refuses new joins and removes the tools. A meeting already in progress
-  is not ended: it runs to its end by its own leave rules. With the tools gone the session
-  can neither read it nor leave it (§22, Q4); turning the integration on again gives the owner
-  session what was recorded, within the 7 days. An operator can end any meeting with
-  `agentconnect-meeting-service meetings end`.
+- **Turning it off.** Turning the integration off for an organization or an agent refuses new
+  joins: `joinMeeting` is no longer offered. A meeting already in progress is not ended; it runs
+  to its end by its own leave rules. The session that started it keeps `leaveMeeting` and the
+  read tools, `getMeeting`, `readTranscript`, `getRecording` and `sendChat`, for meetings that
+  already exist, so it can still stop the bot and read what was recorded (§8.1). Turning
+  `MEETINGS_ENABLED` off for the deployment removes every tool; there, and as a backstop
+  anywhere, an operator ends a meeting with `agentconnect-meeting-service meetings end`.
 - **Deleting an organization or an agent.** Nothing is propagated to the service. No new join
   is possible, since no grant is signed for a deleted agent. A meeting in progress runs to its
   end, at most 4 hours. Its files are then reachable by nobody and expire after 7 days;
   artifacts follow their own deletion.
 - **Self-hosted.** No charge. The operator provides the Workspace domain and accounts, a
   transcription key and the cluster.
-- **[legal]** A signed-in bot recording audio and the screen needs counsel before the Cloud
+- **[legal]** A signed-in bot recording audio needs counsel before the Cloud
   release.
 
 ## 15. Availability
@@ -1754,11 +1764,10 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 
 - **The signing key** (§6.1): what it can do is bounded by the organizational unit, and it is
   read by one process no page ever reaches.
-- **Untrusted pods in the control namespace** (§4.3): an exception to the chart's split, held
-  by a template checked against `restricted` and a default-deny policy on the meeting label.
-- **The key in a namespace it shares** (§4.3): one Role names the Secret for one service
-  account, and what RBAC cannot stop, a pod created to mount it, is left to who may create pods
-  there.
+- **A pod created to mount the key** (§4.3): an accepted risk for phase 1, since RBAC stops
+  only API reads; closed when the key moves to a KMS.
+- **Untrusted pods** (§4.3): in the agents namespace with Computers, under its `restricted`
+  level and default-deny policy, so the chart's split holds.
 - **Pods running pages while signed in to a shared account** (§4.3, §5.1, §6): no key, no
   transcription or object-store credential, no cluster reach beyond two endpoints, one
   container and Unix user per browser, and an account whose unit has only Meet turned on.
@@ -1810,8 +1819,11 @@ Plane's suite does):
   and a call the gateway refuses is handled as any failed call;
 - retention at 7 days, and that neither a switch-off nor a deleted agent ends a live meeting;
 - the chart: no Role grants `get` on Secrets without `resourceNames`, and none grants `list` or
-  `watch`; the meeting template passes the `restricted` level; a default-deny policy selects
-  the meeting label;
+  `watch`; the meeting template, warm pool and policies render in the agents namespace;
+- after the integration is turned off: no `joinMeeting`, and the owner session can still read
+  and leave a meeting that exists;
+- a recording published into an artifact with the role `recording` stands outside the 200 MB
+  sum;
 - **a fake Meet page:** a static site that reproduces the sign-in redirect, the join screen, the
   waiting room, the call, the participant panel, the chat panel, chat turned off, the "still
   there" prompt and the end screen. A real Chrome under Xvfb drives it with the runner, a fake
@@ -1863,8 +1875,8 @@ audience and recording file in [notes.md](notes.md), and the status of
    in through our own IdP, in a sandbox pod from the meeting template:
    - sign in email first with the SSO profile assigned to the bot unit only, and confirm Google
      refuses an assertion for an account outside the unit;
-   - join, record audio and the screen, and run two browser containers in the pod at once to
-     confirm their sound and picture stay apart; claim such a pod from a warm pool;
+   - join and record audio, and run two browser containers in the pod at once to confirm
+     their sound stays apart; claim such a pod from a warm pool in the agents namespace;
    - join ten times in a row from one egress and see whether any is refused;
    - kill the browser during a call and rejoin, and see whether the host must admit it again;
    - send a recorded mixed Chinese and English meeting of three or four people through the
@@ -1882,6 +1894,8 @@ audience and recording file in [notes.md](notes.md), and the status of
 4. Integration UX, retention and the meter.
 5. Removing the old code and updating the sibling documents (§19).
 
+**Phase 2:** recording the screen (§7.1).
+
 **An external dependency, and the gate for Cloud:** the key server admitting the meeting
 service, and the gateway routing, metering and pricing `/v1/audio/transcriptions` (§7.2).
 Others build it. This project builds its own side in milestone 3 and verifies the link on the
@@ -1891,10 +1905,10 @@ test deployment when both exist; the feature is not turned on elsewhere before t
 
 All made by the owner.
 
-1. **The key.** A Kubernetes Secret in the AgentConnect namespace in every environment, which
-   only the IdP's service account may `get`, by a Role that names it in `resourceNames`. A KMS
-   key is a possible later step, not planned; signing stays behind one small interface (§4.3,
-   §6.1).
+1. **The key.** A Kubernetes Secret in the control namespace in every environment, which only
+   the IdP's service account may `get`, by a Role that names it in `resourceNames`. A pod
+   created there to mount it is an accepted risk for phase 1, closed when the key moves to a
+   KMS; signing stays behind one small interface so that move is local (§4.3, §6.1).
 2. **The bot domain.** It holds an administrator account, so bots are isolated by an
    organizational unit, and the SSO profile is assigned only to it. No separate subdomain. If
    Google turns out to accept an assertion for an account outside the unit, the fallback is a
@@ -1928,12 +1942,17 @@ All made by the owner.
 15. **Standing is checked once, at join time:** the agent exists and the integration is on.
     There is no periodic poll, no reconcile and no deletion propagation (§9.1, §9.3).
 16. **Turning the integration off does not end a meeting in progress.** It runs to its end;
-    only new joins are refused (§14).
+    only `joinMeeting` goes away. The session that started a meeting keeps `leaveMeeting` and
+    the read tools for meetings that already exist, and an operator command ends a meeting as a
+    backstop (§8.1, §14).
 17. **Files** live in the deployment's existing object store and reach agents through the
-    service API. They are temporary and deleted after 7 days. What the agent publishes as an
-    artifact follows the artifact (§7.3).
-18. **The service and the meeting pods run in the AgentConnect namespace**, and the pods are
-    the existing sandbox with a dedicated meeting image, not a new pod controller (§4.3, §5.1).
+    service API. They are temporary and deleted after 7 days. What the agent publishes into an
+    artifact follows the artifact. A recording published that way is not held to the 200 MB
+    revision limit, and in the artifact's document it is only a link to the stored file (§7.3).
+18. **Meeting pods run in the existing agents namespace**, with managed Computers, under its
+    `restricted` Pod Security level and default-deny network policy. The service's three
+    Deployments stay beside the Control Plane. The pods are the existing sandbox with a
+    dedicated meeting image, not a new pod controller (§4.3, §5.1).
 19. **A browser that crashes during a call is restarted and rejoins** the same meeting, under
     the same record, at most 3 times (§5.5).
 20. **A wake that needs a person asks the meeting's requester**, in the session that started
@@ -1944,15 +1963,14 @@ All made by the owner.
 22. **Kept as proposed:** the email-first sign-in, `busy` while the pool scales up, a
     five-minute token, signature audit kept a year, and an undelivered event dropped after a
     day.
+23. **Phase 1 records audio only; recording the screen is phase 2.** This changes the first
+    request, which asked for both (§7.1).
 
-## 22. Open questions
+## 22. Decided later
 
-The earlier questions are all answered (§21). These four follow from the answers and from the review of them. The text above
-assumes the owner's decisions as they stand.
+No question is open. One thing is left for a later decision, and phase 1's service does not
+need it:
 
-| #   | Question                                                                                                                                          | Recommendation                                                                                                                                                                                                                                                                                                                 |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Q1  | A long meeting's video can exceed the 200 MB an artifact revision holds, so it could not be kept beyond 7 days. Is that acceptable?               | Yes for phase 1: measure the video's size in milestone 1 first. If it matters, the choice is between a lower video bitrate and letting a recording published from a meeting stand outside the 200 MB sum, as the manifest role `recording` did for the first design's notes (§7.3).                                            |
-| Q2  | With the key in the namespace every service shares, RBAC stops an API read but not a pod created to mount the Secret. Is that acceptable?         | Yes: only the chart's installer and the sandbox controller create pods there, the chart mounts the key nowhere, and a claim cannot ask for a volume (§4.3).                                                                                                                                                                    |
-| Q3  | Meeting pods in the control namespace are an exception to the chart's control/agents split (§4.3). Keep it, or use the existing agents namespace? | The owner decided the control namespace (decision 18), and the text follows that. The existing agents namespace would keep the split without adding a namespace: it already enforces `restricted` and a deny floor, and managed Computers default to it. The service's three Deployments would stay where they are either way. |
-| Q4  | After the integration is turned off, may the owner session still leave and read a meeting that already exists?                                    | Yes: it refuses no new join, and without it nobody in the product can stop a bot for up to 4 hours. A `use` grant already checks only that the daemon serves the agent; the daemon would keep the five tools other than `joinMeeting` for a session that owns a meeting. Otherwise only the operator command ends it (§14).    |
+- **How a meeting's artifact is organised:** its layout, its folder, and whether the notes and
+  the recording are one artifact or two. What is fixed already is §7.3: a recording published
+  into an artifact stands outside the 200 MB revision limit, and the document links to it.
