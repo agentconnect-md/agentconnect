@@ -252,10 +252,15 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     trigger has to be a `<Button>`, use `useCopy()` from `lib/use-copy.ts`
     instead. Do not call `navigator.clipboard` with your own Copied state.
 
-24. **An on/off switch is `Toggle`.** `components/ui/Switch.tsx` wraps the
-    Radix Switch, which owns `role="switch"`, `aria-checked` and the form value;
-    `.dstoggle` draws it. Name it with `ariaLabel`, and do not
-    write `role="switch"` by hand.
+24. **An on/off switch is `Toggle`.** `components/ui/Toggle.tsx` wraps the
+    Radix Switch, which owns `role="switch"` and `aria-checked`; `.dstoggle`
+    draws it. Name it with `ariaLabel`, and do not write `role="switch"` by
+    hand. It submits no form value.
+
+25. **Import `Icon`, `Avatar`, `Button` and `Toggle` from `@/components/ui`;
+    import everything else in `components/ui` by its own path**, such as
+    `@/components/ui/Dialog`. A file inside `components/ui` imports its
+    siblings by relative path, never through the barrel.
 
 ## Worked example
 

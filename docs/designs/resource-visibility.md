@@ -794,7 +794,7 @@ handler.
   Read-only access summaries include current owners without changing the saved
   selection; `createdBy` is display-only audit. Reuse the ID-to-name
   directory through `setMemberDirectory`, `creatorLabel`,
-  `useConsoleData().members`, `Avatar` at `ui.tsx:39`, and
+  `useConsoleData().members`, `Avatar` at `ui/Avatar.tsx:6`, and
   `memberDisplayName` at `api.ts:607`. The member data comes from
   `data-context.tsx:69-70,:209`. Follow the role-tile interaction in
   `InviteMembersModal`.

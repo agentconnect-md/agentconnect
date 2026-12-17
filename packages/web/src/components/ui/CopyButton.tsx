@@ -1,7 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { Icon } from '@/components/ui'
+import { Icon } from './Icon'
 import { useCopy } from '@/lib/use-copy'
 
 /** A button that copies `text` and shows a check for a moment; with `label` it is a text button, otherwise an icon button named by `ariaLabel`. */
