@@ -1,5 +1,6 @@
 // Joining from a calendar invite sent to the agent's address (meeting-notetaker.md §7): read it, keep one row per event, join at its start.
-import type { AgentMeetingsSpec } from '@agentconnect.md/protocol'
+import { createHash } from 'node:crypto'
+import { meetUrl, type AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../assistant/place-access.js'
 import type { MeetingInviteConversation, MeetingInviteRow, MeetingInvites } from '../store/meeting-invites.js'
 import { readMeetingInvite } from './ics.js'
@@ -11,6 +12,29 @@ export const INVITE_JOIN_LEAD_MS = 60_000
 export const INVITE_RETENTION_MS = 24 * 60 * 60_000
 /** The longest the sweep sleeps, so a pool member that takes an agent over joins its invites in time. */
 export const INVITE_SWEEP_MAX_MS = 60_000
+/** A join the meeting service could not answer is tried again until this long after the start, then refused (google-meeting-service.md §13). */
+export const INVITE_SERVICE_RETRY_MS = 5 * 60_000
+
+/** The meeting service's join for an invite (google-meeting-service.md §13): joined, refused with a reason, or worth asking again. */
+export type InviteServiceJoin =
+  { kind: 'joined'; meetingId: string } | { kind: 'refused'; message: string } | { kind: 'retry'; message: string }
+
+export interface InviteServicePort {
+  /** Whether the Control Plane advertises `meeting-service-v1`; while it does, invites join through the service. */
+  served(): boolean
+  join(req: {
+    agentId: string
+    session: { key: string; id: string }
+    requester: ReadAsker
+    url: string
+    idempotencyKey: string
+  }): Promise<InviteServiceJoin>
+}
+
+/** The service's idempotency key for an invite's join: its event, meeting and start, so a moved event is a new join (§9.2). */
+export function inviteIdempotencyKey(invite: Pick<MeetingInviteRow, 'uid' | 'code' | 'startAt'>): string {
+  return createHash('sha256').update(`${invite.uid}\u0000${invite.code}\u0000${invite.startAt}`).digest('hex')
+}
 
 /** One calendar part of an admitted mail, with who sent it and where it arrived. */
 export interface InviteMail {
@@ -28,6 +52,8 @@ export interface MeetingInvitesDeps {
   join(req: MeetingJoinRequest): Promise<MeetingJoinResult>
   /** Whether the Control Plane advertises `meetings-v1`. */
   served(): boolean
+  /** The meeting service, which takes the joins over once it is advertised. */
+  service?: InviteServicePort
   spec(agentId: string): AgentMeetingsSpec | undefined
   agents(): Iterable<{ id: string }>
   /** This daemon may run the agent's work now: it holds its duty and the agent is not paused or draining. */
@@ -70,7 +96,7 @@ export class MeetingInviteScheduler {
   /** Handle an invite: `consumed` when it scheduled, updated or cancelled a join, `ordinary` for mail as before (§7). */
   async receive(mail: InviteMail): Promise<'consumed' | 'ordinary'> {
     const { agentId } = mail
-    if (!this.deps.served() || !this.deps.spec(agentId)) return 'ordinary'
+    if (!this.servedAny() || !this.deps.spec(agentId)) return 'ordinary'
     const zone = mail.requester ? await this.deps.zoneOf(agentId, mail.requester).catch(() => undefined) : undefined
     const read = readMeetingInvite(mail.calendar.text, { method: mail.calendar.method, floatingZone: zone })
     if (read.kind !== 'invite') {
@@ -191,6 +217,7 @@ export class MeetingInviteScheduler {
       this.deps.log.info(`meetings: invite ${uid} of ${agentId} skipped: Meetings are off for the agent`)
       return
     }
+    if (this.deps.service?.served()) return await this.joinThroughService(invite, this.deps.service)
     // A Control Plane that does not answer now is waited for until the event ends.
     if (!this.deps.served()) return
     const result = await this.deps.join({
@@ -208,6 +235,40 @@ export class MeetingInviteScheduler {
       return
     }
     if (!(await invites.settle(invite, 'failed', null, this.deps.now()))) return
+    await this.deps
+      .notify(invite, inviteRefusalNotice(invite, result.message))
+      .catch((error: unknown) => this.deps.log.warn(`meetings: invite ${uid} notice failed: ${messageOf(error)}`))
+  }
+
+  private servedAny(): boolean {
+    return this.deps.served() || this.deps.service?.served() === true
+  }
+
+  // The start calls the service's joinMeeting with a key of its own; an unanswered grant is asked again until five minutes past the start.
+  private async joinThroughService(invite: MeetingInviteRow, service: InviteServicePort): Promise<void> {
+    const { agentId, uid } = invite
+    const result: InviteServiceJoin = invite.requester
+      ? await service.join({
+          agentId,
+          session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
+          requester: invite.requester,
+          url: meetUrl(invite.code),
+          idempotencyKey: inviteIdempotencyKey(invite)
+        })
+      : {
+          kind: 'refused',
+          message:
+            'the invite came from someone outside the organization, and a meeting is joined only at a member’s request.'
+        }
+    if (result.kind === 'joined') {
+      await this.deps.invites().settle(invite, 'joined', result.meetingId, this.deps.now())
+      return
+    }
+    if (result.kind === 'retry' && this.deps.now() < invite.startAt + INVITE_SERVICE_RETRY_MS) {
+      this.deps.log.info(`meetings: invite ${uid} of ${agentId} not joined yet: ${result.message}`)
+      return
+    }
+    if (!(await this.deps.invites().settle(invite, 'failed', null, this.deps.now()))) return
     await this.deps
       .notify(invite, inviteRefusalNotice(invite, result.message))
       .catch((error: unknown) => this.deps.log.warn(`meetings: invite ${uid} notice failed: ${messageOf(error)}`))

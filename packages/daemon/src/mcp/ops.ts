@@ -317,6 +317,12 @@ export interface OpsDeps
     name: string,
     args: Record<string, unknown>
   ) => Promise<{ result: unknown } | undefined>
+  /** The meeting service's tools (google-meeting-service.md §8.1); undefined leaves the call to the first build's meeting tools. */
+  meetingServiceTool?: (
+    ctx: SessionContext,
+    name: string,
+    args: Record<string, unknown>
+  ) => Promise<{ result: unknown } | undefined>
 }
 
 /**
@@ -589,6 +595,11 @@ export async function executeTool(
   // Computer use: the `computer_*` group, forwarded to a desktop daemon over the data plane.
   if (deps.computerTool) {
     const handled = await deps.computerTool(ctx, name, args)
+    if (handled !== undefined) return handled.result
+  }
+  // Meetings: forwarded to the meeting service toward a Control Plane that advertises it.
+  if (deps.meetingServiceTool) {
+    const handled = await deps.meetingServiceTool(ctx, name, args)
     if (handled !== undefined) return handled.result
   }
   // The rejection is all the model reads (#1921): tool, every issue, accepted shape, received key names.

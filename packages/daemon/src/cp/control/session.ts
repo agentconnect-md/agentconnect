@@ -5,6 +5,8 @@ import type {
   SessionHistoryReq,
   SessionListReq,
   SessionThreadReq,
+  SessionMeetingEvent,
+  SessionMeetingEventResult,
   SessionPullRequestFeedback,
   SessionPullRequestFeedbackResult,
   SharedImageResolveOk,
@@ -26,6 +28,8 @@ export interface SessionControlDeps extends ConfigApplyDeps {
   childSessionStatusProbe?: (probe: ChildSessionStatusProbe) => ChildSessionStatus | Promise<ChildSessionStatus>
   /** Continue the exact local session named by body-free GitHub feedback metadata. */
   pullRequestFeedback?: (req: SessionPullRequestFeedback) => Promise<SessionPullRequestFeedbackResult>
+  /** Wake the session that started a meeting with one body-free sentence (google-meeting-service.md §8.3). */
+  meetingEvent?: (req: SessionMeetingEvent) => Promise<SessionMeetingEventResult>
   /** Resolve a shared image's original for an authorized console viewer (webchat-generated-images.md §5). */
   sharedImageResolve?: (req: SharedImageResolveReq, orgId?: string) => Promise<SharedImageResolveOk>
 }
@@ -124,5 +128,15 @@ export const sessionPullRequestFeedback: ControlHandler<SessionControlDeps> = as
     wire.reply(frame, 'session/pull-request-feedback/result', result)
   } catch (err) {
     wire.sendError(frame.id, 'INTERNAL', `session/pull-request-feedback failed: ${(err as Error).message}`, true)
+  }
+}
+
+export const sessionMeetingEvent: ControlHandler<SessionControlDeps> = async (frame: AnyFrame, deps, wire) => {
+  const req = frame.payload as SessionMeetingEvent
+  try {
+    const result = (await deps.meetingEvent?.(req)) ?? { eventId: req.eventId, ok: false, code: 'unavailable' as const }
+    wire.reply(frame, 'session/meeting-event/result', result)
+  } catch (err) {
+    wire.sendError(frame.id, 'INTERNAL', `session/meeting-event failed: ${(err as Error).message}`, true)
   }
 }

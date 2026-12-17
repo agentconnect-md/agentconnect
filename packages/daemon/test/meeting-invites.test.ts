@@ -5,8 +5,12 @@ import type { ReadAsker } from '../src/assistant/place-access.js'
 import {
   INVITE_JOIN_LEAD_MS,
   INVITE_RETENTION_MS,
+  INVITE_SERVICE_RETRY_MS,
+  inviteIdempotencyKey,
   MeetingInviteScheduler,
   type InviteMail,
+  type InviteServiceJoin,
+  type InviteServicePort,
   type MeetingInvitesDeps
 } from '../src/meetings/invites.js'
 import { Meetings, type MeetingJoinRequest, type MeetingJoinResult } from '../src/meetings/service.js'
@@ -105,6 +109,7 @@ async function harness(
     join?: (req: MeetingJoinRequest) => Promise<MeetingJoinResult>
     served?: boolean
     mayRun?: boolean
+    service?: InviteServicePort
   } = {}
 ): Promise<Harness> {
   const s = opts.store ?? (await newStore())
@@ -131,6 +136,7 @@ async function harness(
         }
       }),
     served: () => opts.served ?? true,
+    ...(opts.service ? { service: opts.service } : {}),
     spec: () => spec,
     agents: () => [{ id: AGENT }],
     mayRun: () => opts.mayRun ?? true,
@@ -488,6 +494,103 @@ describe('an invite and a manual join of the same meeting', () => {
     } finally {
       await meetings.stop()
     }
+  })
+})
+
+describe('an invite through the meeting service (google-meeting-service.md §13)', () => {
+  type ServiceJoin = Parameters<InviteServicePort['join']>[0]
+  const service = (answer: (req: ServiceJoin) => InviteServiceJoin, served = true) => {
+    const calls: ServiceJoin[] = []
+    const port: InviteServicePort = {
+      served: () => served,
+      join: async (req) => {
+        calls.push(req)
+        return answer(req)
+      }
+    }
+    return { port, calls }
+  }
+  const MEETING = '00000000-0000-4000-8000-0000000000aa'
+
+  it('keys a join by the event, the meeting and its start, so a moved event is a new join', () => {
+    const key = inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'abc-defg-hij', startAt: START })
+    expect(key).toMatch(/^[0-9a-f]{64}$/)
+    expect(inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'abc-defg-hij', startAt: START })).toBe(key)
+    expect(inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'abc-defg-hij', startAt: START + 1 })).not.toBe(
+      key
+    )
+    expect(inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'xyz-abcd-efg', startAt: START })).not.toBe(key)
+    expect(inviteIdempotencyKey({ uid: 'event-2@example.test', code: 'abc-defg-hij', startAt: START })).not.toBe(key)
+  })
+
+  it('calls the service instead of the first build, as the sender, with the key', async () => {
+    const { port, calls } = service(() => ({ kind: 'joined', meetingId: MEETING }))
+    const h = await harness({ service: port, served: false })
+    expect(await h.scheduler.receive(mail(ics()))).toBe('consumed')
+    h.clock.now = START - INVITE_JOIN_LEAD_MS
+    await h.scheduler.sweep()
+    expect(h.joins).toEqual([])
+    expect(calls).toEqual([
+      {
+        agentId: AGENT,
+        session: { key: KEY, id: 'session-1' },
+        requester: ALICE,
+        url: 'https://meet.google.com/abc-defg-hij',
+        idempotencyKey: inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'abc-defg-hij', startAt: START })
+      }
+    ])
+    expect(await h.row()).toMatchObject({ state: 'joined', meetingId: MEETING })
+  })
+
+  it('asks again while the service cannot answer, and refuses five minutes after the start', async () => {
+    const { port, calls } = service(() => ({ kind: 'retry', message: 'Meetings cannot be reached right now.' }))
+    const h = await harness({ service: port, now: START })
+    await h.scheduler.receive(mail(ics()))
+    await h.scheduler.sweep()
+    h.clock.now = START + INVITE_SERVICE_RETRY_MS - 1
+    await h.scheduler.sweep()
+    expect(calls).toHaveLength(2)
+    expect((await h.row())?.state).toBe('scheduled')
+    expect(h.notices).toEqual([])
+    h.clock.now = START + INVITE_SERVICE_RETRY_MS
+    await h.scheduler.sweep()
+    expect((await h.row())?.state).toBe('failed')
+    expect(h.notices).toHaveLength(1)
+    expect(h.notices[0]!.text).toContain('Meetings cannot be reached right now.')
+  })
+
+  it('tells the conversation of a refusal, such as the notetaker already being there from elsewhere', async () => {
+    const { port } = service(() => ({
+      kind: 'refused',
+      message: 'the organization’s notetaker is already in that meeting from another conversation.'
+    }))
+    const h = await harness({ service: port, now: START })
+    await h.scheduler.receive(mail(ics()))
+    await h.scheduler.sweep()
+    expect((await h.row())?.state).toBe('failed')
+    expect(h.notices[0]!.text).toContain('already in that meeting from another conversation')
+  })
+
+  it('refuses an invite with no member behind it without asking the service', async () => {
+    const { port, calls } = service(() => ({ kind: 'joined', meetingId: MEETING }))
+    const h = await harness({ service: port, now: START })
+    await h.scheduler.receive(mail(ics(), { requester: null }))
+    await h.scheduler.sweep()
+    expect(calls).toEqual([])
+    expect((await h.row())?.state).toBe('failed')
+    expect(h.notices[0]!.text).toContain('outside the organization')
+  })
+
+  it('a moved event joins again under its new key', async () => {
+    const { port, calls } = service(() => ({ kind: 'joined', meetingId: MEETING.replace('aa', `a${calls.length}`) }))
+    const h = await harness({ service: port, now: START })
+    await h.scheduler.receive(mail(ics()))
+    await h.scheduler.sweep()
+    await h.scheduler.receive(mail(ics({ sequence: 1, start: START + 60_000, end: END + 60_000 })))
+    h.clock.now = START + 60_000
+    await h.scheduler.sweep()
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.idempotencyKey).not.toBe(calls[0]!.idempotencyKey)
   })
 })
 
