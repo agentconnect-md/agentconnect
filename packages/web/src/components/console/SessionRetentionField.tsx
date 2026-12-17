@@ -72,7 +72,7 @@ function RetentionPicker({
   // Invalid text shows '…', not the parent's last valid window, so the row never claims a value nobody entered.
   const label = showCustom
     ? customInvalid
-      ? t('sessionRetention.afterDays', { count: '…' })
+      ? t('sessionRetention.afterDaysPending')
       : t('sessionRetention.afterDays', { count: retentionDays(value) ?? 14 })
     : (presets.find((o) => o.value === value)?.label ?? value)
 
