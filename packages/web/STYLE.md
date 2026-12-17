@@ -315,6 +315,18 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       the decision chain sheet, steps aside while
       `[data-radix-popper-content-wrapper]` is open inside it.
 
+28. **Details on hover are `useHoverCard`.** `components/ui/HoverCard.tsx`
+    keeps the dwell before opening and, for an `interactive` card, the grace
+    that lets the pointer cross onto it. Radix Popover places the card, keeps
+    it in the viewport and portals it into `useOverlayRoot()`. Escape or a press
+    outside closes the card alone.
+    - Spread `triggerProps` on the trigger, render `card(content)` beside it,
+      and call `hide()` when the trigger opens something of its own.
+    - Pass `focus` for a hint that keyboard users need too; the card never
+      takes focus. A label/value grid is `HoverCardRows`.
+    - A plain `title` stays a `title`: the console's `TooltipLayer` draws
+      every one of them.
+
 ## Worked example
 
 ```tsx

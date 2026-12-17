@@ -1,80 +1,75 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { placeAnchoredFlyout, type AnchoredFlyoutStyle } from './AnchoredFlyout'
+import * as Popover from '@radix-ui/react-popover'
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useOverlayRoot } from './Dialog'
 
 const DWELL_MS = 250
 // An interactive card waits this long after the pointer leaves, so it can cross the gap onto the card.
 const GRACE_MS = 150
 
-// Details for a trigger whose label can truncate: spread `triggerProps`, `hide()` on open, render `card(content)`.
+// Details for a trigger whose label can truncate: spread `triggerProps`, `hide()` on open, render `card(content)`; Radix places it.
 export function useHoverCard({
   width = 250,
-  estimatedHeight = 170,
   interactive = false,
   focus = false
-}: { width?: number; estimatedHeight?: number; interactive?: boolean; focus?: boolean } = {}) {
+}: { width?: number; interactive?: boolean; focus?: boolean } = {}) {
   const id = useId()
-  const [style, setStyle] = useState<AnchoredFlyoutStyle | null>(null)
+  const anchor = useRef<HTMLElement | null>(null)
+  const [open, setOpen] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const overlayRoot = useOverlayRoot()
   const hide = useCallback(() => {
     clearTimeout(timer.current)
-    setStyle(null)
+    setOpen(false)
   }, [])
-  const show = (anchor: HTMLElement) => {
+  const show = (target: HTMLElement) => {
+    anchor.current = target
     clearTimeout(timer.current)
-    timer.current = setTimeout(
-      () =>
-        setStyle(
-          placeAnchoredFlyout(
-            anchor.getBoundingClientRect(),
-            { width: window.innerWidth, height: window.innerHeight },
-            { width, estimatedHeight, align: 'start', gap: 6, margin: 8 }
-          )
-        ),
-      DWELL_MS
-    )
+    timer.current = setTimeout(() => setOpen(true), DWELL_MS)
   }
   const leave = () => {
     if (!interactive) return hide()
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => setStyle(null), GRACE_MS)
+    timer.current = setTimeout(() => setOpen(false), GRACE_MS)
   }
   useEffect(() => () => clearTimeout(timer.current), [])
-  useEffect(() => {
-    if (!style) return
-    window.addEventListener('scroll', hide, true)
-    window.addEventListener('resize', hide)
-    return () => {
-      window.removeEventListener('scroll', hide, true)
-      window.removeEventListener('resize', hide)
-    }
-  }, [style, hide])
   return {
     hide,
-    open: style !== null,
+    open,
     triggerProps: {
       onMouseEnter: (event: { currentTarget: HTMLElement }) => show(event.currentTarget),
       onMouseLeave: leave,
       // Keyboard focus opens the card too where the caller asks for it.
       ...(focus ? { onFocus: (event: { currentTarget: HTMLElement }) => show(event.currentTarget), onBlur: hide } : {}),
-      'aria-describedby': style ? id : undefined
+      'aria-describedby': open ? id : undefined
     },
-    card: (content: ReactNode) =>
-      style &&
-      createPortal(
-        <span
-          id={id}
-          role="tooltip"
-          style={style}
-          {...(interactive ? { onMouseEnter: () => clearTimeout(timer.current), onMouseLeave: leave } : {})}
-          className={`${interactive ? '' : 'pointer-events-none '}fixed z-[1100] block overflow-hidden rounded-md border border-(--border-default) bg-(--surface-card) px-[11px] py-[9px] text-left shadow-(--shadow-lg)`}
-        >
-          {content}
-        </span>,
-        document.body
-      )
+    card: (content: ReactNode) => (
+      <Popover.Root open={open} onOpenChange={(next) => !next && hide()} modal={false}>
+        <Popover.Anchor virtualRef={anchor as RefObject<HTMLElement>} />
+        <Popover.Portal container={overlayRoot}>
+          <Popover.Content
+            id={id}
+            role="tooltip"
+            side="bottom"
+            align="start"
+            sideOffset={6}
+            collisionPadding={8}
+            hideWhenDetached
+            style={{ width, maxWidth: 'calc(100vw - 16px)' }}
+            // A hint never takes focus, and gives none back.
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            // Escape closes the card alone, not the dialog it sits in.
+            onEscapeKeyDown={(event) => event.stopPropagation()}
+            {...(interactive ? { onMouseEnter: () => clearTimeout(timer.current), onMouseLeave: leave } : {})}
+            className={`${interactive ? '' : 'pointer-events-none '}z-[1100] block overflow-hidden rounded-md border border-(--border-default) bg-(--surface-card) px-[11px] py-[9px] text-left shadow-(--shadow-lg) outline-none`}
+          >
+            {content}
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    )
   }
 }
 
