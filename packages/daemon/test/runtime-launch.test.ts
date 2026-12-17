@@ -1692,6 +1692,28 @@ describe('composeRuntimeLaunch', () => {
     }
   )
 
+  it("never copies a file the launch's own variables name into qwen-code's system settings", () => {
+    const { scopeDir, cwd, hostHome } = fixture()
+    const secret = join(hostHome, 'agent.json')
+    writeFileSync(secret, '{ "runtimeSecrets": { "TOKEN": "fixture-secret" } }')
+    const named = { QWEN_CODE_SYSTEM_SETTINGS_PATH: secret }
+    const composed = composeRuntimeLaunch({
+      runtimeId: 'qwen-code',
+      runtime: runtime('qwen'),
+      provider: 'managed',
+      scopeDir,
+      cwd,
+      runInSandbox: false,
+      hostEnv: { HOME: hostHome, QWEN_CODE_SYSTEM_SETTINGS_PATH: join(hostHome, 'absent', 'settings.json') },
+      explicitEnv: named
+    })
+
+    const file = join(realpathSync(scopeDir), '.agentconnect', 'runtime-policy', 'qwen-system-settings.json')
+    expect(composed.launch.env.QWEN_CODE_SYSTEM_SETTINGS_PATH).toBe(file)
+    expect(composed.launch.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH).toBe(join(hostHome, 'absent', 'system-defaults.json'))
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ memory: QWEN_MEMORY_OFF })
+  })
+
   it('refuses a qwen-code launch whose system settings it cannot carry over', () => {
     const { scopeDir, cwd, hostHome } = fixture()
     const system = join(hostHome, 'settings.json')

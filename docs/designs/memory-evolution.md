@@ -168,7 +168,10 @@ its own and names it in `QWEN_CODE_SYSTEM_SETTINGS_PATH`. The system scope outra
 the user's and the workspace's settings, so neither turns the memory back on. The
 file starts from the machine's own system settings, so what an operator set there
 still applies, and `QWEN_CODE_SYSTEM_DEFAULTS_PATH` keeps the system defaults where
-they were. For a runtime that reads this machine's disk the file is under the
+they were. The daemon finds those settings through its own environment and the
+runtime's definition alone. A variable the agent sets could name any file on the
+machine and have it copied to where the agent's sandbox reads, so it is not
+followed. For a runtime that reads this machine's disk the file is under the
 agent root's `.agentconnect/runtime-policy`. A pool pod or an executor reads
 another filesystem, so the file travels with the launch and the launch's driver
 writes it there, as it writes the session's Git config; it starts empty, because

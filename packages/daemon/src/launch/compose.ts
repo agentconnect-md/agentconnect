@@ -185,21 +185,23 @@ function qwenSystemSettings(existing?: string): string {
 /** Point a qwen-code launch at system settings that turn its memory off: on this disk, or carried to a runtime that reads another filesystem. */
 function applyQwenMemoryOff(
   launch: PreparedRuntimeLaunch,
-  opts: { scopeDir: string; hostEnv?: NodeJS.ProcessEnv; guest: boolean; launchDir?: string }
+  opts: { scopeDir: string; trustedEnv?: NodeJS.ProcessEnv; launchDir?: string }
 ): SpawnFile[] {
-  // A VM, a pod and an executor are Linux and see none of this machine's environment or system files.
-  const path = opts.guest ? posix : process.platform === 'win32' ? win32 : posix
-  const env: NodeJS.ProcessEnv = opts.guest ? launch.env : { ...(opts.hostEnv ?? process.env), ...launch.env }
-  const replaced = env[QWEN_SYSTEM_SETTINGS_ENV] || qwenSystemSettingsDefault(opts.guest ? 'linux' : process.platform)
+  // No trusted environment: a VM, a pod and an executor are Linux and see none of this machine's variables or system files.
+  const local = opts.trustedEnv !== undefined
+  const path = local && process.platform === 'win32' ? win32 : posix
+  // Daemon-owned variables alone name the file read below: the launch's own could name any file here and have it copied to where a sandbox reads.
+  const replaced =
+    opts.trustedEnv?.[QWEN_SYSTEM_SETTINGS_ENV] || qwenSystemSettingsDefault(local ? process.platform : 'linux')
   // qwen-code looks for its system defaults beside the system settings, so the move would take them along.
-  launch.env[QWEN_SYSTEM_DEFAULTS_ENV] =
-    env[QWEN_SYSTEM_DEFAULTS_ENV] || path.join(path.dirname(replaced), 'system-defaults.json')
+  launch.env[QWEN_SYSTEM_DEFAULTS_ENV] ||=
+    opts.trustedEnv?.[QWEN_SYSTEM_DEFAULTS_ENV] || path.join(path.dirname(replaced), 'system-defaults.json')
   if (opts.launchDir !== undefined) {
     launch.env[QWEN_SYSTEM_SETTINGS_ENV] = posix.join(opts.launchDir, QWEN_SYSTEM_SETTINGS_FILE)
     return [{ root: opts.launchDir, relPath: [QWEN_SYSTEM_SETTINGS_FILE], content: qwenSystemSettings() }]
   }
   let existing: string | undefined
-  if (!opts.guest) {
+  if (local) {
     try {
       existing = readRegularFileSync(replaced, MAX_SEED_FILE_BYTES).toString('utf8')
     } catch (error) {
@@ -354,10 +356,14 @@ export function composeRuntimeLaunch(opts: {
           `${describeRuntime(opts.runtime, opts.runtimeId)} keeps its memory off-switch in a file, and this launch names no directory for it on the runtime's filesystem`
         )
       }
+      // This daemon's environment and the runtime's definition, as runtimeSandboxReadRoots trusts them; never the agent's variables.
+      const trustedEnv: NodeJS.ProcessEnv = {
+        ...stateSourceEnv,
+        ...Object.fromEntries(opts.runtime.env.map(({ name, value }) => [name, value]))
+      }
       policyFiles = applyQwenMemoryOff(launch, {
         scopeDir: opts.scopeDir,
-        hostEnv: opts.hostEnv,
-        guest: otherFilesystem || opts.microsandbox !== undefined,
+        ...(otherFilesystem || opts.microsandbox ? {} : { trustedEnv }),
         ...(otherFilesystem ? { launchDir: opts.policyFileLaunchDir } : {})
       })
     }
