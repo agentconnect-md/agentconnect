@@ -374,6 +374,12 @@ The artifact content domain, refused unless it is a bare lower-case DNS name (th
 {{- .Values.meetingService.image | default (printf "%s:%s" $repository (.Values.meetingService.tag | default (include "agentconnect.imageTag" .))) -}}
 {{- end -}}
 
+{{/* The meeting image every browser container runs: `pool.image`, else `<image.registry>/meeting:<pool.tag>`, tagged like the release by default. */}}
+{{- define "agentconnect.meetingImage" -}}
+{{- $pool := .Values.meetingService.pool -}}
+{{- $pool.image | default (printf "%s/meeting:%s" .Values.image.registry ($pool.tag | default (include "agentconnect.imageTag" .))) -}}
+{{- end -}}
+
 {{/* Where meeting pods run: their own namespace when `meetingService.pool.namespace` names one, else the agents namespace. */}}
 {{- define "agentconnect.meetingNamespace" -}}
 {{- .Values.meetingService.pool.namespace | default (.Values.daemonPool.sandboxNamespace | default .Release.Namespace) -}}

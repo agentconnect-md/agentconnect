@@ -606,7 +606,8 @@ meetingService:
   pool:
     # Where meeting pods run; empty ⇒ daemonPool.sandboxNamespace. A name of its own renders the namespace and its default-deny policy.
     namespace: ''
-    # The meeting image (Chrome, Xvfb, PulseAudio, the recorder and the runner); required.
+    # The meeting image (Chrome, Xvfb, PulseAudio, the recorder and the runner): `<image.registry>/meeting:<tag>` unless `image` pins a full reference.
+    tag: ''
     image: ''
     # Pull secrets in the meeting pods' namespace, only for a private meeting image.
     imagePullSecrets: []

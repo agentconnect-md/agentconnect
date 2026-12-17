@@ -1424,7 +1424,6 @@ meeting_command = command + [
   '--set', 'meetingService.s3.endpoint=https://objects.example.test', '--set', 'meetingService.s3.bucket=example-meetings'
 ]
 [
-  [['--set', 'meetingService.pool.image='], 'meetingService.pool.image is required'],
   [['--set', 'features.meetings=false'], 'needs features.meetings'],
   [['--set', 'daemonPool.enabled=false'], 'needs daemonPool.enabled'],
   [['--set', 'meetingService.host='], 'meetingService.publicUrl or meetingService.host is required'],
@@ -1558,7 +1557,8 @@ browsers.each_with_index do |browser, n|
     browser.dig('livenessProbe', 'httpGet') == { 'path' => '/healthz', 'port' => 8100 + n }
   context = browser.fetch('securityContext')
   abort("browser-#{n} must drop every privilege") unless
-    context['allowPrivilegeEscalation'] == false && context.dig('capabilities', 'drop') == ['ALL'] && context['runAsUser'].positive?
+    context['allowPrivilegeEscalation'] == false && context.dig('capabilities', 'drop') == ['ALL'] && context['runAsUser'].positive? &&
+    context['readOnlyRootFilesystem'] == true
   abort("browser-#{n} must default to one CPU and 2Gi") unless
     browser['resources'] == { 'requests' => { 'cpu' => '1', 'memory' => '2Gi' }, 'limits' => { 'cpu' => '1', 'memory' => '2Gi' } }
   mounts = browser.fetch('volumeMounts').to_h { |mount| [mount.fetch('mountPath'), mount] }
@@ -1577,6 +1577,17 @@ abort("helm template (two browsers) failed:\n#{two_error}") unless two_status.su
 two_template = YAML.load_stream(two_rendered).compact.find { |doc| doc['kind'] == 'SandboxTemplate' && doc.dig('metadata', 'name') == 'example-agentconnect-meeting' }
 abort('browsersPerPod must set the browser containers') unless
   two_template.dig('spec', 'podTemplate', 'spec', 'containers').map { |item| item['name'] } == %w[browser-0 browser-1]
+# Without pool.image the meeting image follows the registry and the release tag, or pool.tag when the deploy pins it.
+meeting_image = lambda do |*extra|
+  rendered, error, status = Open3.capture3(*meeting_command, '--set', 'meetingService.pool.image=', *extra)
+  abort("helm template (default meeting image) failed:\n#{error}") unless status.success?
+  template = YAML.load_stream(rendered).compact.find { |doc| doc['kind'] == 'SandboxTemplate' && doc.dig('metadata', 'name') == 'example-agentconnect-meeting' }
+  template.dig('spec', 'podTemplate', 'spec', 'containers').map { |item| item['image'] }.uniq
+end
+abort('an empty pool.image must default to <registry>/meeting at the release tag') unless
+  meeting_image.call == ['ghcr.io/agentconnect-md/meeting:v1.41.0-rc.90']
+abort('meetingService.pool.tag must pin the meeting image tag') unless
+  meeting_image.call('--set', 'meetingService.pool.tag=v1.41.0-rc.87') == ['ghcr.io/agentconnect-md/meeting:v1.41.0-rc.87']
 
 # Network (§4.3): a meeting pod reaches DNS, the internet on 443 and Meet's media ports, and the IdP and meeting-api only.
 meeting_egress = meeting_template.dig('spec', 'networkPolicy', 'egress')

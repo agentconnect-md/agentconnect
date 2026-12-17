@@ -4,7 +4,6 @@
 {{- $pool := $ms.pool }}
 {{- if not .Values.daemonPool.enabled }}{{ fail "meetingService.enabled needs daemonPool.enabled: meeting pods are sandboxes in the agents namespace" }}{{ end }}
 {{- if ne .Values.features.meetings true }}{{ fail "meetingService.enabled needs features.meetings: the service is the meetings feature's back end" }}{{ end }}
-{{- $poolImage := required "meetingService.pool.image is required when meetingService.enabled: the meeting image every browser container runs" $pool.image }}
 {{- $publicUrl := $ms.publicUrl | default (ternary (printf "https://%s" $ms.host) "" (not (empty $ms.host))) | trimSuffix "/" }}
 {{- $_ := required "meetingService.publicUrl or meetingService.host is required: MEETING_PUBLIC_URL is the origin daemons and agents reach" $publicUrl }}
 {{- $s3Endpoint := required "meetingService.s3.endpoint is required: recordings live in the deployment's object store" $ms.s3.endpoint }}
@@ -492,7 +491,7 @@ spec:
       containers:
         {{- range $n := until $slots }}
         - name: browser-{{ $n }}
-          image: {{ $poolImage | quote }}
+          image: {{ include "agentconnect.meetingImage" $ | quote }}
           env:
             - name: MEETING_SLOT
               value: {{ $n | quote }}
@@ -536,6 +535,8 @@ spec:
             runAsUser: {{ add 1000 $n }}
             runAsGroup: {{ add 1000 $n }}
             allowPrivilegeEscalation: false
+            # Chrome, Xvfb and PulseAudio write only under /tmp and /dev/shm.
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ['ALL']
           resources:
