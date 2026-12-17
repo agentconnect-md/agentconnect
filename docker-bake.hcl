@@ -35,7 +35,7 @@ variable "MEM0_BACKEND_VERSION" {
 }
 
 group "default" {
-  targets = ["control-plane", "relay", "web", "mem0", "mem0-backend", "daemon", "runtime-sandbox", "runtime-sandbox-full", "computer"]
+  targets = ["control-plane", "relay", "meeting-service", "web", "mem0", "mem0-backend", "daemon", "runtime-sandbox", "runtime-sandbox-full", "computer"]
 }
 
 target "_release" {
@@ -119,6 +119,16 @@ target "relay" {
   tags = concat(
     ["${REGISTRY}/${OWNER}/relay:${VERSION}"],
     LATEST ? ["${REGISTRY}/${OWNER}/relay:latest"] : []
+  )
+}
+
+// The Google Meeting service: one image for its api, scheduler and IdP, carrying its Prisma migrations.
+target "meeting-service" {
+  inherits = ["_release"]
+  target   = "meeting-service"
+  tags = concat(
+    ["${REGISTRY}/${OWNER}/meeting-service:${VERSION}"],
+    LATEST ? ["${REGISTRY}/${OWNER}/meeting-service:latest"] : []
   )
 }
 

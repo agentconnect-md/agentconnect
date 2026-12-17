@@ -1415,4 +1415,249 @@ abort('an unconfigured FCM must render no FCM variable') if control_plane_of.cal
   abort("push render must refuse #{extra.join(' ')}: #{reason}") if refused_status.success? || !refused.include?(reason)
 end
 
+# The meeting service (google-meeting-service.md §4.3–§4.5, §5.1): off by default; on, three processes, the migrate Job, RBAC and the meeting pool.
+abort('the meeting service must be off by default') if documents.any? { |doc| doc.dig('metadata', 'name').to_s.include?('meeting') }
+meeting_command = command + [
+  '--set', 'meetingService.enabled=true', '--set', 'features.meetings=true',
+  '--set', 'meetingService.pool.image=registry.example.test/meeting:v1',
+  '--set', 'meetingService.host=meetings.example.test',
+  '--set', 'meetingService.s3.endpoint=https://objects.example.test', '--set', 'meetingService.s3.bucket=example-meetings'
+]
+[
+  [['--set', 'meetingService.pool.image='], 'meetingService.pool.image is required'],
+  [['--set', 'features.meetings=false'], 'needs features.meetings'],
+  [['--set', 'daemonPool.enabled=false'], 'needs daemonPool.enabled'],
+  [['--set', 'meetingService.host='], 'meetingService.publicUrl or meetingService.host is required'],
+  [['--set', 'meetingService.s3.bucket='], 'meetingService.s3.bucket is required'],
+  [['--set', 'meetingService.idp.keySecret=agentconnect-meeting-service'], 'mounted nowhere'],
+  [['--set', 'meetingService.config.DATABASE_URL=postgres://example'], 'meetingService.config.DATABASE_URL is refused']
+].each do |extra, reason|
+  refused, refused_status = Open3.capture2e(*meeting_command, *extra)
+  abort("meeting render must refuse #{extra.join(' ')}: #{reason}\n#{refused}") if refused_status.success? || !refused.include?(reason)
+end
+meeting_rendered, meeting_error, meeting_status = Open3.capture3(*meeting_command)
+abort("helm template (meeting service) failed:\n#{meeting_error}") unless meeting_status.success?
+meeting_docs = YAML.load_stream(meeting_rendered).compact
+meeting_find = lambda do |kind, name|
+  meeting_docs.find { |doc| doc['kind'] == kind && doc.dig('metadata', 'name') == name } || abort("missing #{kind}/#{name} in the meeting render")
+end
+meeting_env = lambda do |container|
+  container.fetch('env').to_h { |item| [item.fetch('name'), item['value'] || item['valueFrom']] }
+end
+meeting_contract = {
+  'api' => %w[DATABASE_URL HOST PORT MEETING_PUBLIC_URL MEETING_TOKEN_KEY_FILE MEETING_IDP_URL MEETING_SANDBOX_NAMESPACE
+              MEETING_RUNNER_SERVICE_ACCOUNT MEETING_S3_ENDPOINT MEETING_S3_BUCKET MEETING_S3_PREFIX MEETING_S3_REGION
+              MEETING_S3_CREDENTIALS_FILE MEETING_DOWNLOAD_KEY_FILE],
+  'scheduler' => %w[DATABASE_URL HOST PORT CP_INTERNAL_URL MEETING_CP_TOKEN_FILE MEETING_SANDBOX_NAMESPACE MEETING_WARM_POOL
+                    POD_NAMESPACE MEETING_S3_ENDPOINT MEETING_S3_BUCKET MEETING_S3_PREFIX MEETING_S3_REGION MEETING_S3_CREDENTIALS_FILE
+                    MEETING_POOL_MIN_PODS MEETING_POOL_WARM_PODS MEETING_POOL_MAX_PODS MEETING_POOL_RECYCLE_AFTER
+                    MEETING_POOL_CRASH_DRAIN MEETING_POOL_IDLE_DELETE_SEC MEETING_POD_READY_TIMEOUT_SEC MEETING_RUNNER_FENCE_SEC],
+  'idp' => %w[DATABASE_URL HOST PORT MEETING_IDP_URL MEETING_IDP_KEY_SECRET POD_NAMESPACE]
+}
+idp_url = 'https://example-agentconnect-meeting-idp.agentconnect-example.svc.cluster.local'
+meeting_pods = {}
+meeting_contract.each do |role, names|
+  deployment = meeting_find.call('Deployment', "example-agentconnect-meeting-#{role}")
+  pod = deployment.dig('spec', 'template', 'spec')
+  container = pod.fetch('containers').first
+  env = meeting_env.call(container)
+  abort("meeting-#{role} must run its role from the meeting-service image") unless
+    container['args'] == [role] && container['image'] == 'ghcr.io/agentconnect-md/meeting-service:v1.41.0-rc.90'
+  abort("meeting-#{role} must run at least two replicas") unless deployment.dig('spec', 'replicas') >= 2
+  abort("meeting-#{role} is missing #{names - env.keys}") unless (names - env.keys).empty?
+  abort("meeting-#{role} must read DATABASE_URL from the service's Secret") unless
+    env['DATABASE_URL'] == { 'secretKeyRef' => { 'name' => 'agentconnect-meeting-service', 'key' => 'DATABASE_URL' } }
+  abort("meeting-#{role} must take POD_NAMESPACE from its pod") unless env['POD_NAMESPACE'] == { 'fieldRef' => { 'fieldPath' => 'metadata.namespace' } }
+  abort("meeting-#{role} must listen on 8080") unless env['PORT'] == '8080'
+  abort("meeting-#{role} must run under its own ServiceAccount") unless pod['serviceAccountName'] == "example-agentconnect-meeting-#{role}"
+  meeting_pods[role] = [pod, container, env]
+end
+api_env = meeting_pods['api'][2]
+scheduler_env = meeting_pods['scheduler'][2]
+idp_pod, idp_container, idp_env = meeting_pods['idp']
+abort('meeting-api must reach daemons at the public host') unless api_env['MEETING_PUBLIC_URL'] == 'https://meetings.example.test'
+abort('meeting-api must accept runner tokens of meeting-runner in the agents namespace') unless
+  api_env['MEETING_RUNNER_SERVICE_ACCOUNT'] == 'meeting-runner' && api_env['MEETING_SANDBOX_NAMESPACE'] == 'agentconnect-example-agents'
+abort('every process must name the same IdP URL') unless api_env['MEETING_IDP_URL'] == idp_url && idp_env['MEETING_IDP_URL'] == idp_url
+abort('no transcription key unless one is configured') if api_env.key?('MEETING_OPENAI_API_KEY_FILE')
+abort('the scheduler must claim against the meeting warm pool in the agents namespace') unless
+  scheduler_env['MEETING_WARM_POOL'] == 'example-agentconnect-meeting-pool' &&
+  scheduler_env['MEETING_SANDBOX_NAMESPACE'] == 'agentconnect-example-agents'
+abort('the scheduler must reach the Control Plane in-cluster') unless scheduler_env['CP_INTERNAL_URL'] == 'http://example-agentconnect-control-plane:8080'
+cp_token = meeting_pods['scheduler'][0].fetch('volumes').find { |item| item['name'] == 'cp-token' }
+abort('the scheduler must present a projected token to the Control Plane') unless
+  cp_token&.dig('projected', 'sources', 0, 'serviceAccountToken', 'audience') == 'ac-control-plane' &&
+  scheduler_env['MEETING_CP_TOKEN_FILE'] == '/var/run/meeting-service/cp-token/token'
+abort('the IdP must name its key Secret') unless idp_env['MEETING_IDP_KEY_SECRET'] == 'agentconnect-meeting-idp-key'
+abort('the IdP serves HTTPS itself, so its probes must too') unless
+  %w[readinessProbe livenessProbe].all? { |probe| idp_container.dig(probe, 'httpGet', 'scheme') == 'HTTPS' }
+abort('the IdP must mount no secret') unless idp_pod.fetch('volumes').none? { |item| item.key?('secret') || item.key?('projected') }
+abort('the IdP Service must expose 443') unless
+  meeting_find.call('Service', 'example-agentconnect-meeting-idp').dig('spec', 'ports') == [{ 'name' => 'https', 'port' => 443, 'targetPort' => 'https' }]
+meeting_find.call('Service', 'example-agentconnect-meeting-api')
+# meetingService.config overrides a derived value, and a static transcription key reaches api and scheduler as a file.
+override_rendered, override_error, override_status = Open3.capture3(
+  *meeting_command, '--set', 'meetingService.config.MEETING_POOL_MAX_PODS=7', '--set', 'meetingService.secrets.openaiApiKeyKey=OPENAI_KEY'
+)
+abort("helm template (meeting overrides) failed:\n#{override_error}") unless override_status.success?
+override_docs = YAML.load_stream(override_rendered).compact
+override_pod = lambda do |role|
+  override_docs.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == "example-agentconnect-meeting-#{role}" }.dig('spec', 'template', 'spec')
+end
+override_scheduler = meeting_env.call(override_pod.call('scheduler').fetch('containers').first)
+abort('meetingService.config must override a derived setting') unless override_scheduler['MEETING_POOL_MAX_PODS'] == '7'
+%w[api scheduler].each do |role|
+  pod = override_pod.call(role)
+  abort("meeting-#{role} must read the transcription key from a file") unless
+    meeting_env.call(pod.fetch('containers').first)['MEETING_OPENAI_API_KEY_FILE'] == '/var/run/meeting-service/secrets/openai-api-key' &&
+    pod.fetch('volumes').find { |item| item['name'] == 'secrets' }.dig('secret', 'items').include?('key' => 'OPENAI_KEY', 'path' => 'openai-api-key')
+end
+
+# The migrate Job applies the service's own migrations, exported from its image, before a rollout.
+meeting_migrate = meeting_find.call('Job', 'example-agentconnect-meeting-service-migrate')
+abort('the meeting migrate Job must be a pre-install/pre-upgrade hook') unless
+  meeting_migrate.dig('metadata', 'annotations', 'helm.sh/hook') == 'pre-install,pre-upgrade'
+migrate_pod = meeting_migrate.dig('spec', 'template', 'spec')
+abort('the meeting migrate Job must export the migrations from the meeting-service image') unless
+  migrate_pod.dig('initContainers', 0, 'image') == 'ghcr.io/agentconnect-md/meeting-service:v1.41.0-rc.90' &&
+  migrate_pod.dig('initContainers', 0, 'args', 0).include?('/app/packages/meeting-service/prisma/migrations')
+abort('the meeting migrate Job must run against the service database') unless
+  migrate_pod.dig('containers', 0, 'env') == [{ 'name' => 'DATABASE_URL', 'valueFrom' => { 'secretKeyRef' => { 'name' => 'agentconnect-meeting-service', 'key' => 'DATABASE_URL' } } }]
+
+# Meeting pods: N browser containers in the agents namespace, nothing shared, restricted-compatible, a token per container.
+meeting_template = meeting_find.call('SandboxTemplate', 'example-agentconnect-meeting')
+abort('the meeting template must live in the agents namespace') unless meeting_template.dig('metadata', 'namespace') == 'agentconnect-example-agents'
+abort('a claim may not inject env or volumes, and a meeting pod keeps nothing') unless
+  meeting_template.dig('spec', 'envVarsInjectionPolicy') == 'Disallowed' &&
+  meeting_template.dig('spec', 'volumeClaimTemplatesPolicy') == 'Disallowed' && !meeting_template['spec'].key?('volumeClaimTemplates')
+meeting_pod = meeting_template.dig('spec', 'podTemplate', 'spec')
+abort('meeting pods must run as meeting-runner with no API token') unless
+  meeting_pod['serviceAccountName'] == 'meeting-runner' && meeting_pod['automountServiceAccountToken'] == false
+abort('meeting pods must run under the restricted level') unless
+  meeting_pod.dig('securityContext', 'runAsNonRoot') == true && meeting_pod.dig('securityContext', 'seccompProfile', 'type') == 'RuntimeDefault'
+browsers = meeting_pod.fetch('containers')
+abort("the meeting template must render 4 browser-<n> containers, got #{browsers.map { |item| item['name'] }}") unless
+  browsers.map { |item| item['name'] } == %w[browser-0 browser-1 browser-2 browser-3]
+meeting_volumes = meeting_pod.fetch('volumes').to_h { |item| [item.fetch('name'), item] }
+mounted = browsers.flat_map { |item| item.fetch('volumeMounts').map { |mount| mount.fetch('name') } }
+abort('no volume may be shared between browser containers') unless mounted.uniq.size == mounted.size
+abort('browser containers must run as different users') unless browsers.map { |item| item.dig('securityContext', 'runAsUser') }.uniq.size == 4
+browsers.each_with_index do |browser, n|
+  env = meeting_env.call(browser)
+  expected = {
+    'MEETING_SLOT' => n.to_s, 'MEETING_SLOTS' => '4', 'MEETING_HEALTH_PORT' => (8100 + n).to_s,
+    'MEETING_RUNNER_URL' => 'ws://example-agentconnect-meeting-api.agentconnect-example.svc.cluster.local:8080/v1/runner/ws',
+    'MEETING_RUNNER_TOKEN_FILE' => '/var/run/meeting-runner/token',
+    'POD_NAME' => { 'fieldRef' => { 'fieldPath' => 'metadata.name' } }, 'POD_IP' => { 'fieldRef' => { 'fieldPath' => 'status.podIP' } },
+    'NODE_NAME' => { 'fieldRef' => { 'fieldPath' => 'spec.nodeName' } }
+  }
+  abort("browser-#{n} env differs from the runner contract: #{env}") unless env.slice(*expected.keys) == expected
+  abort("browser-#{n} must run the meeting image") unless browser['image'] == 'registry.example.test/meeting:v1'
+  abort("browser-#{n} liveness must read its runner's health port") unless
+    browser.dig('livenessProbe', 'httpGet') == { 'path' => '/healthz', 'port' => 8100 + n }
+  context = browser.fetch('securityContext')
+  abort("browser-#{n} must drop every privilege") unless
+    context['allowPrivilegeEscalation'] == false && context.dig('capabilities', 'drop') == ['ALL'] && context['runAsUser'].positive?
+  abort("browser-#{n} must default to one CPU and 2Gi") unless
+    browser['resources'] == { 'requests' => { 'cpu' => '1', 'memory' => '2Gi' }, 'limits' => { 'cpu' => '1', 'memory' => '2Gi' } }
+  mounts = browser.fetch('volumeMounts').to_h { |mount| [mount.fetch('mountPath'), mount] }
+  abort("browser-#{n} needs its own /tmp and /dev/shm") unless
+    meeting_volumes.dig(mounts.dig('/tmp', 'name'), 'emptyDir') && meeting_volumes.dig(mounts.dig('/dev/shm', 'name'), 'emptyDir', 'medium') == 'Memory'
+  token = meeting_volumes.dig(mounts.dig('/var/run/meeting-runner', 'name'), 'projected', 'sources', 0, 'serviceAccountToken')
+  abort("browser-#{n} must read a projected token for meeting-api") unless
+    token == { 'path' => 'token', 'audience' => 'ac-meeting-service', 'expirationSeconds' => 3600 } && mounts.dig('/var/run/meeting-runner', 'readOnly')
+end
+meeting_warm = meeting_find.call('SandboxWarmPool', 'example-agentconnect-meeting-pool')
+abort('the meeting warm pool must prewarm one pod of the meeting template') unless
+  meeting_warm.dig('spec', 'replicas') == 1 && meeting_warm.dig('spec', 'sandboxTemplateRef', 'name') == 'example-agentconnect-meeting' &&
+  meeting_warm.dig('metadata', 'namespace') == 'agentconnect-example-agents'
+two_rendered, two_error, two_status = Open3.capture3(*meeting_command, '--set', 'meetingService.pool.browsersPerPod=2')
+abort("helm template (two browsers) failed:\n#{two_error}") unless two_status.success?
+two_template = YAML.load_stream(two_rendered).compact.find { |doc| doc['kind'] == 'SandboxTemplate' && doc.dig('metadata', 'name') == 'example-agentconnect-meeting' }
+abort('browsersPerPod must set the browser containers') unless
+  two_template.dig('spec', 'podTemplate', 'spec', 'containers').map { |item| item['name'] } == %w[browser-0 browser-1]
+
+# Network (§4.3): a meeting pod reaches DNS, the internet on 443 and Meet's media ports, and the IdP and meeting-api only.
+meeting_egress = meeting_template.dig('spec', 'networkPolicy', 'egress')
+abort('meeting pods must reach DNS') unless meeting_egress.first == { 'ports' => [{ 'protocol' => 'UDP', 'port' => 53 }, { 'protocol' => 'TCP', 'port' => 53 }] }
+internet = meeting_egress.find { |rule| rule['ports'].include?('protocol' => 'TCP', 'port' => 443) } || abort('meeting pods must reach 443')
+abort('443 and the media ports must lead to public addresses only') unless
+  internet['to'].all? { |peer| (Array(peer.dig('ipBlock', 'except')) & %w[10.0.0.0/8 fc00::/7]).any? }
+abort("meeting pods must reach Meet's media ports") unless
+  internet['ports'].include?('protocol' => 'UDP', 'port' => 19302, 'endPort' => 19309) && internet['ports'].include?('protocol' => 'UDP', 'port' => 3478)
+in_cluster = meeting_egress.select { |rule| rule['to']&.any? { |peer| peer.key?('namespaceSelector') || peer.key?('podSelector') } }
+abort('meeting pods may reach in-cluster only the IdP and meeting-api') unless
+  in_cluster.map { |rule| rule.dig('to', 0, 'podSelector', 'matchLabels', 'app.kubernetes.io/component') }.sort == %w[meeting-api meeting-idp] &&
+  in_cluster.all? { |rule| rule.dig('to', 0, 'namespaceSelector', 'matchLabels') == { 'kubernetes.io/metadata.name' => 'agentconnect-example' } }
+abort('every other egress rule must have no destination or a public one') unless
+  (meeting_egress - in_cluster).all? { |rule| rule['to'].nil? || rule['to'].all? { |peer| peer.key?('ipBlock') } }
+abort('meeting pods carry their policy label from birth') unless
+  meeting_template.dig('spec', 'podTemplate', 'metadata', 'labels') == { 'agentconnect.md/meeting-pod' => 'true' }
+idp_policy = meeting_find.call('NetworkPolicy', 'example-agentconnect-meeting-idp')
+abort('only meeting pods may reach the IdP') unless idp_policy.dig('spec', 'ingress') == [{
+  'from' => [{ 'namespaceSelector' => { 'matchLabels' => { 'kubernetes.io/metadata.name' => 'agentconnect-example-agents' } },
+               'podSelector' => { 'matchLabels' => { 'agentconnect.md/meeting-pod' => 'true' } } }],
+  'ports' => [{ 'protocol' => 'TCP', 'port' => 8080 }]
+}] && idp_policy.dig('spec', 'podSelector', 'matchLabels', 'app.kubernetes.io/component') == 'meeting-idp'
+meeting_route = meeting_find.call('HTTPRoute', 'example-agentconnect-meeting')
+abort('only /mcp and /v1/files are public') unless
+  meeting_route.dig('spec', 'rules').flat_map { |rule| rule['matches'].map { |match| match.dig('path', 'value') } } == %w[/mcp /v1/files]
+
+# RBAC (§4.3): no Role or ClusterRole gets Secrets without a name, none lists or watches them, and only the IdP reads the key.
+meeting_default, meeting_default_error, meeting_default_status = Open3.capture3(
+  'helm', 'template', 'example-agentconnect', chart, '--namespace', 'agentconnect-example',
+  '--set', 'daemonPool.dataPlane.existingSecret=example-data-plane', *meeting_command.drop(command.size)
+)
+abort("helm template (meeting service, default stack) failed:\n#{meeting_default_error}") unless meeting_default_status.success?
+[meeting_docs, YAML.load_stream(meeting_default).compact].each do |docs|
+  docs.select { |doc| %w[Role ClusterRole].include?(doc['kind']) }.each do |role|
+    Array(role['rules']).each do |rule|
+      next unless (Array(rule['apiGroups']) & ['', '*']).any? && (Array(rule['resources']) & %w[secrets *]).any?
+      verbs = Array(rule['verbs'])
+      abort("#{role['kind']}/#{role.dig('metadata', 'name')} lists or watches Secrets") if (verbs & %w[list watch *]).any?
+      abort("#{role['kind']}/#{role.dig('metadata', 'name')} gets Secrets without resourceNames") if
+        (verbs & %w[get *]).any? && Array(rule['resourceNames']).empty?
+    end
+  end
+  # The key is read through the API only: no volume, projection, env or envFrom anywhere names it.
+  walk = lambda do |node, parent|
+    case node
+    when Hash
+      abort("the IdP signing key is mounted or injected at #{parent}") if
+        node['secretName'] == 'agentconnect-meeting-idp-key' ||
+        (%w[secret secretRef secretKeyRef].include?(parent) && node['name'] == 'agentconnect-meeting-idp-key')
+      node.each { |key, value| walk.call(value, key) }
+    when Array then node.each { |value| walk.call(value, parent) }
+    end
+  end
+  docs.reject { |doc| %w[Role ClusterRole].include?(doc['kind']) }.each { |doc| walk.call(doc, nil) }
+  bindings = docs.select { |doc| %w[RoleBinding ClusterRoleBinding].include?(doc['kind']) }
+  abort('meeting pods must be bound to no Role') if
+    bindings.any? { |binding| Array(binding['subjects']).any? { |subject| subject['name'] == 'meeting-runner' } }
+end
+key_role = meeting_find.call('Role', 'example-agentconnect-meeting-idp-key')
+abort('the key Role must have one rule naming the key Secret') unless key_role['rules'] == [
+  { 'apiGroups' => [''], 'resources' => ['secrets'], 'resourceNames' => ['agentconnect-meeting-idp-key'], 'verbs' => ['get'] }
+]
+key_binding = meeting_find.call('RoleBinding', 'example-agentconnect-meeting-idp-key')
+abort('only the IdP may read the key') unless
+  key_binding['subjects'] == [{ 'kind' => 'ServiceAccount', 'name' => 'example-agentconnect-meeting-idp', 'namespace' => 'agentconnect-example' }]
+abort('meeting-api must be allowed to create TokenReviews') unless
+  meeting_find.call('ClusterRole', 'example-agentconnect-meeting-tokenreview')['rules'] ==
+  [{ 'apiGroups' => ['authentication.k8s.io'], 'resources' => ['tokenreviews'], 'verbs' => ['create'] }] &&
+  meeting_find.call('ClusterRoleBinding', 'example-agentconnect-meeting-tokenreview')['subjects'].map { |item| item['name'] } == ['example-agentconnect-meeting-api']
+pool_role = meeting_find.call('Role', 'example-agentconnect-meeting-scheduler-pool')
+abort('the scheduler must claim and read meeting pods in the agents namespace') unless
+  pool_role.dig('metadata', 'namespace') == 'agentconnect-example-agents' &&
+  pool_role['rules'].to_h { |rule| [rule['resources'].join(','), rule['verbs'].sort] } == {
+    'sandboxclaims' => %w[create delete get list watch], 'sandboxwarmpools,sandboxtemplates' => %w[get],
+    'sandboxes' => %w[get list watch], 'pods' => %w[get list watch]
+  }
+lease_role = meeting_find.call('Role', 'example-agentconnect-meeting-scheduler')
+abort('the scheduler may read and renew only its own Lease') unless
+  lease_role['rules'].all? { |rule| rule['resources'] == ['leases'] && (rule['verbs'] == ['create'] || rule['resourceNames'] == ['meeting-scheduler']) }
+runner_account = meeting_find.call('ServiceAccount', 'meeting-runner')
+abort('meeting-runner must live in the agents namespace without an API token') unless
+  runner_account.dig('metadata', 'namespace') == 'agentconnect-example-agents' && runner_account['automountServiceAccountToken'] == false
+
 puts 'chart render contract: ok'

@@ -6,6 +6,7 @@
 #
 #   docker build -f docker/Dockerfile --target control-plane -t control-plane .
 #   docker build -f docker/Dockerfile --target relay         -t relay .
+#   docker build -f docker/Dockerfile --target meeting-service -t meeting-service .
 #   docker build -f docker/Dockerfile --target mem0          -t mem0 .
 #   docker build -f docker/Dockerfile --target web           -t web .
 #
@@ -18,6 +19,7 @@
 #   runner and the self-contained Setup Server;
 #   it deliberately contains no Prisma CLI.
 # Relay — shared integration ingress (packages/relay).
+# Meeting service — api, scheduler and IdP of the Google Meeting service (packages/meeting-service), with its migrations.
 # Memory plugin — centralized Mem0 MCP wrapper (packages/memory-plugin-mem0).
 # Web console — Next.js (packages/web).
 
@@ -58,6 +60,7 @@ COPY packages/web/package.json packages/web/
 COPY packages/k8s-client/package.json packages/k8s-client/
 COPY packages/object-store/package.json packages/object-store/
 COPY packages/meeting/package.json packages/meeting/
+COPY packages/meeting-service/package.json packages/meeting-service/
 
 # ───────────────────────── control-plane: prisma ────────────────────────────
 # Generate on the runner's own platform: Prisma's wasm schema parser misreads valid schemas under QEMU arm64.
@@ -169,6 +172,66 @@ COPY --from=relay-builder /relay ./
 
 EXPOSE 8080
 CMD ["node", "dist/index.js"]
+
+# ──────────────────────── meeting-service: prisma ───────────────────────────
+# Generated on the runner's own platform, as the Control Plane's client is.
+FROM --platform=$BUILDPLATFORM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS meeting-service-prisma
+WORKDIR /app
+ENV PNPM_HOME=/pnpm \
+  PATH=/pnpm:$PATH
+RUN npm install --global corepack@0.36.0 && corepack enable
+COPY --from=manifests /root/.npmrc /root/.npmrc
+COPY --from=manifests /app ./
+RUN --mount=type=cache,id=pnpm-build,target=/pnpm/store \
+  pnpm install --frozen-lockfile --filter "@agentconnect.md/meeting-service"
+COPY tsconfig.base.json ./
+COPY packages/meeting-service/prisma.config.ts packages/meeting-service/tsconfig.json packages/meeting-service/
+COPY packages/meeting-service/prisma packages/meeting-service/prisma
+RUN pnpm --filter "@agentconnect.md/meeting-service" prisma:generate
+
+# ──────────────────────── meeting-service: build ────────────────────────────
+FROM manifests AS meeting-service-builder
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+  pnpm install --frozen-lockfile --filter "@agentconnect.md/meeting-service..."
+
+COPY . .
+
+COPY --from=meeting-service-prisma /app/packages/meeting-service/src/generated/prisma packages/meeting-service/src/generated/prisma
+
+# Prisma was generated above, so the pre-build generate step is skipped.
+RUN pnpm --config.enable-pre-post-scripts=false \
+  --filter "@agentconnect.md/meeting-service..." build:package
+
+# The deployed package keeps prisma/ (its `files`), which the chart's migrate Job exports.
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+  pnpm --config.inject-workspace-packages=true \
+  --filter "@agentconnect.md/meeting-service" \
+  deploy --prod /meeting-service
+
+# ─────────────────────── meeting-service: runtime ───────────────────────────
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS meeting-service
+WORKDIR /app/packages/meeting-service
+ENV NODE_ENV=production \
+  PORT=8080 \
+  HOST=0.0.0.0
+
+# ca-certificates: outbound TLS to Postgres, the object store and the transcription API.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=meeting-service-builder /meeting-service ./
+
+# The operator's command line is the same binary: `agentconnect-meeting-service accounts list` in any of its pods.
+RUN chmod 0755 dist/index.js \
+  && ln -s /app/packages/meeting-service/dist/index.js /usr/local/bin/agentconnect-meeting-service
+
+# The base image's unprivileged `node` user; the chart runs it read-only.
+USER 1000:1000
+
+EXPOSE 8080
+ENTRYPOINT ["agentconnect-meeting-service"]
+CMD ["api"]
 
 # ──────────────────────────── daemon: build ─────────────────────────────────
 # The edge unit (packages/daemon). Distinct from the RUNTIME SANDBOX image
