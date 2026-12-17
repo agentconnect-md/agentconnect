@@ -5,7 +5,18 @@
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import { Icon } from '@/components/ui'
+import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
 import type { DecisionCondition, DecisionQuestion, DecisionValidationIssue } from '@agentconnect.md/protocol/decision'
+
+/** A condition pill's look, on or off; `ChipItem` is the same pill inside a `ToggleGroup`. */
+function chipClass(on: boolean, disabled?: boolean) {
+  const base =
+    'inline-flex items-center gap-[5px] rounded-full border px-[9px] py-1 font-mono text-[11.5px] leading-normal'
+  const tone = on
+    ? 'border-(--border-strong) bg-(--surface-hover) font-semibold text-(--text-primary)'
+    : 'border-(--border-default) bg-transparent font-medium text-(--text-secondary)'
+  return `${base} ${tone} ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer'}`
+}
 
 /** The pill toggle every condition control uses — an enabled answer, a picked value, a level. */
 export function Chip({
@@ -21,12 +32,7 @@ export function Chip({
   title?: string
   children: ReactNode
 }) {
-  const base =
-    'inline-flex items-center gap-[5px] rounded-full border px-[9px] py-1 font-mono text-[11.5px] leading-normal'
-  const tone = on
-    ? 'border-(--border-strong) bg-(--surface-hover) font-semibold text-(--text-primary)'
-    : 'border-(--border-default) bg-transparent font-medium text-(--text-secondary)'
-  if (!onClick) return <span className={`${base} ${tone}`}>{children}</span>
+  if (!onClick) return <span className={chipClass(on).replace(' cursor-pointer', '')}>{children}</span>
   return (
     <button
       type="button"
@@ -34,11 +40,20 @@ export function Chip({
       disabled={disabled}
       aria-pressed={on}
       onClick={onClick}
-      className={`${base} ${tone} ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer'}`}
+      className={chipClass(on, disabled)}
     >
       {on && <Icon name="check" size={12} />}
       {children}
     </button>
+  )
+}
+
+function ChipItem({ value, on, children }: { value: string; on: boolean; children: ReactNode }) {
+  return (
+    <ToggleItem value={value} className={chipClass(on)}>
+      {on && <Icon name="check" size={12} />}
+      {children}
+    </ToggleItem>
   )
 }
 
@@ -155,25 +170,21 @@ export function DecisionConditionFields({
   if (question.type === 'boolean' && value.type === 'boolean') {
     return (
       <div className="flex flex-col gap-[7px]">
-        <div className="flex flex-wrap gap-[6px]">
-          {([true, false] as const).map((answer) => {
-            const on = value.values.includes(answer)
-            return (
-              <Chip
-                key={String(answer)}
-                on={on}
-                onClick={() =>
-                  onChange({
-                    type: 'boolean',
-                    values: on ? value.values.filter((entry) => entry !== answer) : [...value.values, answer].sort()
-                  })
-                }
-              >
-                {answer ? t('yes') : t('no')}
-              </Chip>
-            )
-          })}
-        </div>
+        <ToggleGroup
+          type="multiple"
+          aria-label={t('triggeringAnswers')}
+          value={value.values.map(String)}
+          onValueChange={(next) =>
+            onChange({ type: 'boolean', values: [false, true].filter((answer) => next.includes(String(answer))) })
+          }
+          className="flex flex-wrap gap-[6px]"
+        >
+          {([true, false] as const).map((answer) => (
+            <ChipItem key={String(answer)} value={String(answer)} on={value.values.includes(answer)}>
+              {answer ? t('yes') : t('no')}
+            </ChipItem>
+          ))}
+        </ToggleGroup>
         {invalid && <ConditionIssue issue={issues[0]!} />}
       </div>
     )

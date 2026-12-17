@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
 import { answerText } from '@/lib/decisions/evaluations'
 import type { DecisionChainTrace } from '@agentconnect.md/protocol/decision'
 
@@ -19,7 +20,7 @@ export function DecisionChainResults({
 }) {
   const t = useTranslations('Decisions')
   if (!chain?.length) return null
-  return (
+  const list = (
     <ol
       aria-label={t('chain.path')}
       className={`m-0 flex list-none flex-col rounded-md border border-(--border-subtle) ${onSelect ? 'gap-[2px] p-[5px]' : 'gap-2 p-3'}`}
@@ -46,14 +47,12 @@ export function DecisionChainResults({
         return (
           <li key={step.stepId} className="flex min-w-0 items-center gap-2 text-[12px]">
             {onSelect ? (
-              <button
-                type="button"
-                aria-pressed={selected === index}
+              <ToggleItem
+                value={String(index)}
                 className={`flex min-w-0 flex-1 items-center gap-2 rounded-sm px-[7px] py-[5px] text-left ${selected === index ? 'bg-(--surface-active) font-medium' : 'hover:bg-(--surface-hover)'}`}
-                onClick={() => onSelect(index)}
               >
                 {content}
-              </button>
+              </ToggleItem>
             ) : (
               content
             )}
@@ -61,5 +60,19 @@ export function DecisionChainResults({
         )
       })}
     </ol>
+  )
+  // A selectable chain is one choice among its steps; the list stays a list for reading.
+  return onSelect ? (
+    <ToggleGroup
+      type="single"
+      orientation="vertical"
+      aria-label={t('chain.path')}
+      value={selected === undefined ? '' : String(selected)}
+      onValueChange={(next) => onSelect(Number(next))}
+    >
+      {list}
+    </ToggleGroup>
+  ) : (
+    list
   )
 }

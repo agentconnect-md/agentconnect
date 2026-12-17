@@ -44,6 +44,7 @@
     "@radix-ui/react-radio-group": "^1.5.4",
     "@radix-ui/react-switch": "^1.4.5",
     "@radix-ui/react-tabs": "^1.2.4",
+    "@radix-ui/react-toggle-group": "^1.2.5",
     "croner": "^11.1.0",
     "cronstrue": "^3.67.0",
     "fflate": "^0.8.4",

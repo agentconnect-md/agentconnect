@@ -3530,7 +3530,8 @@
           "startsOn": "Session starts on",
           "booleanResult": "{value} · {probability}% true",
           "text4": "The evaluator is temporarily unavailable",
-          "branchMatched": "Rule {index} matches ({condition}) → {decision}."
+          "branchMatched": "Rule {index} matches ({condition}) → {decision}.",
+          "samples": "Sample messages"
         },
         "evaluations": {
           "title": "Recent evaluations",
@@ -5654,6 +5655,7 @@
     "other": "Other",
     "showSeries": "Show {name}",
     "hideSeries": "Hide {name}",
+    "chartSeries": "Chart series",
     "loadError": "Couldn't load usage: {error}",
     "emptyState": "No usage recorded in this range yet. Token usage appears here once agents run sessions.",
     "tokensAndSessions": "{tokens} tok · {sessions} sessions",
@@ -6782,7 +6784,8 @@
       "to": "To",
       "intervalStart": "Interval start",
       "intervalEnd": "Interval end",
-      "removedChoice": "No longer an option in this decision. Click to remove it."
+      "removedChoice": "No longer an option in this decision. Click to remove it.",
+      "triggeringAnswers": "Answers that trigger"
     },
     "binding": {
       "decision": "Decision",

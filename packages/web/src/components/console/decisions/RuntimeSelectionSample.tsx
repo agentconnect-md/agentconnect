@@ -13,6 +13,7 @@ import {
   type DecisionRuntimeTarget
 } from '@agentconnect.md/protocol/decision'
 import { Icon } from '@/components/ui'
+import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
 import { AgentMark, MarkSlot } from '@/components/marks'
 import { intervalText } from './DecisionConditionFields'
 import type { RuntimeModelSource } from '../RuntimeModelSelect'
@@ -175,13 +176,18 @@ export function RuntimeSelectionSample({
         </span>
       </summary>
       <div className="flex flex-col gap-4 border-t border-(--border-subtle) px-4 py-[14px]">
-        <div className="flex flex-col gap-1">
+        <ToggleGroup
+          type="single"
+          orientation="vertical"
+          aria-label={t('samples')}
+          value={String(sample)}
+          onValueChange={(next) => setSample(Number(next) as typeof sample)}
+          className="flex flex-col gap-1"
+        >
           {([0, 1, 2, 3, 4] as const).map((index) => (
-            <button
+            <ToggleItem
               key={index}
-              type="button"
-              aria-pressed={sample === index}
-              onClick={() => setSample(index)}
+              value={String(index)}
               className={`grid grid-cols-[44px_minmax(0,1fr)] items-center gap-2 rounded-sm border px-[9px] py-[7px] text-left transition-colors ${sample === index ? 'border-(--border-strong) bg-(--surface-hover)' : 'border-(--border-subtle) hover:border-(--border-strong)'}`}
             >
               <span className="font-mono text-[10.5px] font-medium uppercase leading-normal tracking-[0.04em] text-(--text-tertiary)">
@@ -190,9 +196,9 @@ export function RuntimeSelectionSample({
               <span className="truncate font-sans text-[12px] leading-normal text-(--text-primary)">
                 {t(`text${index}`)}
               </span>
-            </button>
+            </ToggleItem>
           ))}
-        </div>
+        </ToggleGroup>
         <div className="flex flex-col gap-[6px]">
           <span className={SECTION_LABEL}>
             {t('evaluatedText')} · {t(sample === 1 || sample === 3 ? 'trigger' : 'opening')}

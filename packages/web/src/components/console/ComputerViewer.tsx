@@ -28,6 +28,7 @@ import {
   type ViewerStatus
 } from '@/lib/computer-viewer'
 import { Button, Icon } from '@/components/ui'
+import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
 import { isImeKey } from '@/lib/ime'
 
 type Point = { x: number; y: number }
@@ -541,24 +542,20 @@ export function ComputerViewerScreen({
   )
 
   const modeSwitch = browser?.available ? (
-    <div className="flex gap-1" role="group" aria-label={t('browser.view')}>
-      <Button
-        variant={browserMode ? 'secondary' : 'primary'}
-        size="xs"
-        ariaPressed={!browserMode}
-        onClick={() => setMode('desktop')}
-      >
+    <ToggleGroup
+      type="single"
+      aria-label={t('browser.view')}
+      value={browserMode ? 'browser' : 'desktop'}
+      onValueChange={(next) => setMode(next as 'desktop' | 'browser')}
+      className="flex gap-1"
+    >
+      <ToggleItem value="desktop" className={`dsbtn xs dsbtn-${browserMode ? 'secondary' : 'primary'}`}>
         {t('browser.desktop')}
-      </Button>
-      <Button
-        variant={browserMode ? 'primary' : 'secondary'}
-        size="xs"
-        ariaPressed={browserMode}
-        onClick={() => setMode('browser')}
-      >
+      </ToggleItem>
+      <ToggleItem value="browser" className={`dsbtn xs dsbtn-${browserMode ? 'primary' : 'secondary'}`}>
         {t('browser.title')}
-      </Button>
-    </div>
+      </ToggleItem>
+    </ToggleGroup>
   ) : null
 
   const content = (

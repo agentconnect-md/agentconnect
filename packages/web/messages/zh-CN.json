@@ -3530,7 +3530,8 @@
           "startsOn": "会话将使用",
           "booleanResult": "{value} · true 的概率为 {probability}%",
           "text4": "评估暂时不可用",
-          "branchMatched": "规则 {index} 命中（{condition}）→ {decision}。"
+          "branchMatched": "规则 {index} 命中（{condition}）→ {decision}。",
+          "samples": "示例消息"
         },
         "evaluations": {
           "title": "最近评估",
@@ -5654,6 +5655,7 @@
     "other": "其他",
     "showSeries": "显示{name}",
     "hideSeries": "隐藏{name}",
+    "chartSeries": "图表系列",
     "loadError": "无法加载用量：{error}",
     "emptyState": "此时间范围内暂无用量记录。Agent 运行会话后，Token 用量会显示在这里。",
     "tokensAndSessions": "{tokens} Token · {sessions} 个会话",
@@ -6782,7 +6784,8 @@
       "to": "到",
       "intervalStart": "区间起点",
       "intervalEnd": "区间终点",
-      "removedChoice": "该选项已不在此决策中。点击将其移除。"
+      "removedChoice": "该选项已不在此决策中。点击将其移除。",
+      "triggeringAnswers": "触发的答案"
     },
     "binding": {
       "decision": "决策",

@@ -20,6 +20,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { FaSlack, FaTelegram, FaDiscord } from 'react-icons/fa'
 import { Icon } from '@/components/ui'
+import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
 import { Spinner, Wordmark } from '@/components/marks'
 import SocialLoginButtons from '@/components/SocialLoginButtons'
 import { getMyAccess, joinWaitlist, type WaitlistIntake } from '@/lib/api'
@@ -103,9 +104,6 @@ export default function Waitlist() {
   const [platforms, setPlatforms] = useState<Platform[]>([])
   const [teamSize, setTeamSize] = useState('')
   const [useCase, setUseCase] = useState('')
-
-  const togglePlatform = (id: Platform) =>
-    setPlatforms((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]))
 
   // The required fields must be present before "Request access" is enabled.
   const canSubmit = !!(name.trim() && company.trim() && platforms.length > 0 && teamSize)
@@ -302,24 +300,23 @@ export default function Waitlist() {
 
                   <div className="flex gap-[14px]">
                     <div className="flex-1">
-                      <label className="wl-lbl">{t('intake.platforms')}</label>
-                      <div className="flex gap-2">
-                        {PLATFORMS.map(({ id, label, Mark }) => {
-                          const on = platforms.includes(id)
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              className={on ? 'plat on' : 'plat'}
-                              aria-pressed={on}
-                              onClick={() => togglePlatform(id)}
-                            >
-                              <Mark size={16} aria-hidden />
-                              {label}
-                            </button>
-                          )
-                        })}
-                      </div>
+                      <span className="wl-lbl" id={`${fid}-platforms`}>
+                        {t('intake.platforms')}
+                      </span>
+                      <ToggleGroup
+                        type="multiple"
+                        aria-labelledby={`${fid}-platforms`}
+                        value={platforms}
+                        onValueChange={(next) => setPlatforms(next as Platform[])}
+                        className="flex gap-2"
+                      >
+                        {PLATFORMS.map(({ id, label, Mark }) => (
+                          <ToggleItem key={id} value={id} className={platforms.includes(id) ? 'plat on' : 'plat'}>
+                            <Mark size={16} aria-hidden />
+                            {label}
+                          </ToggleItem>
+                        ))}
+                      </ToggleGroup>
                     </div>
                   </div>
 
