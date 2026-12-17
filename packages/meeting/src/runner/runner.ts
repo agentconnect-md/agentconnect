@@ -8,7 +8,7 @@ import { sweepLeftovers, systemMedia, type OpenMedia } from './media.js'
 import { SlotRunner } from './slot.js'
 import { FileUpload } from './upload.js'
 
-/** The browser's extra switches: no Chrome sandbox, which needs user namespaces a restricted pod lacks; the container is the boundary (§5.1). */
+/** No Chrome sandbox: a restricted pod has no user namespaces; a taken-over browser can read this container's pod token (§5.1, §17). */
 export const RUNNER_CHROME_ARGS = ['--no-sandbox'] as const
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void

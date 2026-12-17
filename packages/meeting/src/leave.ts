@@ -28,8 +28,10 @@ export class LeaveRules {
   private lastSound: number
 
   constructor(
-    private readonly joinedAt: number,
-    limits: Partial<LeaveLimits> = {}
+    joinedAt: number,
+    limits: Partial<LeaveLimits> = {},
+    // Where the duration cap counts from: a rejoin keeps the meeting's first admission (§5.5).
+    private readonly capFrom = joinedAt
   ) {
     this.limits = { ...LEAVE_DEFAULTS, ...limits }
     this.lastSound = joinedAt
@@ -49,7 +51,7 @@ export class LeaveRules {
 
   /** The reason to leave at `now`, if any: the cap first, then alone, then silence. */
   check(now: number): LeaveReason | undefined {
-    if (now - this.joinedAt >= this.limits.maxDurationMs) return 'max_duration'
+    if (now - this.capFrom >= this.limits.maxDurationMs) return 'max_duration'
     if (this.aloneSince !== undefined && now - this.aloneSince >= this.limits.aloneLeaveMs) return 'alone'
     if (now - this.lastSound >= this.limits.silenceLeaveMs) return 'silent'
     return undefined

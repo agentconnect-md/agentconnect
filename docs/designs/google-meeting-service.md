@@ -330,8 +330,9 @@ against that warm pool, the way a daemon pool member claims a managed Computer
 - **One container per browser.** The template renders `browsersPerPod` containers. Each has its
   own Unix user, filesystem, process tree and `/tmp`, and runs one runner with one Xvfb display,
   one PulseAudio null sink, one Chrome profile and one audio recorder. A browser that crashes,
-  records, or is taken over by a page cannot reach another meeting in the same pod. When the
-  meeting ends the runner deletes all of it and the slot is free.
+  records, or is taken over by a page cannot reach another meeting's files or processes in the
+  same pod; its token is the open gap (§17). When the meeting ends the runner deletes all of it
+  and the slot is free.
 - **Deployment settings, not fixed rules:** browsers per pod and a browser's CPU and memory are
   chart values (§4.4); the minimum, warm and maximum pod counts and recycling after N meetings
   are service settings (§4.5). A browser is estimated at one core and 2 GiB; with no video to
@@ -345,6 +346,9 @@ against that warm pool, the way a daemon pool member claims a managed Computer
   - claims carry an `agentconnect.md/meeting` label and never `agentconnect.md/agent`, so the
     agent orphan sweep leaves them alone, as it leaves Computers;
   - there is no home volume: a meeting pod keeps nothing.
+- **Chrome runs without its sandbox** (`--no-sandbox`): the namespace sandbox needs user
+  namespaces a `restricted` pod lacks. The container still separates files, processes and
+  users, but its token attests only the pod (§17).
 - **A full pool.** `joinMeeting` answers `busy` at once and the agent tells the user. A queue
   would add rules for timeouts, cancellation and conflicts with scheduled joins, so there is
   none. `busy` is also the answer when no slot is ready at that moment although the pool is
@@ -1040,20 +1044,20 @@ dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 `@agentconnect.md/connection`. Frames are JSON with a `type`; an audio chunk is a JSON header
 frame followed by one binary frame.
 
-| Direction         | Frame              | Fields                                                                                                          |
-| ----------------- | ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `version`, `attempt?: { attemptId, state }`                             |
-| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                     |
-| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `reason?`, `at`, `egressIp?`                                                         |
-| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`                     |
-| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`; then the Ogg Opus chunk as a binary frame            |
-| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                 |
-| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                       |
-| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                   |
-| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }`, `ticket`, `idpUrl`, `notice`, `limits`, `part`, `clockOffsetMs` |
-| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                   |
-| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                           |
-| service to runner | `runner/drain`     | Take no new meeting.                                                                                            |
+| Direction         | Frame              | Fields                                                                                                                     |
+| ----------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                               |
+| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                |
+| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `reason?`, `at`, `egressIp?`                                                                    |
+| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`                                |
+| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`; then the Ogg Opus chunk as a binary frame                       |
+| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                            |
+| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                  |
+| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                              |
+| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }`, `ticket`, `idpUrl`, `idpSpki`, `notice`, `limits`, `part`, `clockOffsetMs` |
+| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                              |
+| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                                      |
+| service to runner | `runner/drain`     | Take no new meeting.                                                                                                       |
 
 **Uploads** are HTTP on the same host, with the same credential, so that a pod needs no path to
 the object store:
@@ -1557,7 +1561,7 @@ sequenceDiagram
     participant D as Daemon
     participant A as Owner session
     R->>S: slot/state in_call
-    S->>R: slot/chat with the joining notice
+    R->>R: post the joining notice of slot/start, once per meeting
     loop every 10 seconds
         R->>S: slot/audio chunk, slot/observation
         S->>T: transcribe the chunk
@@ -1814,6 +1818,11 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - **Download URLs** (§9.6): returned to the owner session only, for 15 minutes, and served by
   the service, so the object store is never exposed.
 - **A second caller of the key server** (§7.2): part of the external work, not built here.
+- **Chrome without its sandbox** (§5.1): a `restricted` pod has no user namespaces and no
+  setuid helper, so the browser runs with `--no-sandbox` under its runner's uid. A page that
+  takes it over can read that container's projected token, which attests the pod and not the
+  slot, so it could say hello as a sibling slot. Open: a token per container that the service
+  binds to its slot, or `browsersPerPod: 1`, before a pod runs more than one browser.
 
 ## 18. Test plan
 

@@ -12,6 +12,7 @@ interface Call {
   auth: string | undefined
   type: string | undefined
   body: Buffer
+  status?: number
 }
 
 let server: Server
@@ -33,8 +34,8 @@ beforeEach(async () => {
         type: req.headers['content-type'],
         body: Buffer.concat(chunks)
       }
-      calls.push(call)
       const status = answer(call)
+      calls.push({ ...call, status })
       res.writeHead(status, { 'content-type': 'application/json' }).end(status === 200 ? '{"stored":true}' : '{}')
     })
   })
@@ -91,6 +92,20 @@ describe('the recording upload (§9.4)', () => {
       ['PUT', 'Bearer token-2'],
       ['PUT', 'Bearer token-3'],
       ['POST', 'Bearer token-4']
+    ])
+  })
+
+  it('keeps retrying a 403, which a failed TokenReview also gives, and resumes the parts in order', async () => {
+    let refusals = 7
+    answer = () => (refusals-- > 0 ? 403 : 200)
+    const file = upload({ partBytes: 2 })
+    file.write(Buffer.from('aa'))
+    file.write(Buffer.from('bb'))
+    expect(await file.finish()).toBe(true)
+    expect(calls.filter((c) => c.status === 200).map((c) => c.path)).toEqual([
+      `${base}/parts/1`,
+      `${base}/parts/2`,
+      `${base}/complete`
     ])
   })
 

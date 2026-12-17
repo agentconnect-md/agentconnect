@@ -325,6 +325,58 @@ describe('observations and the leave rules (§7.4)', () => {
   })
 })
 
+describe('a rejoin and the joining line (§5.5, §6)', () => {
+  it('posts the joining line once the first admission records, and not on a rejoin', async () => {
+    const h = slotHarness()
+    h.slot.handle(startFrame())
+    await flush()
+    const first = h.joins[0]!
+    const posted: string[] = []
+    first.chat = async (text) => void posted.push(text)
+    first.signedIn()
+    first.move('in_call')
+    await flush()
+    expect(posted).toEqual([startFrame().notice])
+    expect(h.recordings[0]!.started).toBe(1)
+    expect(h.frames('slot/chat/result')).toEqual([])
+    const second = slotHarness()
+    second.slot.handle({ ...startFrame(), clockOffsetMs: 60_000, part: 2 })
+    await flush()
+    const rejoin = second.joins[0]!
+    const lines: string[] = []
+    rejoin.chat = async (text) => void lines.push(text)
+    rejoin.signedIn()
+    rejoin.move('in_call')
+    await flush()
+    expect(lines).toEqual([])
+  })
+
+  it('counts the duration cap from the first admission across a rejoin, time away included', async () => {
+    const h = slotHarness()
+    h.slot.handle({ ...startFrame(), clockOffsetMs: 4 * 3_600_000 - 30_000, part: 2 })
+    await flush()
+    const join = h.joins[0]!
+    // Twenty seconds to sign in again and be admitted, then ten more in the call.
+    await h.advance(20_000)
+    join.signedIn()
+    join.move('in_call')
+    await flush()
+    h.recordings[0]!.hooks.onLevel(h.clock.now(), -20)
+    await h.advance(15_000)
+    await h.slot.idle()
+    expect(h.states().at(-1)).toBe('ended:max_duration')
+  })
+
+  it('leaves for silence even while the page read never returns', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    join.participants = () => new Promise(() => undefined)
+    await h.advance(600_000, 5000)
+    await h.slot.idle()
+    expect(h.states().at(-1)).toBe('ended:silent')
+  })
+})
+
 describe('shutdown', () => {
   it('leaves the call and stores the file without reporting an end', async () => {
     const h = slotHarness()

@@ -6,8 +6,8 @@ export const PART_BYTES = 1024 * 1024
 /** A part is cut at least this often while bytes arrive. */
 export const PART_MS = 30_000
 const REQUEST_TIMEOUT_MS = 60_000
-// A refused token is read again for the next try; a pod the service does not know stays refused.
-const MAX_FORBIDDEN = 5
+/** A 403 is retried this long: the service answers one when its TokenReview call fails, which an API outage causes (§9.1). */
+export const FORBIDDEN_RETRY_MS = 30 * 60_000
 
 export interface UploadOptions {
   origin: string
@@ -85,7 +85,7 @@ export class FileUpload {
   // Retries a transient failure until it is stored; resolves false on a refusal that will not change.
   private async request(method: string, url: string, body: Buffer | string, type: string): Promise<boolean> {
     const backoff = this.options.backoff?.() ?? new Backoff({ baseMs: 1000, capMs: 30_000 })
-    let forbidden = 0
+    let forbiddenSince: number | undefined
     for (;;) {
       try {
         const response = await (this.options.fetch ?? fetch)(url, {
@@ -102,7 +102,7 @@ export class FileUpload {
           status < 500 &&
           status !== 408 &&
           status !== 429 &&
-          (status !== 403 || ++forbidden >= MAX_FORBIDDEN)
+          (status !== 403 || this.clock.now() - (forbiddenSince ??= this.clock.now()) >= FORBIDDEN_RETRY_MS)
         throw final ? new Refused(String(status)) : new Error(String(status))
       } catch (error) {
         if (error instanceof Refused) {

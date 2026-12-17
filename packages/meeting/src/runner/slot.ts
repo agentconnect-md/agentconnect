@@ -14,6 +14,8 @@ import type { FileUpload } from './upload.js'
 export const NOTETAKER_NAME = 'AgentConnect Notetaker'
 /** How often the participant panel and the level are read in the call (§7.4). */
 export const OBSERVE_MS = 10_000
+/** How often the leave rules are checked, apart from the page read, so silence and the cap hold even when the page stalls. */
+export const RULES_MS = 5000
 /** How long an ordinary end waits for its file to be stored before it reports; the upload goes on afterwards. */
 export const FINISH_WAIT_MS = 10 * 60_000
 
@@ -67,6 +69,8 @@ interface Attempt {
   media?: SlotMedia
   recording?: Recording
   recordingStartedAt?: number
+  // When the start arrived: the service's clock offset is the meeting's time at that moment.
+  receivedAt: number
   upload?: Upload
   rules?: LeaveRules
   leave?: AttemptReason
@@ -75,6 +79,7 @@ interface Attempt {
   done?: boolean
   joinTimer?: TimerHandle
   observeTimer?: TimerHandle
+  rulesTimer?: TimerHandle
 }
 
 export class SlotRunner {
@@ -159,7 +164,7 @@ export class SlotRunner {
   }
 
   private run(start: SlotStart): void {
-    const attempt: Attempt = { id: start.attemptId, start, state: 'assigned' }
+    const attempt: Attempt = { id: start.attemptId, start, state: 'assigned', receivedAt: this.clock.now() }
     this.current = attempt
     this.running = this.attemptRun(attempt)
       .catch((error: unknown) => this.log('attempt-error', { attempt: attempt.id, error: message(error) }))
@@ -296,7 +301,9 @@ export class SlotRunner {
   private record(attempt: Attempt): void {
     const { limits } = attempt.start
     const startedAt = this.clock.now()
-    attempt.rules = new LeaveRules(startedAt, limits)
+    // A meeting admitted before keeps its first admission for the duration cap; a rejoin's time away counts (§5.5).
+    const offset = attempt.start.clockOffsetMs
+    attempt.rules = new LeaveRules(startedAt, limits, offset > 0 ? attempt.receivedAt - offset : startedAt)
     attempt.recordingStartedAt = startedAt
     attempt.upload = this.options.upload(attempt.id)
     const recording = attempt.media!.recording({
@@ -313,7 +320,30 @@ export class SlotRunner {
     })
     attempt.recording = recording
     recording.start()
+    // The joining line goes out with the first recorded audio, once per meeting; the bot stays if it cannot be posted (§21 decision 3).
+    if (offset === 0 && attempt.start.notice)
+      attempt.join?.sendChat(attempt.start.notice).then(
+        () => this.log('notice-posted', { attempt: attempt.id }),
+        (error: unknown) => this.log('notice-failed', { attempt: attempt.id, error: message(error) })
+      )
     this.observeLater(attempt)
+    this.checkLater(attempt)
+  }
+
+  private checkLater(attempt: Attempt): void {
+    attempt.rulesTimer = this.clock.setTimeout(() => {
+      attempt.rulesTimer = undefined
+      if (this.current !== attempt || attempt.leave || attempt.crash || attempt.done) return
+      if (this.applyRules(attempt)) return
+      this.checkLater(attempt)
+    }, RULES_MS)
+  }
+
+  // Leaves when a rule says so; true when it did.
+  private applyRules(attempt: Attempt): boolean {
+    const why = attempt.rules?.check(this.clock.now())
+    if (why) this.leave(attempt, why)
+    return !!why
   }
 
   private chunk(attempt: Attempt, chunk: AudioChunk): void {
@@ -353,11 +383,7 @@ export class SlotRunner {
       participants: read.names,
       levelDb
     })
-    const why = attempt.rules!.check(this.clock.now())
-    if (why) {
-      this.leave(attempt, why)
-      return
-    }
+    if (this.applyRules(attempt)) return
     this.observeLater(attempt)
   }
 
@@ -366,6 +392,7 @@ export class SlotRunner {
     attempt.done = true
     this.stopJoinTimer(attempt)
     if (attempt.observeTimer !== undefined) this.clock.clearTimeout(attempt.observeTimer)
+    if (attempt.rulesTimer !== undefined) this.clock.clearTimeout(attempt.rulesTimer)
     await attempt.recording
       ?.stop()
       .catch((error: unknown) => this.log('recording-stop-failed', { error: message(error) }))
