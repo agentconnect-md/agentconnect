@@ -510,7 +510,12 @@ it.each(['talk', 'approve', 'settings'] as const)(
     wire.steps = []
     wire.runtimeSession = { runtime: 'claude', model: 'sonnet', effort: 'high', runtimePending: true }
     await render()
-    const details = () => container?.querySelector('[role="dialog"][aria-label="Session details"]')?.textContent ?? ''
+    // Details is a popover: open it (pinned, so it stays) before reading it.
+    const details = () => {
+      if (!document.querySelector('[role="dialog"][aria-label="Session details"]'))
+        act(() => container?.querySelector<HTMLButtonElement>('[data-header-details]')?.click())
+      return document.querySelector('[role="dialog"][aria-label="Session details"]')?.textContent ?? ''
+    }
     const effort = () => document.querySelector('select[aria-label="Effort"]')
     const approval = () => document.querySelector('select[aria-label="Approval"]')
     expect(container?.querySelector('[aria-label="Model"]')?.textContent).toBe('By decision')

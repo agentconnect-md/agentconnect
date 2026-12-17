@@ -302,7 +302,9 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       (`role="group"`, as `Select` does), or rows with controls of their own.
       A plain list of actions is a `DropdownMenu`.
     - The caller draws the trigger from `toggle`, `open` and `menuId`, and
-      closes with `close()`; `close(true)` also hands focus back.
+      closes with `close()`; `close(true)` also hands focus back. Pass `open`
+      and `onOpenChange` when something outside opens or closes it, such as
+      a composer that keeps one picker open at a time.
     - It is not modal. It sets no focus trap, and a backdrop takes the press
       that closes it, so nothing under it fires. Moving focus elsewhere does not
       close it. Tab from its last control wraps to its first, and Shift+Tab
@@ -346,6 +348,26 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       other controls in one row (the composer's recipients, the header's agent
       focus), and the chips on an elicitation card, which pick at once or hold
       a pick until Submit.
+
+30. **A page header's hover-or-tap panel is `HeaderPopover`.**
+    `components/ui/HeaderPopover.tsx` holds `useHeaderPopover()`. Hovering
+    with a mouse or focusing the trigger shows the panel, a tap or click pins
+    it, and Escape dismisses it until the pointer and focus have left. Radix
+    Popover places the panel, portals it into `useOverlayRoot()`, and closes it
+    on Escape or a click outside.
+    - Spread the trigger's props from the `trigger` render prop, and put the
+      panel's content in `children`.
+    - Pass `onEnter` to close a sibling header popover, so only one is open at
+      a time; pass `openOnFocus={false}` where only a click should pin it.
+    - The panel never takes focus on its own. It is portaled, so Tab from an
+      open trigger goes to its first control, Shift+Tab from that control back
+      to the trigger, and Tab from the last control on to what follows the
+      trigger. It mounts only while open, so a test opens it before reading
+      it.
+    - Session Details, Requests, the people behind the header faces and
+      artifact Details use it. Do not write another `absolute top-full`
+      panel with a padding bridge, a document `mousedown` listener or an
+      Escape `keydown` listener.
 
 ## Worked example
 

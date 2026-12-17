@@ -1,11 +1,11 @@
 'use client'
 
 // The standalone page's Details popover (artifacts.md §11.3), drawn as a session header's: the session it was created in, who can open it, the revision's time.
-import { useId, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
-import { useHeaderPopover } from '@/components/console/header-popover'
+import { HeaderPopover, useHeaderPopover } from '@/components/ui/HeaderPopover'
 import type { ArtifactDto } from '@/lib/artifact'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
@@ -20,8 +20,7 @@ export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto;
   const access = useAccessLabel(artifact)
   const { agents } = useConsoleData()
   const { orgPath } = useOrgs()
-  const { ref, open, setPresence, toggleTap } = useHeaderPopover()
-  const panelId = useId()
+  const popover = useHeaderPopover()
   const summary = artifact.revisions.find((r) => r.number === revision)
 
   const rows: { key: string; icon: string; label: string; value: ReactNode; title?: string }[] = []
@@ -53,55 +52,30 @@ export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto;
   }
 
   return (
-    // The transparent padding bridges trigger and panel for the hover.
-    <div
-      ref={ref}
-      className="flex flex-none items-center desktop:relative"
-      onMouseEnter={() => setPresence('hovered', true)}
-      onMouseLeave={() => setPresence('hovered', false)}
-      onFocus={() => setPresence('focused', true)}
-      onBlur={(event) => {
-        if (event.currentTarget.contains(event.relatedTarget)) return
-        setPresence('focused', false)
-      }}
+    <HeaderPopover
+      state={popover}
+      ariaLabel={t('detailsTitle')}
+      panelClassName="px-0 py-[5px] desktop:w-max desktop:min-w-[216px]"
+      trigger={(props) => (
+        <button type="button" data-artifact-details="" className={HEADER_ICON_BTN} aria-label={t('details')} {...props}>
+          <Icon name="info" size={15} />
+        </button>
+      )}
     >
-      <button
-        type="button"
-        data-artifact-details=""
-        className={HEADER_ICON_BTN}
-        aria-label={t('details')}
-        aria-haspopup="dialog"
-        aria-controls={panelId}
-        aria-expanded={open}
-        onClick={toggleTap}
-      >
-        <Icon name="info" size={15} />
-      </button>
-      <div
-        id={panelId}
-        role="dialog"
-        aria-label={t('detailsTitle')}
-        className={`absolute top-full right-4 left-4 z-50 pt-[5px] transition-[opacity,visibility] desktop:right-0 desktop:left-auto desktop:w-max ${
-          open ? 'pointer-events-auto visible opacity-100' : 'pointer-events-none invisible opacity-0'
-        }`}
-      >
-        <div className="max-h-[min(340px,60vh)] overflow-auto rounded-[9px] border border-(--border-default) bg-(--surface-card) px-0 py-[5px] shadow-(--shadow-lg) desktop:min-w-[216px]">
-          {rows.map((row) => (
-            <div key={row.key} data-artifact-detail={row.key} className="flex items-center gap-[9px] px-3 py-[5px]">
-              <Icon name={row.icon} size={13} color="var(--text-tertiary)" className="flex-none" />
-              <span className="min-w-0 flex-1 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)">
-                {row.label}
-              </span>
-              <span
-                {...(row.title ? { title: row.title } : {})}
-                className="mono whitespace-nowrap text-[12px] font-semibold text-(--text-primary)"
-              >
-                {row.value}
-              </span>
-            </div>
-          ))}
+      {rows.map((row) => (
+        <div key={row.key} data-artifact-detail={row.key} className="flex items-center gap-[9px] px-3 py-[5px]">
+          <Icon name={row.icon} size={13} color="var(--text-tertiary)" className="flex-none" />
+          <span className="min-w-0 flex-1 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)">
+            {row.label}
+          </span>
+          <span
+            {...(row.title ? { title: row.title } : {})}
+            className="mono whitespace-nowrap text-[12px] font-semibold text-(--text-primary)"
+          >
+            {row.value}
+          </span>
         </div>
-      </div>
-    </div>
+      ))}
+    </HeaderPopover>
   )
 }

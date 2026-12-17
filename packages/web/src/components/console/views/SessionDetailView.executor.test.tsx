@@ -215,7 +215,15 @@ async function render() {
   })
 }
 
-const text = () => container?.textContent ?? ''
+// Details is a popover: open it (pinned, so it stays) before reading it.
+const openDetails = () => {
+  if (document.querySelector('[role="dialog"][aria-label="Session details"]')) return
+  act(() => container?.querySelector<HTMLButtonElement>('[data-header-details]')?.click())
+}
+const text = () => {
+  openDetails()
+  return `${container?.textContent ?? ''}${document.querySelector('[role="dialog"][aria-label="Session details"]')?.textContent ?? ''}`
+}
 
 beforeEach(() => {
   wire.detail = detail({})

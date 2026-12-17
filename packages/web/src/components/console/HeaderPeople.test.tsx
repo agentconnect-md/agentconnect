@@ -56,7 +56,10 @@ function draw(onFocusChange = vi.fn(), agents = [agent('a1', 'deploy-bot')]) {
 }
 
 const trigger = () => container.querySelector<HTMLButtonElement>('[data-header-people]')!
-const dialog = () => container.querySelector('[data-header-people-dialog]')
+// The panel portals out of the header.
+const dialog = () => document.querySelector('[data-header-people-dialog]')
+// A mouse leaving gets a short grace to cross onto the panel.
+const afterGrace = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)))
 
 it('stacks the agent and two faces, and opens the agent, its people and who can see it', () => {
   draw()
@@ -66,7 +69,7 @@ it('stacks the agent and two faces, and opens the agent, its people and who can 
   expect(dialog()?.getAttribute('role')).toBe('dialog')
   expect(dialog()?.textContent).toContain('deploy-bot')
   expect(dialog()?.textContent).toContain('claude-opus · edge-1')
-  expect([...container.querySelectorAll('[data-header-person]')].map((row) => row.textContent)).toEqual([
+  expect([...document.querySelectorAll('[data-header-person]')].map((row) => row.textContent)).toEqual([
     'DRDana Reyes@dana · Slack',
     'SLSam Lin',
     'LPLee Park'
@@ -78,21 +81,27 @@ it('stacks the agent and two faces, and opens the agent, its people and who can 
 it('switches whose workspace the page reads from a row when the session has several agents', () => {
   const onFocusChange = draw(vi.fn(), [agent('a1', 'deploy-bot'), agent('a2', 'review-bot')])
   act(() => trigger().click())
-  expect(container.querySelector('[data-header-people-agent="a1"]')?.getAttribute('aria-pressed')).toBe('true')
-  act(() => container.querySelector<HTMLButtonElement>('[data-header-people-agent="a2"]')!.click())
+  expect(document.querySelector('[data-header-people-agent="a1"]')?.getAttribute('aria-pressed')).toBe('true')
+  act(() => document.querySelector<HTMLButtonElement>('[data-header-people-agent="a2"]')!.click())
   expect(onFocusChange).toHaveBeenCalledWith('a2')
 })
 
-it('closes on Escape and on a click outside', () => {
+it('closes on Escape and on a click outside', async () => {
   draw()
   act(() => trigger().click())
+  expect(dialog()).not.toBeNull()
   act(() => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })
   expect(dialog()).toBeNull()
   act(() => trigger().click())
-  act(() => {
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  expect(dialog()).not.toBeNull()
+  // Radix listens for a press outside a tick after the panel opens, and settles it on the click that follows.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+  await act(async () => {
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    document.body.click()
+    await Promise.resolve()
   })
   expect(dialog()).toBeNull()
 })
@@ -108,20 +117,22 @@ const hover = (type: 'pointerover' | 'pointerout', pointerType = 'mouse') =>
     )
   })
 
-it('opens on hover and closes when the mouse leaves, without a native tooltip', () => {
+it('opens on hover and closes when the mouse leaves, without a native tooltip', async () => {
   draw()
   expect(trigger().hasAttribute('title')).toBe(false)
   hover('pointerover')
   expect(dialog()?.textContent).toContain('deploy-bot')
   hover('pointerout')
+  await afterGrace()
   expect(dialog()).toBeNull()
 })
 
-it('keeps a clicked popover open after the mouse leaves, and a second click closes it', () => {
+it('keeps a clicked popover open after the mouse leaves, and a second click closes it', async () => {
   draw()
   hover('pointerover')
   act(() => trigger().click())
   hover('pointerout')
+  await afterGrace()
   expect(dialog()).not.toBeNull()
   act(() => trigger().click())
   expect(dialog()).toBeNull()

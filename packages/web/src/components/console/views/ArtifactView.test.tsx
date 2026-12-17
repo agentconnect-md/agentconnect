@@ -284,7 +284,10 @@ describe('ArtifactView', () => {
 
   describe('the header, laid out like a session’s (artifacts.md §11.3)', () => {
     const header = () => container.querySelector('[data-artifact-header]')!
-    const detail = (key: string) => container.querySelector(`[data-artifact-detail="${key}"]`)
+    const detail = (key: string) => document.querySelector(`[data-artifact-detail="${key}"]`)
+    // Details is a popover: its rows exist once it is open.
+    const openDetails = async () =>
+      act(async () => header().querySelector<HTMLButtonElement>('[data-artifact-details]')!.click())
 
     it('renames the artifact in place for whoever may rename it', async () => {
       api.updateArtifact.mockReset().mockResolvedValue({ ...ARTIFACT, title: 'Launch notes' })
@@ -326,15 +329,13 @@ describe('ArtifactView', () => {
       })
       await renderView('')
       expect(header().querySelector('[data-header-people]')?.getAttribute('aria-label')).toContain('Atlas')
-      // No info line: the details live in the popover, hidden until Details is hovered, focused or tapped.
-      expect(container.querySelector('[data-artifact-detail="access"]')!.closest('[role="dialog"]')).not.toBeNull()
+      // No info line: the details live in the popover, which opens when Details is hovered, focused or tapped.
       const details = header().querySelector<HTMLButtonElement>('[data-artifact-details]')!
-      const panel = header().querySelector('[role="dialog"]')!
       expect(details.getAttribute('aria-expanded')).toBe('false')
-      expect(panel.classList.contains('invisible')).toBe(true)
-      await act(async () => details.click())
+      expect(detail('access')).toBeNull()
+      await openDetails()
       expect(details.getAttribute('aria-expanded')).toBe('true')
-      expect(panel.classList.contains('visible')).toBe(true)
+      expect(detail('access')!.closest('[role="dialog"]')?.id).toBe(details.getAttribute('aria-controls'))
       expect(detail('access')?.textContent).toContain('Everyone in Acme')
       expect(detail('updated')).not.toBeNull()
       expect(detail('agent')).toBeNull()
@@ -350,6 +351,7 @@ describe('ArtifactView', () => {
         { id: 'share-1', artifactId: ID, kind: 'latest', revision: null, audience: 'public', live: true, legacy: false }
       ])
       await renderView('')
+      await openDetails()
       expect(detail('access')?.textContent).toContain('Anyone with the link')
       expect(detail('access')?.textContent).not.toContain('Private')
       expect(detail('links')).toBeNull()
@@ -357,7 +359,8 @@ describe('ArtifactView', () => {
 
     it('links first in Details to the session it was created in', async () => {
       await renderView('')
-      const rows = [...header().querySelectorAll('[data-artifact-detail]')]
+      await openDetails()
+      const rows = [...document.querySelectorAll('[data-artifact-detail]')]
       expect(rows[0]?.getAttribute('data-artifact-detail')).toBe('origin')
       expect(rows[0]?.textContent).toContain('Created in')
       expect(rows[0]?.querySelector('a')?.getAttribute('href')).toBe('/acme/sessions/session-1')
@@ -366,12 +369,14 @@ describe('ArtifactView', () => {
     it('leaves the session out of Details once it is gone or the person cannot open it', async () => {
       api.getArtifact.mockResolvedValue({ ...ARTIFACT, originSessionVisible: false })
       await renderView('')
+      await openDetails()
       expect(detail('origin')).toBeNull()
       expect(detail('access')).not.toBeNull()
     })
 
     it('names in Details an agent the console does not know, for the revision shown', async () => {
       await renderView('revision=2')
+      await openDetails()
       expect(header().querySelector('[data-header-people]')).toBeNull()
       expect(detail('agent')?.textContent).toContain('Hermes')
     })
@@ -463,7 +468,9 @@ describe('ArtifactView', () => {
   it('opens the revision the URL pins and offers the newer one', async () => {
     await renderView('revision=2')
     expect(api.getArtifactRevision).toHaveBeenCalledWith(ID, 2)
-    expect(container.textContent).toContain('Hermes')
+    // The revision's agent is named in Details.
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-artifact-details]')!.click())
+    expect(document.body.textContent).toContain('Hermes')
     expect(container.textContent).toContain('A newer revision (r3) is available.')
     const latest = [...container.querySelectorAll('button')].find((b) => b.textContent === 'View latest')!
     await act(async () => latest.click())

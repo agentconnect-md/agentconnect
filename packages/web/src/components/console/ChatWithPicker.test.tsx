@@ -70,7 +70,8 @@ const mount = (ui: React.ReactNode) => {
   act(() => root!.render(ui))
   return container
 }
-const q = <T extends Element = HTMLElement>(sel: string) => container!.querySelector<T & HTMLElement>(sel)!
+// The picker portals out of the composer, so look in the whole document.
+const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T & HTMLElement>(sel)!
 const click = (el: HTMLElement) => act(() => el.click())
 const state = () => q('output[data-state]').textContent
 const open = () => click(q('[data-chat-with]'))
@@ -109,7 +110,7 @@ describe('ChatWithPicker', () => {
   it('picks people on its own tab and filters by name or email', () => {
     mount(<Harness />)
     open()
-    click([...container!.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'People')!)
+    click([...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'People')!)
     click(q('[data-picker-person="u-ana"]'))
     expect(state()).toBe('a1|u-ana')
     expect(q('[data-picker-person="u-ana"]').getAttribute('aria-pressed')).toBe('true')
@@ -118,7 +119,7 @@ describe('ChatWithPicker', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'u-sam@')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const shown = [...container!.querySelectorAll('[data-picker-person]')].map((el) =>
+    const shown = [...document.querySelectorAll('[data-picker-person]')].map((el) =>
       el.getAttribute('data-picker-person')
     )
     expect(shown).toEqual(['u-sam'])
@@ -127,7 +128,7 @@ describe('ChatWithPicker', () => {
   it('adds and removes people with the same chips as agents, and always offers Remove for one who cannot stay', () => {
     mount(<Harness initialPeople={['u-noah']} />)
     open()
-    click([...container!.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'People')!)
+    click([...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'People')!)
     click(q('[data-picker-person-add="u-sam"]'))
     expect(state()).toBe('a1|u-noah,u-sam')
     expect(q('[data-picker-person-add="u-sam"]')).toBeNull()
