@@ -130,7 +130,7 @@ describe('MeetingServiceClient against a fake service', () => {
     expect(g.asked).toEqual([{ agentId: AGENT, sessionId: 'session-1', scope: 'use' }])
   })
 
-  it('keeps a token per session and scope until shortly before it expires, and a join token per requester', async () => {
+  it('keeps a token per session and scope until shortly before it expires, and a join token per requester and join', async () => {
     const service = await fakeService()
     let now = T0
     const g = grants(service, () => now)
@@ -141,17 +141,29 @@ describe('MeetingServiceClient against a fake service', () => {
     await client.call(use('session-2'), 'getMeeting', { meetingId: MEETING })
     expect(g.asked).toHaveLength(2)
     const join = (requesterUserId: string): MeetingCallTarget => ({ ...use(), scope: 'join', requesterUserId })
-    await client.call(join('user-a'), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })
-    await client.call(join('user-a'), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })
-    await client.call(join('user-b'), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })
+    const url = 'https://meet.google.com/abc-defg-hij'
+    // The same join asked again shares its token, and so its routing ticket.
+    await client.call(join('user-a'), 'joinMeeting', { url, idempotencyKey: 'join-1' })
+    await client.call(join('user-a'), 'joinMeeting', { url, idempotencyKey: 'join-1' })
+    // Another join, or another person, gets a token and a routing ticket of its own.
+    await client.call(join('user-a'), 'joinMeeting', {
+      url: 'https://meet.google.com/xyz-abcd-efg',
+      idempotencyKey: 'join-2'
+    })
+    await client.call(join('user-b'), 'joinMeeting', { url, idempotencyKey: 'join-1' })
+    // A join without a key gets one, never sharing a token with another call.
+    await client.call(join('user-a'), 'joinMeeting', { url })
     expect(g.asked.slice(2)).toEqual([
       { agentId: AGENT, sessionId: 'session-1', scope: 'join', requesterUserId: 'user-a' },
-      { agentId: AGENT, sessionId: 'session-1', scope: 'join', requesterUserId: 'user-b' }
+      { agentId: AGENT, sessionId: 'session-1', scope: 'join', requesterUserId: 'user-a' },
+      { agentId: AGENT, sessionId: 'session-1', scope: 'join', requesterUserId: 'user-b' },
+      { agentId: AGENT, sessionId: 'session-1', scope: 'join', requesterUserId: 'user-a' }
     ])
+    expect(service.calls.at(-1)?.args).toEqual({ url, idempotencyKey: expect.any(String) })
     now = T0 + 5 * 60_000 - MEETING_TOKEN_RENEW_BEFORE_MS
     await client.call(use(), 'getMeeting', { meetingId: MEETING })
-    expect(g.asked).toHaveLength(5)
-    expect(service.calls.at(-1)?.auth).toBe('Bearer amtk1.token-5.sig')
+    expect(g.asked).toHaveLength(7)
+    expect(service.calls.at(-1)?.auth).toBe('Bearer amtk1.token-7.sig')
   })
 
   it('retries once on unavailable, and reports a second unavailable', async () => {
@@ -247,12 +259,15 @@ describe('the client helpers', () => {
     expect(meetingMcpUrl('https://meetings.example.test/api/').href).toBe('https://meetings.example.test/api/mcp')
   })
 
-  it('never shares a use token with a join token, nor one requester’s join with another’s', () => {
+  it('never shares a use token with a join token, nor one requester’s or one join’s token with another’s', () => {
     const base = use()
     expect(meetingTokenKey(base)).toBe(meetingTokenKey({ ...base, requesterUserId: 'ignored' }))
     expect(meetingTokenKey({ ...base, scope: 'join', requesterUserId: 'a' })).not.toBe(meetingTokenKey(base))
     expect(meetingTokenKey({ ...base, scope: 'join', requesterUserId: 'a' })).not.toBe(
       meetingTokenKey({ ...base, scope: 'join', requesterUserId: 'b' })
+    )
+    expect(meetingTokenKey({ ...base, scope: 'join', requesterUserId: 'a', joinKey: 'j1' })).not.toBe(
+      meetingTokenKey({ ...base, scope: 'join', requesterUserId: 'a', joinKey: 'j2' })
     )
   })
 

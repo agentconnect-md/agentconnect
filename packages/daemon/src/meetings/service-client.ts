@@ -1,4 +1,5 @@
 // The daemon as the meeting service's MCP client (google-meeting-service.md §8.1, §9.1, §9.2): a granted token per session and scope, one call per tool.
+import { randomUUID } from 'node:crypto'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import {
   MeetingToolError,
@@ -22,6 +23,8 @@ export interface MeetingCallTarget {
   sessionId: string
   scope: MeetingTokenScope
   requesterUserId?: string | undefined
+  /** `join` only: the join's idempotency key, since each join's token carries a routing ticket of its own. */
+  joinKey?: string | undefined
 }
 
 /** A refusal the daemon reports: the CP's grant refusal or the service's tool error. */
@@ -48,9 +51,10 @@ type Granted = { ok: true; held: HeldToken } | { ok: false; code: MeetingGrantRe
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-/** The cache key of a token: a join token names its requester, so it is never reused for another person. */
+/** The cache key of a token: a join token names its requester and its join, so it never serves another person or meeting. */
 export function meetingTokenKey(target: MeetingCallTarget): string {
-  return [target.agentId, target.sessionId, target.scope, target.scope === 'join' ? (target.requesterUserId ?? '') : '']
+  const join = target.scope === 'join' ? [target.requesterUserId ?? '', target.joinKey ?? ''] : []
+  return [target.agentId, target.sessionId, target.scope, ...join]
     .map((part) => part.replace(/\u0000/g, ''))
     .join('\u0000')
 }
@@ -87,6 +91,12 @@ export class MeetingServiceClient {
     name: MeetingToolName,
     args: Record<string, unknown>
   ): Promise<MeetingCallOutcome> {
+    // A join with no key of its own gets one, so its token and routing ticket are never another join's.
+    if (target.scope === 'join') {
+      const key = typeof args.idempotencyKey === 'string' ? args.idempotencyKey : randomUUID()
+      target = { ...target, joinKey: key }
+      args = { ...args, idempotencyKey: key }
+    }
     const first = await this.attempt(target, name, args)
     if (first.outcome.ok || first.outcome.code !== 'unavailable') return first.outcome
     // A chat message that may have reached the service is not sent again, so the call never reads it twice.
