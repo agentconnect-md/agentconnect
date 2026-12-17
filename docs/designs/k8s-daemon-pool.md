@@ -611,6 +611,11 @@ share the namespace but carry `agentconnect.md/computer` and never
 `agentconnect.md/agent`, so this sweep never takes them for an agent's pod; the
 Control Plane's pool controller deletes a desktop claim whose Computer is gone.
 
+Meeting pods ([google-meeting-service.md](google-meeting-service.md) §5) make the meeting
+service a second client of sandbox claims. Its scheduler claims them from its own warm pool in the
+same namespace, labelled `agentconnect.md/meeting` and never `agentconnect.md/agent`, so this sweep
+never takes them either; the scheduler releases its own claims and deletes those it finds orphaned.
+
 **It is a CronJob, not a timer.** The deployment runs
 `agentconnect-daemon reconcile --once` on a schedule (every 10 minutes) with
 `concurrencyPolicy: Forbid`: one shot per run, and the cluster — not the daemon

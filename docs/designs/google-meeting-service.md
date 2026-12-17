@@ -1,8 +1,9 @@
 # Google Meeting: a Standalone Meeting Service
 
-**Status:** Draft under review, not built. The decisions of §21 were made by the owner on
-2026-12-17. No question is open; §22 lists what is decided later. Parts that milestone 1 (§20) must
-prove are marked **not proven**.
+**Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
+tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of
+§21 were made by the owner on 2026-12-17. No question is open; §22 lists what is decided later.
+Parts that milestone 1 (§20) must prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
 [meeting-notetaker.md](meeting-notetaker.md); §19 lists what survives from that design and its

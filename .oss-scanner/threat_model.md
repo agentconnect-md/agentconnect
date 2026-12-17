@@ -23,6 +23,7 @@ where, and the agents run code on machines the organization chooses. It is a pnp
 | `web`                                                                                           | Next.js console. A pure client of the CP's REST surface; no server-side secrets.                                                                                                                                            |
 | `protocol`, `message`, `connection`                                                             | The wire contract (zod frames, org-scoping rules in `frame-scope.ts`), pure platform normalization, and the WS primitives shared by the three services.                                                                     |
 | `cli`, `k8s-client`, `object-store`, `observability`, `memory-plugin-mem0`, `activation-policy` | The `agentconnect` bin, the bare-REST Kubernetes client the pool driver uses, the S3 signing and lifecycle-check primitives, OTel bootstrap with span-name hygiene, the Mem0 MCP wrapper, trigger-policy evaluation.        |
+| `meeting-service`                                                                               | Optional install-wide Google Meet service (`google-meeting-service.md`): its own Postgres, a runner endpoint for the browsers it runs in sandbox pods, a scheduler for those pods, and a SAML IdP for its bot accounts.     |
 | `daemon/src/shim/`                                                                              | The in-sandbox shim: the half-trusted process inside a sandbox pod or VM that executes what the daemon asks over a bound channel (`cluster-spawn-and-shim.md`).                                                             |
 
 The ACP adapters (`claude-agent-acp`, `codex-acp`) and the model runtimes are separate projects.
@@ -255,6 +256,29 @@ a finding must show more than that.
     and names are never logged nor put in a runtime's environment; calls are budgeted at 60 a minute,
     have timeouts and a bounded body, and report a closed set of codes. A credential of another
     enterprise gets no answer and the bot falls back.
+16. **Meeting pods and their runner endpoint** (`meeting-service/src/http/runner-routes.ts`,
+    `runner/hub.ts`, `k8s/token-review.ts`, `google-meeting-service.md` §4.3, §5.1, §9.4). A meeting pod
+    runs untrusted Meet pages in Chrome while signed in to a shared bot account, so it is treated as
+    hostile. It lives in the agents namespace under the `restricted` level and default deny; its egress
+    is DNS, `meeting-api`, `meeting-idp`, and the public internet (`pool.egressTo`, private ranges
+    excepted) on 443 and Meet's media ports, never the object store; it holds no signing key,
+    transcription key or object-store credential. Its runners authenticate with the pod's projected
+    token (audience `ac-meeting-service`) through TokenReview and must name a pod the service has
+    claimed (otherwise 4409); a refused token closes with 4401, and a review the cluster cannot answer
+    with 1013. Frames are numbered and must arrive exactly in order; uploads are bounded and written
+    only under the attempt's own prefix. Chrome runs with `--no-sandbox` (a `restricted` pod has no user
+    namespaces), and one pod token covers every slot in the pod, so a page that takes over one browser
+    could speak as a sibling slot: accepted while open in the design's §17, and removed by
+    `browsersPerPod: 1`.
+17. **The meeting IdP** (`meeting-service/src/idp/`, `http/idp-routes.ts`, `google-meeting-service.md`
+    §6, §9.5). Its signature signs a Google sign-in for any account in the bot organizational unit, so a
+    forged or replayed request is the prize. It signs only with a one-use ticket the service issued for
+    that attempt, from that pod's address, for an AuthnRequest from Google's issuer to Google's consumer
+    URL, never twice for one request id; every refusal reads the same and is audited by reason. The
+    signing key is read from a Secret through the API by the IdP's ServiceAccount alone (RBAC `get` on
+    that one name) and never mounted; a principal that may create pods in that namespace could still
+    mount it, an accepted phase-1 risk until the key moves to a KMS. Its TLS certificate is self-signed
+    and pinned by the runner through its SPKI hash.
 
 ## Invariants worth attacking
 
@@ -537,6 +561,11 @@ a finding must show more than that.
   admission (`handlePermissionChoice`); anything else is refused and changes nothing. A tap on a
   settled or unknown card only replaces the card, without asking core.
 
+- **Meeting content rests only in the meeting service** (`google-meeting-service.md` §3.3, §10): the
+  CP keeps no meeting table and carries no meeting content, only a body-free event for the session
+  that started a meeting. Only that owner session may read a meeting, its transcript or its files,
+  and a second session of the same organization learns only `already_joined`. Recordings and
+  transcripts expire after 7 days; a download URL is served by the service, never the object store.
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
   the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token
   signed by the deployment's APNs `.p8` key (`push.apns.p8`); both keys are write-only deployment

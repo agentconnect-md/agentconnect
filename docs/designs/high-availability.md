@@ -86,6 +86,7 @@ does not mean that every authority has a CP-controlled expiry:
 | Identity or secrets provider     | Existing in-memory sessions degrade predictably; new operations return typed failures without leaking credentials |
 | External channel or Git provider | Retries are bounded and idempotent where supported; permanent failure remains observable                          |
 | Slow or disconnected consumer    | Buffers are bounded, backpressure is enforced, and overflow has an explicit outcome                               |
+| Meeting service                  | Live meetings go on in their pods and buffer to disk; new joins and tool calls fail with a typed error            |
 
 The Logto Management API is a hard dependency of first-sight console sign-in
 when its credentials are configured: a CP process admits an OIDC subject it has
@@ -94,6 +95,16 @@ not seen only after Logto confirms a linked social or SSO identity
 check fails, those requests get a `503` and the next request checks again;
 subjects the process already admitted are unaffected, but a restarted or new
 replica cannot admit anyone until the Management API answers.
+
+The meeting service ([google-meeting-service.md §15](google-meeting-service.md#15-availability))
+keeps live meetings independent of every process outside their pod. While `meeting-api` is
+unreachable, a meeting's browser keeps recording and its runner buffers numbered frames and file
+parts, replaying them from the last acknowledged one after it reconnects; silence alone never
+replaces a meeting. A token review the cluster cannot answer closes the runner's socket as
+retryable, not refused. The scheduler is one Lease holder; while it changes hands, pool changes
+and lost-pod handling pause and nothing already in a pod stops. While the Control Plane is down
+no new join is granted, and tool tokens lapse after five minutes; meetings in progress still end
+by their own leave rules.
 
 ## Reliability Requirements
 
