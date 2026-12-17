@@ -267,12 +267,12 @@ export class Meetings {
 
   constructor(private readonly deps: MeetingsDeps) {}
 
-  /** Whether the agent's sessions are offered the tools: the CP serves meetings, its spec has them, and a credential resolved (§5). */
+  /** Whether the agent's sessions are offered the tools: the CP serves meetings, its spec has them, and no answered check found the credential absent (§5). */
   offered(agentId: string): boolean {
     if (!this.deps.served() || !this.deps.spec(agentId)) return false
     const known = this.credentials.get(agentId)
     if (!known || this.deps.now() - known.at > MEETING_CREDENTIAL_TTL_MS) void this.credential(agentId)
-    return known?.present === true
+    return known === undefined || known.present
   }
 
   /** Ask whether the agent's transcription credential resolves, keeping the answer for listing; a failed ask keeps the last one. */

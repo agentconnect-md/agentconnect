@@ -226,7 +226,9 @@ displays it starts, so a start after a crash stops any it left behind.
 
 When the Control Plane advertises `meetings-v1` (§8.1), the agent's Meetings switch is on, a
 join location is set and a transcription credential resolves (D3), the agent's daemon lists
-for the agent's sessions:
+for the agent's sessions the tools below. Until the daemon's first credential check since it
+started has answered, it lists them too, and `joinMeeting` waits for that check and refuses
+without a credential:
 
 - `joinMeeting(url, instructions?)` starts a join and returns a `meetingId` at once.
   `instructions` are this meeting's asks ("focus on the release plan") and go to the notes
