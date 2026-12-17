@@ -195,7 +195,10 @@ export class Finalizer {
       try {
         const { speech, covered } = await this.diarize(meeting, files)
         // A replica that claimed a later try while this one ran wins; this one's work is dropped.
-        if (!(await this.storeFinal(meeting.id, claim, speech, covered))) return false
+        if (!(await this.storeFinal(meeting.id, claim, speech, covered))) {
+          await transcription.credentials.release(meeting.id)
+          return false
+        }
       } catch (error) {
         if (meeting.finalizeAttempts + 1 < FINAL_TRIES) throw error
         // The last try failed: the live text stays as the transcript, and `ready` still goes (§7.2).
