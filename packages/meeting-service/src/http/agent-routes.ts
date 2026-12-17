@@ -93,7 +93,13 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
   http.get(`${FILES_PATH}/:fileId`, async (req, reply) => {
     const { fileId } = req.params as { fileId: string }
     const query = req.query as { exp?: string; sig?: string }
-    const key = deps.secrets.downloadKey()
+    const key = (() => {
+      try {
+        return deps.secrets.downloadKey()
+      } catch {
+        return undefined
+      }
+    })()
     if (!key) return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
     if (!verifyDownload(fileId, query.exp, query.sig, key, deps.clock.now().getTime()))
       return reply.code(403).send({ statusCode: 403, error: 'Forbidden', code: 'bad_signature' })
