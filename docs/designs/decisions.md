@@ -1015,8 +1015,9 @@ error says the requested model does not exist (its `error.code` is
 under the reason, whose own copy stands alone when there is none, and an agent's
 `evaluateDecision` result carries it. A request that carried images keeps the reason
 but drops `detail` with the rest of the body, because either can echo image
-payloads. A verdict keeps `detail` inside its answer record, so it goes with the
-other bodies at retention.
+payloads. Every store keeps `detail` in the payload that retention strips: a
+verdict's answer record, and the detail payload of a model selection, API gate or
+coordinator filter evaluation. An expired row keeps its reason and loses the message.
 
 `detail` and `unknown_model` are newer than the strict evaluation schema. A daemon
 advertises `decision-unavailable-detail-v1`, and the CP sets `unavailableDetail` on

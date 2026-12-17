@@ -1132,7 +1132,7 @@ import {
 } from './session-admission.js'
 import { outOfCredits, turnFailureCodeWithRefusal, turnFailureNotice } from './daemon/turn-failure-notice.js'
 import { DecisionEvaluator, type DecisionEvaluationInput } from './decisions/evaluator.js'
-import { DecisionEvaluationReader } from './decisions/evaluations.js'
+import { DecisionEvaluationReader, unavailableDetailBody } from './decisions/evaluations.js'
 import { DecisionModelEvaluationReader } from './decisions/model-evaluations.js'
 import { DecisionApiGateEvaluationReader, apiGateEvaluationRecord } from './decisions/api-gate-evaluations.js'
 import { backgroundConversationText, intakeEvidenceText, routeSelectionEvidence } from './decisions/evidence.js'
@@ -25925,7 +25925,6 @@ export class Daemon {
           decisionId: record.decisionId,
           outcome: record.selected ? 'selected' : 'fallback',
           reason: record.reason,
-          ...(result?.status === 'unavailable' && result.detail ? { detail: result.detail } : {}),
           target,
           answer: answer
             ? answer.type === 'boolean'
@@ -25947,7 +25946,8 @@ export class Daemon {
           chain: evidence?.chain,
           ...(evidence?.steps ? { steps: evidence.steps } : {}),
           rawRequest: raw(evidence?.rawRequest ?? null),
-          rawResponse: raw(evidence?.rawResponse ?? null)
+          rawResponse: raw(evidence?.rawResponse ?? null),
+          ...unavailableDetailBody(result)
         },
         record.at
       )
