@@ -23,7 +23,7 @@ import { ArtifactForkOf } from './ArtifactForkOf'
 import { RestoreRevision } from './ArtifactRestore'
 import { ArtifactShareDialog, useAccessLabel } from './ArtifactShareDialog'
 import { useArtifactDownload } from './useArtifactDownload'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuRadioGroup, MenuRadioItem } from '@/components/ui/DropdownMenu'
 
 // A framing page's header actions, drawn like the session header's icon buttons.
 const HEADER_ICON_BTN =
@@ -43,54 +43,39 @@ function RevisionMenu({
 }) {
   const t = useTranslations('Artifacts.viewer')
   const format = useFormatter()
-  const [open, setOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setOpen(false))
   return (
-    <div className="relative flex-none">
-      <button
-        type="button"
-        className={quiet ? HEADER_ICON_BTN : 'iconbtn flex-none'}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={t('revisions')}
-        title={t('revision', { number: shown })}
-        onClick={() => setOpen((v) => !v)}
+    <DropdownMenu
+      ariaLabel={t('revisions')}
+      align="end"
+      className="dmenu max-h-[360px] min-w-[260px] overflow-auto"
+      trigger={
+        <button
+          type="button"
+          className={quiet ? HEADER_ICON_BTN : 'iconbtn flex-none'}
+          aria-label={t('revisions')}
+          title={t('revision', { number: shown })}
+        >
+          <Icon name="rotate-ccw-clock" size={15} />
+        </button>
+      }
+    >
+      <MenuRadioGroup
+        value={String(shown)}
+        onValueChange={(value) => Number(value) !== shown && onSelect(Number(value))}
       >
-        <Icon name="rotate-ccw-clock" size={15} />
-      </button>
-      {open && (
-        <>
-          <div onClick={() => setOpen(false)} className="fixed inset-0 z-45" />
-          <div
-            ref={menuRef}
-            role="menu"
-            className="dmenu max-h-[360px] min-w-[260px] overflow-auto max-desktop:right-auto max-desktop:left-0"
-          >
-            {revisions.map((r) => (
-              <button
-                key={r.number}
-                type="button"
-                role="menuitemradio"
-                aria-checked={r.number === shown}
-                className="dmi items-start"
-                onClick={() => {
-                  setOpen(false)
-                  if (r.number !== shown) onSelect(r.number)
-                }}
-              >
-                <span className="min-w-0 flex-1 text-left">
-                  <span className="block">{t('revision', { number: r.number })}</span>
-                  <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-                    {`${format.dateTime(new Date(r.createdAt), { dateStyle: 'medium', timeStyle: 'short' })} · ${r.producedBy.name}`}
-                  </span>
-                </span>
-                {r.number === shown && <Icon name="check" size={14} />}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
+        {revisions.map((r) => (
+          <MenuRadioItem key={r.number} value={String(r.number)} className="dmi items-start">
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block">{t('revision', { number: r.number })}</span>
+              <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+                {`${format.dateTime(new Date(r.createdAt), { dateStyle: 'medium', timeStyle: 'short' })} · ${r.producedBy.name}`}
+              </span>
+            </span>
+            {r.number === shown && <Icon name="check" size={14} />}
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+    </DropdownMenu>
   )
 }
 

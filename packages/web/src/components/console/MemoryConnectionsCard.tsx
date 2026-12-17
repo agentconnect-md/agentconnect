@@ -37,7 +37,7 @@ import {
   type SettingsValues
 } from '@/components/console/memory-config-schema'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 
 type CardTranslator = ReturnType<typeof useTranslations<'Knowledge.memoryConnections'>>
 type DialogTranslator = ReturnType<typeof useTranslations<'Knowledge.memoryConnections.dialog'>>
@@ -385,8 +385,6 @@ function ConnectionRow({
 }) {
   const t = useTranslations('Knowledge.memoryConnections')
   const { orgPath } = useOrgs()
-  const [actionsOpen, setActionsOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setActionsOpen(false))
   const detailId = `memory-connection-${connection.id}`
   const isRemote = installation?.transport === 'streamable-http'
   const location = isRemote
@@ -454,48 +452,33 @@ function ConnectionRow({
                 <Icon name="pencil" size={15} />
               </button>
             )}
-            <div className="relative">
-              <button
-                className="iconbtn"
-                disabled={busy}
-                aria-expanded={actionsOpen}
-                onClick={() => setActionsOpen((value) => !value)}
-                title={t('connectionActions')}
-                aria-label={t('connectionActions')}
-              >
-                <Icon name="ellipsis" size={16} />
-              </button>
-              {actionsOpen && (
+            <DropdownMenu
+              ariaLabel={t('connectionActions')}
+              trigger={
+                <button
+                  className="iconbtn"
+                  disabled={busy}
+                  title={t('connectionActions')}
+                  aria-label={t('connectionActions')}
+                >
+                  <Icon name="ellipsis" size={16} />
+                </button>
+              }
+            >
+              {isRemote && (
                 <>
-                  <div onClick={() => setActionsOpen(false)} className="fixed inset-0 z-[45]" />
-                  <div ref={menuRef} className="dmenu" onClick={(event) => event.stopPropagation()}>
-                    {isRemote && (
-                      <button
-                        className="dmi"
-                        onClick={() => {
-                          setActionsOpen(false)
-                          onRotate()
-                        }}
-                      >
-                        <Icon name="key-round" size={15} />
-                        {t('rotateAccessKey')}
-                      </button>
-                    )}
-                    {isRemote && <div className="dmsep" />}
-                    <button
-                      className="dmi danger"
-                      onClick={() => {
-                        setActionsOpen(false)
-                        onDelete()
-                      }}
-                    >
-                      <Icon name="trash" size={15} />
-                      {t('deleteConnection')}
-                    </button>
-                  </div>
+                  <MenuItem onSelect={onRotate}>
+                    <Icon name="key-round" size={15} />
+                    {t('rotateAccessKey')}
+                  </MenuItem>
+                  <MenuSeparator />
                 </>
               )}
-            </div>
+              <MenuItem danger onSelect={onDelete}>
+                <Icon name="trash" size={15} />
+                {t('deleteConnection')}
+              </MenuItem>
+            </DropdownMenu>
           </div>
         )}
       </div>

@@ -475,7 +475,7 @@ describe('ArtifactView', () => {
     const menuButton = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
     expect(menuButton.title).toBe('Revision 3')
     await act(async () => menuButton.click())
-    const items = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
     expect(items.map((i) => i.textContent)).toEqual([
       expect.stringContaining('Revision 3'),
       expect.stringContaining('Revision 2')

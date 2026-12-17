@@ -104,7 +104,7 @@ describe.each([false, true])('daemon reconnect permission (mobile: %s)', (mobile
     if (!mobile) {
       await act(async () => host.querySelector<HTMLButtonElement>('button[title="Daemon actions"]')!.click())
     }
-    const reconnect = Array.from(host.querySelectorAll('button')).find(
+    const reconnect = Array.from(document.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === 'Reconnect'
     )
     expect(Boolean(reconnect)).toBe(allowed)

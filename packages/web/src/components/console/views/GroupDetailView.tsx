@@ -42,7 +42,7 @@ import {
   strategyMembers
 } from '@/lib/execution-strategy'
 import { useOrgs } from '@/lib/org-context'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem } from '@/components/ui/DropdownMenu'
 
 export default function GroupDetailView() {
   const t = useTranslations('Daemons.groupDetail')
@@ -53,8 +53,6 @@ export default function GroupDetailView() {
   const router = useRouter()
   const { daemons, agents, agentsLoading, daemonsLoading, memberSets, memberSetsLoading } = useConsoleData()
   const { openModal } = useModal()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const [runtimeTab, setRuntimeTab] = useState<string>(HOST_STRATEGY)
   const [showHostMissing, setShowHostMissing] = useState(false)
 
@@ -191,34 +189,19 @@ export default function GroupDetailView() {
               {t('editGroup')}
             </Button>
             {/* Removal lives here too: the list card's menu is desktop-only, so this is the only path below 769px. */}
-            <div className="relative flex-none">
-              <button
-                className="iconbtn"
-                aria-label={t('groupActions')}
-                title={t('groupActions')}
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((v) => !v)}
-              >
-                <Icon name="ellipsis" size={16} />
-              </button>
-              {menuOpen && (
-                <>
-                  <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-                  <div ref={menuRef} className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      className="dmi danger"
-                      onClick={() => {
-                        setMenuOpen(false)
-                        openModal('deleteGroup', group)
-                      }}
-                    >
-                      <Icon name="trash" size={15} />
-                      {t('removeGroup')}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            <DropdownMenu
+              ariaLabel={t('groupActions')}
+              trigger={
+                <button className="iconbtn flex-none" aria-label={t('groupActions')} title={t('groupActions')}>
+                  <Icon name="ellipsis" size={16} />
+                </button>
+              }
+            >
+              <MenuItem danger onSelect={() => openModal('deleteGroup', group)}>
+                <Icon name="trash" size={15} />
+                {t('removeGroup')}
+              </MenuItem>
+            </DropdownMenu>
           </>
         )}
       </div>

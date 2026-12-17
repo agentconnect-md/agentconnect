@@ -279,7 +279,7 @@ import type { FmtStep } from '@/components/console/transcript-steps'
 import { buildTurns, turnTimeMs, type SessionParticipant, type Turn } from '@/components/console/session-turns'
 import { BotTurnView, UserTurnView, lastSpokenSentence } from '@/components/console/TurnViews'
 import { isImeKey } from '@/lib/ime'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem } from '@/components/ui/DropdownMenu'
 import { EditableTitle } from '@/components/console/EditableTitle'
 import { useSessionRename } from '@/components/console/useSessionRename'
 type ComposerMenuKey = 'permission' | 'model' | 'effort' | 'addAgent'
@@ -1185,7 +1185,6 @@ export default function SessionDetailView() {
   const [imageError, setImageError] = useState<string | null>(null)
   const [fillOpenError, setFillOpenError] = useState<string | null>(null)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
-  const attachMenuRef = useMenuKeys(() => setAttachMenuOpen(false))
   const [composerMenuOpen, setComposerMenuOpen] = useState<ComposerMenuKey | null>(null)
   // Mirrors ComposerTextarea's mention.joining (isolated from this component
   // to keep typing cheap) — true while a picked @mention's mid-conversation
@@ -4922,49 +4921,35 @@ export default function SessionDetailView() {
                 />
                 <div className="relative flex items-end gap-[6px] pr-[9px] pb-[9px] pl-[10px]">
                   {attachmentsEnabled && (
-                    <div className="relative flex-none self-start">
-                      <button
-                        type="button"
-                        className={COMPOSER_TOOL}
-                        aria-label={t('attachFile')}
-                        aria-haspopup="menu"
-                        aria-expanded={attachMenuOpen}
-                        title={t('attachFile')}
-                        disabled={imagePreparing}
-                        onClick={() => {
-                          setComposerMenuOpen(null)
-                          setAttachMenuOpen((open) => !open)
+                    <div className="flex-none self-start">
+                      <DropdownMenu
+                        open={attachMenuOpen}
+                        onOpenChange={(open) => {
+                          if (open) setComposerMenuOpen(null)
+                          setAttachMenuOpen(open)
                         }}
-                      >
-                        {imagePreparing ? <Spinner size={14} /> : <Icon name="paperclip" size={15} />}
-                      </button>
-                      {attachMenuOpen && (
-                        <>
-                          <div
-                            aria-hidden="true"
-                            className="fixed inset-0 z-40"
-                            onClick={() => setAttachMenuOpen(false)}
-                          ></div>
-                          <div
-                            ref={attachMenuRef}
-                            role="menu"
-                            className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[166px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
+                        side="top"
+                        align="start"
+                        sideOffset={8}
+                        ariaLabel={t('attachFile')}
+                        className="z-50 w-[166px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
+                        trigger={
+                          <button
+                            type="button"
+                            className={COMPOSER_TOOL}
+                            aria-label={t('attachFile')}
+                            title={t('attachFile')}
+                            disabled={imagePreparing}
                           >
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="fopt"
-                              onClick={() => {
-                                setAttachMenuOpen(false)
-                                imageInputRef.current?.click()
-                              }}
-                            >
-                              <Icon name="paperclip" size={16} color="var(--text-secondary)" />
-                              {filesEnabled ? t('addFiles') : t('addImages')}
-                            </button>
-                          </div>
-                        </>
-                      )}
+                            {imagePreparing ? <Spinner size={14} /> : <Icon name="paperclip" size={15} />}
+                          </button>
+                        }
+                      >
+                        <MenuItem className="fopt" onSelect={() => imageInputRef.current?.click()}>
+                          <Icon name="paperclip" size={16} color="var(--text-secondary)" />
+                          {filesEnabled ? t('addFiles') : t('addImages')}
+                        </MenuItem>
+                      </DropdownMenu>
                     </div>
                   )}
                   {/* Keep single-agent controls on one line on mobile and let multi-agent rosters wrap. */}

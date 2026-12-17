@@ -3,7 +3,7 @@
 import { useLocale, useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useTransition } from 'react'
-import { MenuSubmenu } from '@/components/MenuSubmenu'
+import { MenuSubmenu } from '@/components/ui/MenuSubmenu'
 import { setLocale } from '@/i18n/actions'
 import { isLocale, LOCALES, localeList } from '@/i18n/config'
 
@@ -64,8 +64,8 @@ export default function LanguageSwitcher({
   )
 }
 
-/** The account menu's Language row: the locale list as a flyout submenu. */
-export function LanguageSubmenu({ onPicked }: { onPicked?: () => void }) {
+/** The account menu's Language row: the locale list as a flyout submenu of an open `DropdownMenu`. */
+export function LanguageSubmenu() {
   const t = useTranslations('Common')
   const { locale, pending, switchTo } = useLocaleSwitch()
 
@@ -79,7 +79,6 @@ export function LanguageSubmenu({ onPicked }: { onPicked?: () => void }) {
       value={locale}
       disabled={pending}
       onSelect={switchTo}
-      onPicked={onPicked}
     />
   )
 }

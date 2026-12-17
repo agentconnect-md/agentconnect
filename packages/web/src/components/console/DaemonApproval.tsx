@@ -4,6 +4,7 @@ import { creatorLabel } from '@/lib/api'
 import { useProfile } from '@/lib/profile'
 import { useConsoleData } from '@/lib/data-context'
 import { Button } from '@/components/ui'
+import { MenuItem } from '@/components/ui/DropdownMenu'
 import { useModal } from './ModalProvider'
 
 export function DaemonApprovalCount() {
@@ -33,15 +34,25 @@ export function DaemonApprovalBadge({ daemon }: { daemon: DaemonRow }) {
   )
 }
 
-export function DaemonApprovalAction({ daemon, menu = false }: { daemon: DaemonRow; menu?: boolean }) {
+/** `menu` renders an item of the open `DropdownMenu`; `row` the same look as a plain button, outside any menu. */
+export function DaemonApprovalAction({
+  daemon,
+  menu = false,
+  row = false
+}: {
+  daemon: DaemonRow
+  menu?: boolean
+  row?: boolean
+}) {
   const t = useTranslations('Daemons.approval')
   const { openModal } = useModal()
   if (!daemon.canManageApproval || !daemon.approval) return null
   const revoke = daemon.approval.status === 'approved'
-  if (revoke && !menu) return null
+  if (revoke && !menu && !row) return null
   const label = revoke ? 'revoke' : daemon.approval.status === 'revoked' ? 'approveAgain' : 'review'
   const open = () => openModal(revoke ? 'revokeDaemon' : 'approveDaemon', daemon)
-  return menu ? (
+  if (menu) return <MenuItem onSelect={open}>{t(label)}</MenuItem>
+  return row ? (
     <button className="dmi" onClick={open}>
       {t(label)}
     </button>

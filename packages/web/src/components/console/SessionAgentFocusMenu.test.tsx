@@ -41,14 +41,14 @@ describe('SessionAgentFocusMenu', () => {
     expect(trigger.textContent).toContain('deploy-bot+1')
 
     await act(async () => trigger.click())
-    expect(container.querySelector('[role="menu"]')?.textContent).toContain('Focus')
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('Focus')
 
-    const review = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((button) =>
+    const review = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((button) =>
       button.textContent?.includes('review-bot')
     )!
     await act(async () => review.click())
 
-    expect(container.querySelector('[role="menu"]')).toBeNull()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(trigger.textContent).toContain('review-bot+1')
   })
 })

@@ -31,7 +31,7 @@ import { ComputerAgentAccessCard } from '@/components/console/ComputerAgentAcces
 import { ComputerViewerCard, shownDesktop } from '@/components/console/ComputerViewer'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 
 type Confirm = 'revoke' | 'delete' | 'reset' | null
 
@@ -100,8 +100,6 @@ function ComputerDetail({
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const [editingVisibility, setEditingVisibility] = useState(false)
   const showActivity = computer.canEditPolicy
   const asked = search?.get('tab')
@@ -137,11 +135,6 @@ function ComputerDetail({
       setBusy(false)
     }
   }
-  const pick = (action: () => void) => () => {
-    setMenuOpen(false)
-    action()
-  }
-
   const seen = computer.lastSeenAt ? ago(computer.lastSeenAt) : t('never')
   const desktop = shownDesktop(computer, chosenDesktop)
   const agentDesktop = computer.desktops?.find((candidate) => candidate.id === desktop)
@@ -273,59 +266,42 @@ function ComputerDetail({
             </span>
           )}
           {(computer.canEdit || canReset) && (
-            <div className="relative">
-              <button
-                type="button"
-                className="iconbtn"
-                aria-label={t('actions.more')}
-                title={t('actions.more')}
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((v) => !v)}
-              >
-                <Icon name="ellipsis" size={16} />
-              </button>
-              {menuOpen && (
+            <DropdownMenu
+              ariaLabel={t('actions.more')}
+              trigger={
+                <button type="button" className="iconbtn" aria-label={t('actions.more')} title={t('actions.more')}>
+                  <Icon name="ellipsis" size={16} />
+                </button>
+              }
+            >
+              {canReset && (
                 <>
-                  <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-                  <div ref={menuRef} className="dmenu right-0" role="menu" onClick={(e) => e.stopPropagation()}>
-                    {canReset && (
-                      <>
-                        <button role="menuitem" className="dmi" onClick={pick(() => setConfirm('reset'))}>
-                          <Icon name="rotate-ccw" size={15} />
-                          {t('pool.reset')}
-                        </button>
-                        {computer.canEdit && <div className="dmsep" />}
-                      </>
-                    )}
-                    {canStop && (
-                      <button
-                        role="menuitem"
-                        className="dmi danger"
-                        disabled={busy}
-                        title={t('actions.disableHint')}
-                        onClick={pick(stop)}
-                      >
-                        <Icon name="octagon-x" size={15} />
-                        {t('actions.disable')}
-                      </button>
-                    )}
-                    {computer.canEdit && !revoked && (
-                      <button role="menuitem" className="dmi danger" onClick={pick(() => setConfirm('revoke'))}>
-                        <Icon name="shield-off" size={15} />
-                        {t('actions.revoke')}
-                      </button>
-                    )}
-                    {computer.canEdit && (
-                      <button role="menuitem" className="dmi danger" onClick={pick(() => setConfirm('delete'))}>
-                        <Icon name="trash" size={15} />
-                        {t('actions.delete')}
-                      </button>
-                    )}
-                  </div>
+                  <MenuItem onSelect={() => setConfirm('reset')}>
+                    <Icon name="rotate-ccw" size={15} />
+                    {t('pool.reset')}
+                  </MenuItem>
+                  {computer.canEdit && <MenuSeparator />}
                 </>
               )}
-            </div>
+              {canStop && (
+                <MenuItem danger disabled={busy} title={t('actions.disableHint')} onSelect={stop}>
+                  <Icon name="octagon-x" size={15} />
+                  {t('actions.disable')}
+                </MenuItem>
+              )}
+              {computer.canEdit && !revoked && (
+                <MenuItem danger onSelect={() => setConfirm('revoke')}>
+                  <Icon name="shield-off" size={15} />
+                  {t('actions.revoke')}
+                </MenuItem>
+              )}
+              {computer.canEdit && (
+                <MenuItem danger onSelect={() => setConfirm('delete')}>
+                  <Icon name="trash" size={15} />
+                  {t('actions.delete')}
+                </MenuItem>
+              )}
+            </DropdownMenu>
           )}
         </div>
       </div>
