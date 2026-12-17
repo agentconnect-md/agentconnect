@@ -77,7 +77,6 @@ export function meetingIntegrationRoutes(deps: HttpDeps) {
         if (!integration) return notEnabled(reply)
         if (denyNonOwner(req, reply)) return reply
         const orgId = orgOf(req)
-        const before = await integration.get(orgId)
         const result = await integration.set(orgId, {
           enabled: req.body.enabled,
           userId: req.orgCtx!.userId,
@@ -92,9 +91,9 @@ export function meetingIntegrationRoutes(deps: HttpDeps) {
             code: MEETING_NOTICE_REQUIRED
           })
         }
-        // The switch rides the spec, so joinMeeting comes and goes with it; a missed daemon repairs from its roster.
-        if ((before?.enabled === true) !== result.enabled) {
-          const agents = (await deps.repos.agent.list(orgId)).filter((agent) => agent.meetings?.enabled === true)
+        // The write bumped these agents' revisions; a daemon this misses repairs from its roster.
+        if (result.agentIds.length > 0) {
+          const agents = (await deps.repos.agent.list(orgId)).filter((agent) => result.agentIds.includes(agent.id))
           await Promise.all(
             agents.map((agent) =>
               deps.agentDelivery.upsert(agent, (err, daemonId) =>
@@ -103,7 +102,7 @@ export function meetingIntegrationRoutes(deps: HttpDeps) {
             )
           )
         }
-        return dtoOf(result, true)
+        return dtoOf(result.record, true)
       }
     )
   }

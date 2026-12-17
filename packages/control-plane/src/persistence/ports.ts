@@ -3987,13 +3987,19 @@ export interface MeetingIntegrationRecord {
   noticeAcceptedAt: Date | null
 }
 
+/** A switch write: the row after it, and the agents whose config revision it bumped because their spec follows the switch. */
+export interface MeetingIntegrationChange {
+  record: MeetingIntegrationRecord
+  agentIds: string[]
+}
+
 export interface MeetingIntegrationRepo {
   get(orgId: string): Promise<MeetingIntegrationRecord | null>
   /** Turn the switch; turning it on needs the notice accepted before or by this write, else `notice_required` and nothing changes. */
   set(
     orgId: string,
     input: { enabled: boolean; userId: string; acceptNotice: boolean; now: Date }
-  ): Promise<MeetingIntegrationRecord | 'notice_required'>
+  ): Promise<MeetingIntegrationChange | 'notice_required'>
 }
 
 export interface OrgSessionPolicyRepo {

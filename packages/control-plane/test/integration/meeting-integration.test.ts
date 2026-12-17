@@ -102,17 +102,27 @@ describe('the Google Meeting integration (google-meeting-service.md §14)', () =
     await seedAgent(prisma, offAgent, { daemonId: DAEMON, name: 'meet-off' })
     const { app, spy } = appWith({ service: true })
 
+    const revision = async (id: string) =>
+      (await prisma.agent.findUniqueOrThrow({ where: { id }, select: { configRevision: true } })).configRevision
+    const start = await revision(agentId)
+    const offStart = await revision(offAgent)
+
     await put(app, { enabled: true, acceptNotice: true })
     expect(spy.specOf(agentId)?.meetings).toMatchObject({ location: { kind: 'daemon' }, displayName: 'meet-on' })
-    // An agent with its own switch off is not touched.
+    // Each toggle ships the changed spec at a new revision, or a daemon would refuse it at the old one.
+    expect(spy.specOf(agentId)?.configRevision).toBe(String(start + 1n))
+    // An agent with its own switch off is neither bumped nor sent anything.
     expect(spy.specOf(offAgent)).toBeUndefined()
+    expect(await revision(offAgent)).toBe(offStart)
 
     await put(app, { enabled: false })
     expect(spy.specOf(agentId)?.meetings).toBeNull()
+    expect(spy.specOf(agentId)?.configRevision).toBe(String(start + 2n))
 
     // Writing the same state again sends nothing.
     const sent = spy.upserts.length
     await put(app, { enabled: false })
     expect(spy.upserts).toHaveLength(sent)
+    expect(await revision(agentId)).toBe(start + 2n)
   })
 })
