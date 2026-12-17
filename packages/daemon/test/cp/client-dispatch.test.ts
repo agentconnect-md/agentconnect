@@ -249,7 +249,8 @@ describe('CpClient dispatch', () => {
         payload: {
           providers: [
             { id: 'typesafe', cloudAvailable: false },
-            { id: 'openai', cloudAvailable: false, models: [{ id: 'gpt-6-luna' }] }
+            { id: 'openai', cloudAvailable: false, models: [{ id: 'gpt-6-luna' }] },
+            { id: 'openrouter', cloudAvailable: false }
           ]
         }
       })
