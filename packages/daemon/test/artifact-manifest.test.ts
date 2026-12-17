@@ -171,6 +171,23 @@ describe('buildArtifactManifest with recordings (google-meeting-service.md §7.3
     await expect(withRecordings(many, ['audio-1.ogg'])).rejects.toThrow(/more than 200 files/)
   })
 
+  it('keeps a base revision’s recordings that are still audio beside a document, and quietly drops the rest', async () => {
+    const root = { 'notes.md': doc, 'audio-1.ogg': 'a', 'clip.mp4': 'v', 'cover.png': 'p' }
+    const kept = ['audio-1.ogg', 'clip.mp4', 'gone.ogg', 'notes.md']
+    const roles = async (entry: string) =>
+      (
+        await buildArtifactManifest(fakeTree(root), { label: 'out', entry, maxFileBytes: 100, keptRecordings: kept })
+      ).manifest.files.map((f) => [f.path, f.role])
+    expect(await roles('notes.md')).toEqual([
+      ['audio-1.ogg', 'recording'],
+      ['clip.mp4', undefined],
+      ['cover.png', undefined],
+      ['notes.md', undefined]
+    ])
+    // An entry that cannot link to them keeps none, and refuses nothing.
+    expect((await roles('cover.png')).every(([, role]) => role === undefined)).toBe(true)
+  })
+
   it('holds a recording to the per-file transfer cap', async () => {
     await expect(
       withRecordings({ 'notes.md': doc, 'audio-1.ogg': 'x'.repeat(50) }, ['audio-1.ogg'], { maxRecordingBytes: 10 })

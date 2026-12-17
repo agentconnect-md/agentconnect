@@ -720,6 +720,115 @@ describe('publishArtifact with an agent’s recordings (google-meeting-service.m
   })
 })
 
+describe('fetching and publishing again keeps an artifact’s recordings (google-meeting-service.md §7.3)', () => {
+  const NOTES = '# Planning\n\n[Part 1](audio-1.ogg)\n'
+  const AUDIO = 'OggS part one'
+  const baseManifest = {
+    entry: 'notes.md',
+    files: [
+      {
+        path: 'audio-1.ogg',
+        sha256: sha(AUDIO),
+        bytes: AUDIO.length,
+        mediaType: 'audio/ogg',
+        role: 'recording' as const
+      },
+      { path: 'notes.md', sha256: sha(NOTES), bytes: NOTES.length, mediaType: 'text/markdown' }
+    ]
+  }
+  const revision = {
+    artifactId: ARTIFACT,
+    revision: 2,
+    title: 'Planning',
+    manifest: baseManifest,
+    downloads: ['audio-1.ogg', 'notes.md'].map((path) => ({ path, url: `https://store.example.test/${path}` })),
+    expiresAt: 0
+  }
+  const update = { path: 'files:outputs/planning', entry: 'notes.md', artifactId: ARTIFACT, baseRevision: 2 }
+
+  function roundTrip(recordingsServed: boolean, tree: FakeNode = { 'notes.md': NOTES, 'audio-1.ogg': AUDIO }) {
+    const written = new Map<string, string>()
+    const asked: (number | undefined)[] = []
+    const h = harness(tree, {
+      recordingsServed: () => recordingsServed,
+      fetch: async (req) => {
+        asked.push(req.revision)
+        return revision
+      },
+      download: async (url) => Buffer.from(url.endsWith('notes.md') ? NOTES : AUDIO),
+      writeOutputs: async (_ctx, dirName, fill) => {
+        await fill(async (path, bytes) => void written.set(path, bytes.toString()))
+        return { ok: true, path: `/session/files/outputs/${dirName}`, name: `files:outputs/${dirName}` }
+      }
+    })
+    return { ...h, written, asked }
+  }
+
+  it('downloads the recordings beside the document, and an update of that copy keeps them as recordings', async () => {
+    const h = roundTrip(true)
+    const got = (await fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)) as {
+      files: number
+      recordings: string[]
+      notice: string
+    }
+    expect([...h.written.keys()].sort()).toEqual(['audio-1.ogg', 'notes.md'])
+    expect(got).toMatchObject({ files: 2, recordings: ['audio-1.ogg'] })
+    expect(got.notice).toMatch(/"audio-1.ogg" came along.*keeps them as recordings; .*never embed them/)
+
+    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
+    // The base revision is read for its recordings; no `recordings` argument is needed.
+    expect(h.asked).toEqual([undefined, 2])
+    expect(h.begins[0]!.manifest.files).toEqual([
+      { path: 'audio-1.ogg', sha256: sha(AUDIO), bytes: AUDIO.length, mediaType: 'audio/ogg', role: 'recording' },
+      expect.objectContaining({ path: 'notes.md', mediaType: 'text/markdown' })
+    ])
+    expect(h.begins[0]!.manifest.files[1]).not.toHaveProperty('role')
+    expect(result.notice).toBeUndefined()
+  })
+
+  it('says so when an update leaves its base revision’s recordings out', async () => {
+    const h = roundTrip(true, { 'notes.md': NOTES })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
+    expect(result.notice).toMatch(
+      /does not have the meeting recordings "audio-1.ogg" of the revision it builds on; they stay only in older revisions, which expire\. If they should stay, put them back/
+    )
+  })
+
+  it('toward a CP without artifact-recordings-v1, downloads none, marks none, and says the copy will not have them', async () => {
+    const h = roundTrip(false, { 'notes.md': NOTES })
+    const got = (await fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)) as {
+      files: number
+      notice: string
+    }
+    expect([...h.written.keys()]).toEqual(['notes.md'])
+    expect(got).not.toHaveProperty('recordings')
+    expect(got.files).toBe(1)
+    expect(got.notice).toMatch(/"audio-1.ogg" were not downloaded: .*will not have them\. Tell the person/)
+
+    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
+    expect(h.begins[0]!.manifest.files.some((file) => file.role === 'recording')).toBe(false)
+    expect(result.notice).toMatch(/Recordings cannot be published again here, so tell the person/)
+  })
+
+  it('keeps a notes run on its own files, whatever the CP serves', async () => {
+    const h = roundTrip(true)
+    const got = (await fetchArtifact(ctx('notes:run-1'), { artifactId: ARTIFACT }, h.deps)) as object
+    expect([...h.written.keys()]).toEqual(['notes.md'])
+    expect(got).not.toHaveProperty('notice')
+    expect(got).not.toHaveProperty('recordings')
+  })
+
+  it('publishes an update as before when the base revision cannot be read', async () => {
+    const h = roundTrip(true)
+    h.port.fetch = async () => {
+      throw new WireError('NOT_FOUND', 'gone', false, { reason: 'not-found' })
+    }
+    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
+    expect(h.begins[0]!.manifest.files.some((file) => file.role === 'recording')).toBe(false)
+    expect(result.notice).toBeUndefined()
+  })
+})
+
 describe('publishArtifact base revision', () => {
   const STALE = {
     reason: 'stale-base',
