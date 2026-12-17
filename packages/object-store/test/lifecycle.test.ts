@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  evaluatePrefixExpiration,
   evaluateSourceCacheLifecycle,
   multipartAbortLifecycleRule,
   SOURCE_CACHE_LIFECYCLE_DAYS,
@@ -219,5 +220,34 @@ describe('Source Cache lifecycle evaluation', () => {
       )
     ).toBe(2)
     expect(at(unreferenced)).toBeUndefined()
+  })
+})
+
+describe('a prefix expiration (google-meeting-service.md §10.4)', () => {
+  const plain = (opts: { prefix: string; days: number; status?: string; size?: boolean }) =>
+    `<Rule><ID>p</ID><Filter>${opts.size ? `<And><Prefix>${opts.prefix}</Prefix><ObjectSizeGreaterThan>10</ObjectSizeGreaterThan></And>` : `<Prefix>${opts.prefix}</Prefix>`}</Filter><Status>${opts.status ?? 'Enabled'}</Status><Expiration><Days>${opts.days}</Days></Expiration></Rule>`
+
+  it('counts a rule at or above the prefix, and the shortest of several', () => {
+    expect(evaluatePrefixExpiration(config(plain({ prefix: 'meetings/', days: 8 })), 'meetings/')).toEqual({
+      days: 8,
+      shortestDays: 8
+    })
+    expect(
+      evaluatePrefixExpiration(config(plain({ prefix: '', days: 30 }), plain({ prefix: 'meet', days: 9 })), 'meetings/')
+    ).toEqual({ days: 9, shortestDays: 9 })
+  })
+
+  it('ignores disabled and tagged rules, and one for another prefix', () => {
+    const xml = config(
+      plain({ prefix: 'meetings/', days: 8, status: 'Disabled' }),
+      tagRule('pending', 2),
+      plain({ prefix: 'artifacts/', days: 1 })
+    )
+    expect(evaluatePrefixExpiration(xml, 'meetings/')).toEqual({ days: undefined, shortestDays: undefined })
+  })
+
+  it('reports a narrower or size-filtered rule only as the shortest', () => {
+    const xml = config(plain({ prefix: 'meetings/org/', days: 3 }), plain({ prefix: 'meetings/', days: 2, size: true }))
+    expect(evaluatePrefixExpiration(xml, 'meetings/')).toEqual({ days: undefined, shortestDays: 2 })
   })
 })

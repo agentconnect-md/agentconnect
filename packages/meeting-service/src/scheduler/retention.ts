@@ -1,0 +1,180 @@
+// Retention and cleanup (google-meeting-service.md §10.4): content past its expiry, old tickets, audit, history and usage.
+import { evaluatePrefixExpiration } from '@agentconnect.md/object-store'
+import type { Clock } from '../clock.js'
+import { errorName } from '../errors.js'
+import type { ObjectStore } from '../files/object-store.js'
+import { Recordings } from '../files/recordings.js'
+import type { PrismaClient } from '../persistence/prisma.js'
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+
+/** How often each job runs (§10.4). */
+export const RETENTION_EVERY_MS = HOUR_MS
+export const TICKETS_EVERY_MS = 10 * 60_000
+export const DAILY_EVERY_MS = DAY_MS
+/** A ticket is deleted an hour after it expired. */
+export const TICKET_KEEP_MS = HOUR_MS
+/** A purged meeting's row and history stay this long (§3.3). */
+export const PURGED_ROW_KEEP_DAYS = 90
+/** A usage row stays a year (§10.4). */
+export const USAGE_KEEP_DAYS = 365
+/** Meetings purged per run at most, so one run cannot hold the leader for long. */
+export const PURGE_MAX_PER_RUN = 200
+/** An expired meeting still holding content this long past its expiry is the "retention not finishing" alert (§16). */
+export const RETENTION_BEHIND_MS = DAY_MS
+
+export interface RetentionOptions {
+  retentionDays: number
+  auditRetentionDays: number
+  /** MEETING_S3_PREFIX, for the bucket lifecycle check. */
+  prefix: string
+}
+
+/** The cut-off times of each job at `now`: rows older than a cut-off go. */
+export function cutoffs(now: Date, options: Pick<RetentionOptions, 'auditRetentionDays'>) {
+  const t = now.getTime()
+  return {
+    tickets: new Date(t - TICKET_KEEP_MS),
+    audit: new Date(t - options.auditRetentionDays * DAY_MS),
+    purgedRows: new Date(t - PURGED_ROW_KEEP_DAYS * DAY_MS),
+    usage: new Date(t - USAGE_KEEP_DAYS * DAY_MS),
+    behind: new Date(t - RETENTION_BEHIND_MS)
+  }
+}
+
+/** Whether a job last run at `last` is due at `now`; one never run is due at once. */
+export const due = (last: number | undefined, every: number, now: Date): boolean =>
+  last === undefined || now.getTime() - last >= every
+
+export type LifecycleVerdict =
+  | { ok: true; days: number }
+  | {
+      ok: false
+      level: 'error' | 'warn'
+      problem: 'unreadable' | 'missing' | 'too_short' | 'too_long'
+      days?: number
+      want: number
+    }
+
+/** Judges the bucket's rules against the backstop of retention plus one day (§10.4); `xml` null means the bucket has none. */
+export function judgeLifecycle(xml: string | null, prefix: string, retentionDays: number): LifecycleVerdict {
+  const want = retentionDays + 1
+  const { days, shortestDays } =
+    xml === null ? { days: undefined, shortestDays: undefined } : evaluatePrefixExpiration(xml, prefix)
+  // A rule shorter than the backstop deletes content agents may still read.
+  if (shortestDays !== undefined && shortestDays < want)
+    return { ok: false, level: 'error', problem: 'too_short', days: shortestDays, want }
+  if (days === undefined) return { ok: false, level: 'error', problem: 'missing', want }
+  if (days > want) return { ok: false, level: 'warn', problem: 'too_long', days, want }
+  return { ok: true, days }
+}
+
+export interface RetentionDeps {
+  prisma: PrismaClient
+  clock: Clock
+  store: ObjectStore
+  options: RetentionOptions
+  log?: (event: string, fields?: Record<string, unknown>) => void
+}
+
+export class Retention {
+  constructor(private readonly deps: RetentionDeps) {}
+
+  /** Deletes the content of meetings past `expires_at`, oldest first; returns how many were purged. */
+  async purge(): Promise<number> {
+    const { prisma, clock } = this.deps
+    const now = clock.now()
+    const failed: string[] = []
+    let purged = 0
+    while (purged + failed.length < PURGE_MAX_PER_RUN) {
+      const batch = await prisma.meeting.findMany({
+        where: { purgedAt: null, expiresAt: { lte: now }, ...(failed.length > 0 ? { id: { notIn: failed } } : {}) },
+        orderBy: { expiresAt: 'asc' },
+        select: { id: true, orgId: true },
+        take: 20
+      })
+      if (batch.length === 0) break
+      for (const meeting of batch) {
+        try {
+          await this.purgeMeeting(meeting.id, meeting.orgId)
+          purged++
+        } catch (error) {
+          failed.push(meeting.id)
+          this.log('retention-meeting-failed', { meeting: meeting.id, error: errorName(error) })
+        }
+      }
+    }
+    const behind = await prisma.meeting.count({
+      where: { purgedAt: null, expiresAt: { lte: cutoffs(now, this.deps.options).behind } }
+    })
+    this.log(behind > 0 ? 'retention-behind' : 'retention-done', { purged, failed: failed.length, behind })
+    return purged
+  }
+
+  /** Objects first, so a failed delete leaves the meeting to the next run; then its rows, and `purged_at` last. */
+  private async purgeMeeting(meetingId: string, orgId: string): Promise<void> {
+    const { prisma, store, clock } = this.deps
+    const keys = await store.list(Recordings.meetingPrefix(orgId, meetingId))
+    for (const key of keys) await store.delete(key)
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
+      await tx.transcriptSegment.deleteMany({ where: { meetingId } })
+      await tx.meetingParticipant.deleteMany({ where: { meetingId } })
+      await tx.chatMessage.deleteMany({ where: { meetingId } })
+      await tx.recordingFile.updateMany({ where: { meetingId }, data: { state: 'deleted', uploadId: null, parts: [] } })
+      await tx.meeting.update({ where: { id: meetingId }, data: { purgedAt: clock.now() } })
+    })
+  }
+
+  /** Sign-in tickets expired for an hour. */
+  async pruneTickets(): Promise<number> {
+    const { count } = await this.deps.prisma.signInTicket.deleteMany({
+      where: { expiresAt: { lt: cutoffs(this.deps.clock.now(), this.deps.options).tickets } }
+    })
+    if (count > 0) this.log('tickets-pruned', { count })
+    return count
+  }
+
+  /** Signature audit rows older than MEETING_AUDIT_RETENTION_DAYS. */
+  async pruneAudit(): Promise<number> {
+    const { count } = await this.deps.prisma.samlAudit.deleteMany({
+      where: { at: { lt: cutoffs(this.deps.clock.now(), this.deps.options).audit } }
+    })
+    if (count > 0) this.log('audit-pruned', { count })
+    return count
+  }
+
+  /** Rows of meetings purged 90 days ago, their history first, and usage rows a year old. */
+  async pruneHistory(): Promise<{ meetings: number; usage: number }> {
+    const { prisma, clock } = this.deps
+    const cut = cutoffs(clock.now(), this.deps.options)
+    const old = { purgedAt: { lt: cut.purgedRows } }
+    const meetings = await prisma.$transaction(async (tx) => {
+      await tx.meetingStateHistory.deleteMany({ where: { meeting: old } })
+      return (await tx.meeting.deleteMany({ where: old })).count
+    })
+    // A row that never got its end still goes a year after admission.
+    const usage = (
+      await prisma.meetingUsage.deleteMany({
+        where: { OR: [{ endedAt: { lt: cut.usage } }, { endedAt: null, admittedAt: { lt: cut.usage } }] }
+      })
+    ).count
+    if (meetings > 0 || usage > 0) this.log('history-pruned', { meetings, usage })
+    return { meetings, usage }
+  }
+
+  /** The bucket's lifecycle backstop at scheduler start; never throws, the caller reports the verdict. */
+  async checkBucketLifecycle(): Promise<LifecycleVerdict & { error?: string }> {
+    const { retentionDays, prefix } = this.deps.options
+    try {
+      return judgeLifecycle(await this.deps.store.bucketLifecycle(), prefix, retentionDays)
+    } catch (error) {
+      return { ok: false, level: 'error', problem: 'unreadable', want: retentionDays + 1, error: errorName(error) }
+    }
+  }
+
+  private log(event: string, fields: Record<string, unknown> = {}): void {
+    this.deps.log?.(event, fields)
+  }
+}

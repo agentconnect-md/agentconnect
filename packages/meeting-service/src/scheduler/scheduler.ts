@@ -1,6 +1,7 @@
 // The scheduler leader's sweep (§5.3): assigned timeouts, lost pods and slots, drain, the pool's size, the fence, and uploads left open.
 import { randomUUID } from 'node:crypto'
 import type { Clock } from '../clock.js'
+import { errorName } from '../errors.js'
 import type { MeetingServiceConfig } from '../config/env.js'
 import type { EventSender } from '../events/outbox.js'
 import type { Recordings } from '../files/recordings.js'
@@ -10,12 +11,15 @@ import { ASSIGNED_TIMEOUT_MS } from '../runner/hub.js'
 import type { Pod, PodSlot } from '../generated/prisma/client.js'
 import type { Finalizer } from '../transcription/final.js'
 import { claimName, type ClusterPod, type PoolCluster } from './cluster.js'
+import { DAILY_EVERY_MS, due, RETENTION_EVERY_MS, TICKETS_EVERY_MS, type Retention } from './retention.js'
 
 /** How often the leader sweeps. */
 export const SWEEP_INTERVAL_MS = 10_000
 /** How often the leader sends due events, and looks for meetings to finalize. */
 export const EVENTS_INTERVAL_MS = 2_000
 export const FINALIZE_INTERVAL_MS = 15_000
+/** How often the leader looks for a retention job that is due (§10.4). */
+export const HOUSEKEEPING_INTERVAL_MS = 60_000
 /** Outbox lag above this is logged for the alert (§16). */
 export const OUTBOX_LAG_ALERT_SEC = 300
 /** An upload whose attempt ended this long ago, on a pod still known, is finished with what arrived. */
@@ -35,6 +39,8 @@ export interface SchedulerDeps {
   finalizer?: Finalizer
   /** The outbox's sender to the Control Plane (§9.3). */
   events?: EventSender
+  /** The retention jobs (§10.4); absent where no object store is configured. */
+  retention?: Retention
   /** Whether a meeting-api replica is up to hear runners; the fence clock stands still while none is. */
   apiUp(): Promise<boolean>
   log?: (event: string, fields?: Record<string, unknown>) => void
@@ -53,6 +59,8 @@ export class Scheduler {
   private readonly fencedPods = new Set<string>()
   /** When outbox lag was last logged, at most once a minute. */
   private lagLoggedAt = 0
+  /** When each retention job last ran on this replica; a new leader runs each at once. */
+  private readonly ranAt = new Map<string, number>()
 
   constructor(private readonly deps: SchedulerDeps) {}
 
@@ -101,6 +109,28 @@ export class Scheduler {
       this.log('outbox-lag', { seconds: Math.round(lag) })
     }
     return delivered
+  }
+
+  /** Runs each retention job that is due; one failing does not hold back the others, and waits for its next turn. */
+  async housekeep(): Promise<void> {
+    const retention = this.deps.retention
+    if (!this.leading || !retention) return
+    const jobs: [string, number, () => Promise<unknown>][] = [
+      ['retention', RETENTION_EVERY_MS, () => retention.purge()],
+      ['tickets', TICKETS_EVERY_MS, () => retention.pruneTickets()],
+      ['audit', DAILY_EVERY_MS, () => retention.pruneAudit()],
+      ['history', DAILY_EVERY_MS, () => retention.pruneHistory()]
+    ]
+    for (const [name, every, run] of jobs) {
+      const now = this.deps.clock.now()
+      if (!due(this.ranAt.get(name), every, now)) continue
+      this.ranAt.set(name, now.getTime())
+      try {
+        await run()
+      } catch (error) {
+        this.log(`${name}-failed`, { error: errorName(error) })
+      }
+    }
   }
 
   private async rows(): Promise<PodRow[]> {

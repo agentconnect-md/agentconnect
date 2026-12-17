@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { Writable } from 'node:stream'
 import { createObjectStore } from './files/object-store.js'
 import { Meetings } from './meetings/meetings.js'
+import { readUsage } from './meetings/usage.js'
 import { pgNotifier } from './runner/notifier.js'
 
 type Out = (line: string) => void
@@ -20,6 +21,18 @@ async function withDb<T>(fn: (prisma: PrismaClient) => Promise<T>): Promise<T> {
   } finally {
     await prisma.$disconnect()
   }
+}
+
+const instant = (value: string): Date => {
+  const at = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2}))?$/.test(value) ? new Date(value) : new Date(NaN)
+  if (Number.isNaN(at.getTime())) throw new InvalidArgumentError('expected a date such as 2026-12-01 or an ISO time')
+  return at
+}
+
+const uuid = (value: string): string => {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))
+    throw new InvalidArgumentError('expected an agent id (a UUID)')
+  return value
 }
 
 const positiveInt = (value: string): number => {
@@ -168,6 +181,26 @@ export function buildCli(out: Out = (line) => console.log(line)): Command {
       })
       const res = await store.get(file.objectKey)
       await res.body!.pipeTo(Writable.toWeb(process.stdout))
+    })
+  program
+    .command('usage')
+    .description('print the meter (meeting_usage) as JSON: rows by when their meeting ended, and their totals')
+    .option('--org <orgId>', 'one organization')
+    .option('--agent <agentId>', 'one agent', uuid)
+    .option('--since <date>', 'meetings that ended at or after this (UTC for a bare date)', instant)
+    .option('--until <date>', 'meetings that ended before this (UTC for a bare date)', instant)
+    .option('--live', 'also meetings still in progress')
+    .action(async (opts: { org?: string; agent?: string; since?: Date; until?: Date; live?: boolean }) => {
+      const report = await withDb((db) =>
+        readUsage(db, {
+          ...(opts.org ? { orgId: opts.org } : {}),
+          ...(opts.agent ? { agentId: opts.agent } : {}),
+          ...(opts.since ? { since: opts.since } : {}),
+          ...(opts.until ? { until: opts.until } : {}),
+          ...(opts.live ? { live: true } : {})
+        })
+      )
+      out(JSON.stringify(report, null, 2))
     })
   return program
 }

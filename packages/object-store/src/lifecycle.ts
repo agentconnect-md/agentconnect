@@ -162,3 +162,24 @@ export function evaluateSourceCacheLifecycle(xml: string, prefix: string): Sourc
   }
   return result
 }
+
+export interface PrefixExpiration {
+  /** The shortest expiration, in days, of an enabled rule that reaches every object under the prefix; undefined when none does. */
+  days: number | undefined
+  /** The shortest expiration any enabled untagged rule gives some object under the prefix, a narrower or size-filtered one included. */
+  shortestDays: number | undefined
+}
+
+/** How a bucket's GetBucketLifecycleConfiguration XML expires untagged objects under `prefix`; tag-filtered rules never reach them. */
+export function evaluatePrefixExpiration(xml: string, prefix: string): PrefixExpiration {
+  const result: PrefixExpiration = { days: undefined, shortestDays: undefined }
+  const min = (a: number | undefined, b: number) => Math.min(a ?? b, b)
+  for (const block of elements(xml, 'Rule').slice(0, MAX_RULES)) {
+    const rule = parseRule(block)
+    if (!rule.enabled || rule.days === undefined || rule.tags.length > 0) continue
+    if (!prefix.startsWith(rule.prefix) && !rule.prefix.startsWith(prefix)) continue
+    result.shortestDays = min(result.shortestDays, rule.days)
+    if (prefix.startsWith(rule.prefix) && !rule.sizeFiltered) result.days = min(result.days, rule.days)
+  }
+  return result
+}
