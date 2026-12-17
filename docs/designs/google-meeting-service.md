@@ -350,7 +350,7 @@ against that warm pool, the way a daemon pool member claims a managed Computer
   - there is no home volume: a meeting pod keeps nothing.
 - **Chrome runs without its sandbox** (`--no-sandbox`): the namespace sandbox needs user
   namespaces a `restricted` pod lacks. The container still separates files, processes and
-  users, but its token attests only the pod (§17).
+  users, and its token attests the pod and its own slot (§9.1, §17).
 - **A full pool.** `joinMeeting` answers `busy` at once and the agent tells the user. A queue
   would add rules for timeouts, cancellation and conflicts with scheduled joins, so there is
   none. `busy` is also the answer when no slot is ready at that moment although the pool is
