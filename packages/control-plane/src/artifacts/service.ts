@@ -347,8 +347,28 @@ const basename = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 const canonicalManifest = (manifest: ArtifactManifest): string =>
   JSON.stringify({
     entry: manifest.entry,
-    files: manifest.files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType])
+    files: manifest.files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType, ...(f.role ? [f.role] : [])])
   })
+
+/** The most bytes `artifact_revision.totalBytes`, a Postgres integer, records. */
+const REVISION_ROW_MAX_BYTES = 2 ** 31 - 1
+
+/** The paths a meeting's recording may take, each with the one media type the console plays it by. */
+const RECORDING_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  'recording.webm': 'audio/webm',
+  'recording.ogg': 'audio/ogg'
+}
+
+/** Whether a notes manifest is one Markdown entry, plus at most one audio recording for a meeting (notes.md §5). */
+function isNotesManifest(manifest: ArtifactManifest, meeting: boolean): boolean {
+  const recordings = manifest.files.filter((file) => file.role === 'recording')
+  const docs = manifest.files.filter((file) => file.role === undefined)
+  const [doc] = docs
+  if (docs.length !== 1 || !doc || doc.path !== manifest.entry || !isMarkdown(doc.mediaType, doc.path)) return false
+  const [recording, ...more] = recordings
+  if (!recording) return true
+  return meeting && more.length === 0 && RECORDING_MEDIA_TYPES[recording.path] === recording.mediaType
+}
 
 /** Who can open the artifact or folder now under the sharing model, for the agent to pass on (§7.2); public through a folder above too. */
 export function accessSummary(artifact: SharedObjectRecord, ownerName: string | null = null): ArtifactAccessSummary {
@@ -982,11 +1002,27 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           `\`${oversized.path}\` exceeds the transfer limit of ${bucket.maxBytes} bytes`
         )
       }
+      // A revision row keeps its size as a 32-bit integer, which a recording outside the byte limit could pass.
+      const totalBytes = req.manifest.files.reduce((sum, file) => sum + file.bytes, 0)
+      if (totalBytes > REVISION_ROW_MAX_BYTES) {
+        throw new ArtifactRefusal(
+          'too-large',
+          'BAD_PAYLOAD',
+          `a revision holds at most ${REVISION_ROW_MAX_BYTES} bytes in all`
+        )
+      }
       const session = await agentSession(orgId, agent.id, req.sessionId)
       // Notes are one Markdown file, so a steered run cannot publish a page in their place (notes.md §5).
-      const [only] = req.manifest.files
-      if (session.notesSource && !(req.manifest.files.length === 1 && only && isMarkdown(only.mediaType, only.path))) {
-        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'notes are one Markdown file')
+      const meeting = session.notesSource?.kind === 'meeting'
+      if (session.notesSource && !isNotesManifest(req.manifest, meeting)) {
+        const message = meeting
+          ? 'notes are one Markdown file and at most one audio recording'
+          : 'notes are one Markdown file'
+        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', message)
+      }
+      // Only a meeting's notes carry a recording, the one file left out of the revision's byte limit.
+      if (!session.notesSource && req.manifest.files.some((file) => file.role !== undefined)) {
+        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', "only a meeting's notes carry a recording")
       }
       // A notes run has no person behind it and publishes as its own kind (notes.md §5).
       const person = await personOfTurn(orgId, agent.id, session, req.initiator)
@@ -1546,6 +1582,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
 
     async fork({ orgId, source, revision: number, agent, userId, idempotencyKey }) {
       const bucket = requireTransfer()
+      // Notes are never forked: a copy would be a second record no run keeps current, and could carry a meeting's recording out (notes.md §5).
+      if (source.notesSource) throw notFound()
       const from = await artifacts.getRevision(orgId, source.id, number)
       if (from?.state !== 'ready') throw notFound()
       const key: ArtifactRevisionKey = { orgId, artifactId: source.id, number }

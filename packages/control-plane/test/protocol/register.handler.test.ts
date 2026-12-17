@@ -12,7 +12,8 @@
 import {
   MEETINGS_FEATURE,
   NOTES_MEETING_ATTENDEES_FEATURE,
-  NOTES_MEETING_FEATURE
+  NOTES_MEETING_FEATURE,
+  NOTES_MEETING_RECORDING_FEATURE
 } from '@agentconnect.md/protocol/meetings'
 import type { ArtifactService } from '../../src/artifacts/service.js'
 import { describe, it, expect, vi } from 'vitest'
@@ -183,7 +184,7 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
     [true, false],
     [true, true]
   ])(
-    'advertises notes-meeting-v1 and notes-meeting-attendees-v1 only with the switch on and artifacts (switch %s, artifacts %s)',
+    'advertises notes-meeting-v1, notes-meeting-attendees-v1 and notes-meeting-recording-v1 only with the switch on and artifacts (switch %s, artifacts %s)',
     async (on, store) => {
       await seedReconcileState()
       const h = buildWsHarness(prisma)
@@ -195,6 +196,7 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
       if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
       expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_FEATURE)).toBe(on && store)
       expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_ATTENDEES_FEATURE)).toBe(on && store)
+      expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_RECORDING_FEATURE)).toBe(on && store)
     }
   )
 

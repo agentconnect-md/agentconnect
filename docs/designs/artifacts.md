@@ -1253,6 +1253,11 @@ the last of them.
   the protocol package). The daemon checks both before it uploads anything, and the CP checks
   them again at step 3, refusing with `revision-limit` and the rule (`files` or `bytes`) and
   its limit. A deployment's per-file transfer cap can be lower and is refused as `too-large`.
+- A manifest file may carry the role `recording`: a meeting's call audio in its notes
+  ([meeting-notetaker.md](meeting-notetaker.md) §6). The 200 MB sum leaves it out; it still
+  counts as one of the 200 files and toward the organization's total below, and the transfer
+  cap still bounds it. The CP accepts the role only in a meeting's notes, once, beside the
+  Markdown entry ([notes.md](notes.md) §5), and refuses it anywhere else as `notes-format`.
 - An organization may have a total artifact size: the bytes of every ready and pending
   revision it holds. A publish that would pass it is refused at step 3 with `org-limit`,
   the limit and the bytes in use; nothing old is evicted. The check runs under a lock per

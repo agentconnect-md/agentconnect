@@ -67,9 +67,13 @@ export function formatArtifactBytes(bytes: number): string {
   return bytes >= mb && bytes % mb === 0 ? `${bytes / mb} MB` : `${bytes} bytes`
 }
 
+/** What a file is beyond content: `recording` is a meeting's call audio in its notes (meeting-notetaker.md §6), outside §10.2's byte limit. */
+export const ArtifactFileRole = z.enum(['recording'])
+export type ArtifactFileRole = z.infer<typeof ArtifactFileRole>
+
 /** A per-revision limit a manifest breaks (§10.2), or undefined; the CP refuses it at begin as `revision-limit`. */
 export function artifactRevisionLimitProblem(manifest: {
-  files: ReadonlyArray<{ bytes: number }>
+  files: ReadonlyArray<{ bytes: number; role?: ArtifactFileRole | undefined }>
 }): { rule: 'files' | 'bytes'; limit: number; actual: number; message: string } | undefined {
   const count = manifest.files.length
   if (count > ARTIFACT_MAX_FILES)
@@ -79,7 +83,8 @@ export function artifactRevisionLimitProblem(manifest: {
       actual: count,
       message: `a revision holds at most ${ARTIFACT_MAX_FILES} files, and this one has ${count}`
     }
-  const total = manifest.files.reduce((sum, file) => sum + file.bytes, 0)
+  // A recording still counts as a file and toward the organization's total, but not toward the revision's bytes.
+  const total = manifest.files.reduce((sum, file) => (file.role === 'recording' ? sum : sum + file.bytes), 0)
   if (total > ARTIFACT_MAX_BYTES)
     return {
       rule: 'bytes',
@@ -118,7 +123,9 @@ export const ArtifactManifestFile = z.object({
   sha256: ArtifactSha256,
   // An empty file has nothing to sign a checksum PUT for; the daemon leaves it out.
   bytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  mediaType: ArtifactMediaType
+  mediaType: ArtifactMediaType,
+  // Only a meeting's notes carry one; send only to a CP advertising `notes-meeting-recording-v1`.
+  role: ArtifactFileRole.optional()
 })
 export type ArtifactManifestFile = z.infer<typeof ArtifactManifestFile>
 
@@ -718,7 +725,7 @@ export const ArtifactRefusalReason = z.enum([
   'cannot-change',
   /** `conversation` general access on an artifact that was not created in a conversation (§6.2). */
   'no-conversation',
-  /** A notes run published something other than one Markdown file (notes.md §5). */
+  /** A notes run published something other than one Markdown file and a meeting's recording, or a recording came outside a meeting's notes (notes.md §5). */
   'notes-format',
   /** The person can only view the folder a new folder was asked in; creating in it needs edit (§15). */
   'folder-add-forbidden',

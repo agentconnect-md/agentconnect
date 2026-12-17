@@ -7,6 +7,7 @@ import {
   NOTES_MEETING_ATTENDEES_FEATURE,
   NOTES_MEETING_ATTENDEES_MAX,
   NOTES_MEETING_FEATURE,
+  NOTES_MEETING_RECORDING_FEATURE,
   NOTES_SOURCE_MEETING_PAGE_MAX,
   NOTES_SOURCE_MEDIA_FEATURE,
   NOTES_SOURCE_MEDIA_MAX_BYTES,
@@ -135,6 +136,7 @@ describe('notes/source/meeting frames', () => {
 
   it('pins both features and registers both frames', () => {
     expect(NOTES_MEETING_FEATURE).toBe('notes-meeting-v1')
+    expect(NOTES_MEETING_RECORDING_FEATURE).toBe('notes-meeting-recording-v1')
     expect(MEETING_TRANSCRIPT_READS_FEATURE).toBe('meeting-transcript-reads-v1')
     expect(FRAME_SCHEMAS['notes/source/meeting']).toBe(NotesSourceMeetingReq)
     expect(FRAME_SCHEMAS['notes/source/meeting/page']).toBe(NotesSourceMeetingPage)
