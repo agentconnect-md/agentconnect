@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES } from '@agentconnect.md/protocol'
 import {
   artifactDirName,
+  artifactAudioType,
   artifactIdempotencyKey,
   artifactMediaType,
   ArtifactToolError,
@@ -112,6 +113,93 @@ describe('buildArtifactManifest', () => {
   })
 })
 
+describe('buildArtifactManifest with recordings (google-meeting-service.md §7.3)', () => {
+  const doc = '# Meeting\n\n[Part 1](audio-1.ogg)\n'
+  const withRecordings = (
+    root: Node,
+    recordings: string[],
+    extra: { entry?: string; maxRecordingBytes?: number } = {}
+  ) =>
+    buildArtifactManifest(fakeTree(root), {
+      label: 'files:outputs/meeting',
+      entry: extra.entry ?? 'notes.md',
+      maxFileBytes: 100,
+      recordings,
+      ...(extra.maxRecordingBytes !== undefined ? { maxRecordingBytes: extra.maxRecordingBytes } : {})
+    })
+
+  it('marks each named audio file as a recording with its audio type, outside the revision budget', async () => {
+    const tree = fakeTree({ 'notes.md': doc, 'audio-1.ogg': 'o'.repeat(500), 'part-2.webm': 'w', 'cover.png': 'p' })
+    const budgets: Record<string, number> = {}
+    const read = tree.read.bind(tree)
+    tree.read = async (rel, max) => {
+      budgets[rel] = max
+      return read(rel, max)
+    }
+    const built = await buildArtifactManifest(tree, {
+      label: 'files:outputs/meeting',
+      entry: 'notes.md',
+      maxFileBytes: 100,
+      recordings: ['./audio-1.ogg', 'part-2.webm'],
+      maxRecordingBytes: 1000
+    })
+    expect(built.manifest.files.map((f) => [f.path, f.mediaType, f.role])).toEqual([
+      ['audio-1.ogg', 'audio/ogg', 'recording'],
+      ['cover.png', 'image/png', undefined],
+      ['notes.md', 'text/markdown', undefined],
+      ['part-2.webm', 'audio/webm', 'recording']
+    ])
+    // A recording reads against the transfer cap, and leaves the other files' 200 MB budget untouched.
+    expect(budgets).toEqual({ 'audio-1.ogg': 1000, 'cover.png': 100, 'notes.md': 100, 'part-2.webm': 1000 })
+  })
+
+  it('leaves recordings out of the 200 MB sum the way the control plane does, but still counts them as files', async () => {
+    const page = '<a href="a.ogg">a</a>'
+    const tree = fakeTree({ 'index.html': page, 'a.ogg': 'x' })
+    // A recording as large as a whole revision, which only the role lets through.
+    const audio = Buffer.alloc(ARTIFACT_MAX_BYTES, 1)
+    tree.read = async (rel) => ({ bytes: rel === 'a.ogg' ? audio : Buffer.from(page) })
+    const opts = { label: 'out', entry: 'index.html', maxFileBytes: ARTIFACT_MAX_BYTES, maxRecordingBytes: 2 ** 31 }
+    const built = await buildArtifactManifest(tree, { ...opts, recordings: ['a.ogg'] })
+    expect(built.manifest.files.find((f) => f.path === 'a.ogg')).toMatchObject({ role: 'recording' })
+    // Unmarked, the same audio counts and the revision is over.
+    await expect(buildArtifactManifest(tree, opts)).rejects.toThrow(/at most 200 MB/)
+    const many = Object.fromEntries([
+      ['notes.md', doc],
+      ...Array.from({ length: ARTIFACT_MAX_FILES }, (_, i) => [`audio-${i}.ogg`, 'x'])
+    ])
+    await expect(withRecordings(many, ['audio-1.ogg'])).rejects.toThrow(/more than 200 files/)
+  })
+
+  it('holds a recording to the per-file transfer cap', async () => {
+    await expect(
+      withRecordings({ 'notes.md': doc, 'audio-1.ogg': 'x'.repeat(50) }, ['audio-1.ogg'], { maxRecordingBytes: 10 })
+    ).rejects.toThrow(/the recording "audio-1.ogg" is 50 bytes, over this deployment's 10-byte limit per file/)
+  })
+
+  it('refuses recordings that are not audio files of a directory beside a Markdown or HTML entry, before reading', async () => {
+    const cases: [Node, string[], RegExp, string?][] = [
+      [doc, ['audio-1.ogg'], /go in a directory beside the document/],
+      [{ 'notes.md': doc, 'audio-1.ogg': 'x' }, ['missing.ogg'], /"missing.ogg" is not one of the files/],
+      [{ 'notes.md': doc, 'audio-1.ogg': 'x' }, ['notes.md'], /the entry "notes.md" is the document/],
+      [{ 'notes.md': doc, 'clip.mp4': 'x' }, ['clip.mp4'], /"clip.mp4" is not an audio file/],
+      [{ 'minutes.pdf': 'x', 'audio-1.ogg': 'x' }, ['audio-1.ogg'], /"minutes.pdf" is neither/, 'minutes.pdf']
+    ]
+    for (const [root, recordings, pattern, entry] of cases) {
+      const tree = fakeTree(root)
+      const call = buildArtifactManifest(tree, {
+        label: 'files:outputs/meeting',
+        entry: entry ?? 'notes.md',
+        maxFileBytes: 100,
+        recordings
+      })
+      await expect(call).rejects.toThrow(pattern)
+      await expect(call).rejects.toThrow(/getRecording.*never embed the audio/)
+      expect(tree.reads).toEqual([])
+    }
+  })
+})
+
 describe('artifact helpers', () => {
   it('types files by extension through an allowlist', () => {
     expect(artifactMediaType('index.HTML')).toBe('text/html')
@@ -120,6 +208,25 @@ describe('artifact helpers', () => {
     expect(artifactMediaType('main.ts')).toBe('text/plain')
     expect(artifactMediaType('blob.xyz')).toBe('application/octet-stream')
     expect(artifactMediaType('Makefile')).toBe('application/octet-stream')
+  })
+
+  it('types a recording by its audio extension, and nothing else', () => {
+    expect(artifactAudioType('audio-1.ogg')).toBe('audio/ogg')
+    expect(artifactAudioType('part.WEBM')).toBe('audio/webm')
+    expect(artifactAudioType('call.mp3')).toBe('audio/mpeg')
+    expect(artifactAudioType('clip.mp4')).toBeUndefined()
+    expect(artifactAudioType('notes.md')).toBeUndefined()
+  })
+
+  it('keys a recording apart from the same bytes without the role, and leaves a plain key unchanged', () => {
+    const file = { path: 'a.ogg', sha256: sha('x'), bytes: 1, mediaType: 'audio/ogg' }
+    const base = { agentId: 'agent-1', sessionId: 'session-1', turn: 'msg-1', title: 'A' }
+    const plain = artifactIdempotencyKey({ ...base, manifest: { entry: 'a.ogg', files: [file] } })
+    const marked = artifactIdempotencyKey({
+      ...base,
+      manifest: { entry: 'a.ogg', files: [{ ...file, role: 'recording' as const }] }
+    })
+    expect(marked).not.toBe(plain)
   })
 
   it('keys a publication by turn, content and base, so a retry in the same turn reuses it', () => {

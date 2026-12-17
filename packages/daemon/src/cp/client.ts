@@ -196,6 +196,7 @@ import {
   ARTIFACT_FORK_FEATURE,
   ARTIFACT_SHARING_FEATURE,
   ARTIFACT_FOLDERS_FEATURE,
+  ARTIFACT_RECORDINGS_FEATURE,
   type ArtifactDeleteOk,
   type ArtifactDeleteReq,
   type ArtifactFolderCreateOk,
@@ -1395,6 +1396,11 @@ export class CpClient {
   /** Whether the connected CP takes a publish's `folderId` and answers the folder frames; the folder tools are offered only then. */
   supportsArtifactFolders(): boolean {
     return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_FOLDERS_FEATURE)
+  }
+
+  /** Whether the connected CP takes `recording` files beside an artifact's document; publishArtifact offers `recordings` only then. */
+  supportsArtifactRecordings(): boolean {
+    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_RECORDINGS_FEATURE)
   }
 
   /** Record a pending revision and presign one PUT per file, or the ready result a replayed key reached. */

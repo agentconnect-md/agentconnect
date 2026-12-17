@@ -16,7 +16,7 @@ import {
   ARTIFACT_DELETE_TOOLS,
   ARTIFACT_FOLDER_TOOLS,
   ARTIFACT_TOOLS,
-  PUBLISH_ARTIFACT_FOLDER_TOOL,
+  publishArtifactTool,
   SHARE_ARTIFACT_ACCESS_TOOL,
   SHARE_ARTIFACT_TOOL,
   UNSHARE_ARTIFACT_TOOL
@@ -192,8 +192,8 @@ const advertised: ToolDescriptor[] = [
   shareToolsTogether(SHARE_ARTIFACT_TOOL, SHARE_ARTIFACT_ACCESS_TOOL),
   UNSHARE_ARTIFACT_TOOL,
   ...ARTIFACT_DELETE_TOOLS,
-  // The widest publish tool, with `folderId`, and the folder tools: toward a Control Plane that serves folders (artifacts.md §15).
-  PUBLISH_ARTIFACT_FOLDER_TOOL,
+  // The widest publish tool, with `folderId` and `recordings`, and the folder tools (artifacts.md §15, google-meeting-service.md §7.3).
+  publishArtifactTool(true, true),
   ...ARTIFACT_FOLDER_TOOLS,
   NOTES_HISTORY_TOOL,
   // Built per session from its system skills; the widest form carries every name.

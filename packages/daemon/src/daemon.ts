@@ -13606,7 +13606,8 @@ export class Daemon {
         this.cpClient?.supportsArtifactShares?.() === true,
         this.cpClient?.supportsArtifactDelete?.() === true,
         this.cpClient?.supportsArtifactSharing?.() === true,
-        this.cpClient?.supportsArtifactFolders?.() === true
+        this.cpClient?.supportsArtifactFolders?.() === true,
+        this.cpClient?.supportsArtifactRecordings?.() === true
       )
     ]
     // §14.2 brokers: a host's tools ride with any repository the agent holds there, and the clamped lease still authorizes each call.
@@ -16823,6 +16824,7 @@ export class Daemon {
       forkServed: () => this.cpClient?.supportsArtifactFork?.() === true,
       sharingServed: () => this.cpClient?.supportsArtifactSharing?.() === true,
       foldersServed: () => this.cpClient?.supportsArtifactFolders?.() === true,
+      recordingsServed: () => this.cpClient?.supportsArtifactRecordings?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),
       organizationConversation: async (ctx) => {
         const place = this.memoryPlaceOf(
@@ -16852,7 +16854,7 @@ export class Daemon {
             if (err instanceof WireError && err.details?.reason === 'not-found')
               this.notesRuns.noteGone(req.sessionId, req.artifactId)
             if (err instanceof WireError && recording)
-              this.log.warn(`meetings: notes publish with the recording refused (${String(err.details?.reason)})`)
+              this.log.warn(`meetings: publish with a recording refused (${String(err.details?.reason)})`)
             throw err
           })
         // A notes run counts as published only once the revision is ready, so a failed upload keeps what it carried.
@@ -16882,6 +16884,7 @@ export class Daemon {
       listFolders: (req) => client().listArtifactFolders(req, this.orgForAgent(req.agentId)),
       network: () => this.transferNetwork(),
       maxFileBytes: () => Math.min(ARTIFACT_MAX_BYTES, this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES),
+      maxRecordingBytes: () => this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES,
       normalizePath: async (ctx, path) => {
         const file = await this.sessionFileOf(ctx, path)
         return file ? sessionFileName(file.area, file.path) : path
