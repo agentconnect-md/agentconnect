@@ -152,6 +152,17 @@ describe('the event outbox (§9.3)', () => {
     expect(cp.calls).toHaveLength(2)
   })
 
+  it("drops an operator join's events, which have no session to wake", async () => {
+    const operator = await meetingWith('admitted')
+    await prisma.meeting.update({ where: { id: operator.id }, data: { routeTicket: '' } })
+    await meetingWith('admitted')
+    expect(await app.scheduler!.sendEvents()).toBe(1)
+    expect(cp.calls[0]!.events.map((e) => e.route)).toEqual(['amrt1.ticket-' + codes])
+    expect(await prisma.eventOutbox.findFirstOrThrow({ where: { meetingId: operator.id } })).toMatchObject({
+      droppedReason: 'no_route'
+    })
+  })
+
   it('sends at most a hundred events in one request', async () => {
     for (let i = 0; i < 101; i++) await meetingWith('ready')
     expect(await app.scheduler!.sendEvents()).toBe(100)

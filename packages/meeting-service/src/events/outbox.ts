@@ -149,7 +149,7 @@ export class EventSender {
     return new Map(parsed.data.results.map((r) => [r.id, { status: r.status, ...(r.code ? { code: r.code } : {}) }]))
   }
 
-  /** Undelivered events older than MEETING_OUTBOX_MAX_AGE_SEC are dropped. */
+  /** Undelivered events older than MEETING_OUTBOX_MAX_AGE_SEC, or with no route, are dropped. */
   private async expire(now: Date): Promise<void> {
     const dropped = await this.deps.prisma.eventOutbox.updateMany({
       where: {
@@ -160,6 +160,11 @@ export class EventSender {
       data: { droppedReason: 'expired' }
     })
     if (dropped.count > 0) this.log('events-expired', { count: dropped.count })
+    // An operator's test join has no session to wake.
+    await this.deps.prisma.eventOutbox.updateMany({
+      where: { deliveredAt: null, droppedReason: null, meeting: { routeTicket: '' } },
+      data: { droppedReason: 'no_route' }
+    })
   }
 
   private async prune(now: Date): Promise<void> {
