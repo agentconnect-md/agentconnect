@@ -117,12 +117,17 @@ describe('AgentMeetingsCard with a meeting service (google-meeting-service.md §
     expect(host.textContent).toContain('An organization owner can turn it on in Integrations.')
   })
 
-  it('can still be turned off for the agent while the organization has it off', async () => {
+  it('can still be turned off while the organization has it off, clearing a stale location', async () => {
     mocks.integration = integration(false)
     mocks.agent = {
       id: 'a1',
       name: 'atlas',
-      meetings: { enabled: true, location: null, notes: true, acknowledged: { userId: 'u1', at: 'x' } }
+      meetings: {
+        enabled: true,
+        location: { kind: 'computer', computerId: '00000000-0000-4000-8000-000000000001' },
+        notes: true,
+        acknowledged: { userId: 'u1', at: 'x' }
+      }
     }
     await render()
     expect(host.textContent).toContain("so atlas can't join new meetings")

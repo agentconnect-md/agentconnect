@@ -215,9 +215,10 @@ function GoogleMeetingAgentCard({ agentId, canEdit }: { agentId: string; canEdit
     setSaving(true)
     setError(null)
     try {
+      // The service needs no location, and a stale one (a revoked Computer) would refuse the save.
       const next: Setting = {
         enabled,
-        location: stored?.location ?? null,
+        location: null,
         notes: stored?.notes ?? true,
         ...(stored?.displayName ? { displayName: stored.displayName } : {})
       }
