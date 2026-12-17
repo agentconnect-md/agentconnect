@@ -39,12 +39,14 @@ export {
   type WebIdentityOptions
 } from './credentials.js'
 export {
+  evaluatePrefixExpiration,
   evaluateSourceCacheLifecycle,
   MULTIPART_ABORT_DAYS,
   multipartAbortLifecycleRule,
   SOURCE_CACHE_LIFECYCLE_DAYS,
   sourceCacheLifecycleRules,
   sourceCacheSrcPrefix,
+  type PrefixExpiration,
   type SourceCacheLifecycleDocument,
   type SourceCacheLifecycleEvaluation,
   type SourceCacheLifecycleTagValue

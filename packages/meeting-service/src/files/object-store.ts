@@ -30,6 +30,10 @@ export interface ObjectStore {
   delete(key: string): Promise<void>
   /** Concatenates small objects into one, in order, through a multipart upload; S3 needs every part but the last at 5 MiB. */
   concat(target: string, sources: readonly string[], contentType: string): Promise<number>
+  /** Every key under `prefix`, relative to the service's prefix as the other methods take them. */
+  list(prefix: string): Promise<string[]>
+  /** The bucket's lifecycle configuration XML, or null when it has none (§10.4). */
+  bucketLifecycle(): Promise<string | null>
 }
 
 export interface ObjectStoreOptions {
@@ -47,6 +51,16 @@ export interface ObjectStoreOptions {
 }
 
 const MIN_PART = 5 * 1024 * 1024
+/** A lifecycle configuration holds at most 1,000 rules; anything larger is not read. */
+const LIFECYCLE_MAX_CHARS = 256 * 1024
+
+const unescapeXml = (value: string): string =>
+  value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
 
 export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
   const doFetch = opts.fetch ?? fetch
@@ -59,13 +73,15 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
       creds = { at: Date.now(), value: Credentials.parse(JSON.parse(readFile(opts.credentialsFile))) }
     return creds.value
   }
-  const path = (key: string): string => {
+  const path = (key: string | null): string => {
+    if (key === null) return address.basePath
     if (key.includes('..') || key.startsWith('/')) throw new Error('bad object key')
     return `${address.basePath}${opts.prefix}${key}`
   }
   const send = async (input: {
     method: 'GET' | 'PUT' | 'POST' | 'DELETE'
-    key: string
+    /** null for a request on the bucket itself, such as a listing. */
+    key: string | null
     query?: Record<string, string>
     headers?: Record<string, string>
     body?: Buffer | string
@@ -151,6 +167,40 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
     async delete(key) {
       await (await ok(await send({ method: 'DELETE', key }), 'DELETE', [200, 204, 404])).arrayBuffer()
     },
+    async list(prefix) {
+      if (prefix.includes('..') || prefix.startsWith('/')) throw new Error('bad object prefix')
+      const keys: string[] = []
+      let token: string | undefined
+      do {
+        const query: Record<string, string> = { 'list-type': '2', prefix: `${opts.prefix}${prefix}` }
+        if (token) query['continuation-token'] = token
+        const xml = await (await ok(await send({ method: 'GET', key: null, query }), 'list')).text()
+        // A page cut short or malformed is an error, never an empty listing, so retention tries again.
+        const state = /<IsTruncated>(true|false)<\/IsTruncated>/.exec(xml)?.[1]
+        if (!state || !/<\/ListBucketResult>\s*$/.test(xml)) throw new ObjectStoreError(200, 'list')
+        for (const match of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
+          const key = unescapeXml(match[1]!)
+          if (key.startsWith(opts.prefix)) keys.push(key.slice(opts.prefix.length))
+        }
+        const truncated = state === 'true'
+        token = truncated
+          ? unescapeXml(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1] ?? '')
+          : ''
+        if (truncated && !token) throw new ObjectStoreError(200, 'list')
+      } while (token)
+      return keys
+    },
+    async bucketLifecycle() {
+      const res = await send({ method: 'GET', key: null, query: { lifecycle: '' } })
+      if (res.status === 404) {
+        const body = await res.text().catch(() => '')
+        if (body.includes('NoSuchLifecycleConfiguration')) return null
+        throw new ObjectStoreError(404, 'lifecycle read')
+      }
+      const xml = await (await ok(res, 'lifecycle read')).text()
+      if (xml.length > LIFECYCLE_MAX_CHARS) throw new ObjectStoreError(200, 'lifecycle read')
+      return xml
+    },
     async concat(target, sources, contentType) {
       const created = await ok(
         await send({ method: 'POST', key: target, query: { uploads: '' }, headers: { 'content-type': contentType } }),
@@ -213,11 +263,19 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
   return store
 }
 
-/** One process's store, for tests. */
-export function memoryObjectStore(): ObjectStore & { objects: Map<string, Buffer> } {
+/** One process's store, for tests; `lifecycle` is what `bucketLifecycle` answers, or throws when it is an error. */
+export function memoryObjectStore(): ObjectStore & { objects: Map<string, Buffer>; lifecycle: string | null | Error } {
   const objects = new Map<string, Buffer>()
   return {
     objects,
+    lifecycle: null,
+    async list(prefix) {
+      return [...objects.keys()].filter((key) => key.startsWith(prefix)).sort()
+    },
+    async bucketLifecycle() {
+      if (this.lifecycle instanceof Error) throw this.lifecycle
+      return this.lifecycle
+    },
     async put(key, body) {
       objects.set(key, Buffer.from(body))
     },

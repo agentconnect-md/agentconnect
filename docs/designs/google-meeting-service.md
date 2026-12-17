@@ -316,7 +316,8 @@ browser trusts. Google only redirects the browser there and never calls it.
 
 Bot accounts are rows the operator manages with the service's command line
 (`agentconnect-meeting-service accounts add|disable|list|check`), not configuration. The same
-command line ends a meeting (`meetings end <meetingId>`), for an operator who must stop a bot.
+command line ends a meeting (`meetings end <meetingId>`), for an operator who must stop a bot,
+and reads the meter (`usage`, §14).
 
 ## 5. The pod pool and scheduling
 

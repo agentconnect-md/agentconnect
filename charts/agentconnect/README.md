@@ -625,6 +625,11 @@ daemons' session tokens with it and hands them the service's public origin. The 
 the Control Plane's event route with its projected token, or with the shared secret under
 `meetingService.controlPlane.tokenSecretKey` of the same Secret when that is set.
 
+The object-store key must list and delete under the service's prefix (`meetings/` by default) and
+read the bucket's lifecycle configuration. Give the bucket a rule that expires that prefix after
+`MEETING_RETENTION_DAYS` plus one day (8 by default), as a backstop for the scheduler's retention
+job; the scheduler logs `bucket-lifecycle-problem` at start when the rule is missing or wrong.
+
 | Value                                   | Default              | Meaning                                                |
 | --------------------------------------- | -------------------- | ------------------------------------------------------ |
 | `meetingService.pool.image` / `tag`     | `<registry>/meeting` | The meeting image, tagged like the release by default  |

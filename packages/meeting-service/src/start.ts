@@ -10,7 +10,13 @@ import { createObjectStore } from './files/object-store.js'
 import { tokenReviewer } from './k8s/token-review.js'
 import { API_LISTENER, pgNotifier } from './runner/notifier.js'
 import { k8sPoolCluster } from './scheduler/cluster.js'
-import { EVENTS_INTERVAL_MS, FINALIZE_INTERVAL_MS, SWEEP_INTERVAL_MS, type Scheduler } from './scheduler/scheduler.js'
+import {
+  EVENTS_INTERVAL_MS,
+  FINALIZE_INTERVAL_MS,
+  HOUSEKEEPING_INTERVAL_MS,
+  SWEEP_INTERVAL_MS,
+  type Scheduler
+} from './scheduler/scheduler.js'
 import { errorName } from './errors.js'
 import { KEY_IDLE_MS } from './transcription/live.js'
 
@@ -94,6 +100,13 @@ export async function startRole(role: Exclude<Role, 'cli'>): Promise<void> {
     timers.push(setInterval(() => void live.releaseIdle().catch(() => undefined), KEY_IDLE_MS / 5))
   }
   const stops: (() => void | Promise<void>)[] = []
+  if (app.retention) {
+    // A missing or wrong backstop is reported loudly but never stops the service (§10.4).
+    void app.retention.checkBucketLifecycle().then((verdict) => {
+      if (verdict.ok) app.http.log.info({ event: 'bucket-lifecycle-ok', days: verdict.days })
+      else app.http.log[verdict.level]({ event: 'bucket-lifecycle-problem', ...verdict })
+    })
+  }
   if (app.scheduler && k8s) {
     const scheduler = app.scheduler
     const elector = new LeaseElector(k8s, {
@@ -115,6 +128,7 @@ export async function startRole(role: Exclude<Role, 'cli'>): Promise<void> {
     stops.push(every(SWEEP_INTERVAL_MS, scheduler, () => scheduler.sweep(), failed('sweep-failed')))
     stops.push(every(EVENTS_INTERVAL_MS, scheduler, () => scheduler.sendEvents(), failed('events-failed')))
     stops.push(every(FINALIZE_INTERVAL_MS, scheduler, () => scheduler.finalize(), failed('finalize-failed')))
+    stops.push(every(HOUSEKEEPING_INTERVAL_MS, scheduler, () => scheduler.housekeep(), failed('housekeeping-failed')))
     stops.push(() => elector.stop())
   }
   let stopping = false

@@ -19,6 +19,7 @@ import { Meetings } from './meetings/meetings.js'
 import { RunnerHub, type AudioSink } from './runner/hub.js'
 import { memoryNotifier, type Notifier } from './runner/notifier.js'
 import type { PoolCluster } from './scheduler/cluster.js'
+import { Retention } from './scheduler/retention.js'
 import { Scheduler } from './scheduler/scheduler.js'
 import { EventSender } from './events/outbox.js'
 import { Finalizer } from './transcription/final.js'
@@ -60,6 +61,7 @@ export interface MeetingServiceApp {
   recordings?: Recordings
   tools?: MeetingTools
   scheduler?: Scheduler
+  retention?: Retention
   shutdown(): Promise<void>
 }
 
@@ -174,10 +176,22 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     })
   }
   let scheduler: Scheduler | undefined
+  let retention: Retention | undefined
   if (config.role === 'scheduler') {
     if (!deps.cluster) throw new Error('the scheduler role needs its cluster')
     if (deps.objectStore) {
       recordings = new Recordings(deps.prisma, deps.objectStore, container.clock)
+      retention = new Retention({
+        prisma: deps.prisma,
+        clock: container.clock,
+        store: deps.objectStore,
+        options: {
+          retentionDays: config.MEETING_RETENTION_DAYS,
+          auditRetentionDays: config.MEETING_AUDIT_RETENTION_DAYS,
+          prefix: config.MEETING_S3_PREFIX
+        },
+        log
+      })
       const t = transcription()
       finalizer = new Finalizer({
         prisma: deps.prisma,
@@ -203,6 +217,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
       cluster: deps.cluster,
       ...(recordings ? { recordings } : {}),
       ...(finalizer ? { finalizer } : {}),
+      ...(retention ? { retention } : {}),
       events,
       apiUp: deps.apiUp ?? (async () => true),
       log
@@ -218,6 +233,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     ...(recordings ? { recordings } : {}),
     ...(tools ? { tools } : {}),
     ...(scheduler ? { scheduler } : {}),
+    ...(retention ? { retention } : {}),
     async shutdown() {
       // Keys are revoked at stop; one a crash leaves behind expires by itself.
       await live?.stop()
