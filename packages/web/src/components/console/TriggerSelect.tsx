@@ -65,7 +65,6 @@ export function TriggerSelect<T extends string>({
         ariaLabel={ariaLabel}
         align="start"
         width={explains ? 240 : 220}
-        estimatedHeight={10 + options.length * 34 + (heading ? 26 : 0) + (explains ? 60 : 0)}
         triggerClassName="flex min-w-0 flex-1"
         trigger={({ open, menuId, toggle }) => (
           <button

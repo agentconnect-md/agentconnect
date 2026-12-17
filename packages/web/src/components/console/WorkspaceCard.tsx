@@ -200,7 +200,6 @@ export function WorkspaceCard({
           ariaLabel={t('additionalRepos')}
           align="start"
           width={440}
-          estimatedHeight={96 + Math.max(1, repos.length + grants.length) * 40}
           triggerClassName="flex flex-none"
           trigger={({ open, menuId, toggle }) => (
             <button

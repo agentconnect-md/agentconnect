@@ -73,7 +73,6 @@ export function Select<T extends string, O extends SelectOption<T> = SelectOptio
       width={width}
       matchTriggerWidth={matchTriggerWidth}
       maxHeight={340}
-      estimatedHeight={Math.min(340, 12 + list.options.length * 36 + (list.searchable ? 36 : 0))}
       triggerClassName={triggerClassName}
       className={menuClassName}
       trigger={({ open, toggle }) =>

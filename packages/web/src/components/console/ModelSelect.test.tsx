@@ -68,7 +68,7 @@ describe('ModelSelect', () => {
     const menu = await openMenu()
 
     // The flyout places itself; a fixed layer cannot widen the form's scroll area the way the old in-flow menu did.
-    expect(menu.closest<HTMLElement>('[data-anchored-flyout]')!.className).toContain('fixed')
+    expect(menu.closest<HTMLElement>('[data-radix-popper-content-wrapper]')!.style.position).toBe('fixed')
     // The name is the shrinkable half; a row that cannot shrink forces its own min-content
     // width on the dialog however the menu is capped.
     const name = menu.querySelectorAll('[role="option"]')[1]!.children[1]!

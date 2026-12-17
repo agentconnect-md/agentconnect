@@ -62,7 +62,6 @@ export function DecisionPicker<T extends DecisionPickerEntry>({
       ariaLabel={t('binding.decision')}
       width={280}
       matchTriggerWidth
-      estimatedHeight={10 + Math.max(1, decisions.length) * 44 + (create ? 44 : 0)}
       align="start"
       triggerClassName={triggerClassName}
       trigger={({ open, menuId, toggle }) => (

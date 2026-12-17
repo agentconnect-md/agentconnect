@@ -442,7 +442,6 @@ function AccessMenu({
       ariaLabel={t('generalAccess')}
       align="start"
       width={220}
-      estimatedHeight={12 + choices.length * 34}
       triggerClassName="flex min-w-0 items-center gap-2"
       trigger={({ open, menuId, toggle }) => (
         <>

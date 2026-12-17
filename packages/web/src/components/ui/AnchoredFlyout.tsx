@@ -1,7 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import * as Popover from '@radix-ui/react-popover'
+import { useCallback, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { isImeKey } from '@/lib/ime'
 import { enterMenu, roveMenuFocus } from '@/lib/menu-keys'
 import { useOverlayRoot } from './Dialog'
 
@@ -11,8 +12,7 @@ export interface AnchoredFlyoutControls {
   open: boolean
   menuId: string
   toggle: () => void
-  /** Close after choosing an item. Pass true for dismissals that should return
-   * keyboard focus to the trigger (Escape/backdrop already do this). */
+  /** Close after choosing an item; pass true to hand focus back to the trigger, as Escape and a click outside do. */
   close: (restoreFocus?: boolean) => void
 }
 
@@ -25,7 +25,6 @@ interface AnchoredFlyoutProps {
   width?: number
   /** Grow to the trigger's width when it is wider than `width` — a full-width mobile control. */
   matchTriggerWidth?: boolean
-  estimatedHeight?: number
   /** Caps the height below the room the viewport leaves. */
   maxHeight?: number
   align?: 'start' | 'end'
@@ -64,9 +63,7 @@ export function placeAnchoredFlyout(
   return { left, bottom: viewport.height - trigger.top + options.gap, width, maxHeight: Math.min(roomAbove, cap) }
 }
 
-/** Shared body-portaled menu surface for controls inside clipped cards,
- * drawers, and scroll containers. The caller owns the trigger and menu items;
- * this primitive owns anchoring, collision handling, layering, and dismissal. */
+/** A popover anchored to a caller-drawn trigger, on Radix Popover: it owns placement, collisions, layering, Escape, outside dismissal and focus. */
 export function AnchoredFlyout({
   trigger,
   children,
@@ -74,7 +71,6 @@ export function AnchoredFlyout({
   role = 'menu',
   width = 280,
   matchTriggerWidth = false,
-  estimatedHeight = 160,
   maxHeight,
   align = 'end',
   gap = 5,
@@ -82,105 +78,84 @@ export function AnchoredFlyout({
   className = '',
   triggerClassName = ''
 }: AnchoredFlyoutProps) {
-  const triggerRef = useRef<HTMLSpanElement>(null)
+  const anchorRef = useRef<HTMLSpanElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const [style, setStyle] = useState<AnchoredFlyoutStyle | null>(null)
+  const [open, setOpen] = useState(false)
   const menuId = useId()
   const overlayRoot = useOverlayRoot()
-  const open = style !== null
 
   const close = useCallback((restoreFocus = false) => {
-    const focusTrigger = () => triggerRef.current?.querySelector<HTMLElement>('button, [href]')?.focus()
-    // Focus still inside the closing menu would be dropped with it, so it goes back to the trigger at once.
+    const focusTrigger = () => anchorRef.current?.querySelector<HTMLElement>('button, [href]')?.focus()
+    // Focus still inside the closing flyout would be dropped with it, so it goes back to the trigger at once.
     if (menuRef.current?.contains(document.activeElement)) focusTrigger()
     else if (restoreFocus) requestAnimationFrame(focusTrigger)
-    setStyle(null)
+    setOpen(false)
   }, [])
-
-  const place = useCallback(() => {
-    const anchor = triggerRef.current
-    if (!anchor) return
-    setStyle(
-      placeAnchoredFlyout(
-        anchor.getBoundingClientRect(),
-        { width: window.innerWidth, height: window.innerHeight },
-        { width, matchTriggerWidth, estimatedHeight, maxHeight, align, gap, margin: viewportMargin }
-      )
-    )
-  }, [width, matchTriggerWidth, estimatedHeight, maxHeight, align, gap, viewportMargin])
-
-  const toggle = () => (open ? close(true) : place())
-
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      // Stopped as well as prevented: a passive listener registered here first makes `preventDefault` a no-op for every later one.
-      event.preventDefault()
-      event.stopPropagation()
-      close(true)
-    }
-    // A focused field inside means the on-screen keyboard moved the viewport, so the flyout follows its trigger instead of closing.
-    const typing = () => {
-      const focused = document.activeElement
-      return !!focused?.matches('input, textarea, [contenteditable]') && !!menuRef.current?.contains(focused)
-    }
-    const move = () => (typing() ? place() : close())
-    const onScroll = (event: Event) => {
-      if (menuRef.current && event.composedPath().includes(menuRef.current)) return
-      move()
-    }
-    // Bubble phase: a list that roves its own items has already claimed the key by then.
-    const onArrow = (event: KeyboardEvent) => {
-      if (role === 'menu' && menuRef.current) roveMenuFocus(menuRef.current, event)
-    }
-    document.addEventListener('keydown', onKeyDown, true)
-    document.addEventListener('keydown', onArrow)
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', move)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown, true)
-      document.removeEventListener('keydown', onArrow)
-      window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', move)
-    }
-  }, [close, open, place, role])
-
-  // A menu takes focus when it opens; its children's own effects ran first, so a list that focuses its checked item keeps it.
-  useEffect(() => {
-    if (open && role === 'menu' && menuRef.current) enterMenu(menuRef.current)
-  }, [open, role])
+  const toggle = () => (open ? close(true) : setOpen(true))
 
   const controls = { open, menuId, toggle, close }
+  const available = 'var(--radix-popover-content-available-height)'
   return (
-    <>
-      <span ref={triggerRef} className={triggerClassName}>
-        {trigger(controls)}
-      </span>
-      {style &&
-        overlayRoot &&
-        createPortal(
-          <>
-            <span
-              data-anchored-flyout-backdrop
-              aria-hidden="true"
-              className="fixed inset-0 z-[1090]"
-              onClick={() => close(true)}
-            />
-            <div
-              ref={menuRef}
-              data-anchored-flyout
-              id={menuId}
-              role={role}
-              aria-label={ariaLabel}
-              className={`fixed z-[1100] overflow-y-auto rounded-lg border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg) ${className}`}
-              style={style}
-            >
-              {children({ close })}
-            </div>
-          </>,
-          overlayRoot
-        )}
-    </>
+    // Not modal: no focus trap, as before; the backdrop below takes the click that closes it, so nothing under it fires.
+    <Popover.Root open={open} modal={false} onOpenChange={(next) => (next ? setOpen(true) : close(true))}>
+      <Popover.Anchor asChild>
+        <span ref={anchorRef} className={triggerClassName}>
+          {trigger(controls)}
+        </span>
+      </Popover.Anchor>
+      <Popover.Portal container={overlayRoot}>
+        {/* The portal takes one child; `contents` keeps this wrapper out of the layout. */}
+        <div className="contents">
+          <span
+            data-anchored-flyout-backdrop=""
+            aria-hidden="true"
+            className="fixed inset-0 z-[1090]"
+            onClick={() => close(true)}
+          />
+          <Popover.Content
+            ref={menuRef}
+            data-anchored-flyout=""
+            id={menuId}
+            role={role}
+            aria-label={ariaLabel}
+            side="bottom"
+            align={align}
+            sideOffset={gap}
+            collisionPadding={viewportMargin}
+            className={`z-[1100] overflow-y-auto rounded-lg border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg) outline-none ${className}`}
+            style={{
+              width: matchTriggerWidth ? `max(${width}px, var(--radix-popover-trigger-width))` : width,
+              maxWidth: `calc(100vw - ${viewportMargin * 2}px)`,
+              maxHeight: maxHeight === undefined ? available : `min(${maxHeight}px, ${available})`
+            }}
+            // A menu enters at its checked or first item; a dialog at its first control; a group's own list has already focused itself.
+            onOpenAutoFocus={(event) => {
+              if (role === 'dialog') return
+              event.preventDefault()
+              if (role === 'menu' && menuRef.current) enterMenu(menuRef.current)
+            }}
+            hideWhenDetached
+            // The trigger itself toggles the flyout, so a press on it is not a press outside.
+            onInteractOutside={(event) => {
+              if (anchorRef.current?.contains(event.target as Node)) event.preventDefault()
+            }}
+            // Only Escape and a press outside close it, as before; focus that moves on, as to another flyout, leaves it open.
+            onFocusOutside={(event) => event.preventDefault()}
+            // Stopped as well as handled: a key from a passive listener cannot be prevented, and the dialog under it must not see it.
+            onEscapeKeyDown={(event) => {
+              if (isImeKey(event)) return event.preventDefault()
+              event.stopPropagation()
+            }}
+            // `close` has already put focus where it belongs.
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onKeyDown={(event) => {
+              if (role === 'menu' && menuRef.current) roveMenuFocus(menuRef.current, event.nativeEvent)
+            }}
+          >
+            {children({ close })}
+          </Popover.Content>
+        </div>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

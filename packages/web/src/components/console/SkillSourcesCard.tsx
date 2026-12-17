@@ -85,7 +85,6 @@ export function SkillSourcesCard({ canWrite, canManage }: { canWrite: boolean; c
           {canWrite && (
             <AnchoredFlyout
               ariaLabel={t('skills.addAria')}
-              estimatedHeight={222}
               trigger={({ open, menuId, toggle }) => (
                 <Button
                   variant="secondary"

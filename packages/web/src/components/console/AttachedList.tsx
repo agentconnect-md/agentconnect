@@ -139,7 +139,6 @@ export function AttachMenu({
     <AnchoredFlyout
       ariaLabel={ariaLabel}
       width={330}
-      estimatedHeight={36 * (rows + actions.length) + 24 * groups.length}
       trigger={({ open, menuId, toggle }) => (
         <Button
           variant="secondary"
