@@ -76,7 +76,7 @@ export interface EventsCall {
   events: { id: string; route: string; meetingId: string; seq: number; kind: string; at: string }[]
 }
 
-/** The Control Plane's `POST /internal/meeting-service/events`. */
+/** The Control Plane's `POST /api/v1/internal/meeting-service/events`. */
 export function fakeControlPlane(answer: (call: EventsCall, index: number) => Answer | Promise<Answer>) {
   return serve<EventsCall>(
     async ({ path, headers, body }) => ({

@@ -449,6 +449,9 @@ export const MeetingServiceEvent = z.object({
   kind: MeetingEventKind,
   at: Iso
 })
+/** Where the service posts events on the Control Plane's internal origin; the CP mounts the route under `/api/v1`. */
+export const MEETING_SERVICE_EVENTS_PATH = '/api/v1/internal/meeting-service/events'
+
 export const MeetingServiceEventsBody = z.object({ events: z.array(MeetingServiceEvent).min(1).max(100) })
 export type MeetingServiceEventsBody = z.infer<typeof MeetingServiceEventsBody>
 

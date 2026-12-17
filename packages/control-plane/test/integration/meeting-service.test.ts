@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
+  MEETING_SERVICE_EVENTS_PATH,
   MEETING_SERVICE_FEATURE,
   isFrame,
   meetingSessionToken,
@@ -35,7 +36,8 @@ const MEETING = '7d3e1f2a-4b5c-4d6e-8f70-1a2b3c4d5e6f'
 const TOKEN_KEY = 'meeting-token-key-0123456789abcdefghijklmn'
 const SECRET = 'meeting-service-secret-0123456789abcdef'
 const SERVICE_URL = 'https://meetings.example.test'
-const EVENTS = '/api/v1/internal/meeting-service/events'
+// The path the service posts to, so a route moved under another prefix fails here.
+const EVENTS = MEETING_SERVICE_EVENTS_PATH
 const PROJECTED = 'eyJhbGciOiJSUzI1NiJ9.scheduler.sig'
 const SCHEDULER_SA = 'example-meeting-scheduler'
 const MEETINGS_ON = { meetings: { enabled: true, location: null, notes: true } }

@@ -87,7 +87,7 @@ describe('the event outbox (§9.3)', () => {
     const meeting = await meetingWith('admitted')
     expect(await app.scheduler!.sendEvents()).toBe(1)
     expect(cp.calls).toHaveLength(1)
-    expect(cp.calls[0]!.path).toBe('/internal/meeting-service/events')
+    expect(cp.calls[0]!.path).toBe('/api/v1/internal/meeting-service/events')
     expect(cp.calls[0]!.authorization).toBe('Bearer cp-service-token')
     const [event] = cp.calls[0]!.events
     expect(Object.keys(event!).sort()).toEqual(['at', 'id', 'kind', 'meetingId', 'route', 'seq'])

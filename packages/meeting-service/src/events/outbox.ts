@@ -1,11 +1,15 @@
 // The event outbox's sender (google-meeting-service.md §9.3): batches to the Control Plane, at least once, in order per meeting.
 import { readFileSync } from 'node:fs'
-import { MeetingServiceEventsResult, type MeetingServiceEventsBody } from '@agentconnect.md/protocol'
+import {
+  MEETING_SERVICE_EVENTS_PATH,
+  MeetingServiceEventsResult,
+  type MeetingServiceEventsBody
+} from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 
-export const EVENTS_PATH = '/internal/meeting-service/events'
+export const EVENTS_PATH = MEETING_SERVICE_EVENTS_PATH
 /** The most events in one request. */
 export const BATCH_MAX = 100
 /** The Control Plane waits up to 10 s per event for its daemon, so a batch gets longer. */
