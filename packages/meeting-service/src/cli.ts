@@ -4,6 +4,11 @@ import { Accounts, AccountError } from './accounts/accounts.js'
 import { systemClock } from './clock.js'
 import { ConfigError, loadConfig } from './config/env.js'
 import { createPrisma, type PrismaClient } from './persistence/prisma.js'
+import { randomUUID } from 'node:crypto'
+import { Writable } from 'node:stream'
+import { createObjectStore } from './files/object-store.js'
+import { Meetings } from './meetings/meetings.js'
+import { pgNotifier } from './runner/notifier.js'
 
 type Out = (line: string) => void
 
@@ -71,6 +76,98 @@ export function buildCli(out: Out = (line) => console.log(line)): Command {
         const reason = row.unhealthyReason ? ` (${row.unhealthyReason})` : ''
         out(`${row.email}\t${row.state}${reason}\tlive ${row.liveMeetings}/${row.maxMeetings ?? 'default'}`)
       }
+    })
+  const meetings = program.command('meetings').description('operate meetings')
+  const withMeetings = <T>(fn: (m: Meetings, db: PrismaClient) => Promise<T>): Promise<T> =>
+    withDb(async (db) => {
+      const config = loadConfig('cli')
+      const notifier = pgNotifier(config.DATABASE_URL!)
+      const m = new Meetings(
+        db,
+        systemClock,
+        {
+          accountMaxMeetings: config.MEETING_ACCOUNT_MAX_MEETINGS,
+          rejoinMax: config.MEETING_REJOIN_MAX,
+          unreachableSec: config.MEETING_RUNNER_UNREACHABLE_SEC,
+          retentionDays: config.MEETING_RETENTION_DAYS
+        },
+        (podId, slot) => notifier.publish({ podId, slot })
+      )
+      try {
+        return await fn(m, db)
+      } finally {
+        await notifier.close()
+      }
+    })
+  meetings
+    .command('join <url>')
+    .description(
+      'send a bot to a meeting without an agent, for the milestone 1 experiment; no event reaches any session'
+    )
+    .option('--name <agent>', 'the agent name its chat line gives', 'Operator')
+    .action(async (url: string, opts: { name: string }) => {
+      const answer = await withMeetings((m) =>
+        m.join({
+          orgId: 'operator',
+          agentId: '00000000-0000-4000-8000-000000000000',
+          sessionId: `operator:${randomUUID()}`,
+          requesterUserId: 'operator',
+          agentName: opts.name,
+          routeTicket: '',
+          url
+        })
+      )
+      if (!answer.ok) throw new AccountError(`not joined: ${answer.code}`)
+      out(`${answer.meeting.id}\t${answer.meeting.state}`)
+    })
+  meetings
+    .command('end <meetingId>')
+    .description('make a bot leave a meeting')
+    .action(async (meetingId: string) => {
+      const meeting = await withMeetings((m) => m.leave(meetingId, 'operator_ended'))
+      if (!meeting) throw new AccountError(`no meeting ${meetingId}`)
+      out(`${meeting.id}\tleaving`)
+    })
+  meetings
+    .command('get <meetingId>')
+    .description('print a meeting, its attempts, participants and files as JSON')
+    .action(async (meetingId: string) => {
+      const row = await withDb((db) =>
+        db.meeting.findUnique({
+          where: { id: meetingId },
+          include: {
+            attempts: { orderBy: { part: 'asc' }, include: { account: { select: { email: true } } } },
+            participants: true,
+            files: true,
+            history: { orderBy: { at: 'asc' } }
+          }
+        })
+      )
+      if (!row) throw new AccountError(`no meeting ${meetingId}`)
+      out(JSON.stringify(row, (_k, v: unknown) => (typeof v === 'bigint' ? Number(v) : v), 2))
+    })
+  meetings
+    .command('download <meetingId>')
+    .description('write a recorded audio part to stdout')
+    .option('--part <n>', 'the part', positiveInt, 1)
+    .action(async (meetingId: string, opts: { part: number }) => {
+      const config = loadConfig('cli')
+      const file = await withDb((db) =>
+        db.recordingFile.findUnique({ where: { meetingId_kind_part: { meetingId, kind: 'audio', part: opts.part } } })
+      )
+      if (!file || !['ready', 'partial'].includes(file.state))
+        throw new AccountError('no finished recording for that part')
+      if (!config.MEETING_S3_ENDPOINT || !config.MEETING_S3_BUCKET || !config.MEETING_S3_CREDENTIALS_FILE)
+        throw new AccountError('the object store is not configured here')
+      const store = createObjectStore({
+        endpoint: config.MEETING_S3_ENDPOINT,
+        bucket: config.MEETING_S3_BUCKET,
+        region: config.MEETING_S3_REGION,
+        prefix: config.MEETING_S3_PREFIX,
+        credentialsFile: config.MEETING_S3_CREDENTIALS_FILE
+      })
+      const res = await store.get(file.objectKey)
+      await res.body!.pipeTo(Writable.toWeb(process.stdout))
     })
   return program
 }

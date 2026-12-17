@@ -1,0 +1,407 @@
+import type { AddressInfo } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { WebSocket } from 'ws'
+import { ServiceToRunner, type ServiceToRunner as Frame } from '@agentconnect.md/protocol'
+import { buildApp, type MeetingServiceApp } from '../src/app.js'
+import { loadConfig } from '../src/config/env.js'
+import { memoryObjectStore } from '../src/files/object-store.js'
+import type { RunnerIdentity } from '../src/k8s/token-review.js'
+import type { AudioChunk } from '../src/runner/hub.js'
+import { prisma } from './setup.db.js'
+
+const POD = { podName: 'meeting-pod-1', podUid: 'uid-1' }
+const config = loadConfig('api', {
+  DATABASE_URL: process.env.DATABASE_URL,
+  MEETING_PUBLIC_URL: 'https://meetings.example.test',
+  MEETING_TOKEN_KEY_FILE: '/dev/null',
+  MEETING_IDP_URL: 'https://meeting-idp.example.test',
+  MEETING_SANDBOX_NAMESPACE: 'agents',
+  MEETING_S3_ENDPOINT: 'https://s3.example.test',
+  MEETING_S3_BUCKET: 'meetings',
+  MEETING_S3_CREDENTIALS_FILE: '/dev/null',
+  MEETING_DOWNLOAD_KEY_FILE: '/dev/null'
+})
+
+let app: MeetingServiceApp
+let base: string
+let podId: string
+let store: ReturnType<typeof memoryObjectStore>
+let chunks: AudioChunk[]
+const tokens: Record<string, RunnerIdentity> = {
+  'pod-1-token': POD,
+  'warm-token': { podName: 'warm-pod', podUid: 'uid-9' }
+}
+
+class Runner {
+  readonly frames: Frame[] = []
+  closed?: number
+  private waiters: (() => void)[] = []
+  private n = 0
+  constructor(readonly ws: WebSocket) {
+    ws.on('message', (data) => {
+      this.frames.push(ServiceToRunner.parse(JSON.parse(String(data))))
+      for (const wake of this.waiters.splice(0)) wake()
+    })
+    ws.on('close', (code) => {
+      this.closed = code
+      for (const wake of this.waiters.splice(0)) wake()
+    })
+  }
+  static async open(token: string): Promise<Runner> {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/v1/runner/ws`, {
+      headers: { authorization: `Bearer ${token}` }
+    })
+    const runner = new Runner(ws)
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve)
+      ws.once('error', reject)
+    })
+    return runner
+  }
+  send(frame: Record<string, unknown>, numbered = true): number {
+    const n = numbered ? ++this.n : 0
+    this.ws.send(JSON.stringify(numbered ? { ...frame, n } : frame))
+    return n
+  }
+  async until<T extends Frame['type']>(type: T, match: (f: Extract<Frame, { type: T }>) => boolean = () => true) {
+    for (;;) {
+      const found = this.frames.find((f) => f.type === type && match(f as Extract<Frame, { type: T }>))
+      if (found) return found as Extract<Frame, { type: T }>
+      if (this.closed !== undefined) throw new Error(`closed ${this.closed} waiting for ${type}`)
+      await new Promise<void>((resolve) => this.waiters.push(resolve))
+    }
+  }
+  async acked(n: number): Promise<void> {
+    await this.until('runner/ack', (f) => f.n >= n)
+  }
+  async closedWith(): Promise<number> {
+    while (this.closed === undefined) await new Promise<void>((resolve) => this.waiters.push(resolve))
+    return this.closed
+  }
+}
+
+async function hello(token = 'pod-1-token', slot = 0, attempt?: { attemptId: string; state: string }): Promise<Runner> {
+  const runner = await Runner.open(token)
+  runner.send(
+    {
+      type: 'runner/hello',
+      podName: tokens[token]!.podName,
+      podIp: '192.0.2.7',
+      nodeName: 'node-a',
+      slot,
+      slots: 2,
+      version: 'test',
+      ...(attempt ? { attempt } : {})
+    },
+    false
+  )
+  await runner.until('runner/ack')
+  return runner
+}
+
+const join = (session = 'session-1', url = 'https://meet.google.com/abc-defg-hij') =>
+  app.meetings.join({
+    orgId: 'org-1',
+    agentId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
+    sessionId: session,
+    requesterUserId: 'user-1',
+    agentName: 'Helper',
+    routeTicket: 'amrt1.x.y',
+    url
+  })
+
+async function eventually<T>(read: () => Promise<T>, ok: (value: T) => boolean): Promise<T> {
+  for (let i = 0; i < 100; i++) {
+    const value = await read()
+    if (ok(value)) return value
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error('condition never held')
+}
+
+beforeEach(async () => {
+  await prisma.botAccount.create({
+    data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
+  })
+  podId = (
+    await prisma.pod.create({ data: { claimName: 'claim-1', podName: POD.podName, state: 'starting', slots: 2 } })
+  ).id
+  await prisma.idpTlsKey.create({ data: { spki: 'c3BraQ==' } })
+  store = memoryObjectStore()
+  chunks = []
+  app = await buildApp({
+    config,
+    prisma,
+    review: async (token) => tokens[token] ?? null,
+    objectStore: store,
+    audio: { accept: async (chunk) => void chunks.push(chunk) }
+  })
+  await app.http.listen({ host: '127.0.0.1', port: 0 })
+  base = `http://127.0.0.1:${(app.http.server.address() as AddressInfo).port}`
+})
+
+afterEach(async () => {
+  await app.shutdown()
+})
+
+describe('the runner connection (§9.4)', () => {
+  it('closes an unauthenticated runner with 4401 and an unclaimed pod with 4409', async () => {
+    expect(await (await Runner.open('nope')).closedWith()).toBe(4401)
+    const warm = await Runner.open('warm-token')
+    warm.send(
+      { type: 'runner/hello', podName: 'warm-pod', podIp: '192.0.2.9', nodeName: 'n', slot: 0, version: 't' },
+      false
+    )
+    expect(await warm.closedWith()).toBe(4409)
+  })
+
+  it('closes with 4422 on a numbered frame that skips one, acknowledging nothing past the gap', async () => {
+    const runner = await hello('pod-1-token', 0)
+    runner.ws.send(
+      JSON.stringify({
+        type: 'slot/chat/result',
+        n: 2,
+        attemptId: crypto.randomUUID(),
+        chatId: crypto.randomUUID(),
+        ok: true
+      })
+    )
+    expect(await runner.closedWith()).toBe(4422)
+    const row = await prisma.podSlot.findUniqueOrThrow({ where: { podId_slot: { podId, slot: 0 } } })
+    expect(row.runnerAck).toBe(0n)
+  })
+
+  it('records the slot, readies the pod once every slot connected, and acknowledges', async () => {
+    await hello('pod-1-token', 0)
+    expect((await prisma.pod.findUnique({ where: { id: podId } }))!.state).toBe('starting')
+    await hello('pod-1-token', 1)
+    const pod = await prisma.pod.findUnique({ where: { id: podId } })
+    expect(pod).toMatchObject({ state: 'ready', podUid: 'uid-1', podIp: '192.0.2.7', nodeName: 'node-a' })
+  })
+})
+
+describe('a meeting through its runner', () => {
+  async function placed() {
+    const runners = [await hello('pod-1-token', 0), await hello('pod-1-token', 1)]
+    const answer = await join()
+    if (!answer.ok) throw new Error(answer.code)
+    const start = await runners[0]!.until('slot/start')
+    return { runner: runners[0]!, other: runners[1]!, meeting: answer.meeting, start }
+  }
+
+  it('starts the slot with a one-time ticket, the pinned IdP keys and the joining line', async () => {
+    const { start, meeting } = await placed()
+    expect(start).toMatchObject({
+      meetingUrl: 'https://meet.google.com/abc-defg-hij',
+      account: { email: 'notetaker@bots.example.test' },
+      idpUrl: 'https://meeting-idp.example.test',
+      idpSpki: ['c3BraQ=='],
+      notice: "I'm Helper's notetaker agent, recording audio and transcribing this meeting",
+      part: 1,
+      clockOffsetMs: 0
+    })
+    expect(start.limits).toMatchObject({ aloneLeaveMs: 120_000, silenceLeaveMs: 600_000, chunkMs: 10_000 })
+    const ticket = await prisma.signInTicket.findFirst({ where: { attemptId: start.attemptId } })
+    expect(ticket).toMatchObject({ podIp: '192.0.2.7', consumedAt: null })
+    expect(meeting.state).toBe('joining')
+  })
+
+  it('answers a second join: the same meeting to the owner, already_joined to another session, busy once both slots are taken', async () => {
+    const { meeting } = await placed()
+    expect(await join()).toMatchObject({ ok: true, created: false, meeting: { id: meeting.id } })
+    expect(await join('session-2')).toEqual({ ok: false, code: 'already_joined' })
+    expect(await join('session-2', 'https://meet.google.com/xyz-abcd-efg')).toMatchObject({ ok: true, created: true })
+    expect(await join('session-3', 'https://meet.google.com/qrs-tuvw-xyz')).toEqual({ ok: false, code: 'busy' })
+    expect(await join('session-2', 'https://example.test/abc-defg-hij')).toEqual({ ok: false, code: 'invalid_url' })
+  })
+
+  it('tells a runner to drop an attempt that ran out its 15 seconds before it reported', async () => {
+    const { runner, start, meeting } = await placed()
+    expect(await app.meetings.expireAssigned(new Date(Date.now() + 1000))).toBe(1)
+    runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'signing_in', at: Date.now() })
+    expect(await runner.until('slot/leave')).toMatchObject({ attemptId: start.attemptId, reason: 'stale' })
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'pod_lost' })
+  })
+
+  it('moves the meeting with the runner, stores observations and audio once, and ends it with usage and events', async () => {
+    const { runner, start, meeting } = await placed()
+    const attemptId = start.attemptId
+    for (const state of ['signing_in', 'joining', 'waiting', 'in_call'] as const)
+      runner.send({
+        type: 'slot/state',
+        attemptId,
+        state,
+        at: Date.now(),
+        ...(state === 'in_call' ? { egressIp: '203.0.113.5' } : {})
+      })
+    const observed = runner.send({
+      type: 'slot/observation',
+      attemptId,
+      at: Date.now(),
+      count: 3,
+      participants: ['Ada', 'Grace', 'AgentConnect Notetaker'],
+      levelDb: -20
+    })
+    await runner.acked(observed)
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'in_call' })
+    const audio = Buffer.from('OggS-chunk')
+    const header = runner.send({
+      type: 'slot/audio',
+      attemptId,
+      seq: 0,
+      startMs: 0,
+      durationMs: 10_000,
+      bytes: audio.length
+    })
+    runner.ws.send(audio)
+    await runner.acked(header)
+    // A resent frame is acknowledged again and not stored twice.
+    runner.ws.send(
+      JSON.stringify({
+        type: 'slot/audio',
+        n: header,
+        attemptId,
+        seq: 0,
+        startMs: 0,
+        durationMs: 10_000,
+        bytes: audio.length
+      })
+    )
+    runner.ws.send(audio)
+    const ended = runner.send({ type: 'slot/state', attemptId, state: 'ended', reason: 'alone', at: Date.now() })
+    await runner.acked(ended)
+    expect(chunks).toHaveLength(1)
+    expect(chunks[0]).toMatchObject({ seq: 0, meetingId: meeting.id, data: audio })
+    const row = await app.meetings.get(meeting.id)
+    expect(row).toMatchObject({ state: 'ended', reason: 'alone' })
+    expect(row!.admittedAt).not.toBeNull()
+    expect(row!.expiresAt!.getTime() - row!.endedAt!.getTime()).toBe(7 * 86_400_000)
+    expect((await prisma.eventOutbox.findMany({ orderBy: { seq: 'asc' } })).map((e) => [e.seq, e.kind])).toEqual([
+      [1, 'admitted'],
+      [2, 'ended']
+    ])
+    expect((await prisma.meetingParticipant.findMany()).map((p) => p.name).sort()).toEqual([
+      'Ada',
+      'AgentConnect Notetaker',
+      'Grace'
+    ])
+    expect(await prisma.meetingUsage.findUnique({ where: { meetingId: meeting.id } })).toMatchObject({ orgId: 'org-1' })
+    expect((await prisma.meetingAttempt.findUnique({ where: { id: attemptId } }))!.egressIp).toBe('203.0.113.5')
+  })
+
+  it("catches up a leave whose kick was lost on the runner's next heartbeat", async () => {
+    const { runner, start } = await placed()
+    await prisma.meetingAttempt.update({ where: { id: start.attemptId }, data: { leaveReason: 'operator_ended' } })
+    runner.send({ type: 'runner/heartbeat', attemptId: start.attemptId, state: 'signing_in' }, false)
+    expect(await runner.until('slot/leave')).toMatchObject({ attemptId: start.attemptId, reason: 'operator_ended' })
+  })
+
+  it('tells the runner to leave, and a leave before admission fails the meeting as left', async () => {
+    const { runner, start, meeting } = await placed()
+    await app.meetings.leave(meeting.id, 'left')
+    expect(await runner.until('slot/leave')).toMatchObject({ attemptId: start.attemptId, reason: 'left' })
+    await runner.acked(
+      runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'failed', reason: 'left', at: Date.now() })
+    )
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'left' })
+  })
+
+  it('restarts a crashed browser in place as the next part, with a gap, and fails after the limit', async () => {
+    const { runner, start, meeting } = await placed()
+    await runner.acked(
+      runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'in_call', at: Date.now() })
+    )
+    await runner.acked(
+      runner.send({ type: 'slot/crashed', attemptId: start.attemptId, what: 'browser', at: Date.now() })
+    )
+    const second = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
+    expect(second.part).toBe(2)
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'rejoining', restarts: 1 })
+    await runner.acked(
+      runner.send({ type: 'slot/state', attemptId: second.attemptId, state: 'in_call', at: Date.now() })
+    )
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'in_call' })
+    expect(await prisma.transcriptSegment.findMany()).toEqual([
+      expect.objectContaining({ kind: 'gap', gapReason: 'browser_restarted' })
+    ])
+    expect((await prisma.eventOutbox.findMany()).map((e) => e.kind)).toEqual(['admitted'])
+  })
+
+  it('tries the next account once after a failed sign-in and marks the first unhealthy', async () => {
+    await prisma.botAccount.create({
+      data: { email: 'second@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
+    })
+    const { runner, start, meeting } = await placed()
+    await runner.acked(
+      runner.send({
+        type: 'slot/state',
+        attemptId: start.attemptId,
+        state: 'failed',
+        reason: 'sign_in_failed',
+        at: Date.now()
+      })
+    )
+    const retry = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
+    expect(retry.account.email).not.toBe(start.account.email)
+    expect((await prisma.botAccount.findUnique({ where: { email: start.account.email } }))!.state).toBe('unhealthy')
+    await runner.acked(
+      runner.send({
+        type: 'slot/state',
+        attemptId: retry.attemptId,
+        state: 'failed',
+        reason: 'sign_in_failed',
+        at: Date.now()
+      })
+    )
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'no_account' })
+    expect(await join('session-3', 'https://meet.google.com/xyz-abcd-efg')).toEqual({ ok: false, code: 'no_account' })
+  })
+
+  it('treats a live attempt a reconnecting runner does not name as a crash (§5.4)', async () => {
+    const { runner, start, meeting } = await placed()
+    await runner.acked(
+      runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'in_call', at: Date.now() })
+    )
+    runner.ws.close()
+    const again = await hello('pod-1-token', 0)
+    const restarted = await again.until('slot/start', (f) => f.attemptId !== start.attemptId)
+    expect(restarted.part).toBe(2)
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'rejoining' })
+  })
+
+  it('joins uploaded parts into one recording, partial when a part is missing', async () => {
+    const { start, meeting } = await placed()
+    const put = (n: number, body: string) =>
+      fetch(`${base}/v1/runner/attempts/${start.attemptId}/files/audio/parts/${n}`, {
+        method: 'PUT',
+        headers: { authorization: 'Bearer pod-1-token', 'content-type': 'application/octet-stream' },
+        body
+      })
+    expect((await put(1, 'one-')).status).toBe(200)
+    expect((await put(2, 'two')).status).toBe(200)
+    expect((await put(2, 'TWO')).status).toBe(200)
+    const stranger = await fetch(`${base}/v1/runner/attempts/${start.attemptId}/files/audio/parts/3`, {
+      method: 'PUT',
+      headers: { authorization: 'Bearer warm-token', 'content-type': 'application/octet-stream' },
+      body: 'x'
+    })
+    expect(stranger.status).toBe(403)
+    const complete = await fetch(`${base}/v1/runner/attempts/${start.attemptId}/files/audio/complete`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer pod-1-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ parts: 3 })
+    })
+    expect(complete.status).toBe(200)
+    const file = await prisma.recordingFile.findFirst({ where: { meetingId: meeting.id } })
+    expect(file).toMatchObject({ state: 'partial', kind: 'audio', part: 1, contentType: 'audio/ogg' })
+    expect(file!.objectKey).toBe(`org-1/${meeting.id}/audio-1.ogg`)
+    expect(store.objects.get(file!.objectKey)!.toString()).toBe('one-TWO')
+    expect([...store.objects.keys()]).toEqual([file!.objectKey])
+    expect(
+      await eventually(
+        () => app.meetings.get(meeting.id),
+        (m) => m?.recordingState === 'recording'
+      )
+    ).toBeTruthy()
+  })
+})

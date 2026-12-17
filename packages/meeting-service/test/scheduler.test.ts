@@ -1,0 +1,398 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { buildApp, type MeetingServiceApp } from '../src/app.js'
+import { loadConfig } from '../src/config/env.js'
+import { memoryObjectStore } from '../src/files/object-store.js'
+import { claimName, type ClusterClaim, type ClusterPod, type PoolCluster } from '../src/scheduler/cluster.js'
+import type { Scheduler } from '../src/scheduler/scheduler.js'
+import { prisma } from './setup.db.js'
+
+const config = loadConfig('scheduler', {
+  DATABASE_URL: process.env.DATABASE_URL,
+  CP_INTERNAL_URL: 'http://control-plane.example.test',
+  MEETING_CP_TOKEN_FILE: '/dev/null',
+  MEETING_SANDBOX_NAMESPACE: 'agents',
+  MEETING_WARM_POOL: 'meeting-pool',
+  POD_NAMESPACE: 'control',
+  MEETING_S3_ENDPOINT: 'https://s3.example.test',
+  MEETING_S3_BUCKET: 'meetings',
+  MEETING_S3_CREDENTIALS_FILE: '/dev/null',
+  MEETING_POOL_MIN_PODS: '1',
+  MEETING_POOL_WARM_PODS: '1',
+  MEETING_POOL_MAX_PODS: '3'
+})
+
+class FakeCluster implements PoolCluster {
+  claims = new Map<string, ClusterClaim>()
+  pods = new Map<string, ClusterPod>()
+  async createClaim(podRowId: string) {
+    this.claims.set(claimName(podRowId), { name: claimName(podRowId), podRowId })
+  }
+  failDeletes = 0
+  async deleteClaim(name: string) {
+    if (this.failDeletes > 0) {
+      this.failDeletes--
+      throw new Error('the API server refused')
+    }
+    this.claims.delete(name)
+  }
+  async listClaims() {
+    return [...this.claims.values()]
+  }
+  async listPods() {
+    return [...this.pods.values()]
+  }
+  /** The warm pool binds a pod to a claim, with two browser containers. */
+  bind(podRowId: string, name = `pod-${podRowId.slice(0, 8)}`): ClusterPod {
+    const pod: ClusterPod = {
+      name,
+      uid: `uid-${name}`,
+      podRowId,
+      ip: '192.0.2.7',
+      node: 'node-a',
+      finished: false,
+      browsers: [0, 1].map((slot) => ({ slot, restarts: 0, terminated: false }))
+    }
+    this.pods.set(podRowId, pod)
+    return pod
+  }
+}
+
+let t: number
+const clock = { now: () => new Date(t) }
+const advance = (ms: number) => {
+  t += ms
+}
+let cluster: FakeCluster
+let apiUp: boolean
+let app: MeetingServiceApp
+let scheduler: Scheduler
+let store: ReturnType<typeof memoryObjectStore>
+
+const rows = () => prisma.pod.findMany({ orderBy: { createdAt: 'asc' } })
+
+/** A claimed pod whose runners have all connected, as the hub would leave it. */
+async function readyPod(slots = 2): Promise<string> {
+  const pod = await prisma.pod.create({
+    data: {
+      claimName: `claim-${t}-${Math.random()}`,
+      state: 'ready',
+      slots,
+      createdAt: clock.now(),
+      readyAt: clock.now()
+    }
+  })
+  const bound = cluster.bind(pod.id)
+  await prisma.pod.update({
+    where: { id: pod.id },
+    data: { claimName: claimName(pod.id), podName: bound.name, podUid: bound.uid }
+  })
+  await cluster.createClaim(pod.id)
+  for (let slot = 0; slot < slots; slot++)
+    await prisma.podSlot.create({ data: { podId: pod.id, slot, connectedAt: clock.now(), lastSeenAt: clock.now() } })
+  return pod.id
+}
+
+const heard = (podId: string) => prisma.podSlot.updateMany({ where: { podId }, data: { lastSeenAt: clock.now() } })
+
+async function join(code = 'abc-defg-hij') {
+  const answer = await app.meetings.join({
+    orgId: 'org-1',
+    agentId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
+    sessionId: `session-${code}`,
+    requesterUserId: 'user-1',
+    agentName: 'Helper',
+    routeTicket: 'amrt1.x.y',
+    url: `https://meet.google.com/${code}`
+  })
+  if (!answer.ok) throw new Error(answer.code)
+  return answer.meeting
+}
+
+const attemptOf = async (meetingId: string) => {
+  const meeting = await prisma.meeting.findUniqueOrThrow({ where: { id: meetingId } })
+  return prisma.meetingAttempt.findUniqueOrThrow({ where: { id: meeting.currentAttemptId! } })
+}
+
+async function inCall(meetingId: string) {
+  const attempt = await attemptOf(meetingId)
+  await app.meetings.report(attempt.id, { state: 'signing_in' })
+  await app.meetings.report(attempt.id, { state: 'joining' })
+  await app.meetings.report(attempt.id, { state: 'in_call' })
+  return attempt
+}
+
+beforeEach(async () => {
+  t = Date.now()
+  cluster = new FakeCluster()
+  apiUp = true
+  store = memoryObjectStore()
+  await prisma.botAccount.create({
+    data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
+  })
+  app = await buildApp({ config, prisma, clock, cluster, objectStore: store, apiUp: async () => apiUp })
+  scheduler = app.scheduler!
+  scheduler.startedLeading()
+})
+
+afterEach(async () => {
+  await app.shutdown()
+})
+
+describe('the pool (§5.3)', () => {
+  it('sweeps nothing while it does not hold the Lease', async () => {
+    scheduler.stoppedLeading()
+    await scheduler.sweep()
+    expect(await rows()).toHaveLength(0)
+    expect(cluster.claims.size).toBe(0)
+  })
+
+  it('claims up to the minimum, records the bound pod, and replaces one that never became ready', async () => {
+    await scheduler.sweep()
+    const [first] = await rows()
+    expect(first).toMatchObject({ state: 'starting', claimName: claimName(first!.id) })
+    expect([...cluster.claims.keys()]).toEqual([first!.claimName])
+    await scheduler.sweep()
+    expect(await rows()).toHaveLength(1)
+
+    const bound = cluster.bind(first!.id)
+    await scheduler.sweep()
+    expect(await prisma.pod.findUniqueOrThrow({ where: { id: first!.id } })).toMatchObject({
+      podName: bound.name,
+      podUid: bound.uid,
+      slots: 2,
+      nodeName: 'node-a',
+      podIp: '192.0.2.7'
+    })
+
+    advance(181_000)
+    await scheduler.sweep()
+    const after = await rows()
+    expect(after.map((row) => row.state)).toEqual(['deleted', 'starting'])
+    expect(cluster.claims.has(first!.claimName)).toBe(false)
+    expect(cluster.claims.has(after[1]!.claimName)).toBe(true)
+  })
+
+  it('keeps a warm pod beside a busy one, and releases an idle pod beyond the target after the idle time', async () => {
+    const busy = await readyPod()
+    advance(1)
+    const warm = await readyPod()
+    advance(1)
+    const extra = await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    expect((await attemptOf(meeting.id)).podId).toBe(busy)
+    await scheduler.sweep()
+    expect((await rows()).map((row) => row.state)).toEqual(['ready', 'ready', 'ready'])
+    advance(601_000)
+    for (const pod of [busy, warm, extra]) await heard(pod)
+    await scheduler.sweep()
+    const states = Object.fromEntries((await rows()).map((row) => [row.id, row.state]))
+    expect(states).toEqual({ [busy]: 'ready', [warm]: 'deleted', [extra]: 'ready' })
+    expect(cluster.claims.has(claimName(warm))).toBe(false)
+  })
+
+  it('drains a pod after crashes in a row, and releases it once it holds no meeting', async () => {
+    const pod = await readyPod()
+    advance(1)
+    await readyPod()
+    const meeting = await join()
+    await prisma.pod.update({ where: { id: pod }, data: { consecutiveCrashes: 3 } })
+    await scheduler.sweep()
+    expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).state).toBe('draining')
+    expect(cluster.claims.has(claimName(pod))).toBe(true)
+    const attempt = await attemptOf(meeting.id)
+    await app.meetings.report(attempt.id, { state: 'failed', reason: 'meeting_not_found' })
+    await scheduler.sweep()
+    expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).state).toBe('deleted')
+    expect(cluster.claims.has(claimName(pod))).toBe(false)
+  })
+
+  it('deletes a meeting claim the table does not hold', async () => {
+    await readyPod()
+    cluster.claims.set('meeting-stray', { name: 'meeting-stray' })
+    await scheduler.sweep()
+    expect(cluster.claims.has('meeting-stray')).toBe(false)
+  })
+})
+
+describe('assigned attempts (§5.2)', () => {
+  it('fails an attempt still assigned after 15 seconds, and its meeting, as pod_lost', async () => {
+    await readyPod()
+    const meeting = await join()
+    advance(14_000)
+    await scheduler.sweep()
+    expect((await attemptOf(meeting.id)).state).toBe('assigned')
+    advance(2_000)
+    await scheduler.sweep()
+    expect(await attemptOf(meeting.id)).toMatchObject({ state: 'failed', reason: 'pod_lost' })
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      state: 'failed',
+      reason: 'pod_lost'
+    })
+    expect(await prisma.meetingAttempt.count()).toBe(1)
+    expect(await prisma.eventOutbox.findMany({ select: { kind: true } })).toEqual([{ kind: 'failed' }])
+  })
+})
+
+describe('lost pods and slots (§5.3, §5.5)', () => {
+  it('restarts a meeting elsewhere when the cluster reports its pod gone', async () => {
+    const first = await readyPod()
+    const meeting = await join()
+    const attempt = await inCall(meeting.id)
+    expect(attempt.podId).toBe(first)
+    advance(1)
+    const second = await readyPod()
+    cluster.pods.delete(first)
+    await scheduler.sweep()
+    expect((await prisma.pod.findUniqueOrThrow({ where: { id: first } })).state).toBe('lost')
+    expect(cluster.claims.has(claimName(first))).toBe(false)
+    const next = await attemptOf(meeting.id)
+    expect(next).toMatchObject({ podId: second, part: 2, state: 'assigned' })
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).state).toBe('rejoining')
+    expect(await prisma.transcriptSegment.findFirst({ where: { meetingId: meeting.id } })).toMatchObject({
+      kind: 'gap',
+      gapReason: 'pod_lost'
+    })
+  })
+
+  it('ends a meeting told to leave when its pod is gone', async () => {
+    const pod = await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    await app.meetings.leave(meeting.id, 'left')
+    cluster.pods.delete(pod)
+    await scheduler.sweep()
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      state: 'ended',
+      reason: 'left'
+    })
+  })
+
+  it('ends a slot whose browser container restarted, places its replacement elsewhere, and keeps the slot out until a runner returns', async () => {
+    const pod = await readyPod()
+    advance(1)
+    await readyPod()
+    const meeting = await join()
+    const attempt = await inCall(meeting.id)
+    await scheduler.sweep()
+    const browser = cluster.pods.get(pod)!.browsers[attempt.slot]!
+    browser.restarts = 1
+    browser.startedAt = new Date(t + 1)
+    advance(2)
+    await scheduler.sweep()
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).reason).toBe('pod_lost')
+    expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).state).toBe('ready')
+    const next = await attemptOf(meeting.id)
+    expect(next.part).toBe(2)
+    expect({ podId: next.podId, slot: next.slot }).not.toEqual({ podId: pod, slot: attempt.slot })
+    const lost = await prisma.podSlot.findUniqueOrThrow({ where: { podId_slot: { podId: pod, slot: attempt.slot } } })
+    expect(lost.connectedAt).toBeNull()
+    const other = await attemptOf((await join('xyz-abcd-efg')).id)
+    expect({ podId: other.podId, slot: other.slot }).not.toEqual({ podId: pod, slot: attempt.slot })
+  })
+
+  it('leaves an attempt placed after the container restarted alone', async () => {
+    const pod = await readyPod()
+    const meeting = await join()
+    const attempt = await inCall(meeting.id)
+    await scheduler.sweep()
+    const browser = cluster.pods.get(pod)!.browsers[attempt.slot]!
+    browser.restarts = 1
+    browser.startedAt = new Date(t - 1)
+    await scheduler.sweep()
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).state).toBe('in_call')
+  })
+
+  it('finishes the attempts of a pod marked lost by a sweep that stopped part-way', async () => {
+    const pod = await readyPod()
+    advance(1)
+    const spare = await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    await prisma.pod.update({ where: { id: pod }, data: { state: 'lost' } })
+    await scheduler.sweep()
+    expect(await attemptOf(meeting.id)).toMatchObject({ part: 2, podId: spare })
+    expect(cluster.claims.has(claimName(pod))).toBe(false)
+  })
+
+  it('ends a meeting told to leave when its browser crashes before confirming, without a replacement', async () => {
+    await readyPod()
+    const meeting = await join()
+    const attempt = await inCall(meeting.id)
+    await app.meetings.leave(meeting.id, 'left')
+    await app.meetings.report(attempt.id, { state: 'failed', reason: 'browser_crashed' })
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      state: 'ended',
+      reason: 'left'
+    })
+    expect(await prisma.meetingAttempt.count()).toBe(1)
+  })
+
+  it('finishes an upload left open on a lost pod with what arrived', async () => {
+    const pod = await readyPod()
+    const meeting = await join()
+    const attempt = await inCall(meeting.id)
+    const prefix = `org-1/${meeting.id}/`
+    await store.put(`${prefix}parts/audio-1/00001`, Buffer.from('ogg-1'), 'application/octet-stream')
+    await prisma.recordingFile.create({
+      data: {
+        meetingId: meeting.id,
+        attemptId: attempt.id,
+        kind: 'audio',
+        part: 1,
+        startMs: 0,
+        objectKey: `${prefix}audio-1.ogg`,
+        contentType: 'audio/ogg',
+        state: 'uploading',
+        parts: [1]
+      }
+    })
+    cluster.pods.delete(pod)
+    await scheduler.sweep()
+    expect(await prisma.recordingFile.findFirstOrThrow()).toMatchObject({ state: 'partial', bytes: 5n })
+    expect(await (await store.get(`${prefix}audio-1.ogg`)).text()).toBe('ogg-1')
+  })
+})
+
+describe('the fence (§5.3)', () => {
+  it('releases a pod silent past the fence time only while meeting-api is up, and keeps its meeting reserved', async () => {
+    const pod = await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    advance(301_000)
+    apiUp = false
+    await scheduler.sweep()
+    expect(cluster.claims.has(claimName(pod))).toBe(true)
+    apiUp = true
+    advance(299_000)
+    await scheduler.sweep()
+    expect(cluster.claims.has(claimName(pod))).toBe(true)
+    advance(2_000)
+    await scheduler.sweep()
+    expect(cluster.claims.has(claimName(pod))).toBe(false)
+    expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).state).toBe('draining')
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).state).toBe('in_call')
+  })
+
+  it('tries a fence again when deleting the claim failed', async () => {
+    const pod = await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    advance(301_000)
+    cluster.failDeletes = 1
+    await expect(scheduler.sweep()).rejects.toThrow('refused')
+    expect(cluster.claims.has(claimName(pod))).toBe(true)
+    await scheduler.sweep()
+    expect(cluster.claims.has(claimName(pod))).toBe(false)
+    expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).state).toBe('draining')
+  })
+
+  it('counts silence only from when this replica took the Lease', async () => {
+    const pod = await readyPod()
+    await join()
+    advance(400_000)
+    scheduler.startedLeading()
+    await scheduler.sweep()
+    expect(cluster.claims.has(claimName(pod))).toBe(true)
+  })
+})

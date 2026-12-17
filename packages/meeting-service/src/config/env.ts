@@ -28,6 +28,8 @@ const Env = z.object({
   MEETING_TOKEN_KEY_FILE: path.optional(),
   MEETING_SANDBOX_NAMESPACE: z.string().min(1).optional(),
   MEETING_WARM_POOL: z.string().min(1).optional(),
+  // Not in §4.5: the ServiceAccount the meeting template's pods run as, which a runner's token must name.
+  MEETING_RUNNER_SERVICE_ACCOUNT: z.string().min(1).default('meeting-runner'),
   MEETING_POOL_MIN_PODS: int(1),
   MEETING_POOL_WARM_PODS: int(1),
   MEETING_POOL_MAX_PODS: int(3, 1),
@@ -93,6 +95,7 @@ const REQUIRED: Record<Role, readonly (keyof Env)[]> = {
     'MEETING_PUBLIC_URL',
     'MEETING_TOKEN_KEY_FILE',
     'MEETING_IDP_URL',
+    'MEETING_SANDBOX_NAMESPACE',
     'MEETING_S3_ENDPOINT',
     'MEETING_S3_BUCKET',
     'MEETING_S3_CREDENTIALS_FILE',
@@ -104,6 +107,7 @@ const REQUIRED: Record<Role, readonly (keyof Env)[]> = {
     'MEETING_CP_TOKEN_FILE',
     'MEETING_SANDBOX_NAMESPACE',
     'MEETING_WARM_POOL',
+    'POD_NAMESPACE',
     'MEETING_S3_ENDPOINT',
     'MEETING_S3_BUCKET',
     'MEETING_S3_CREDENTIALS_FILE'

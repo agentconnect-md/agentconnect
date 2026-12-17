@@ -271,6 +271,8 @@ export const SendChatOutput = z.object({ sent: z.literal(true), at: Iso })
 export const RUNNER_CLOSE_UNAUTHORIZED = 4401
 /** A warm pod's runner, before its pod is recorded as claimed, is closed with this and dials again. */
 export const RUNNER_CLOSE_NOT_CLAIMED = 4409
+/** A frame could not be stored: the runner reconnects and resends from the last acknowledgement. */
+export const RUNNER_CLOSE_REPLAY = 4422
 /** The audience a runner's projected ServiceAccount token is minted for. */
 export const RUNNER_TOKEN_AUDIENCE = 'ac-meeting-service'
 
@@ -307,6 +309,8 @@ export const RunnerHello = z.object({
   podIp: z.string().min(1).max(64),
   nodeName: z.string().max(253),
   slot: z.number().int().nonnegative(),
+  // The browser containers of the pod, as the runner's template says.
+  slots: z.number().int().positive().max(64).optional(),
   version: z.string().max(64),
   attempt: z.object({ attemptId: AttemptId, state: AttemptState }).optional()
 })
