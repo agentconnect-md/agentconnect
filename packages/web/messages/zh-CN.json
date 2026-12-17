@@ -5177,6 +5177,7 @@
       "sessionRetention": {
         "label": "会话",
         "afterDays": "{count, plural, other {# 天后}}",
+        "afterDaysPending": "… 天后",
         "never": "永不删除",
         "default": "默认",
         "custom": "自定义…",

@@ -90,7 +90,7 @@ A due conversation gets one run. Further rules:
   burst of due conversations is worked through in order; none is skipped.
 - **A run that fails is tried again at a later look,** up to three times for the same
   activity; after that the conversation waits for its next message. Notes the Control Plane
-  refuses as not one Markdown file are not tried again.
+  refuses as not one Markdown file (§5) are not tried again.
 - **Nothing is watched while Notes are off** for the bot's archive, while the daemon is
   draining or does not hold the bot's connection or duty, or on a deployment without
   artifacts. Turning Notes off forgets that bot's watch, so turning them on again starts
@@ -170,8 +170,9 @@ A Markdown document with three parts:
 - **The agent's notes:** what it could not read, such as a span the archive did not keep or
   a file it saw only the name of.
 
-It is written in the language of the conversation, as exactly one `.md` file; the Control
-Plane refuses anything else. The run fetches the current document when there is one, writes
+It is written in the language of the conversation, as exactly one `.md` file, the revision's
+entry; the Control Plane refuses anything else. A meeting's notes also carry the call's
+recording beside it (§5). The run fetches the current document when there is one, writes
 the whole document again and publishes it; the artifact keeps every earlier revision. Since
 the document never starts over, the run keeps it short and current: open action items stay,
 done ones go, and older material is condensed into a few lines.
@@ -211,10 +212,13 @@ Notes use the artifact store with four additions.
   refused. A person shares notes as any artifact but does not edit them: the Control Plane
   answers neither Edit nor Fork on notes, since notes change only through their run and a
   copy would be a second record of the conversation that no run keeps current.
-- **A notes revision is one Markdown file.** The Control Plane refuses anything else, so a
-  run that was steered cannot publish a page in the notes' place. The Control Plane sees a
-  revision's manifest and not its bytes, so every viewer of notes also drops an image
-  reference (§9).
+- **A notes revision is one Markdown file,** its entry, plus for a meeting at most one audio
+  recording of the call: a file with the manifest role `recording` at `recording.webm`
+  (`audio/webm`) or `recording.ogg` (`audio/ogg`)
+  ([meeting-notetaker.md](meeting-notetaker.md) §6). The Control Plane refuses anything else,
+  and a recording role on any other artifact, so a run that was steered cannot publish a page in
+  the notes' place. The Control Plane sees a revision's manifest and not its bytes, so every
+  viewer of notes also drops an image reference (§9).
 
 A notes run reaches only its own notes; one agent, integration and conversation have at most
 one. A run that publishes without naming the artifact while its notes exist adds a replacing

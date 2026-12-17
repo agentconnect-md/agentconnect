@@ -5656,7 +5656,9 @@ export const ArtifactManifestFileDto = z.object({
   path: z.string(),
   sha256: z.string(),
   bytes: z.number().int(),
-  mediaType: z.string()
+  mediaType: z.string(),
+  /** `recording` for a meeting's call audio in its notes (meeting-notetaker.md §6). */
+  role: z.enum(['recording']).optional()
 })
 export const ArtifactRevisionSummaryDto = z.object({
   number: z.number().int(),

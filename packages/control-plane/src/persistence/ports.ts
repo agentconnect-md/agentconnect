@@ -1062,6 +1062,8 @@ export interface ArtifactManifestFile {
   sha256: string
   bytes: number
   mediaType: string
+  /** A meeting's call recording in its notes, outside the revision's byte limit (§10.2). */
+  role?: 'recording'
 }
 
 /** What one revision holds: its entry path, which is one of `files`. */
