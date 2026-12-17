@@ -130,7 +130,7 @@ describe('ComposerMenu', () => {
     expect(labels(document.querySelector('[role="menu"]')!)).toHaveLength(3)
   })
 
-  it('leaves Enter and Escape to the IME while a CJK term is still composing', async () => {
+  it('leaves Enter, Escape and the arrows to the IME while a CJK term is still composing', async () => {
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
@@ -153,6 +153,18 @@ describe('ComposerMenu', () => {
       search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true }))
     })
     expect(document.querySelector('[role="menu"]')).not.toBeNull()
+
+    // ...nor may a candidate-moving arrow leave the search box for an agent row.
+    const composingArrow = new KeyboardEvent('keydown', {
+      key: 'ArrowDown',
+      bubbles: true,
+      cancelable: true,
+      isComposing: true
+    })
+    search.focus()
+    await act(async () => void search.dispatchEvent(composingArrow))
+    expect(composingArrow.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(search)
 
     // Once composition ends the same keys work as before.
     await act(async () => {

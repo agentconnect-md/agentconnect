@@ -220,6 +220,8 @@ export function MenuSearch({ onKeyDown, ...props }: ComponentProps<'input'>) {
       onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
         onKeyDown?.(event)
         if (event.defaultPrevented) return
+        // An IME owns every key while composing, the arrows included: keep them from the menu and leave their default.
+        if (isImeKey(event)) return event.stopPropagation()
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
           const items = Array.from(
