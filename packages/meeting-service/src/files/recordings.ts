@@ -10,7 +10,7 @@ export const MAX_PARTS = 10_000
 
 export class UploadError extends Error {
   constructor(
-    readonly status: 403 | 404 | 409 | 400,
+    readonly status: 403 | 404 | 409 | 400 | 503,
     message: string
   ) {
     super(message)

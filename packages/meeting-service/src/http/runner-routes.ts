@@ -17,9 +17,13 @@ const bearer = (header: string | string[] | undefined): string | undefined => {
   return value?.startsWith('Bearer ') ? value.slice(7).trim() || undefined : undefined
 }
 
-async function identify(review: ReviewToken, header: string | string[] | undefined): Promise<RunnerIdentity | null> {
+/** A runner, no runner, or `unavailable` when the review itself failed, which must not read as a refusal. */
+async function identify(
+  review: ReviewToken,
+  header: string | string[] | undefined
+): Promise<RunnerIdentity | null | 'unavailable'> {
   const token = bearer(header)
-  return token ? review(token).catch(() => null) : null
+  return token ? review(token).catch(() => 'unavailable' as const) : null
 }
 
 export function registerRunnerRoutes(
@@ -33,6 +37,7 @@ export function registerRunnerRoutes(
   )
   const runner = async (req: FastifyRequest): Promise<RunnerIdentity> => {
     const identity = await identify(deps.review, req.headers.authorization)
+    if (identity === 'unavailable') throw new UploadError(503, 'token review unavailable')
     if (!identity) throw new UploadError(403, 'not a runner')
     return identity
   }
@@ -65,6 +70,11 @@ export function registerRunnerRoutes(
     if (new URL(req.url ?? '/', 'http://x').pathname !== RUNNER_WS_PATH) return
     void identify(deps.review, req.headers.authorization).then((identity) => {
       wss.handleUpgrade(req, socket, head, (ws) => {
+        // A review that could not run asks the runner to dial again; only a refused token makes it exit.
+        if (identity === 'unavailable') {
+          ws.close(1013, 'try again later')
+          return
+        }
         if (!identity) {
           ws.close(RUNNER_CLOSE_UNAUTHORIZED, 'unauthorized')
           return
