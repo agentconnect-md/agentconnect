@@ -1,7 +1,7 @@
 # Google Meeting: a Standalone Meeting Service
 
 **Status:** Draft under review, not built. The decisions of §21 were made by the owner on
-2026-12-17. No question is open; §22 lists what is decided later. Parts that milestone 1 (§20) must
+2026-12-17. One question is open, raised in review (§22), and §22 also lists what is decided later. Parts that milestone 1 (§20) must
 prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -169,7 +169,10 @@ Two namespaces the install already has, and no new one:
 The chart's control/agents split therefore holds: a browser that renders pages and media from
 meetings with outside participants runs where the other untrusted work runs
 (`charts/agentconnect/templates/agents-namespace.yaml`). The pods' namespace is resolved as the
-Computer pool's is, falling back to the agents namespace.
+Computer pool's is, falling back to the agents namespace. The `restricted` level and the deny
+floor come with a separate agents namespace, which the chart renders only where the daemon pool
+is on and that namespace differs from the release's. An install that uses one namespace for
+both sides gets neither for meeting pods, as it gets neither for agent sandboxes.
 
 | Subject                             | May                                                                                                                                                                                                                               |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -598,7 +601,9 @@ call is the gateway's rule, and the bot records and transcribes to the end.
 - **What the service does for the link.** It asks for a response that carries the provider's
   usage, uses only models whose usage is counted in tokens, which is what the gateway meters,
   and names the owner session exactly as the Control Plane knows it, so the usage lands on a
-  session that exists.
+  session that exists. If that session is deleted before the meeting ends (§3.2), the gateway
+  still records the calls for the organization, and their per-session report is treated as any
+  report for a deleted session is.
 - **What the key server side must provide**, which others build and this project depends on:
   1. admit the meeting service as a caller of `IssueKey` and `RevokeKey`, beside daemons, by
      its own service account;
@@ -606,6 +611,13 @@ call is the gateway's rule, and the bot records and transcribes to the end.
   3. read the usage out of a transcription response and record it with the organization,
      agent and session of the credential, as for any other call;
   4. price `MEETING_TRANSCRIBE_MODEL` and `MEETING_DIARIZE_MODEL` on that endpoint.
+- **A join is not asked about the organization's standing.** [key-server.md](key-server.md)
+  §2.3 has the Control Plane ask `OrgStanding` before every start of Cloud compute, because
+  compute that makes no model call is invisible to the gateway. A join starts a browser before
+  any transcription credential is asked for, and by the owner's decisions it makes no credit
+  check, so a suspended organization can still hold browsers of the shared pool, for up to
+  4 hours each, recording without transcription. Whether the join grant should ask is open
+  (§22, Q1).
 - **The link is the condition for turning the feature on.** `MEETINGS_ENABLED` is on for a
   Cloud deployment only where the service is configured with the key server and the four
   points above are in place. Until then only the test deployment runs it, on the static key of
@@ -659,7 +671,10 @@ call is the gateway's rule, and the bot records and transcribes to the end.
   ([artifacts.md](artifacts.md) §10.2), and a recording published into an artifact stands
   outside that sum. The manifest role `recording`, which that section already defines for the
   first design's notes, is what carries it: the role is widened from a meeting's notes to an
-  artifact an agent publishes from a meeting. As there, the file still counts as one of the
+  artifact an agent publishes. The Control Plane keeps no meeting record, so it cannot check
+  that the file came from a meeting. What it checks is that the organization has the
+  integration on, that the file's type is audio (video too in phase 2), and that the revision
+  also holds a document. As there, the file still counts as one of the
   revision's files and toward the organization's total, and the deployment's transfer cap still
   bounds it.
 - **In the artifact's document a recording is only a link.** The document names the stored
@@ -716,7 +731,8 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
 - **After the integration is turned off.** `joinMeeting` is no longer offered, so no new
   meeting can start. A session that started a meeting keeps the other five tools,
   `getMeeting`, `readTranscript`, `getRecording`, `sendChat` and `leaveMeeting`, for the
-  meetings that already exist: the daemon remembers, in the session's own state, the meeting
+  meetings that already exist, so it can still post in the call's chat as well as read and
+  leave: the daemon remembers, in the session's own state, the meeting
   ids `joinMeeting` returned to it, and a `use` grant asks only that the daemon serves the
   agent (§9.1). The service still admits only the owner session (§3.2).
 - **Why the daemon and not a header on the session.** A token the service verifies itself has a
@@ -1417,21 +1433,21 @@ stateDiagram-v2
     failed --> [*]
 ```
 
-| From                 | To          | Cause                                                                    | `reason`                                                                 | Recorded in                                                      | Event      |
-| -------------------- | ----------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ---------- |
-| none                 | `joining`   | `joinMeeting` placed it (§5.2)                                           |                                                                          | `meeting.created_at`; attempt `assigned`                         |            |
-| `joining`            | `joining`   | A sign-in failed and another account is tried                            |                                                                          | attempt `failed: sign_in_failed`; a new attempt; account health  |            |
-| `joining`            | `waiting`   | The runner sees the waiting room                                         |                                                                          | attempt `waiting`                                                |            |
-| `joining`, `waiting` | `in_call`   | The runner sees the call                                                 |                                                                          | `admitted_at`; attempt `in_call`                                 | `admitted` |
-| `joining`            | `failed`    | No account, refusal, no such meeting, timeout, lost slot                 | `no_account`, `refused`, `meeting_not_found`, `join_timeout`, `pod_lost` | `ended_at`, `reason`                                             | `failed`   |
-| `waiting`            | `failed`    | The host denies, or the wait times out                                   | `denied`, `waiting_timeout`                                              | `ended_at`, `reason`                                             | `failed`   |
-| `joining`, `waiting` | `failed`    | `leaveMeeting` before being admitted                                     | `left`                                                                   | `ended_at`, `reason`                                             | `failed`   |
-| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5) |                                                                          | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
-| `rejoining`          | `in_call`   | The new attempt is in the call                                           |                                                                          | attempt `in_call`; a gap segment                                 |            |
-| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out             | `browser_crashed`, `pod_lost`                                            | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
-| `rejoining`          | `ended`     | The meeting was over when the bot came back                              | `meeting_ended`                                                          | as for `in_call` to `ended`                                      | `ended`    |
-| `in_call`            | `ended`     | Any leave rule of §7.4                                                   | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`    | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
-| `ended`, `failed`    | unchanged   | The final transcript and the files are settled                           |                                                                          | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
+| From                 | To          | Cause                                                                    | `reason`                                                                                | Recorded in                                                      | Event      |
+| -------------------- | ----------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------- |
+| none                 | `joining`   | `joinMeeting` placed it (§5.2)                                           |                                                                                         | `meeting.created_at`; attempt `assigned`                         |            |
+| `joining`            | `joining`   | A sign-in failed and another account is tried                            |                                                                                         | attempt `failed: sign_in_failed`; a new attempt; account health  |            |
+| `joining`            | `waiting`   | The runner sees the waiting room                                         |                                                                                         | attempt `waiting`                                                |            |
+| `joining`, `waiting` | `in_call`   | The runner sees the call                                                 |                                                                                         | `admitted_at`; attempt `in_call`                                 | `admitted` |
+| `joining`            | `failed`    | No account, refusal, no such meeting, timeout, lost slot                 | `no_account`, `refused`, `meeting_not_found`, `join_timeout`, `pod_lost`                | `ended_at`, `reason`                                             | `failed`   |
+| `waiting`            | `failed`    | The host denies, or the wait times out                                   | `denied`, `waiting_timeout`                                                             | `ended_at`, `reason`                                             | `failed`   |
+| `joining`, `waiting` | `failed`    | `leaveMeeting` before being admitted, or the operator command            | `left`, `operator_ended`                                                                | `ended_at`, `reason`                                             | `failed`   |
+| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5) |                                                                                         | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
+| `rejoining`          | `in_call`   | The new attempt is in the call                                           |                                                                                         | attempt `in_call`; a gap segment                                 |            |
+| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out             | `browser_crashed`, `pod_lost`                                                           | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
+| `rejoining`          | `ended`     | The meeting was over when the bot came back                              | `meeting_ended`                                                                         | as for `in_call` to `ended`                                      | `ended`    |
+| `in_call`            | `ended`     | Any leave rule of §7.4                                                   | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended` | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
+| `ended`, `failed`    | unchanged   | The final transcript and the files are settled                           |                                                                                         | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
 
 - `ready` is sent only for a meeting that was admitted. A meeting that failed after being
   admitted still gets it, with what was recorded.
@@ -1678,7 +1694,7 @@ without the email integration has no such entry.
   joins: `joinMeeting` is no longer offered. A meeting already in progress is not ended; it runs
   to its end by its own leave rules. The session that started it keeps `leaveMeeting` and the
   read tools, `getMeeting`, `readTranscript`, `getRecording` and `sendChat`, for meetings that
-  already exist, so it can still stop the bot and read what was recorded (§8.1). Turning
+  already exist, so it can still stop the bot, read what was recorded and post in the call's chat (§8.1). Turning
   `MEETINGS_ENABLED` off for the deployment removes every tool; there, and as a backstop
   anywhere, an operator ends a meeting with `agentconnect-meeting-service meetings end`.
 - **Deleting an organization or an agent.** Nothing is propagated to the service. No new join
@@ -1866,7 +1882,8 @@ path. Keeping the daemon join as a fallback would mean two join paths, two audio
 tool sets. That pull request also updates the sibling documents that still describe what is
 removed: "A grant for a meeting" in [computer-use.md](computer-use.md) §3.7, the transcription
 paragraph of [decisions.md](decisions.md), the meeting source, Meeting Notes folder, attendee
-audience and recording file in [notes.md](notes.md), and the status of
+audience and recording file in [notes.md](notes.md), the `recording` role in
+[artifacts.md](artifacts.md) §10.2, which §7.3 widens, and the status of
 [voice-meeting-participation.md](voice-meeting-participation.md).
 
 ## 20. Milestones
@@ -1942,8 +1959,9 @@ All made by the owner.
 15. **Standing is checked once, at join time:** the agent exists and the integration is on.
     There is no periodic poll, no reconcile and no deletion propagation (§9.1, §9.3).
 16. **Turning the integration off does not end a meeting in progress.** It runs to its end;
-    only `joinMeeting` goes away. The session that started a meeting keeps `leaveMeeting` and
-    the read tools for meetings that already exist, and an operator command ends a meeting as a
+    only `joinMeeting` goes away. The session that started a meeting keeps `leaveMeeting`,
+    `getMeeting`, `readTranscript`, `getRecording` and `sendChat` for meetings that already
+    exist, and an operator command ends a meeting as a
     backstop (§8.1, §14).
 17. **Files** live in the deployment's existing object store and reach agents through the
     service API. They are temporary and deleted after 7 days. What the agent publishes into an
@@ -1966,10 +1984,16 @@ All made by the owner.
 23. **Phase 1 records audio only; recording the screen is phase 2.** This changes the first
     request, which asked for both (§7.1).
 
-## 22. Decided later
+## 22. Open question, and what is decided later
 
-No question is open. One thing is left for a later decision, and phase 1's service does not
-need it:
+**One question is open.** It was raised in review of the seventh revision and the owner has not
+seen it yet.
+
+| #   | Question                                                                                                                                                                                                                                                           | Recommendation                                                                                                                                                                                                                                                                                                                                                                              |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1  | Should the Control Plane ask the key server's `OrgStanding` when it grants a join, on a deployment that has a key server? [key-server.md](key-server.md) §2.3 asks it before every start of Cloud compute; a join starts a browser, and today nothing asks (§7.2). | Yes. It is a step of the Control Plane's grant, with the answers and the fail-closed rule §2.3 already defines, so the meeting service still checks no credits, keeps no row and ends no meeting in progress. It bears on the owner's decisions 8 and 15, which is why the text above is unchanged until the owner answers. Without it a suspended organization can occupy the shared pool. |
+
+**Decided later**, and not needed by phase 1's service:
 
 - **How a meeting's artifact is organised:** its layout, its folder, and whether the notes and
   the recording are one artifact or two. What is fixed already is §7.3: a recording published
