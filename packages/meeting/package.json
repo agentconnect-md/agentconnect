@@ -2,7 +2,7 @@
   "private": true,
   "name": "@agentconnect.md/meeting",
   "version": "2.0.0-dev",
-  "description": "AgentConnect Google Meet join module — launches a headful Chrome on its own display and joins a meeting as a guest over the DevTools protocol, bundled into the daemon and the Computer desktop daemon",
+  "description": "AgentConnect Google Meet join module — launches a headful Chrome on its own display and joins a meeting as a guest or a signed-in bot over the DevTools protocol, bundled into the daemon and the Computer desktop daemon, and the meeting service's runner",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -24,6 +24,7 @@
     "build": "pnpm --filter \"{.}...\" build:package",
     "build:package": "tsc -p tsconfig.json",
     "clean": "rm -rf dist",
+    "runner": "tsx --conditions=development src/runner/main.ts",
     "test": "vitest run",
     "test:unit": "vitest run",
     "try-join": "tsx --conditions=development scripts/try-join.ts",
@@ -32,13 +33,16 @@
   "sideEffects": false,
   "types": "dist/index.d.ts",
   "dependencies": {
+    "@agentconnect.md/connection": "workspace:*",
     "@agentconnect.md/protocol": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.2"
   },
   "engines": {
     "node": ">=24.12.0"

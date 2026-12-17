@@ -95,4 +95,11 @@ describe('LeaveRules', () => {
     expect(rules.check(39 * SEC)).toBeUndefined()
     expect(rules.check(40 * SEC)).toBe('alone')
   })
+
+  it('leaves alone only when asked right after a panel read', () => {
+    const rules = new LeaveRules(0, { aloneLeaveMs: 30 * SEC })
+    rules.observe(10 * SEC, 1)
+    expect(rules.check(45 * SEC, false)).toBeUndefined()
+    expect(rules.check(45 * SEC)).toBe('alone')
+  })
 })

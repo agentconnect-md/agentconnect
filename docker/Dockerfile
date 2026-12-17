@@ -9,6 +9,7 @@
 #   docker build -f docker/Dockerfile --target meeting-service -t meeting-service .
 #   docker build -f docker/Dockerfile --target mem0          -t mem0 .
 #   docker build -f docker/Dockerfile --target web           -t web .
+#   docker build -f docker/Dockerfile --target meeting       -t meeting .
 #
 # The plain Node services share one pipeline (base tools → workspace manifests →
 # per-service install + build → portable production deploy). Web uses Next's
@@ -22,6 +23,7 @@
 # Meeting service — api, scheduler and IdP of the Google Meeting service (packages/meeting-service), with its migrations.
 # Memory plugin — centralized Mem0 MCP wrapper (packages/memory-plugin-mem0).
 # Web console — Next.js (packages/web).
+# Meeting runner — one browser slot of a meeting pod (packages/meeting).
 
 # ───────────────────────────────── base ─────────────────────────────────────
 # Slim is enough for the builder: the only source-compiled native dep
@@ -376,3 +378,61 @@ COPY --from=mem0-builder /memory-plugin-mem0 ./
 
 EXPOSE 8788
 CMD ["node", "dist/cli.js"]
+
+# ─────────────────────────── meeting runner: build ──────────────────────────
+# The meeting runner (packages/meeting): one per browser container of a meeting pod (google-meeting-service.md §5.1).
+FROM manifests AS meeting-builder
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+  pnpm install --frozen-lockfile --filter "@agentconnect.md/meeting..."
+
+COPY . .
+
+RUN pnpm --filter "@agentconnect.md/meeting..." build:package
+
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+  pnpm --config.inject-workspace-packages=true \
+  --filter "@agentconnect.md/meeting" \
+  deploy --prod /meeting
+
+# ────────────────────────── meeting runner: runtime ─────────────────────────
+# Chrome, Xvfb, PulseAudio and opusenc for one browser slot; the chart runs one container per slot, each as its own uid.
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS meeting
+ENV NODE_ENV=production \
+  LANG=C.UTF-8 \
+  DEBIAN_FRONTEND=noninteractive
+
+# The runner starts its own PulseAudio server per attempt on a private socket, so no client may spawn one (meeting-notetaker.md §4.3).
+# Google Chrome stable for amd64 and arm64 from Google's repository; its package takes the repository over with its own keyring.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+  ca-certificates wget tini xvfb \
+  pulseaudio pulseaudio-utils opus-tools \
+  fonts-noto-cjk fonts-dejavu-core fonts-liberation \
+  && mkdir -p /etc/pulse/client.conf.d && printf 'autospawn = no\n' > /etc/pulse/client.conf.d/00-agentconnect.conf \
+  && wget -q -O /usr/share/keyrings/google-chrome.asc https://dl.google.com/linux/linux_signing_key.pub \
+  && printf 'Types: deb\nURIs: https://dl.google.com/linux/chrome-stable/deb/\nSuites: stable\nComponents: main\nArchitectures: %s\nSigned-By: /usr/share/keyrings/google-chrome.asc\n' \
+    "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/google-chrome.sources \
+  && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
+  && rm -f /usr/share/keyrings/google-chrome.asc && grep -q '^Signed-By: /usr/share/keyrings/google-chrome.gpg' /etc/apt/sources.list.d/google-chrome.sources \
+  && rm -rf /var/lib/apt/lists/* /var/cache/debconf/*-old /var/log/apt /var/log/dpkg.log
+
+WORKDIR /app/packages/meeting
+COPY --from=meeting-builder /meeting ./
+
+# CI sets the release version, which the runner reports in its hello; only a semver-shaped value is written.
+ARG MEETING_VERSION=""
+RUN if echo "$MEETING_VERSION" | grep -qE '^v?[0-9]+\.[0-9]+\.[0-9]+'; then \
+  MEETING_VERSION="$MEETING_VERSION" node -e "const fs=require('node:fs');const p='package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.env.MEETING_VERSION.replace(/^v/,'');fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"; \
+  fi \
+  && chmod 0755 dist/runner/main.js \
+  && ln -s /app/packages/meeting/dist/runner/main.js /usr/local/bin/agentconnect-meeting-runner
+
+# Every tool a slot runs must be here on every platform the image is built for.
+RUN google-chrome-stable --version && command -v Xvfb && pulseaudio --version && command -v parec && command -v pactl \
+  && opusenc --version && agentconnect-meeting-runner --version
+
+# The base image's unprivileged user; the chart runs each container as its own uid with HOME on its own /tmp.
+USER 1000:1000
+ENV HOME=/tmp
+
+# tini reaps the browser's orphaned helpers and passes SIGTERM to the runner, which leaves its call before the pod goes.
+ENTRYPOINT ["/usr/bin/tini", "--", "agentconnect-meeting-runner"]

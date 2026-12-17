@@ -622,7 +622,7 @@ mounts it.
 
 | Value                                   | Default              | Meaning                                                |
 | --------------------------------------- | -------------------- | ------------------------------------------------------ |
-| `meetingService.pool.image`             | required             | The meeting image every browser container runs         |
+| `meetingService.pool.image` / `tag`     | `<registry>/meeting` | The meeting image, tagged like the release by default  |
 | `meetingService.pool.browsersPerPod`    | `4`                  | Browser containers per meeting pod, one meeting each   |
 | `meetingService.pool.warmReplicas`      | `1`                  | Unclaimed meeting pods kept prewarmed                  |
 | `meetingService.pool.browser.resources` | 1 CPU, 2Gi           | Requests and limits of each browser container          |

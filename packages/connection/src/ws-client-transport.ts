@@ -95,6 +95,8 @@ export interface DialOpts {
   idleMs?: number
   /** Inbound frame ceiling; a wire that carries bounded bodies raises it above the protocol's default. */
   maxPayload?: number
+  /** Extra upgrade request headers, e.g. a bearer credential. */
+  headers?: Record<string, string>
   createConnection?: WebSocket.ClientOptions['createConnection']
 }
 
@@ -129,6 +131,7 @@ export class ClientTransport implements Transport {
     return new Promise<Transport>((resolve, reject) => {
       const ws = new WebSocket(wsUrl, [opts.subprotocol], {
         maxPayload: opts.maxPayload ?? MAX_FRAME_BYTES,
+        ...(opts.headers ? { headers: opts.headers } : {}),
         ...(opts.createConnection ? { createConnection: opts.createConnection } : {})
       })
       // Own the deadline: custom Duplex connections need not implement socket timeouts.

@@ -35,7 +35,7 @@ variable "MEM0_BACKEND_VERSION" {
 }
 
 group "default" {
-  targets = ["control-plane", "relay", "meeting-service", "web", "mem0", "mem0-backend", "daemon", "runtime-sandbox", "runtime-sandbox-full", "computer"]
+  targets = ["control-plane", "relay", "meeting-service", "meeting", "web", "mem0", "mem0-backend", "daemon", "runtime-sandbox", "runtime-sandbox-full", "computer"]
 }
 
 target "_release" {
@@ -110,6 +110,19 @@ target "computer" {
   tags = concat(
     ["${REGISTRY}/${OWNER}/computer:${VERSION}"],
     LATEST ? ["${REGISTRY}/${OWNER}/computer:latest"] : []
+  )
+}
+
+// The meeting runner image (Google Chrome, Xvfb, PulseAudio, opusenc): one browser container per slot of a meeting pod (google-meeting-service.md §5.1).
+target "meeting" {
+  inherits = ["_release"]
+  target   = "meeting"
+  args = {
+    MEETING_VERSION = VERSION
+  }
+  tags = concat(
+    ["${REGISTRY}/${OWNER}/meeting:${VERSION}"],
+    LATEST ? ["${REGISTRY}/${OWNER}/meeting:latest"] : []
   )
 }
 
