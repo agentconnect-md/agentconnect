@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
+  MeetingGrantRequest,
+  MeetingGrantResult,
   RunnerToService,
   ServiceToRunner,
+  SessionMeetingEvent,
+  SessionMeetingEventResult,
   meetingRouteTicket,
   meetingSessionToken,
   type MeetingSessionTokenClaims
 } from './meeting-service.js'
+import { AnyFrame } from './frame.js'
 
 const key = Buffer.alloc(32, 7)
 const other = Buffer.alloc(32, 8)
@@ -89,5 +94,54 @@ describe('runner frames', () => {
     })
     expect(ServiceToRunner.parse({ type: 'runner/ack', n: 3 })).toEqual({ type: 'runner/ack', n: 3 })
     expect(RunnerToService.safeParse({ type: 'runner/ack', n: 3 }).success).toBe(false)
+  })
+})
+
+describe('daemon wire frames', () => {
+  const envelope = (type: string, payload: unknown) => ({
+    v: 1,
+    id: '00000000-0000-4000-8000-000000000001',
+    ts: '2026-12-17T10:00:00.000Z',
+    type,
+    payload
+  })
+  const agentId = '00000000-0000-4000-8000-0000000000a1'
+  const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+
+  it('carries a grant request and both kinds of answer', () => {
+    const join = { agentId, sessionId: 'session-1', scope: 'join', requesterUserId: 'user-1' }
+    expect(AnyFrame.safeParse(envelope('meeting/grant', join)).success).toBe(true)
+    expect(MeetingGrantRequest.safeParse({ ...join, scope: 'admin' }).success).toBe(false)
+    const granted = {
+      ok: true,
+      token: 'amtk1.a.b',
+      expiresAt: '2026-12-17T10:05:00.000Z',
+      serviceUrl: 'https://meetings.example.test'
+    }
+    expect(AnyFrame.safeParse(envelope('meeting/grant/result', granted)).success).toBe(true)
+    expect(MeetingGrantResult.safeParse({ ok: false, code: 'org_suspended', message: 'suspended' }).success).toBe(true)
+    expect(MeetingGrantResult.safeParse({ ok: false, code: 'nope', message: '' }).success).toBe(false)
+  })
+
+  it('carries a body-free event and refuses a field for text', () => {
+    const event = {
+      eventId: uuid(1),
+      ticketId: uuid(2),
+      sessionId: 'session-1',
+      agentId,
+      meetingId: uuid(3),
+      seq: 2,
+      kind: 'ready',
+      requesterUserId: 'user-1',
+      at: '2026-12-17T10:00:00.000Z'
+    }
+    expect(AnyFrame.safeParse(envelope('session/meeting-event', event)).success).toBe(true)
+    expect(SessionMeetingEvent.parse({ ...event, text: 'hello' })).not.toHaveProperty('text')
+    expect(SessionMeetingEventResult.safeParse({ eventId: uuid(1), ok: false, code: 'session_gone' }).success).toBe(
+      true
+    )
+    expect(AnyFrame.safeParse(envelope('session/meeting-event/result', { eventId: uuid(1), ok: true })).success).toBe(
+      true
+    )
   })
 })
