@@ -45,7 +45,7 @@ export class MeetingSessionTools implements NonNullable<MeetingToolDeps['meeting
   constructor(private readonly deps: MeetingSessionDeps) {}
 
   offered(ctx: SessionContext): boolean {
-    return meetingCoordinateAllowed(ctx.thread) && this.deps.meetings.offered(ctx.agentId)
+    return meetingCoordinateAllowed(ctx.thread) && this.deps.meetings.available(ctx.agentId)
   }
 
   async join(ctx: SessionContext, args: { code: string; instructions?: string | undefined }): Promise<unknown> {

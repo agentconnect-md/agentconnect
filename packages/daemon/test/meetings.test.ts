@@ -5,7 +5,7 @@ import type { AgentMeetingsSpec, ComputerChannelGrantRequest } from '@agentconne
 import { NOBODY, type ReadAsker, type TurnAskers } from '../src/assistant/place-access.js'
 import { ComputerChannel, ComputerChannelError, type ComputerTarget } from '../src/computer/data-plane.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
-import { JOIN_MEETING_ARGS, meetingToolsFor } from '../src/mcp/ops/meetings.js'
+import { JOIN_MEETING_ARGS, joinMeeting, meetingToolsFor } from '../src/mcp/ops/meetings.js'
 import { parseArgs } from '../src/mcp/ops/args.js'
 import {
   MEETING_CREDENTIAL_TTL_MS,
@@ -688,6 +688,14 @@ describe('the session side', () => {
     expect(port.offered(ctx())).toBe(true)
     expect(port.offered(ctx(checkCoordinate('d-1')))).toBe(false)
     expect(port.offered(ctx(notesCoordinate('run-1')))).toBe(false)
+  })
+
+  it('answers a join after the credential was found absent with the key message, not as unavailable', async () => {
+    const { h, port } = await tools({ people: [ALICE], nobody: false }, [], { credential: false })
+    expect(h.meetings.offered(AGENT)).toBe(false)
+    expect(await joinMeeting(ctx(), { url: 'https://meet.google.com/abc-defg-hij' }, { meetings: port })).toMatchObject(
+      { state: 'failed', reason: 'no_credential', message: expect.stringContaining('Meetings need an OpenAI key') }
+    )
   })
 
   it('compares askers by person', () => {

@@ -17,7 +17,7 @@ export const MEETING_INSTRUCTIONS_MAX = 2_000
 
 export interface MeetingToolDeps {
   meetings?: {
-    /** Whether this session is offered the tools now; each call re-checks it. */
+    /** Whether this session may call the tools now; each call re-checks it, and joinMeeting checks the credential. */
     offered(ctx: SessionContext): boolean
     join(ctx: SessionContext, args: { code: string; instructions?: string | undefined }): Promise<unknown>
     get(ctx: SessionContext, meetingId: string): Promise<unknown>
