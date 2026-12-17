@@ -5176,6 +5176,7 @@
       "sessionRetention": {
         "label": "Session",
         "afterDays": "After {count, plural, one {# day} other {# days}}",
+        "afterDaysPending": "After … days",
         "never": "Never",
         "default": "default",
         "custom": "Custom…",

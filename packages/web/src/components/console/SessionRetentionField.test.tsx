@@ -83,4 +83,11 @@ describe('SessionRetentionFields', () => {
     expect(input).toContain('value="45"')
     expect(html).not.toContain('aria-label="Clean up workspaces after (days)"')
   })
+
+  it('labels an invalid custom count with a placeholder, never NaN', () => {
+    // '0d' is no preset and fails the day-count check, so the custom input opens empty and invalid.
+    const html = render('90d', '0d')
+    expect(html).toContain('After … days')
+    expect(html).not.toContain('NaN')
+  })
 })
