@@ -6,7 +6,6 @@ import { pemSigner } from './idp/signer.js'
 import { selfSignedCertificate } from './idp/tls.js'
 import { createPrisma, type PrismaClient } from './persistence/prisma.js'
 import { K8sHttp, LeaseElector, loadInClusterConfig } from '@agentconnect.md/k8s-client'
-import { RUNNER_TOKEN_AUDIENCE } from '@agentconnect.md/protocol'
 import { createObjectStore } from './files/object-store.js'
 import { tokenReviewer } from './k8s/token-review.js'
 import { API_LISTENER, pgNotifier } from './runner/notifier.js'
@@ -68,7 +67,6 @@ export async function startRole(role: Exclude<Role, 'cli'>): Promise<void> {
   }
   if (role === 'api') {
     deps.review = tokenReviewer(new K8sHttp(loadInClusterConfig()), {
-      audience: RUNNER_TOKEN_AUDIENCE,
       namespace: config.MEETING_SANDBOX_NAMESPACE!,
       serviceAccount: config.MEETING_RUNNER_SERVICE_ACCOUNT
     })

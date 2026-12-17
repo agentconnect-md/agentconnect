@@ -1565,8 +1565,8 @@ browsers.each_with_index do |browser, n|
   abort("browser-#{n} needs its own /tmp and /dev/shm") unless
     meeting_volumes.dig(mounts.dig('/tmp', 'name'), 'emptyDir') && meeting_volumes.dig(mounts.dig('/dev/shm', 'name'), 'emptyDir', 'medium') == 'Memory'
   token = meeting_volumes.dig(mounts.dig('/var/run/meeting-runner', 'name'), 'projected', 'sources', 0, 'serviceAccountToken')
-  abort("browser-#{n} must read a projected token for meeting-api") unless
-    token == { 'path' => 'token', 'audience' => 'ac-meeting-service', 'expirationSeconds' => 3600 } && mounts.dig('/var/run/meeting-runner', 'readOnly')
+  abort("browser-#{n} must read a projected token for meeting-api whose audience names its slot") unless
+    token == { 'path' => 'token', 'audience' => "ac-meeting-service:slot-#{n}", 'expirationSeconds' => 3600 } && mounts.dig('/var/run/meeting-runner', 'readOnly')
 end
 meeting_warm = meeting_find.call('SandboxWarmPool', 'example-agentconnect-meeting-pool')
 abort('the meeting warm pool must prewarm one pod of the meeting template') unless

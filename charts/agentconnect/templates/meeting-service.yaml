@@ -550,7 +550,7 @@ spec:
               mountPath: /var/run/meeting-runner
               readOnly: true
         {{- end }}
-      # Per container: /tmp, /dev/shm and the runner's pod token (§9.1), audience RUNNER_TOKEN_AUDIENCE of the protocol.
+      # Per container: /tmp, /dev/shm and the runner's token (§9.1), whose audience names its slot (runnerTokenAudience of the protocol).
       volumes:
         {{- range $n := until $slots }}
         - name: tmp-{{ $n }}
@@ -566,7 +566,7 @@ spec:
             sources:
               - serviceAccountToken:
                   path: token
-                  audience: ac-meeting-service
+                  audience: ac-meeting-service:slot-{{ $n }}
                   expirationSeconds: 3600
         {{- end }}
 ---

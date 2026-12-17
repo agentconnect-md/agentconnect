@@ -297,8 +297,10 @@ export const RUNNER_CLOSE_UNAUTHORIZED = 4401
 export const RUNNER_CLOSE_NOT_CLAIMED = 4409
 /** A frame could not be stored: the runner reconnects and resends from the last acknowledgement. */
 export const RUNNER_CLOSE_REPLAY = 4422
-/** The audience a runner's projected ServiceAccount token is minted for. */
-export const RUNNER_TOKEN_AUDIENCE = 'ac-meeting-service'
+/** The most browser containers one meeting pod may run, and so the most slot audiences a review asks about. */
+export const RUNNER_SLOTS_MAX = 32
+/** Each browser container's projected token names its own slot, so a container cannot speak for a sibling (§9.1). */
+export const runnerTokenAudience = (slot: number): string => `ac-meeting-service:slot-${slot}`
 
 export const ATTEMPT_STATES = ['assigned', 'signing_in', 'joining', 'waiting', 'in_call', 'ended', 'failed'] as const
 export const AttemptState = z.enum(ATTEMPT_STATES)
@@ -334,7 +336,7 @@ export const RunnerHello = z.object({
   nodeName: z.string().max(253),
   slot: z.number().int().nonnegative(),
   // The browser containers of the pod, as the runner's template says.
-  slots: z.number().int().positive().max(64).optional(),
+  slots: z.number().int().positive().max(RUNNER_SLOTS_MAX).optional(),
   version: z.string().max(64),
   attempt: z.object({ attemptId: AttemptId, state: AttemptState }).optional()
 })
