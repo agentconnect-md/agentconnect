@@ -3,7 +3,7 @@
 // The owner's plan actions: the Change plan dialog (choose → review → paying → done) and the catalog step Increase limit opens it on.
 
 import { Dialog } from '@/components/ui/Dialog'
-import { EscapeLayer } from '@/components/console/Scrim'
+import { EscapeLayer } from '@/components/ui/Scrim'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'

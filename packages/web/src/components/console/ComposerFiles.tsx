@@ -10,7 +10,7 @@ import type { SessionImage } from '@/lib/data'
 import { deploymentFileTransfer, WEBCHAT_FILES_MAX } from '@/lib/shared-file'
 import { uploadWebchatFile, type ComposerFile, type MarkedFile } from '@/lib/webchat-file'
 import { prepareWebchatImage, WEBCHAT_IMAGE_MAX_BYTES } from '@/lib/webchat-image'
-import { Scrim } from './Scrim'
+import { Scrim } from '@/components/ui/Scrim'
 
 // Why a file cannot be uploaded, or null when it can be.
 export function composerFileRefusal(transfer: boolean, staged: number, size = 0): string | null {

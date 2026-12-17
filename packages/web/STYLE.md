@@ -252,6 +252,11 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     trigger has to be a `<Button>`, use `useCopy()` from `lib/use-copy.ts`
     instead. Do not call `navigator.clipboard` with your own Copied state.
 
+24. **An on/off switch is `Toggle`.** `components/ui/Switch.tsx` wraps the
+    Radix Switch, which owns `role="switch"`, `aria-checked` and the form value;
+    `.dstoggle` draws it. Name it with `ariaLabel`, and do not
+    write `role="switch"` by hand.
+
 ## Worked example
 
 ```tsx

@@ -25,7 +25,7 @@ import {
   useSlackPlatformAppAvailable
 } from './GettingStartedChecklist'
 import { Button, Icon } from '@/components/ui'
-import { EscapeLayer } from '@/components/console/Scrim'
+import { EscapeLayer } from '@/components/ui/Scrim'
 
 // A r=10.5 progress ring (viewBox 0 0 26 26), rotated so it fills clockwise from 12
 // o'clock — the exact svg the design uses in the pill, drawer header and rail.
