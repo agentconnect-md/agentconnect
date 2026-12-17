@@ -1,0 +1,434 @@
+// The standalone meeting service's wire contract (google-meeting-service.md §9): tokens, agent tools, runner frames and the event relay.
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { z } from 'zod'
+
+/** The CP signs meeting-service tokens and relays its events (§9.1, §9.3); a daemon advertises it too, and gets the event frame only then. */
+export const MEETING_SERVICE_FEATURE = 'meeting-service-v1'
+
+// ---------------------------------------------------------------- tokens (§9.1)
+
+/** No session token outlives this. */
+export const MEETING_SESSION_TOKEN_MAX_TTL_MS = 5 * 60_000
+/** No routing ticket outlives this: the 4-hour cap, the final transcript and the outbox's day, with room. */
+export const MEETING_ROUTE_TICKET_MAX_TTL_MS = 48 * 3_600_000
+
+export const MEETING_SESSION_TOKEN_PREFIX = 'amtk1'
+export const MEETING_ROUTE_TICKET_PREFIX = 'amrt1'
+
+export const MEETING_TOKEN_SCOPES = ['join', 'use'] as const
+export type MeetingTokenScope = (typeof MEETING_TOKEN_SCOPES)[number]
+
+const Id = z.string().min(1).max(256)
+
+export const MeetingSessionTokenClaims = z
+  .object({
+    aud: z.literal('meeting'),
+    kid: z.string().min(1).max(64),
+    iat: z.number().int().nonnegative(),
+    exp: z.number().int().positive(),
+    scp: z.enum(MEETING_TOKEN_SCOPES),
+    org: Id,
+    agt: z.string().uuid(),
+    ses: Id,
+    dmn: z.string().uuid(),
+    // `join` only: the requester, the agent's display name and the routing ticket.
+    usr: Id.optional(),
+    agn: z.string().min(1).max(128).optional(),
+    rte: z.string().min(1).max(4096).optional()
+  })
+  .strip()
+  .refine((c) => c.scp !== 'join' || (c.usr !== undefined && c.agn !== undefined && c.rte !== undefined), {
+    message: 'a join token names its requester, agent name and routing ticket'
+  })
+  .refine((c) => c.exp > c.iat && c.exp - c.iat <= MEETING_SESSION_TOKEN_MAX_TTL_MS, {
+    message: 'token lifetime out of range'
+  })
+export type MeetingSessionTokenClaims = z.infer<typeof MeetingSessionTokenClaims>
+
+export const MeetingRouteTicketClaims = z
+  .object({
+    tid: z.string().uuid(),
+    org: Id,
+    agt: z.string().uuid(),
+    ses: Id,
+    usr: Id,
+    iat: z.number().int().nonnegative(),
+    exp: z.number().int().positive()
+  })
+  .strip()
+  .refine((c) => c.exp > c.iat && c.exp - c.iat <= MEETING_ROUTE_TICKET_MAX_TTL_MS, {
+    message: 'ticket lifetime out of range'
+  })
+export type MeetingRouteTicketClaims = z.infer<typeof MeetingRouteTicketClaims>
+
+const MAX_TOKEN_CHARS = 8192
+
+interface TokenCodec<T> {
+  sign(claims: T, key: Buffer): string
+  read(token: string): T | null
+  verify(token: string, key: (kid: string | undefined) => Buffer | undefined, now: number): T | null
+}
+
+function hmacCodec<T extends { exp: number; kid?: string }>(
+  prefix: string,
+  domain: string,
+  schema: z.ZodType<T>
+): TokenCodec<T> {
+  const mac = (key: Buffer, signed: string): Buffer =>
+    createHmac('sha256', key)
+      .update(domain + signed)
+      .digest()
+  const read = (token: string): T | null => {
+    if (token.length > MAX_TOKEN_CHARS) return null
+    const parts = token.split('.')
+    if (parts.length !== 3 || parts[0] !== prefix) return null
+    try {
+      const parsed = schema.safeParse(JSON.parse(Buffer.from(parts[1]!, 'base64url').toString()))
+      return parsed.success ? parsed.data : null
+    } catch {
+      return null
+    }
+  }
+  return {
+    sign(claims, key) {
+      const signed = `${prefix}.${Buffer.from(JSON.stringify(schema.parse(claims))).toString('base64url')}`
+      return `${signed}.${mac(key, signed).toString('base64url')}`
+    },
+    read,
+    verify(token, key, now) {
+      const claims = read(token)
+      if (!claims || !(claims.exp > now)) return null
+      const secret = key(claims.kid)
+      if (!secret) return null
+      const at = token.lastIndexOf('.')
+      const presented = Buffer.from(token.slice(at + 1), 'base64url')
+      const expected = mac(secret, token.slice(0, at))
+      if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return null
+      return claims
+    }
+  }
+}
+
+/** The session token the CP signs and the service verifies; a bearer credential, never logged. */
+export const meetingSessionToken = hmacCodec(
+  MEETING_SESSION_TOKEN_PREFIX,
+  'agentconnect/meeting-session-token/v1\n',
+  MeetingSessionTokenClaims
+)
+
+/** The routing ticket only the CP can sign or read back; the service stores and returns it opaque. */
+export const meetingRouteTicket = hmacCodec(
+  MEETING_ROUTE_TICKET_PREFIX,
+  'agentconnect/meeting-route-ticket/v1\n',
+  MeetingRouteTicketClaims
+)
+
+// ---------------------------------------------------------------- agent tools (§9.2)
+
+export const MEETING_SERVICE_STATES = ['joining', 'waiting', 'in_call', 'rejoining', 'ended', 'failed'] as const
+export const MeetingServiceState = z.enum(MEETING_SERVICE_STATES)
+export type MeetingServiceState = z.infer<typeof MeetingServiceState>
+
+/** Live states: a meeting in one of them holds its organization's code (§10.1). */
+export const MEETING_LIVE_STATES = ['joining', 'waiting', 'in_call', 'rejoining'] as const
+
+/** Why a meeting ended or failed (§11). */
+export const MEETING_END_REASONS = [
+  'no_account',
+  'refused',
+  'meeting_not_found',
+  'join_timeout',
+  'pod_lost',
+  'denied',
+  'waiting_timeout',
+  'left',
+  'operator_ended',
+  'browser_crashed',
+  'meeting_ended',
+  'removed',
+  'alone',
+  'silent',
+  'max_duration'
+] as const
+export const MeetingEndReason = z.enum(MEETING_END_REASONS)
+export type MeetingEndReason = z.infer<typeof MeetingEndReason>
+
+export const MEETING_TOOL_NAMES = [
+  'joinMeeting',
+  'getMeeting',
+  'leaveMeeting',
+  'readTranscript',
+  'getRecording',
+  'sendChat'
+] as const
+export type MeetingToolName = (typeof MEETING_TOOL_NAMES)[number]
+
+export const MEETING_TOOL_ERROR_CODES = [
+  'forbidden',
+  'not_found',
+  'invalid_url',
+  'already_joined',
+  'busy',
+  'no_account',
+  'not_in_call',
+  'too_long',
+  'rate_limited',
+  'chat_disabled',
+  'not_ready',
+  'expired',
+  'unavailable'
+] as const
+export const MeetingToolErrorCode = z.enum(MEETING_TOOL_ERROR_CODES)
+export type MeetingToolErrorCode = z.infer<typeof MeetingToolErrorCode>
+
+export const MeetingToolError = z.object({ code: MeetingToolErrorCode, message: z.string() })
+export type MeetingToolError = z.infer<typeof MeetingToolError>
+
+const MeetingId = z.string().uuid()
+const Iso = z.string().datetime()
+
+export const JoinMeetingInput = z.object({
+  url: z.string().min(1).max(2048),
+  idempotencyKey: z.string().min(1).max(128).optional()
+})
+export const JoinMeetingOutput = z.object({
+  meetingId: MeetingId,
+  state: MeetingServiceState,
+  created: z.boolean()
+})
+
+export const MeetingRef = z.object({ meetingId: MeetingId })
+
+export const GetMeetingOutput = z.object({
+  meetingId: MeetingId,
+  state: MeetingServiceState,
+  reason: z.string().optional(),
+  createdAt: Iso,
+  admittedAt: Iso.optional(),
+  endedAt: Iso.optional(),
+  readyAt: Iso.optional(),
+  restarts: z.number().int().nonnegative(),
+  transcript: z.enum(['none', 'live', 'final']),
+  recording: z.enum(['none', 'recording', 'ready', 'partial'])
+})
+export type GetMeetingOutput = z.infer<typeof GetMeetingOutput>
+
+export const LeaveMeetingOutput = z.object({ state: MeetingServiceState })
+
+export const TRANSCRIPT_GAP_REASONS = ['browser_restarted', 'pod_lost'] as const
+
+export const ReadTranscriptInput = z.object({
+  meetingId: MeetingId,
+  after: z.number().int().optional(),
+  limit: z.number().int().min(1).max(500).optional()
+})
+export const TranscriptSegmentOut = z.union([
+  z.object({
+    seq: z.number().int(),
+    startMs: z.number().int(),
+    endMs: z.number().int(),
+    speaker: z.string().optional(),
+    text: z.string()
+  }),
+  z.object({
+    seq: z.number().int(),
+    startMs: z.number().int(),
+    endMs: z.number().int(),
+    gap: z.enum(TRANSCRIPT_GAP_REASONS)
+  })
+])
+export const ReadTranscriptOutput = z.object({
+  version: z.enum(['live', 'final']),
+  segments: z.array(TranscriptSegmentOut),
+  next: z.number().int().optional(),
+  participants: z.array(z.string())
+})
+export type ReadTranscriptOutput = z.infer<typeof ReadTranscriptOutput>
+
+export const GetRecordingOutput = z.object({
+  partial: z.boolean(),
+  files: z.array(
+    z.object({
+      kind: z.enum(['audio', 'transcript']),
+      part: z.number().int().positive(),
+      startMs: z.number().int().optional(),
+      endMs: z.number().int().optional(),
+      url: z.string().url(),
+      contentType: z.string(),
+      bytes: z.number().int().nonnegative(),
+      expiresAt: Iso
+    })
+  )
+})
+export type GetRecordingOutput = z.infer<typeof GetRecordingOutput>
+
+export const SendChatInput = z.object({ meetingId: MeetingId, text: z.string().min(1) })
+export const SendChatOutput = z.object({ sent: z.literal(true), at: Iso })
+
+// ---------------------------------------------------------------- runner (§9.4)
+
+/** A runner whose token fails review is closed with this and exits. */
+export const RUNNER_CLOSE_UNAUTHORIZED = 4401
+/** A warm pod's runner, before its pod is recorded as claimed, is closed with this and dials again. */
+export const RUNNER_CLOSE_NOT_CLAIMED = 4409
+/** The audience a runner's projected ServiceAccount token is minted for. */
+export const RUNNER_TOKEN_AUDIENCE = 'ac-meeting-service'
+
+export const ATTEMPT_STATES = ['assigned', 'signing_in', 'joining', 'waiting', 'in_call', 'ended', 'failed'] as const
+export const AttemptState = z.enum(ATTEMPT_STATES)
+export type AttemptState = z.infer<typeof AttemptState>
+
+/** Why an attempt ended or failed, as the runner reports it; `sign_in_failed` and `idp_unreachable` are kept apart (§15). */
+export const ATTEMPT_REASONS = [...MEETING_END_REASONS, 'sign_in_failed', 'idp_unreachable', 'stale'] as const
+export const AttemptReason = z.enum(ATTEMPT_REASONS)
+export type AttemptReason = z.infer<typeof AttemptReason>
+
+/** The leave thresholds the runner applies without the service (§7.4). */
+export const RunnerLimits = z.object({
+  joinTimeoutMs: z.number().int().positive(),
+  waitingTimeoutMs: z.number().int().positive(),
+  signInTimeoutMs: z.number().int().positive(),
+  aloneLeaveMs: z.number().int().positive(),
+  silenceLeaveMs: z.number().int().positive(),
+  silenceThresholdDb: z.number(),
+  maxDurationMs: z.number().int().positive(),
+  chunkMs: z.number().int().positive(),
+  display: z.object({ width: z.number().int().positive(), height: z.number().int().positive() })
+})
+export type RunnerLimits = z.infer<typeof RunnerLimits>
+
+const N = z.number().int().nonnegative()
+const AttemptId = z.string().uuid()
+const At = z.number().int().nonnegative()
+
+export const RunnerHello = z.object({
+  type: z.literal('runner/hello'),
+  podName: z.string().min(1).max(253),
+  podIp: z.string().min(1).max(64),
+  nodeName: z.string().max(253),
+  slot: z.number().int().nonnegative(),
+  version: z.string().max(64),
+  attempt: z.object({ attemptId: AttemptId, state: AttemptState }).optional()
+})
+export const RunnerHeartbeat = z.object({
+  type: z.literal('runner/heartbeat'),
+  attemptId: AttemptId.optional(),
+  state: z.union([AttemptState, z.literal('idle')])
+})
+export const SlotState = z.object({
+  type: z.literal('slot/state'),
+  n: N,
+  attemptId: AttemptId,
+  state: AttemptState,
+  reason: AttemptReason.optional(),
+  at: At,
+  egressIp: z.string().max(64).optional()
+})
+export const SlotObservation = z.object({
+  type: z.literal('slot/observation'),
+  n: N,
+  attemptId: AttemptId,
+  at: At,
+  count: z.number().int().nonnegative().nullable(),
+  participants: z.array(z.string().max(256)).max(500).nullable(),
+  levelDb: z.number()
+})
+/** Header of an audio chunk; the Ogg Opus bytes follow as one binary frame. */
+export const SlotAudio = z.object({
+  type: z.literal('slot/audio'),
+  n: N,
+  attemptId: AttemptId,
+  seq: N,
+  startMs: N,
+  durationMs: N,
+  bytes: z
+    .number()
+    .int()
+    .positive()
+    .max(4 * 1024 * 1024)
+})
+export const SlotCrashed = z.object({
+  type: z.literal('slot/crashed'),
+  n: N,
+  attemptId: AttemptId,
+  what: z.enum(['browser', 'recorder']),
+  at: At
+})
+export const SlotChatResult = z.object({
+  type: z.literal('slot/chat/result'),
+  n: N,
+  attemptId: AttemptId,
+  chatId: z.string().uuid(),
+  ok: z.boolean(),
+  code: z.enum(['chat_disabled', 'not_in_call', 'failed']).optional()
+})
+
+export const RunnerToService = z.discriminatedUnion('type', [
+  RunnerHello,
+  RunnerHeartbeat,
+  SlotState,
+  SlotObservation,
+  SlotAudio,
+  SlotCrashed,
+  SlotChatResult
+])
+export type RunnerToService = z.infer<typeof RunnerToService>
+
+export const RunnerAck = z.object({ type: z.literal('runner/ack'), n: N })
+export const SlotStart = z.object({
+  type: z.literal('slot/start'),
+  attemptId: AttemptId,
+  meetingUrl: z.string().url(),
+  account: z.object({ email: z.string().email() }),
+  ticket: z.string().min(1).max(256),
+  idpUrl: z.string().url(),
+  // SPKI hashes (base64 SHA-256) of the IdP's serving certificates, pinned by the browser.
+  idpSpki: z.array(z.string().min(1).max(128)).max(16),
+  notice: z.string().max(1000),
+  limits: RunnerLimits,
+  part: z.number().int().positive(),
+  clockOffsetMs: N
+})
+export type SlotStart = z.infer<typeof SlotStart>
+export const SlotChat = z.object({
+  type: z.literal('slot/chat'),
+  attemptId: AttemptId,
+  chatId: z.string().uuid(),
+  text: z.string().min(1).max(2000)
+})
+export const SlotLeave = z.object({ type: z.literal('slot/leave'), attemptId: AttemptId, reason: AttemptReason })
+export const RunnerDrain = z.object({ type: z.literal('runner/drain') })
+
+export const ServiceToRunner = z.discriminatedUnion('type', [RunnerAck, SlotStart, SlotChat, SlotLeave, RunnerDrain])
+export type ServiceToRunner = z.infer<typeof ServiceToRunner>
+
+/** What a runner may upload; `video` joins in phase 2. */
+export const RUNNER_FILE_KINDS = ['audio'] as const
+
+// ---------------------------------------------------------------- events (§8.3, §9.3)
+
+export const MEETING_EVENT_KINDS = ['admitted', 'failed', 'ended', 'ready', 'mentioned'] as const
+export const MeetingEventKind = z.enum(MEETING_EVENT_KINDS)
+export type MeetingEventKind = z.infer<typeof MeetingEventKind>
+
+export const MeetingServiceEvent = z.object({
+  id: z.string().uuid(),
+  route: z.string().min(1).max(4096),
+  meetingId: MeetingId,
+  seq: z.number().int().positive(),
+  kind: MeetingEventKind,
+  at: Iso
+})
+export const MeetingServiceEventsBody = z.object({ events: z.array(MeetingServiceEvent).min(1).max(100) })
+export type MeetingServiceEventsBody = z.infer<typeof MeetingServiceEventsBody>
+
+export const MeetingServiceEventsResult = z.object({
+  results: z.array(
+    z.object({
+      id: z.string().uuid(),
+      status: z.enum(['delivered', 'retry', 'rejected']),
+      code: z.enum(['bad_route', 'session_gone']).optional()
+    })
+  )
+})
+export type MeetingServiceEventsResult = z.infer<typeof MeetingServiceEventsResult>

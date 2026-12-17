@@ -280,6 +280,8 @@ export * from './frames/relay-daemon.js'
 export * from './agent-computer-use.js'
 // The meeting notetaker's switch, setting, spec and Computer contract (meeting-notetaker.md).
 export * from './meetings.js'
+// The standalone meeting service's tokens, tools, runner frames and event relay (google-meeting-service.md §9).
+export * from './meeting-service.js'
 // The desktop daemon's Computer channel (computer-use.md §3.6, §8.2).
 export * from './frames/computer.js'
 export { decodeEnvelopeWith, buildEnvelopeRaw } from './wire.js'

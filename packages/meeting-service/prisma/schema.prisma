@@ -1,0 +1,433 @@
+// AgentConnect meeting service: its own database (google-meeting-service.md §10.1).
+// Partial unique indexes ("live" rows only) are hand-written in the migration SQL.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  runtime      = "nodejs"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MeetingState {
+  joining
+  waiting
+  in_call
+  rejoining
+  ended
+  failed
+
+  @@map("meeting_state")
+}
+
+enum TranscriptState {
+  none
+  live
+  final
+  failed
+
+  @@map("transcript_state")
+}
+
+enum RecordingState {
+  none
+  recording
+  ready
+  partial
+  failed
+
+  @@map("recording_state")
+}
+
+enum AttemptState {
+  assigned
+  signing_in
+  joining
+  waiting
+  in_call
+  ended
+  failed
+
+  @@map("attempt_state")
+}
+
+enum HistoryActor {
+  service
+  runner
+  agent
+  control_plane
+
+  @@map("history_actor")
+}
+
+enum PodState {
+  starting
+  ready
+  draining
+  lost
+  deleted
+
+  @@map("pod_state")
+}
+
+enum AccountState {
+  healthy
+  unhealthy
+  disabled
+
+  @@map("account_state")
+}
+
+enum SamlOutcome {
+  signed
+  refused
+
+  @@map("saml_outcome")
+}
+
+enum TranscriptVersion {
+  live
+  final
+
+  @@map("transcript_version")
+}
+
+enum SegmentKind {
+  speech
+  gap
+
+  @@map("segment_kind")
+}
+
+enum FileKind {
+  audio
+  transcript
+
+  @@map("file_kind")
+}
+
+enum FileState {
+  uploading
+  ready
+  partial
+  failed
+  deleted
+
+  @@map("file_state")
+}
+
+enum ChatKind {
+  notice
+  agent
+
+  @@map("chat_kind")
+}
+
+enum ChatState {
+  queued
+  sent
+  failed
+
+  @@map("chat_state")
+}
+
+enum EventKind {
+  admitted
+  failed
+  ended
+  ready
+  mentioned
+
+  @@map("event_kind")
+}
+
+model Meeting {
+  id               String          @id @default(uuid()) @db.Uuid
+  orgId            String          @map("org_id")
+  agentId          String          @map("agent_id") @db.Uuid
+  sessionId        String          @map("session_id")
+  requesterUserId  String          @map("requester_user_id")
+  agentName        String          @map("agent_name")
+  routeTicket      String          @map("route_ticket")
+  meetingCode      String          @map("meeting_code")
+  idempotencyKey   String?         @map("idempotency_key")
+  state            MeetingState
+  reason           String?
+  currentAttemptId String?         @map("current_attempt_id") @db.Uuid
+  restarts         Int             @default(0)
+  transcriptState  TranscriptState @default(none) @map("transcript_state")
+  recordingState   RecordingState  @default(none) @map("recording_state")
+  finalizeAttempts Int             @default(0) @map("finalize_attempts")
+  lastEventSeq     Int             @default(0) @map("last_event_seq")
+  chatSentCount    Int             @default(0) @map("chat_sent_count")
+  lastChatAt       DateTime?       @map("last_chat_at") @db.Timestamptz(3)
+  lastMentionAt    DateTime?       @map("last_mention_at") @db.Timestamptz(3)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  admittedAt       DateTime?       @map("admitted_at") @db.Timestamptz(3)
+  endedAt          DateTime?       @map("ended_at") @db.Timestamptz(3)
+  readyAt          DateTime?       @map("ready_at") @db.Timestamptz(3)
+  inCallSeconds    Int             @default(0) @map("in_call_seconds")
+  expiresAt        DateTime?       @map("expires_at") @db.Timestamptz(3)
+  purgedAt         DateTime?       @map("purged_at") @db.Timestamptz(3)
+
+  attempts     MeetingAttempt[]
+  history      MeetingStateHistory[]
+  segments     TranscriptSegment[]
+  participants MeetingParticipant[]
+  files        RecordingFile[]
+  chats        ChatMessage[]
+  events       EventOutbox[]
+
+  @@index([orgId, agentId, createdAt])
+  @@index([state])
+  @@map("meeting")
+}
+
+model MeetingAttempt {
+  id            String       @id @default(uuid()) @db.Uuid
+  meetingId     String       @map("meeting_id") @db.Uuid
+  part          Int
+  meetingCode   String       @map("meeting_code")
+  podId         String       @map("pod_id") @db.Uuid
+  slot          Int
+  accountId     String       @map("account_id") @db.Uuid
+  state         AttemptState
+  reason        String?
+  egressIp      String?      @map("egress_ip") @db.Inet
+  clockOffsetMs Int          @default(0) @map("clock_offset_ms")
+  lastAudioSeq  Int          @default(-1) @map("last_audio_seq")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  signedInAt    DateTime?    @map("signed_in_at") @db.Timestamptz(3)
+  inCallAt      DateTime?    @map("in_call_at") @db.Timestamptz(3)
+  endedAt       DateTime?    @map("ended_at") @db.Timestamptz(3)
+
+  meeting Meeting    @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  pod     Pod        @relation(fields: [podId], references: [id])
+  account BotAccount @relation(fields: [accountId], references: [id])
+  tickets SignInTicket[]
+  files   RecordingFile[]
+
+  @@unique([meetingId, part])
+  @@map("meeting_attempt")
+}
+
+model MeetingStateHistory {
+  id        BigInt       @id @default(autoincrement())
+  meetingId String       @map("meeting_id") @db.Uuid
+  attemptId String?      @map("attempt_id") @db.Uuid
+  fromState String?      @map("from_state")
+  toState   String       @map("to_state")
+  reason    String?
+  actor     HistoryActor
+  at        DateTime     @default(now()) @db.Timestamptz(3)
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, at])
+  @@map("meeting_state_history")
+}
+
+model Pod {
+  id                 String    @id @default(uuid()) @db.Uuid
+  claimName          String    @unique @map("claim_name")
+  podName            String?   @map("pod_name")
+  podUid             String?   @map("pod_uid")
+  nodeName           String?   @map("node_name")
+  podIp              String?   @map("pod_ip") @db.Inet
+  image              String?
+  slots              Int       @default(0)
+  state              PodState
+  meetingsServed     Int       @default(0) @map("meetings_served")
+  consecutiveCrashes Int       @default(0) @map("consecutive_crashes")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  readyAt            DateTime? @map("ready_at") @db.Timestamptz(3)
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  slotRows PodSlot[]
+  attempts MeetingAttempt[]
+
+  @@index([state])
+  @@map("pod")
+}
+
+model PodSlot {
+  podId       String    @map("pod_id") @db.Uuid
+  slot        Int
+  runnerAck   BigInt    @default(0) @map("runner_ack")
+  connectedAt DateTime? @map("connected_at") @db.Timestamptz(3)
+  lastSeenAt  DateTime? @map("last_seen_at") @db.Timestamptz(3)
+
+  pod Pod @relation(fields: [podId], references: [id], onDelete: Cascade)
+
+  @@id([podId, slot])
+  @@map("pod_slot")
+}
+
+model BotAccount {
+  id                  String       @id @default(uuid()) @db.Uuid
+  // Stored lowercased; the unique index is on that form.
+  email               String       @unique
+  domain              String
+  displayName         String       @map("display_name")
+  state               AccountState @default(healthy)
+  unhealthyReason     String?      @map("unhealthy_reason")
+  unhealthyAt         DateTime?    @map("unhealthy_at") @db.Timestamptz(3)
+  maxMeetings         Int?         @map("max_meetings")
+  consecutiveFailures Int          @default(0) @map("consecutive_failures")
+  lastSignInAt        DateTime?    @map("last_sign_in_at") @db.Timestamptz(3)
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  attempts MeetingAttempt[]
+  tickets  SignInTicket[]
+
+  @@map("bot_account")
+}
+
+model SignInTicket {
+  id         String    @id @default(uuid()) @db.Uuid
+  tokenHash  Bytes     @unique @map("token_hash")
+  attemptId  String    @map("attempt_id") @db.Uuid
+  accountId  String    @map("account_id") @db.Uuid
+  podIp      String    @map("pod_ip") @db.Inet
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+
+  attempt MeetingAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  account BotAccount     @relation(fields: [accountId], references: [id])
+
+  @@index([expiresAt])
+  @@map("sign_in_ticket")
+}
+
+model SamlAudit {
+  id           BigInt      @id @default(autoincrement())
+  at           DateTime    @default(now()) @db.Timestamptz(3)
+  outcome      SamlOutcome
+  refuseReason String?     @map("refuse_reason")
+  ticketId     String?     @map("ticket_id") @db.Uuid
+  attemptId    String?     @map("attempt_id") @db.Uuid
+  accountId    String?     @map("account_id") @db.Uuid
+  sourceIp     String      @map("source_ip") @db.Inet
+  requestId    String?     @map("request_id")
+  acsUrl       String?     @map("acs_url")
+  assertionId  String?     @map("assertion_id")
+
+  @@index([at])
+  @@index([accountId, at])
+  @@map("saml_audit")
+}
+
+model TranscriptSegment {
+  id        BigInt            @id @default(autoincrement())
+  meetingId String            @map("meeting_id") @db.Uuid
+  version   TranscriptVersion
+  seq       Int
+  kind      SegmentKind
+  startMs   Int               @map("start_ms")
+  endMs     Int               @map("end_ms")
+  speaker   String?
+  text      String?
+  gapReason String?           @map("gap_reason")
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, version, seq])
+  @@map("transcript_segment")
+}
+
+model MeetingParticipant {
+  meetingId   String   @map("meeting_id") @db.Uuid
+  name        String
+  firstSeenAt DateTime @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt  DateTime @map("last_seen_at") @db.Timestamptz(3)
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, name])
+  @@map("meeting_participant")
+}
+
+model RecordingFile {
+  id          String    @id @default(uuid()) @db.Uuid
+  meetingId   String    @map("meeting_id") @db.Uuid
+  attemptId   String?   @map("attempt_id") @db.Uuid
+  kind        FileKind
+  part        Int
+  startMs     Int?      @map("start_ms")
+  endMs       Int?      @map("end_ms")
+  objectKey   String    @map("object_key")
+  contentType String    @map("content_type")
+  uploadId    String?   @map("upload_id")
+  parts       Json      @default("[]")
+  bytes       BigInt    @default(0)
+  state       FileState
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
+
+  meeting Meeting         @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  attempt MeetingAttempt? @relation(fields: [attemptId], references: [id])
+
+  @@unique([meetingId, kind, part])
+  @@map("recording_file")
+}
+
+model ChatMessage {
+  id        String    @id @default(uuid()) @db.Uuid
+  meetingId String    @map("meeting_id") @db.Uuid
+  kind      ChatKind
+  text      String
+  state     ChatState
+  failCode  String?   @map("fail_code")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  sentAt    DateTime? @map("sent_at") @db.Timestamptz(3)
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, createdAt])
+  @@map("chat_message")
+}
+
+model EventOutbox {
+  id            String    @id @default(uuid()) @db.Uuid
+  meetingId     String    @map("meeting_id") @db.Uuid
+  seq           Int
+  kind          EventKind
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  deliveredAt   DateTime? @map("delivered_at") @db.Timestamptz(3)
+  droppedReason String?   @map("dropped_reason")
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, seq])
+  @@map("event_outbox")
+}
+
+model MeetingUsage {
+  meetingId       String   @id @map("meeting_id") @db.Uuid
+  orgId           String   @map("org_id")
+  agentId         String   @map("agent_id") @db.Uuid
+  admittedAt      DateTime @map("admitted_at") @db.Timestamptz(3)
+  endedAt         DateTime @map("ended_at") @db.Timestamptz(3)
+  inCallSeconds   Int      @map("in_call_seconds")
+  audioSeconds    Int      @map("audio_seconds")
+  transcribeCalls Int      @map("transcribe_calls")
+
+  @@index([orgId, endedAt])
+  @@map("meeting_usage")
+}
+
+// The IdP's serving keys: each replica serves a self-signed certificate and records its SPKI hash here, so runners can pin it.
+model IdpTlsKey {
+  spki      String   @id
+  seenAt    DateTime @default(now()) @map("seen_at") @db.Timestamptz(3)
+
+  @@index([seenAt])
+  @@map("idp_tls_key")
+}
