@@ -14,6 +14,7 @@ import {
 } from '@agentconnect.md/protocol'
 import { KeyServerError, type KeyGrant, type KeyServerClient } from '../key-server/client.js'
 import { evaluateOpenrouter, evaluateTypesafe } from './typesafe.js'
+import { mergeModels, OpenRouterModelDiscovery } from './model-discovery.js'
 import { DecisionProviderError, type DecisionProviderEvaluator } from './provider.js'
 import { evaluateOpenai, openaiQuestion } from './openai.js'
 import {
@@ -147,6 +148,8 @@ export interface DecisionEvaluatorDeps {
   timeoutMs?: number
   now?: () => number
   warn?(message: string): void
+  // On fetches OpenRouter's public Decision model list into the catalog; off serves the shipped models alone.
+  modelDiscovery?: boolean
 }
 
 // One daemon owns this bounded evaluator; admission, history, and durable replay belong to its consumers.
@@ -154,15 +157,29 @@ export class DecisionEvaluator {
   private active = 0
   private readonly shutdown = new AbortController()
 
-  constructor(private readonly deps: DecisionEvaluatorDeps) {}
+  private readonly discovery: OpenRouterModelDiscovery | undefined
 
+  constructor(private readonly deps: DecisionEvaluatorDeps) {
+    this.discovery = deps.modelDiscovery ? new OpenRouterModelDiscovery(deps.fetch, deps.now, deps.warn) : undefined
+  }
+
+  // OpenRouter's models are discovered at run time and merged after the shipped ones.
   catalog(): DecisionCatalogReply {
     return {
       providers: DECISION_PROVIDER_PROFILES.map((profile) => ({
         ...profile,
+        models:
+          profile.id === 'openrouter' && this.discovery
+            ? mergeModels(profile.models, this.discovery.current())
+            : profile.models,
         cloudAvailable: !!this.cloudEndpoint(profile.id)
       }))
     }
+  }
+
+  /** Resolves once a model discovery in flight has settled. */
+  async catalogSettled(): Promise<void> {
+    await this.discovery?.settled()
   }
 
   // OpenRouter has no managed gateway, so it always resolves the organization's own key.
