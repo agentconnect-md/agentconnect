@@ -42,12 +42,15 @@ export interface ObjectStoreOptions {
   credentialsFile: string
   fetch?: typeof fetch
   readFile?: (path: string) => string
+  /** A request's timeout, and for a GET the longest pause in its body; 60 seconds unless a test shortens it. */
+  requestTimeoutMs?: number
 }
 
 const MIN_PART = 5 * 1024 * 1024
 
 export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
   const doFetch = opts.fetch ?? fetch
+  const timeoutMs = opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS
   const readFile = opts.readFile ?? ((path: string) => readFileSync(path, 'utf8'))
   const address = addressFor(opts.endpoint, opts.bucket, opts.forcePathStyle ?? true)
   let creds: { at: number; value: Credentials } | undefined
@@ -66,6 +69,7 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
     query?: Record<string, string>
     headers?: Record<string, string>
     body?: Buffer | string
+    signal?: AbortSignal
   }): Promise<Response> => {
     const payloadHash = sha256Hex(input.body ?? '')
     const headers: Record<string, string> = {
@@ -91,7 +95,7 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
       headers: { ...headers, authorization: signed.authorization },
       ...(input.body === undefined ? {} : { body: input.body }),
       redirect: 'manual',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      signal: input.signal ?? AbortSignal.timeout(timeoutMs)
     })
   }
   const ok = async (res: Response, operation: string, accept: number[] = [200]): Promise<Response> => {
@@ -108,7 +112,41 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
       ).arrayBuffer()
     },
     async get(key, range) {
-      return ok(await send({ method: 'GET', key, ...(range ? { headers: { range } } : {}) }), 'GET', [200, 206])
+      // A body may stream for longer than one request's timeout: the timer covers the headers, then each pause between chunks.
+      const abort = new AbortController()
+      let timer = setTimeout(() => abort.abort(new Error('object store GET timed out')), timeoutMs)
+      const idle = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => abort.abort(new Error('object store GET stalled')), timeoutMs)
+      }
+      let res: Response
+      try {
+        res = await ok(
+          await send({ method: 'GET', key, ...(range ? { headers: { range } } : {}), signal: abort.signal }),
+          'GET',
+          [200, 206]
+        )
+      } catch (error) {
+        clearTimeout(timer)
+        throw error
+      }
+      if (!res.body) {
+        clearTimeout(timer)
+        return res
+      }
+      idle()
+      const body = res.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            idle()
+            controller.enqueue(chunk)
+          },
+          flush() {
+            clearTimeout(timer)
+          }
+        })
+      )
+      return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
     },
     async delete(key) {
       await (await ok(await send({ method: 'DELETE', key }), 'DELETE', [200, 204, 404])).arrayBuffer()
@@ -189,10 +227,17 @@ export function memoryObjectStore(): ObjectStore & { objects: Map<string, Buffer
       const match = range ? /^bytes=(\d+)-(\d*)$/.exec(range) : null
       if (match) {
         const start = Number(match[1])
-        const end = match[2] ? Number(match[2]) : body.length - 1
-        return new Response(new Uint8Array(body.subarray(start, end + 1)), { status: 206 })
+        const end = Math.min(match[2] ? Number(match[2]) : body.length - 1, body.length - 1)
+        if (start > end) throw new ObjectStoreError(416, 'GET')
+        return new Response(new Uint8Array(body.subarray(start, end + 1)), {
+          status: 206,
+          headers: {
+            'content-length': String(end - start + 1),
+            'content-range': `bytes ${start}-${end}/${body.length}`
+          }
+        })
       }
-      return new Response(new Uint8Array(body), { status: 200 })
+      return new Response(new Uint8Array(body), { status: 200, headers: { 'content-length': String(body.length) } })
     },
     async delete(key) {
       objects.delete(key)

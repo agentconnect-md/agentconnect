@@ -840,7 +840,9 @@ document.
 
 **The session token**, which the Control Plane signs and the service verifies. Its form follows
 the Computer channel token: `amtk1.<base64url(claims)>.<base64url(HMAC-SHA256)>`, signed with
-the key of `MEETING_SERVICE_TOKEN_KEY_FILE`.
+the key of `MEETING_SERVICE_TOKEN_KEY_FILE`. The key file holds one key of at least 32 bytes per
+line: the first signs and every one verifies, so a rotation can overlap, and a key's `kid` is a
+digest of the key (`meetingTokenKeyId`), so both sides agree on it with no second setting.
 
 | Claim | Type            | Meaning                                                                               |
 | ----- | --------------- | ------------------------------------------------------------------------------------- |

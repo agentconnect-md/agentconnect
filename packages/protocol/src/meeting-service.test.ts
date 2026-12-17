@@ -9,6 +9,8 @@ import {
   SessionMeetingEventResult,
   meetingRouteTicket,
   meetingSessionToken,
+  meetingTokenKeyId,
+  parseMeetingTokenKeys,
   type MeetingSessionTokenClaims
 } from './meeting-service.js'
 import { AnyFrame } from './frame.js'
@@ -74,6 +76,19 @@ describe('meeting session token', () => {
 
   it('is never read as a routing ticket', () => {
     expect(meetingRouteTicket.read(meetingSessionToken.sign(join, key))).toBeNull()
+  })
+})
+
+describe('meeting token key file', () => {
+  it('reads one key per line, the first signing, with a kid both sides derive alike', () => {
+    const first = 'a'.repeat(40)
+    const second = 'b'.repeat(32)
+    const keys = parseMeetingTokenKeys(`${first}\r\n\n  ${second}  \nshort\n`)
+    expect(keys.map((k) => k.key.toString())).toEqual([first, second])
+    expect(keys[0]!.kid).toBe(meetingTokenKeyId(Buffer.from(first)))
+    expect(keys[0]!.kid).not.toBe(keys[1]!.kid)
+    expect(keys[0]!.kid).toMatch(/^[\w-]{16}$/)
+    expect(parseMeetingTokenKeys('')).toEqual([])
   })
 })
 

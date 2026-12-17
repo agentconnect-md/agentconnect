@@ -1,5 +1,5 @@
 // The standalone meeting service's wire contract (google-meeting-service.md §9): tokens, agent tools, runner frames and the event relay.
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 
 /** The CP signs meeting-service tokens and relays its events (§9.1, §9.3); a daemon advertises it too, and gets the event frame only then. */
@@ -107,6 +107,30 @@ function hmacCodec<T extends { exp: number; kid?: string }>(
       return claims
     }
   }
+}
+
+/** The shortest session-token key either side accepts. */
+export const MEETING_TOKEN_KEY_MIN_BYTES = 32
+
+export interface MeetingTokenKey {
+  kid: string
+  key: Buffer
+}
+
+/** A key's `kid` is a digest of the key, so the CP and the service agree on it with no second setting. */
+export const meetingTokenKeyId = (key: Buffer): string =>
+  createHash('sha256').update('agentconnect/meeting-token-key-id/v1\n').update(key).digest('base64url').slice(0, 16)
+
+/** The shared key file: one key per line, the first signs and every one verifies, so a rotation can overlap; short lines are skipped. */
+export function parseMeetingTokenKeys(text: string): MeetingTokenKey[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => Buffer.byteLength(line) >= MEETING_TOKEN_KEY_MIN_BYTES)
+    .map((line) => {
+      const key = Buffer.from(line, 'utf8')
+      return { kid: meetingTokenKeyId(key), key }
+    })
 }
 
 /** The session token the CP signs and the service verifies; a bearer credential, never logged. */

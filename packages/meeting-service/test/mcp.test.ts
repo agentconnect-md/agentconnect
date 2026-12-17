@@ -1,0 +1,489 @@
+import type { AddressInfo } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { WebSocket } from 'ws'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import {
+  MEETING_TOOL_NAMES,
+  ServiceToRunner,
+  meetingSessionToken,
+  parseMeetingTokenKeys,
+  type MeetingSessionTokenClaims,
+  type ServiceToRunner as Frame
+} from '@agentconnect.md/protocol'
+import { buildApp, type MeetingServiceApp } from '../src/app.js'
+import { loadConfig } from '../src/config/env.js'
+import { memoryObjectStore } from '../src/files/object-store.js'
+import { memoryNotifier } from '../src/runner/notifier.js'
+import { prisma } from './setup.db.js'
+
+const POD = { podName: 'meeting-pod-1', podUid: 'uid-1' }
+const AGENT = '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11'
+const OTHER_AGENT = '1c0a7d5f-9b63-4e1c-8a54-3c8f1f6e9b22'
+const DAEMON = '4c1a7e2b-9d3f-4a6b-8e5c-7f2d1b0a9c33'
+const MEET = 'https://meet.google.com/abc-defg-hij'
+const [KEY] = parseMeetingTokenKeys('t'.repeat(40))
+const DOWNLOAD_KEY = Buffer.from('d'.repeat(32))
+const config = loadConfig('api', {
+  DATABASE_URL: process.env.DATABASE_URL,
+  MEETING_PUBLIC_URL: 'https://meetings.example.test',
+  MEETING_TOKEN_KEY_FILE: '/dev/null',
+  MEETING_IDP_URL: 'https://meeting-idp.example.test',
+  MEETING_SANDBOX_NAMESPACE: 'agents',
+  MEETING_S3_ENDPOINT: 'https://s3.example.test',
+  MEETING_S3_BUCKET: 'meetings',
+  MEETING_S3_CREDENTIALS_FILE: '/dev/null',
+  MEETING_DOWNLOAD_KEY_FILE: '/dev/null'
+})
+
+let app: MeetingServiceApp
+let base: string
+let store: ReturnType<typeof memoryObjectStore>
+let offsetMs: number
+let downloadKey: Buffer | undefined
+let kicksFail: boolean
+const clock = { now: () => new Date(Date.now() + offsetMs) }
+
+class Runner {
+  readonly frames: Frame[] = []
+  private waiters: (() => void)[] = []
+  private n = 0
+  constructor(readonly ws: WebSocket) {
+    ws.on('message', (data) => {
+      this.frames.push(ServiceToRunner.parse(JSON.parse(String(data))))
+      for (const wake of this.waiters.splice(0)) wake()
+    })
+  }
+  static async hello(slot: number): Promise<Runner> {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/v1/runner/ws`, {
+      headers: { authorization: 'Bearer pod-token' }
+    })
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve)
+      ws.once('error', reject)
+    })
+    const runner = new Runner(ws)
+    ws.send(
+      JSON.stringify({
+        type: 'runner/hello',
+        podName: POD.podName,
+        podIp: '192.0.2.7',
+        nodeName: 'node-a',
+        slot,
+        slots: 1,
+        version: 'test'
+      })
+    )
+    await runner.until('runner/ack')
+    return runner
+  }
+  send(frame: Record<string, unknown>): number {
+    const n = ++this.n
+    this.ws.send(JSON.stringify({ ...frame, n }))
+    return n
+  }
+  async until<T extends Frame['type']>(type: T, match: (f: Extract<Frame, { type: T }>) => boolean = () => true) {
+    for (;;) {
+      const found = this.frames.find((f) => f.type === type && match(f as Extract<Frame, { type: T }>))
+      if (found) return found as Extract<Frame, { type: T }>
+      await new Promise<void>((resolve) => this.waiters.push(resolve))
+    }
+  }
+  async state(attemptId: string, state: string, reason?: string): Promise<void> {
+    const n = this.send({ type: 'slot/state', attemptId, state, at: Date.now(), ...(reason ? { reason } : {}) })
+    await this.until('runner/ack', (f) => f.n >= n)
+  }
+}
+
+function token(scope: 'join' | 'use', claims: Partial<MeetingSessionTokenClaims> = {}): string {
+  const now = clock.now().getTime()
+  return meetingSessionToken.sign(
+    {
+      aud: 'meeting',
+      kid: KEY!.kid,
+      iat: now,
+      exp: now + 120_000,
+      scp: scope,
+      org: 'org-1',
+      agt: AGENT,
+      ses: 'session-1',
+      dmn: DAEMON,
+      ...(scope === 'join' ? { usr: 'user-1', agn: 'Helper', rte: 'amrt1.x.y' } : {}),
+      ...claims
+    },
+    KEY!.key
+  )
+}
+
+const clients: Client[] = []
+async function mcp(bearer: string): Promise<Client> {
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    requestInit: { headers: { authorization: `Bearer ${bearer}` } }
+  })
+  const client = new Client({ name: 'test-daemon', version: '1.0.0' }, { capabilities: {} })
+  await client.connect(transport)
+  clients.push(client)
+  return client
+}
+
+interface Called {
+  isError?: boolean
+  structuredContent?: Record<string, unknown>
+}
+async function call(bearer: string, name: string, args: Record<string, unknown>): Promise<Called> {
+  return (await (await mcp(bearer)).callTool({ name, arguments: args })) as Called
+}
+const refusal = (code: string) => ({ isError: true, structuredContent: expect.objectContaining({ code }) })
+
+async function joined(): Promise<{ runner: Runner; meetingId: string; attemptId: string }> {
+  const runner = await Runner.hello(0)
+  const result = await call(token('join'), 'joinMeeting', { url: MEET })
+  expect(result.isError).toBeFalsy()
+  const start = await runner.until('slot/start')
+  return { runner, meetingId: result.structuredContent!.meetingId as string, attemptId: start.attemptId }
+}
+
+async function eventually<T>(read: () => Promise<T>, ok: (value: T) => boolean): Promise<T> {
+  for (let i = 0; i < 100; i++) {
+    const value = await read()
+    if (ok(value)) return value
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error('condition never held')
+}
+
+beforeEach(async () => {
+  offsetMs = 0
+  downloadKey = DOWNLOAD_KEY
+  kicksFail = false
+  await prisma.botAccount.create({
+    data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
+  })
+  await prisma.pod.create({ data: { claimName: 'claim-1', podName: POD.podName, state: 'starting', slots: 1 } })
+  store = memoryObjectStore()
+  app = await buildApp({
+    config,
+    prisma,
+    clock,
+    review: async (bearer) => (bearer === 'pod-token' ? POD : null),
+    objectStore: store,
+    notifier: (() => {
+      const inner = memoryNotifier()
+      return {
+        ...inner,
+        publish: (kick) => (kicksFail ? Promise.reject(new Error('notify failed')) : inner.publish(kick))
+      }
+    })(),
+    secrets: { tokenKeys: () => [KEY!], downloadKey: () => downloadKey },
+    chatResultTimeoutMs: 3_000
+  })
+  await app.http.listen({ host: '127.0.0.1', port: 0 })
+  base = `http://127.0.0.1:${(app.http.server.address() as AddressInfo).port}`
+})
+
+afterEach(async () => {
+  for (const client of clients.splice(0)) await client.close().catch(() => undefined)
+  await app.shutdown()
+})
+
+describe('POST /mcp (§9.2)', () => {
+  it('answers 401 without a valid token, 405 to a stream or session request, and lists the six tools', async () => {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    const post = (authorization?: string) =>
+      fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(authorization ? { authorization } : {})
+        },
+        body
+      })
+    expect((await post()).status).toBe(401)
+    expect((await post('Bearer amtk1.e30.AAAA')).status).toBe(401)
+    const foreign = meetingSessionToken.sign(meetingSessionToken.read(token('use'))!, Buffer.from('f'.repeat(40)))
+    expect((await post(`Bearer ${foreign}`)).status).toBe(401)
+    offsetMs = -10 * 60_000
+    const stale = token('use')
+    offsetMs = 0
+    expect((await post(`Bearer ${stale}`)).status).toBe(401)
+    expect((await fetch(`${base}/mcp`, { method: 'GET' })).status).toBe(405)
+    const tools = await (await mcp(token('use'))).listTools()
+    expect(tools.tools.map((t) => t.name).sort()).toEqual([...MEETING_TOOL_NAMES].sort())
+  })
+
+  it('admits joinMeeting to a join token alone and the other tools to a use token alone', async () => {
+    const { meetingId } = await joined()
+    expect(await call(token('use'), 'joinMeeting', { url: MEET })).toMatchObject(refusal('forbidden'))
+    expect(await call(token('join'), 'getMeeting', { meetingId })).toMatchObject(refusal('forbidden'))
+    expect(await call(token('use'), 'getMeeting', { meetingId })).toMatchObject({
+      structuredContent: { meetingId, state: 'joining', restarts: 0, transcript: 'none', recording: 'none' }
+    })
+  })
+
+  it('joins once per session and key, returns the live meeting to its owner and refuses another session', async () => {
+    const runner = await Runner.hello(0)
+    const first = await call(token('join'), 'joinMeeting', { url: MEET, idempotencyKey: 'invite-1' })
+    expect(first.structuredContent).toMatchObject({ state: 'joining', created: true })
+    const meetingId = first.structuredContent!.meetingId as string
+    expect(await runner.until('slot/start')).toMatchObject({ meetingUrl: MEET })
+    const row = await prisma.meeting.findUniqueOrThrow({ where: { id: meetingId } })
+    expect(row).toMatchObject({
+      orgId: 'org-1',
+      agentId: AGENT,
+      sessionId: 'session-1',
+      requesterUserId: 'user-1',
+      agentName: 'Helper',
+      routeTicket: 'amrt1.x.y',
+      idempotencyKey: 'invite-1'
+    })
+    expect(
+      (await call(token('join'), 'joinMeeting', { url: MEET, idempotencyKey: 'invite-1' })).structuredContent
+    ).toEqual({ meetingId, state: 'joining', created: false })
+    expect((await call(token('join'), 'joinMeeting', { url: MEET })).structuredContent).toEqual({
+      meetingId,
+      state: 'joining',
+      created: false
+    })
+    const other = await call(token('join', { ses: 'session-2' }), 'joinMeeting', { url: MEET })
+    expect(other).toMatchObject(refusal('already_joined'))
+    expect(JSON.stringify(other)).not.toContain(meetingId)
+    expect(await call(token('join'), 'joinMeeting', { url: 'https://example.test/abc-defg-hij' })).toMatchObject(
+      refusal('invalid_url')
+    )
+    expect(
+      await call(token('join', { ses: 'session-3' }), 'joinMeeting', { url: 'https://meet.google.com/xyz-abcd-efg' })
+    ).toMatchObject(refusal('busy'))
+    await prisma.botAccount.updateMany({ data: { state: 'disabled' } })
+    expect(
+      await call(token('join', { ses: 'session-3' }), 'joinMeeting', { url: 'https://meet.google.com/xyz-abcd-efg' })
+    ).toMatchObject(refusal('no_account'))
+  })
+
+  it('lets only the owner session use a meeting: another organization or agent finds nothing, another session is refused', async () => {
+    const { meetingId } = await joined()
+    for (const tool of ['getMeeting', 'leaveMeeting', 'readTranscript', 'getRecording']) {
+      expect(await call(token('use', { org: 'org-2' }), tool, { meetingId })).toMatchObject(refusal('not_found'))
+      expect(await call(token('use', { agt: OTHER_AGENT }), tool, { meetingId })).toMatchObject(refusal('not_found'))
+      expect(await call(token('use', { ses: 'session-2' }), tool, { meetingId })).toMatchObject(refusal('forbidden'))
+    }
+    expect(await call(token('use', { ses: 'session-2' }), 'sendChat', { meetingId, text: 'hi' })).toMatchObject(
+      refusal('forbidden')
+    )
+    expect(await call(token('use'), 'getMeeting', { meetingId: crypto.randomUUID() })).toMatchObject(
+      refusal('not_found')
+    )
+  })
+
+  it('leaves through the runner, answers unavailable while the runner is unreachable, and not_in_call once ended', async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    await runner.state(attemptId, 'in_call')
+    expect((await call(token('use'), 'leaveMeeting', { meetingId })).structuredContent).toEqual({ state: 'in_call' })
+    expect(await runner.until('slot/leave')).toMatchObject({ attemptId, reason: 'left' })
+    await prisma.podSlot.updateMany({ data: { lastSeenAt: new Date(Date.now() - 10 * 60_000) } })
+    expect(await call(token('use'), 'leaveMeeting', { meetingId })).toMatchObject(refusal('unavailable'))
+    await runner.state(attemptId, 'ended', 'left')
+    expect(await call(token('use'), 'leaveMeeting', { meetingId })).toMatchObject(refusal('not_in_call'))
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).toMatchObject({
+      state: 'ended',
+      reason: 'left'
+    })
+  })
+
+  it('posts chat through the runner with the agent prefix, within its rules', async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    expect(await call(token('use'), 'sendChat', { meetingId, text: 'hi' })).toMatchObject(refusal('not_in_call'))
+    await runner.state(attemptId, 'in_call')
+    const sending = call(token('use'), 'sendChat', { meetingId, text: 'Noted, thanks.' })
+    const chat = await runner.until('slot/chat')
+    expect(chat).toMatchObject({ attemptId, text: '[Helper] Noted, thanks.' })
+    runner.send({ type: 'slot/chat/result', attemptId, chatId: chat.chatId, ok: true })
+    const sent = await sending
+    expect(sent.isError).toBeFalsy()
+    expect(sent.structuredContent).toMatchObject({ sent: true })
+    expect(await call(token('use'), 'sendChat', { meetingId, text: 'again' })).toMatchObject(refusal('rate_limited'))
+    expect(await call(token('use'), 'sendChat', { meetingId, text: 'x'.repeat(501) })).toMatchObject(
+      refusal('too_long')
+    )
+    offsetMs = 11_000
+    const disabled = call(token('use'), 'sendChat', { meetingId, text: 'second' })
+    const next = await runner.until('slot/chat', (f) => f.chatId !== chat.chatId)
+    runner.send({ type: 'slot/chat/result', attemptId, chatId: next.chatId, ok: false, code: 'chat_disabled' })
+    expect(await disabled).toMatchObject(refusal('chat_disabled'))
+    offsetMs = 22_000
+    const silent = call(token('use'), 'sendChat', { meetingId, text: 'third' })
+    expect(await silent).toMatchObject(refusal('unavailable'))
+    expect(await prisma.chatMessage.count({ where: { state: 'failed', failCode: 'timeout' } })).toBe(1)
+    await prisma.meeting.update({ where: { id: meetingId }, data: { chatSentCount: 30 } })
+    offsetMs = 40_000
+    expect(await call(token('use'), 'sendChat', { meetingId, text: 'more' })).toMatchObject(refusal('rate_limited'))
+  })
+
+  it("still posts when the kick fails, through the runner's heartbeat, and never posts a message past its window", async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    await runner.state(attemptId, 'in_call')
+    const stale = await prisma.chatMessage.create({
+      data: {
+        meetingId,
+        kind: 'agent',
+        text: '[Helper] old',
+        state: 'queued',
+        createdAt: new Date(Date.now() - 60_000)
+      }
+    })
+    kicksFail = true
+    const sending = call(token('use'), 'sendChat', { meetingId, text: 'late kick' })
+    await eventually(
+      () => prisma.chatMessage.count({ where: { state: 'queued' } }),
+      (n) => n === 2
+    )
+    runner.ws.send(JSON.stringify({ type: 'runner/heartbeat', attemptId, state: 'in_call' }))
+    const chat = await runner.until('slot/chat')
+    expect(chat.text).toBe('[Helper] late kick')
+    runner.send({ type: 'slot/chat/result', attemptId, chatId: chat.chatId, ok: true })
+    expect((await sending).structuredContent).toMatchObject({ sent: true })
+    expect(runner.frames.some((f) => f.type === 'slot/chat' && f.chatId === stale.id)).toBe(false)
+  })
+
+  it('pages the live transcript, then the final one with speakers and participants, and answers expired after purge', async () => {
+    const { meetingId } = await joined()
+    const segment = (version: 'live' | 'final', seq: number, extra: object = {}) => ({
+      meetingId,
+      version,
+      seq,
+      kind: 'speech' as const,
+      startMs: seq * 1000,
+      endMs: seq * 1000 + 900,
+      text: `line ${seq}`,
+      ...extra
+    })
+    await prisma.transcriptSegment.createMany({
+      data: [
+        segment('live', 1),
+        segment('live', 2),
+        { ...segment('live', 3), kind: 'gap', text: null, gapReason: 'browser_restarted' },
+        segment('live', 4)
+      ]
+    })
+    await prisma.meetingParticipant.createMany({
+      data: [
+        { meetingId, name: 'Ada', firstSeenAt: new Date(1000), lastSeenAt: new Date(2000) },
+        { meetingId, name: 'Grace', firstSeenAt: new Date(1500), lastSeenAt: new Date(2000) }
+      ]
+    })
+    const page = (await call(token('use'), 'readTranscript', { meetingId, limit: 2 })).structuredContent!
+    expect(page).toEqual({
+      version: 'live',
+      segments: [
+        { seq: 1, startMs: 1000, endMs: 1900, text: 'line 1' },
+        { seq: 2, startMs: 2000, endMs: 2900, text: 'line 2' }
+      ],
+      next: 2,
+      participants: ['Ada', 'Grace']
+    })
+    const rest = (await call(token('use'), 'readTranscript', { meetingId, after: 2 })).structuredContent!
+    expect(rest.segments).toEqual([
+      { seq: 3, startMs: 3000, endMs: 3900, gap: 'browser_restarted' },
+      { seq: 4, startMs: 4000, endMs: 4900, text: 'line 4' }
+    ])
+    expect(rest.next).toBeUndefined()
+    expect(await call(token('use'), 'readTranscript', { meetingId, limit: 501 })).toMatchObject({ isError: true })
+    await prisma.transcriptSegment.create({ data: segment('final', 1, { speaker: 'Speaker 1' }) })
+    await prisma.meeting.update({ where: { id: meetingId }, data: { transcriptState: 'final' } })
+    expect((await call(token('use'), 'readTranscript', { meetingId })).structuredContent).toMatchObject({
+      version: 'final',
+      segments: [{ seq: 1, speaker: 'Speaker 1', text: 'line 1' }]
+    })
+    await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date() } })
+    expect(await call(token('use'), 'readTranscript', { meetingId })).toMatchObject(refusal('expired'))
+    expect(await call(token('use'), 'getRecording', { meetingId })).toMatchObject(refusal('expired'))
+  })
+})
+
+describe('recordings and downloads (§9.6)', () => {
+  async function ready() {
+    const { meetingId, attemptId } = await joined()
+    expect(await call(token('use'), 'getRecording', { meetingId })).toMatchObject(refusal('not_ready'))
+    const audio = Buffer.from('OggS-audio-bytes')
+    const transcript = Buffer.from('{"segments":[]}')
+    store.objects.set(`org-1/${meetingId}/audio-1.ogg`, audio)
+    store.objects.set(`org-1/${meetingId}/transcript.json`, transcript)
+    await prisma.recordingFile.createMany({
+      data: [
+        {
+          meetingId,
+          attemptId,
+          kind: 'audio',
+          part: 1,
+          startMs: 0,
+          endMs: 60_000,
+          objectKey: `org-1/${meetingId}/audio-1.ogg`,
+          contentType: 'audio/ogg',
+          bytes: audio.length,
+          state: 'partial'
+        },
+        {
+          meetingId,
+          kind: 'transcript',
+          part: 1,
+          objectKey: `org-1/${meetingId}/transcript.json`,
+          contentType: 'application/json',
+          bytes: transcript.length,
+          state: 'ready'
+        }
+      ]
+    })
+    await prisma.meeting.update({
+      where: { id: meetingId },
+      data: { readyAt: new Date(), recordingState: 'partial', transcriptState: 'final' }
+    })
+    return { meetingId, audio, transcript }
+  }
+
+  it('lists the files with signed URLs on the service, valid for 15 minutes, and serves them by range', async () => {
+    const { meetingId, audio, transcript } = await ready()
+    const result = (await call(token('use'), 'getRecording', { meetingId })).structuredContent!
+    expect(result.partial).toBe(true)
+    const files = result.files as { kind: string; url: string; expiresAt: string; bytes: number }[]
+    expect(files.map((f) => [f.kind, f.bytes])).toEqual([
+      ['audio', audio.length],
+      ['transcript', transcript.length]
+    ])
+    expect(files[0]).toMatchObject({ part: 1, startMs: 0, endMs: 60_000, contentType: 'audio/ogg' })
+    expect(files[1]).not.toHaveProperty('startMs')
+    const ttl = new Date(files[0]!.expiresAt).getTime() - Date.now()
+    expect(ttl).toBeGreaterThan(890_000)
+    expect(ttl).toBeLessThanOrEqual(900_000)
+    const local = (url: string) => {
+      const parsed = new URL(url)
+      expect(parsed.origin).toBe('https://meetings.example.test')
+      return `${base}${parsed.pathname}${parsed.search}`
+    }
+    const whole = await fetch(local(files[0]!.url))
+    expect(whole.status).toBe(200)
+    expect(whole.headers.get('content-type')).toBe('audio/ogg')
+    expect(whole.headers.get('content-length')).toBe(String(audio.length))
+    expect(whole.headers.get('content-disposition')).toBe('attachment; filename="audio-1.ogg"')
+    expect(Buffer.from(await whole.arrayBuffer())).toEqual(audio)
+    const part = await fetch(local(files[0]!.url), { headers: { range: 'bytes=0-3' } })
+    expect(part.status).toBe(206)
+    expect(part.headers.get('content-range')).toBe(`bytes 0-3/${audio.length}`)
+    expect(await part.text()).toBe('OggS')
+    expect(await (await fetch(local(files[1]!.url))).text()).toBe(transcript.toString())
+
+    const tampered = new URL(local(files[0]!.url))
+    tampered.searchParams.set('exp', String(Number(tampered.searchParams.get('exp')) + 60))
+    expect((await fetch(tampered)).status).toBe(403)
+    expect((await fetch(`${base}/v1/files/${crypto.randomUUID()}`)).status).toBe(403)
+    offsetMs = 901_000
+    expect((await fetch(local(files[0]!.url))).status).toBe(403)
+    offsetMs = 0
+    await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date() } })
+    expect((await fetch(local(files[0]!.url))).status).toBe(410)
+  })
+
+  it('answers unavailable without a download key', async () => {
+    const { meetingId } = await ready()
+    downloadKey = undefined
+    expect(await call(token('use'), 'getRecording', { meetingId })).toMatchObject(refusal('unavailable'))
+  })
+})

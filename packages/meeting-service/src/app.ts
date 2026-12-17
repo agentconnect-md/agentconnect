@@ -11,6 +11,9 @@ import type { PrismaClient } from './persistence/prisma.js'
 import type { ObjectStore } from './files/object-store.js'
 import { Recordings } from './files/recordings.js'
 import { registerRunnerRoutes } from './http/runner-routes.js'
+import { registerAgentRoutes } from './http/agent-routes.js'
+import { fileSecrets, type Secrets } from './auth/secrets.js'
+import { MeetingTools } from './mcp/tools.js'
 import type { ReviewToken } from './k8s/token-review.js'
 import { Meetings } from './meetings/meetings.js'
 import { RunnerHub, type AudioSink } from './runner/hub.js'
@@ -32,6 +35,10 @@ export interface BuildAppDeps {
   objectStore?: ObjectStore
   notifier?: Notifier
   audio?: AudioSink
+  /** The api role's session-token and download keys; read from their files when absent. */
+  secrets?: Secrets
+  /** How long `sendChat` waits for the runner's result. */
+  chatResultTimeoutMs?: number
   /** The scheduler role's claims and pods, and whether a meeting-api replica is up. */
   cluster?: PoolCluster
   apiUp?: () => Promise<boolean>
@@ -43,6 +50,7 @@ export interface MeetingServiceApp {
   meetings: Meetings
   hub?: RunnerHub
   recordings?: Recordings
+  tools?: MeetingTools
   scheduler?: Scheduler
   shutdown(): Promise<void>
 }
@@ -96,6 +104,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     kick
   )
   let recordings: Recordings | undefined
+  let tools: MeetingTools | undefined
   if (config.role === 'api') {
     if (!deps.review || !deps.objectStore) throw new Error('the api role needs its token review and object store')
     hub = new RunnerHub({
@@ -110,6 +119,33 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     await hub.start()
     recordings = new Recordings(deps.prisma, deps.objectStore, container.clock)
     registerRunnerRoutes(http, { hub, recordings, review: deps.review })
+    const secrets =
+      deps.secrets ??
+      fileSecrets({ tokenKeyFile: config.MEETING_TOKEN_KEY_FILE!, downloadKeyFile: config.MEETING_DOWNLOAD_KEY_FILE! })
+    tools = new MeetingTools({
+      prisma: deps.prisma,
+      clock: container.clock,
+      meetings,
+      secrets,
+      kick,
+      publicUrl: config.MEETING_PUBLIC_URL!,
+      downloadTtlSec: config.MEETING_DOWNLOAD_URL_TTL_SEC,
+      unreachableSec: config.MEETING_RUNNER_UNREACHABLE_SEC,
+      chat: {
+        maxChars: config.MEETING_CHAT_MAX_CHARS,
+        minIntervalSec: config.MEETING_CHAT_MIN_INTERVAL_SEC,
+        maxPerMeeting: config.MEETING_CHAT_MAX_PER_MEETING
+      },
+      ...(deps.chatResultTimeoutMs ? { chatResultTimeoutMs: deps.chatResultTimeoutMs } : {})
+    })
+    registerAgentRoutes(http, {
+      prisma: deps.prisma,
+      clock: container.clock,
+      secrets,
+      tools,
+      store: deps.objectStore,
+      log
+    })
   }
   let scheduler: Scheduler | undefined
   if (config.role === 'scheduler') {
@@ -133,6 +169,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     meetings,
     ...(hub ? { hub } : {}),
     ...(recordings ? { recordings } : {}),
+    ...(tools ? { tools } : {}),
     ...(scheduler ? { scheduler } : {}),
     async shutdown() {
       if (hub) await hub.stop()
