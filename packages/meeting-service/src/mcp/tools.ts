@@ -213,7 +213,7 @@ export class MeetingTools {
     const deadline =
       Date.now() + Math.min(this.deps.chatResultTimeoutMs ?? CHAT_DELIVERY_WINDOW_MS, CHAT_DELIVERY_WINDOW_MS)
     // The kick is best effort: a runner's next heartbeat also delivers the message, and the wait below withdraws it either way.
-    if (queued.attempt) await this.deps.kick(queued.attempt.podId, queued.attempt.slot).catch(() => undefined)
+    if (queued.attempt) void this.deps.kick(queued.attempt.podId, queued.attempt.slot).catch(() => undefined)
     return this.awaitChat(queued.chatId, deadline)
   }
 
