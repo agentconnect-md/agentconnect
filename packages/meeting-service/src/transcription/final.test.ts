@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseReferences, placeSegments, referenceWindow } from './final.js'
+import { chooseReferences, placeSegments, recordingStateOf, referenceWindow } from './final.js'
 
 const seg = (start: number, end: number, speaker: string, text = 'words') => ({ start, end, speaker, text })
 
@@ -44,5 +44,24 @@ describe('the final pass on the meeting clock (§7.2)', () => {
       [1, 2, 3, 4, 5].map((n) => [`Speaker ${n}`, { clip, heardMs: [50, 10, 40, 30, 20][n - 1]! }] as const)
     )
     expect(chooseReferences(refs).map((r) => r.name)).toEqual(['Speaker 1', 'Speaker 3', 'Speaker 4', 'Speaker 5'])
+  })
+
+  it('calls the recording whole only when every attempt in the call left a whole file', () => {
+    const a = { id: 'a' }
+    const b = { id: 'b' }
+    expect(recordingStateOf([], [a])).toBe('none')
+    expect(recordingStateOf([{ state: 'failed', attemptId: 'a' }], [a])).toBe('failed')
+    expect(recordingStateOf([{ state: 'ready', attemptId: 'a' }], [a])).toBe('ready')
+    expect(recordingStateOf([{ state: 'ready', attemptId: 'b' }], [a, b])).toBe('partial')
+    expect(recordingStateOf([{ state: 'partial', attemptId: 'a' }], [a])).toBe('partial')
+    expect(
+      recordingStateOf(
+        [
+          { state: 'ready', attemptId: 'a' },
+          { state: 'failed', attemptId: 'b' }
+        ],
+        [a, b]
+      )
+    ).toBe('partial')
   })
 })

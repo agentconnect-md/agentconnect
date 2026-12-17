@@ -8,7 +8,7 @@ import { memoryObjectStore } from '../src/files/object-store.js'
 import type { Meeting } from '../src/generated/prisma/client.js'
 import type { PoolCluster } from '../src/scheduler/cluster.js'
 import { staticCredentials } from '../src/transcription/credentials.js'
-import { FINAL_TRIES, RETRY_AFTER_MS, SETTLE_MS } from '../src/transcription/final.js'
+import { FINAL_TRIES, MISSING_FILE_GRACE_MS, RETRY_AFTER_MS, SETTLE_MS } from '../src/transcription/final.js'
 import { LIVE_RETRIES, LiveTranscriber } from '../src/transcription/live.js'
 import { openAiTranscription } from '../src/transcription/openai.js'
 import { fakeOpenAi, type FakeServer, type TranscriptionCall } from './fakes.js'
@@ -23,7 +23,8 @@ writeFileSync(keyFile, 'sk-test-static\n')
 let t: number
 const clock = { now: () => new Date(t) }
 let openai: FakeServer<TranscriptionCall>
-let answer: (call: TranscriptionCall, index: number) => { status: number; json: unknown }
+type Answer = { status: number; json: unknown }
+let answer: (call: TranscriptionCall, index: number) => Answer | Promise<Answer>
 
 beforeEach(async () => {
   t = Date.parse('2026-12-17T10:00:00Z')
@@ -321,6 +322,69 @@ describe('the final pass (§7.2, §12.6)', () => {
     // Ready is sent once.
     t += RETRY_AFTER_MS
     expect(await app.scheduler!.finalize()).toBe(0)
+  })
+
+  it('keeps live speech of a part whose recording never arrived, and calls the recording partial', async () => {
+    await start()
+    const meeting = await ended([{ seconds: 30, startMs: 1_320_000 }])
+    const pod = await prisma.pod.create({ data: { claimName: 'claim-1', state: 'ready', createdAt: clock.now() } })
+    const account = await prisma.botAccount.create({
+      data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
+    })
+    const attempt = (part: number) =>
+      prisma.meetingAttempt.create({
+        data: {
+          meetingId: meeting.id,
+          part,
+          meetingCode: meeting.meetingCode,
+          podId: pod.id,
+          slot: part,
+          accountId: account.id,
+          state: 'ended',
+          inCallAt: clock.now(),
+          endedAt: clock.now(),
+          clockOffsetMs: part === 1 ? 0 : 1_320_000
+        }
+      })
+    await attempt(1)
+    const second = await attempt(2)
+    await prisma.recordingFile.updateMany({ where: { meetingId: meeting.id }, data: { attemptId: second.id } })
+    // Part 1's file is still awaited within the grace.
+    expect(await app.scheduler!.finalize()).toBe(0)
+    t += MISSING_FILE_GRACE_MS
+    answer = () => diarized([0, 4, 'A', 'Sorry, I dropped.'])
+    expect(await app.scheduler!.finalize()).toBe(1)
+    const final = await prisma.transcriptSegment.findMany({
+      where: { meetingId: meeting.id, version: 'final' },
+      orderBy: { seq: 'asc' }
+    })
+    expect(final.map((s) => [s.kind, s.startMs, s.speaker, s.text ?? s.gapReason])).toEqual([
+      ['speech', 0, null, 'hello'],
+      ['gap', 1_300_000, null, 'browser_restarted'],
+      ['speech', 1_320_000, 'Speaker 1', 'Sorry, I dropped.']
+    ])
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      transcriptState: 'final',
+      recordingState: 'partial'
+    })
+  })
+
+  it('drops the work of a try another replica claimed meanwhile, and lets that one publish', async () => {
+    await start()
+    const meeting = await ended([{ seconds: 20, startMs: 0 }])
+    answer = async (_call, i) => {
+      // A successor takes the next try while the first call is still out.
+      if (i === 0) await prisma.meeting.update({ where: { id: meeting.id }, data: { finalizeAttempts: 2 } })
+      return diarized([0, 4, 'A', i === 0 ? 'stale words' : 'winning words'])
+    }
+    expect(await app.scheduler!.finalize()).toBe(0)
+    expect(await prisma.transcriptSegment.count({ where: { version: 'final' } })).toBe(0)
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({ readyAt: null })
+    expect(await app.scheduler!.finalize()).toBe(1)
+    const final = await prisma.transcriptSegment.findMany({ where: { version: 'final', kind: 'speech' } })
+    expect(final.map((s) => s.text)).toEqual(['winning words'])
+    const json = JSON.parse(store.objects.get(`org-1/${meeting.id}/transcript.json`)!.toString('utf8'))
+    expect(json.segments.map((s: { text?: string }) => s.text)).toContain('winning words')
   })
 
   it(`keeps the live text after ${FINAL_TRIES} failed tries and still sends ready`, async () => {

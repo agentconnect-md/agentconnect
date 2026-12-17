@@ -30,6 +30,28 @@ const CLIP_MAX_MS = 7_000
 const MEETINGS_PER_RUN = 5
 
 export const TRANSCRIPT_CONTENT_TYPE = 'application/json'
+/** The ready transaction holds the meeting's lock through one object write. */
+const READY_TX_TIMEOUT_MS = 60_000
+
+interface Span {
+  startMs: number
+  endMs: number
+}
+
+/** Whole only when every attempt in the call left a whole file; a part missing or cut short makes it partial. */
+export function recordingStateOf(
+  audio: readonly Pick<RecordingFile, 'state' | 'attemptId'>[],
+  inCall: readonly { id: string }[]
+): 'none' | 'ready' | 'partial' | 'failed' {
+  const usable = audio.filter((file) => file.state === 'ready' || file.state === 'partial')
+  if (usable.length === 0) return audio.length === 0 ? 'none' : 'failed'
+  const covered = new Set(usable.map((file) => file.attemptId))
+  const whole =
+    usable.length === audio.length &&
+    usable.every((file) => file.state === 'ready') &&
+    inCall.every((attempt) => covered.has(attempt.id))
+  return whole ? 'ready' : 'partial'
+}
 
 export interface FinalSegment {
   startMs: number
@@ -164,13 +186,16 @@ export class Finalizer {
       meeting.transcriptState !== 'final' &&
       meeting.finalizeAttempts < FINAL_TRIES
     ) {
+      const claim = meeting.finalizeAttempts + 1
       const claimed = await prisma.meeting.updateMany({
         where: { id: meeting.id, readyAt: null, finalizeAttempts: meeting.finalizeAttempts },
         data: { finalizeAttempts: { increment: 1 } }
       })
       if (claimed.count === 0) return false
       try {
-        await this.storeFinal(meeting, await this.diarize(meeting, files))
+        const { speech, covered } = await this.diarize(meeting, files)
+        // A replica that claimed a later try while this one ran wins; this one's work is dropped.
+        if (!(await this.storeFinal(meeting.id, claim, speech, covered))) return false
       } catch (error) {
         if (meeting.finalizeAttempts + 1 < FINAL_TRIES) throw error
         // The last try failed: the live text stays as the transcript, and `ready` still goes (§7.2).
@@ -184,13 +209,16 @@ export class Finalizer {
       this.deps.clock.now().getTime() - meeting.endedAt!.getTime() < LIVE_SETTLE_MS
     )
       return false
-    const done = await this.ready(meeting.id)
+    const done = await this.ready(meeting.id, standing.finalizeAttempts)
     await transcription?.credentials.release(meeting.id)
     return done
   }
 
   /** The whole audio, part by part and piece by piece, with labels carried from one piece to the next by reference clips. */
-  private async diarize(meeting: Meeting, files: RecordingFile[]): Promise<FinalSegment[]> {
+  private async diarize(
+    meeting: Meeting,
+    files: RecordingFile[]
+  ): Promise<{ speech: FinalSegment[]; covered: Span[] }> {
     const { credentials, client, model } = this.deps.transcription!
     const payer = {
       meetingId: meeting.id,
@@ -200,10 +228,12 @@ export class Finalizer {
     }
     const refs = new Map<string, Reference>()
     const out: FinalSegment[] = []
+    const covered: Span[] = []
     let next = 1
     for (const file of files) {
       const ogg = readOggOpus(await this.read(file.objectKey))
       const partStart = file.startMs ?? 0
+      covered.push({ startMs: partStart, endMs: partStart + durationMs(ogg) })
       for (const piece of pieces(ogg, PIECE_MS)) {
         const references = chooseReferences(refs)
         const segments = await client.diarize({
@@ -220,7 +250,7 @@ export class Finalizer {
         this.remember(refs, ogg, partStart, placed.placed)
       }
     }
-    return out
+    return { speech: out, covered }
   }
 
   /** Keeps, for each speaker of a piece, a clip and when they were last heard. */
@@ -243,95 +273,104 @@ export class Finalizer {
     return Buffer.from(await res.arrayBuffer())
   }
 
-  /** Replaces the final version with the speakers' segments and the part gaps of the live one. */
-  private async storeFinal(meeting: Meeting, speech: FinalSegment[]): Promise<void> {
+  /** Replaces the final version, under the claimed try only: the speakers' segments, the live gaps, and live speech no recording covers. */
+  private async storeFinal(
+    meetingId: string,
+    claim: number,
+    speech: FinalSegment[],
+    covered: Span[]
+  ): Promise<boolean> {
     const { prisma, clock } = this.deps
-    const gaps = await prisma.transcriptSegment.findMany({
-      where: { meetingId: meeting.id, version: 'live', kind: 'gap' },
-      orderBy: { seq: 'asc' }
-    })
-    const now = clock.now()
-    const rows = [
-      ...speech.map((s) => ({ ...s, kind: 'speech' as const, gapReason: null })),
-      ...gaps.map((g) => ({
-        startMs: g.startMs,
-        endMs: g.endMs,
-        kind: 'gap' as const,
-        speaker: null,
-        text: null,
-        gapReason: g.gapReason
-      }))
-    ].sort((a, b) => a.startMs - b.startMs)
-    await prisma.$transaction(async (tx) => {
-      await tx.transcriptSegment.deleteMany({ where: { meetingId: meeting.id, version: 'final' } })
-      await tx.transcriptSegment.createMany({
-        data: rows.map((row, i) => ({ ...row, meetingId: meeting.id, version: 'final', seq: i + 1, createdAt: now }))
-      })
-      await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptState: 'final' } })
-    })
-  }
-
-  /** Writes `transcript.json` from the transcript that stands, then marks the meeting ready with its event, once. */
-  private async ready(meetingId: string): Promise<boolean> {
-    const { prisma, clock, store } = this.deps
-    const meeting = await prisma.meeting.findUniqueOrThrow({ where: { id: meetingId } })
-    const version = meeting.transcriptState === 'final' ? 'final' : 'live'
-    const [segments, participants, audio] = await Promise.all([
-      prisma.transcriptSegment.findMany({ where: { meetingId, version }, orderBy: { seq: 'asc' } }),
-      prisma.meetingParticipant.findMany({ where: { meetingId }, orderBy: { firstSeenAt: 'asc' } }),
-      prisma.recordingFile.findMany({ where: { meetingId, kind: 'audio' } })
-    ])
-    const body = Buffer.from(
-      JSON.stringify({
-        meetingId,
-        version,
-        segments: segments.map((s) =>
-          s.kind === 'gap'
-            ? { startMs: s.startMs, endMs: s.endMs, gap: s.gapReason }
-            : { startMs: s.startMs, endMs: s.endMs, ...(s.speaker ? { speaker: s.speaker } : {}), text: s.text }
-        ),
-        participants: participants.map((p) => p.name)
-      })
-    )
-    const objectKey = `${Recordings.meetingPrefix(meeting.orgId, meetingId)}transcript.json`
-    await store.put(objectKey, body, TRANSCRIPT_CONTENT_TYPE)
-    const recordingState =
-      audio.length === 0
-        ? 'none'
-        : audio.every((file) => file.state === 'ready')
-          ? 'ready'
-          : audio.some((file) => file.state === 'ready' || file.state === 'partial')
-            ? 'partial'
-            : 'failed'
     return prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
       const fresh = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId } })
-      if (fresh.readyAt) return false
+      if (fresh.readyAt || fresh.finalizeAttempts !== claim) return false
+      const live = await tx.transcriptSegment.findMany({
+        where: { meetingId, version: 'live' },
+        orderBy: { seq: 'asc' }
+      })
+      const kept = live.filter(
+        (s) => s.kind === 'gap' || !covered.some((c) => s.startMs < c.endMs && s.endMs > c.startMs)
+      )
+      const rows = [
+        ...speech.map((s) => ({ ...s, kind: 'speech' as const, gapReason: null })),
+        ...kept.map((s) => ({
+          startMs: s.startMs,
+          endMs: s.endMs,
+          kind: s.kind,
+          speaker: null,
+          text: s.text,
+          gapReason: s.gapReason
+        }))
+      ].sort((a, b) => a.startMs - b.startMs)
       const now = clock.now()
-      await tx.recordingFile.upsert({
-        where: { meetingId_kind_part: { meetingId, kind: 'transcript', part: 1 } },
-        create: {
-          meetingId,
-          kind: 'transcript',
-          part: 1,
-          objectKey,
-          contentType: TRANSCRIPT_CONTENT_TYPE,
-          bytes: body.length,
-          state: 'ready',
-          createdAt: now,
-          completedAt: now
-        },
-        update: { bytes: body.length, state: 'ready', completedAt: now }
+      await tx.transcriptSegment.deleteMany({ where: { meetingId, version: 'final' } })
+      await tx.transcriptSegment.createMany({
+        data: rows.map((row, i) => ({ ...row, meetingId, version: 'final', seq: i + 1, createdAt: now }))
       })
-      const seq = fresh.lastEventSeq + 1
-      await tx.meeting.update({
-        where: { id: meetingId },
-        data: { readyAt: now, recordingState, lastEventSeq: seq }
-      })
-      await tx.eventOutbox.create({ data: { meetingId, seq, kind: 'ready', createdAt: now, nextAttemptAt: now } })
-      this.log('meeting-ready', { meeting: meetingId, transcript: version, recording: recordingState })
+      await tx.meeting.update({ where: { id: meetingId }, data: { transcriptState: 'final' } })
       return true
     })
+  }
+
+  /** Under the meeting's lock: writes `transcript.json` from the transcript that stands and marks the meeting ready, once, unless a later try was claimed. */
+  private async ready(meetingId: string, attempts: number): Promise<boolean> {
+    const { prisma, clock, store } = this.deps
+    return prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
+        const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId } })
+        if (meeting.readyAt || meeting.finalizeAttempts !== attempts) return false
+        const version = meeting.transcriptState === 'final' ? 'final' : 'live'
+        const [segments, participants, audio, inCall] = await Promise.all([
+          tx.transcriptSegment.findMany({ where: { meetingId, version }, orderBy: { seq: 'asc' } }),
+          tx.meetingParticipant.findMany({ where: { meetingId }, orderBy: { firstSeenAt: 'asc' } }),
+          tx.recordingFile.findMany({ where: { meetingId, kind: 'audio' } }),
+          tx.meetingAttempt.findMany({ where: { meetingId, inCallAt: { not: null } }, select: { id: true } })
+        ])
+        const body = Buffer.from(
+          JSON.stringify({
+            meetingId,
+            version,
+            segments: segments.map((s) =>
+              s.kind === 'gap'
+                ? { startMs: s.startMs, endMs: s.endMs, gap: s.gapReason }
+                : { startMs: s.startMs, endMs: s.endMs, ...(s.speaker ? { speaker: s.speaker } : {}), text: s.text }
+            ),
+            participants: participants.map((p) => p.name)
+          })
+        )
+        const objectKey = `${Recordings.meetingPrefix(meeting.orgId, meetingId)}transcript.json`
+        // Written while the lock is held, so nothing overwrites the object after `ready`.
+        await store.put(objectKey, body, TRANSCRIPT_CONTENT_TYPE)
+        const recordingState = recordingStateOf(audio, inCall)
+        const now = clock.now()
+        await tx.recordingFile.upsert({
+          where: { meetingId_kind_part: { meetingId, kind: 'transcript', part: 1 } },
+          create: {
+            meetingId,
+            kind: 'transcript',
+            part: 1,
+            objectKey,
+            contentType: TRANSCRIPT_CONTENT_TYPE,
+            bytes: body.length,
+            state: 'ready',
+            createdAt: now,
+            completedAt: now
+          },
+          update: { bytes: body.length, state: 'ready', completedAt: now }
+        })
+        const seq = meeting.lastEventSeq + 1
+        await tx.meeting.update({
+          where: { id: meetingId },
+          data: { readyAt: now, recordingState, lastEventSeq: seq }
+        })
+        await tx.eventOutbox.create({ data: { meetingId, seq, kind: 'ready', createdAt: now, nextAttemptAt: now } })
+        this.log('meeting-ready', { meeting: meetingId, transcript: version, recording: recordingState })
+        return true
+      },
+      { timeout: READY_TX_TIMEOUT_MS }
+    )
   }
 
   private log(event: string, fields: Record<string, unknown> = {}): void {
