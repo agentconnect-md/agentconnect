@@ -263,17 +263,17 @@ a finding must show more than that.
     `restricted` level and default deny; a single-namespace install gets neither (§4.3). Its egress
     is DNS, `meeting-api`, `meeting-idp`, and public addresses (`pool.egressTo`) on 443 and Meet's media
     ports, so a public object-store endpoint is reachable, but the pod holds no object-store
-    credential, signing key or transcription key. Runners authenticate with the pod's projected token
-    (audience `ac-meeting-service`) through TokenReview and must name a pod the service has claimed
-    (otherwise 4409); a refused token closes with 4401, and a review the cluster cannot answer closes
-    with 1013 (retry). Frames are numbered and must arrive exactly in order; upload parts are bounded
-    and written only under the attempt's own prefix. **Open and in scope:** one pod token covers every slot in the
-    pod, Chrome runs with `--no-sandbox` (a `restricted` pod has no user namespaces), and
-    `meetingService.pool.browsersPerPod` defaults to 4, so one pod holds meetings of different
-    organizations. A page that takes over one browser can read the pod token and say hello as a
-    sibling slot, which would receive that slot's `slot/start` (its meeting URL and sign-in ticket)
-    and upload into its attempt. The design closes this before a pod runs more than one browser
-    (§5.1, §17): a token per container bound to its slot, or `browsersPerPod: 1`.
+    credential, signing key or transcription key. Each browser container mounts only its own
+    projected token, whose audience names its slot
+    (`ac-meeting-service:slot-<n>`). Runners authenticate with it through TokenReview; the service
+    reads the slot from the one slot audience the API server echoes and the runner must name a pod
+    the service has claimed (otherwise 4409). A refused token, or a hello for another slot, closes
+    with 4401, and a review the cluster cannot answer closes with 1013 (retry). Frames are numbered
+    and must arrive exactly in order, and a frame or an upload acts only on an attempt of the
+    connection's own pod and slot; upload parts are bounded and written only under the attempt's
+    own prefix. One pod holds meetings of different organizations (`meetingService.pool.browsersPerPod`,
+    default 4) and Chrome runs with `--no-sandbox` (a `restricted` pod has no user namespaces), so a
+    page that takes over one browser and still speaks for a sibling slot is in scope.
 17. **The meeting IdP** (`meeting-service/src/idp/`, `http/idp-routes.ts`, `google-meeting-service.md`
     §6, §9.5). Its signature signs a Google sign-in for any account in the bot organizational unit, so a
     forged or replayed request is the prize. It signs at most once per ticket: a one-use ticket the
