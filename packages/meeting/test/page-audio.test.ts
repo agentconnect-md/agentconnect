@@ -7,6 +7,7 @@ import {
   PAGE_AUDIO_PEERS_MS,
   PageAudioSession,
   PageAudioWatch,
+  decibels,
   readAudioTaken,
   type PageAudioChunk
 } from '../src/page-audio.js'
@@ -17,11 +18,17 @@ interface Track {
   id: string
   kind: 'audio' | 'video'
   readyState: 'live' | 'ended'
+  muted?: boolean
+  enabled?: boolean
 }
 
 // The page as the function sees it: peer connections whose receivers hold tracks, and a recorder per chunk.
-function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number; failConnect?: () => boolean } = {}) {
+function sandbox(
+  options: { media?: boolean; meter?: boolean; stopDelayMs?: (n: number) => number; failConnect?: () => boolean } = {}
+) {
   let now = EPOCH
+  // What the level meter reads at the next call.
+  let level = 0
   const peers: { getReceivers(): { track: Track | null }[] }[] = []
   const connected: string[] = []
   const players: { muted: boolean; tracks: string[]; played: boolean }[] = []
@@ -40,6 +47,19 @@ function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number
     }
     createMediaStreamDestination() {
       return { stream: { mixed: true } }
+    }
+    createGain() {
+      return { connect: () => undefined }
+    }
+    createAnalyser() {
+      if (options.meter === false) throw new Error('NotSupportedError')
+      return {
+        fftSize: 2048,
+        getFloatTimeDomainData: (samples: Float32Array) => {
+          samples.fill(0)
+          samples[samples.length - 1] = -level
+        }
+      }
     }
     createMediaStreamSource(stream: FakeMediaStream) {
       return {
@@ -104,6 +124,7 @@ function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number
   }
   return {
     at: (ms: number) => (now = EPOCH + ms),
+    level: (value: number) => (level = value),
     connect: (...tracks: (Track | null)[]) => peers.push({ getReceivers: () => tracks.map((track) => ({ track })) }),
     connected,
     players,
@@ -112,11 +133,18 @@ function sandbox(options: { media?: boolean; stopDelayMs?: (n: number) => number
   }
 }
 
-const audio = (id: string, readyState: Track['readyState'] = 'live'): Track => ({ id, kind: 'audio', readyState })
+const audio = (id: string, readyState: Track['readyState'] = 'live'): Track => ({
+  id,
+  kind: 'audio',
+  readyState,
+  muted: false,
+  enabled: true
+})
 
 interface Taken {
-  chunks: { startedAt: number; durationMs: number; data: string }[]
+  chunks: { startedAt: number; durationMs: number; data: string; peak: number | null }[]
   tracks: number
+  muted: number
   state: string
   error: string
 }
@@ -181,11 +209,46 @@ describe('the in-page audio function (meeting-notetaker.md §4.3)', () => {
     await page.call()
     page.at(CHUNK_MS + 2000)
     const cut = (await page.call()) as Taken
-    expect(cut.chunks).toEqual([{ startedAt: EPOCH, durationMs: CHUNK_MS, data: btoa('webm-1') }])
+    expect(cut.chunks).toEqual([{ startedAt: EPOCH, durationMs: CHUNK_MS, data: btoa('webm-1'), peak: 0 }])
     page.at(CHUNK_MS + 4000)
     const last = (await page.call(true)) as Taken
-    expect(last.chunks).toEqual([{ startedAt: EPOCH + CHUNK_MS, durationMs: 4000, data: btoa('webm-2') }])
+    expect(last.chunks).toEqual([{ startedAt: EPOCH + CHUNK_MS, durationMs: 4000, data: btoa('webm-2'), peak: 0 }])
     expect(page.recorders.map((r) => r.stopped)).toEqual([true, true])
+  })
+})
+
+describe('the level meter', () => {
+  it('gives each chunk the loudest sample read while it recorded, and counts tracks that went quiet', async () => {
+    const page = sandbox()
+    const a = audio('a')
+    page.connect(a, audio('b'))
+    await page.call()
+    page.level(0.25)
+    page.at(1000)
+    await page.call()
+    page.level(0.5)
+    page.at(2000)
+    await page.call()
+    page.level(0.125)
+    a.muted = true
+    page.at(CHUNK_MS)
+    const cut = (await page.call()) as Taken
+    page.at(CHUNK_MS + 1000)
+    const next = (await page.call()) as Taken
+    expect([...cut.chunks, ...next.chunks].map((chunk) => chunk.peak)).toEqual([0.5])
+    expect([cut.muted, next.muted]).toEqual([1, 1])
+    page.at(CHUNK_MS + 2000)
+    expect(((await page.call(true)) as Taken).chunks.map((chunk) => chunk.peak)).toEqual([0.125])
+  })
+
+  it('records without a level where the page has no analyser', async () => {
+    const page = sandbox({ meter: false })
+    page.connect(audio('a'))
+    await page.call()
+    page.at(1000)
+    expect(((await page.call(true)) as Taken).chunks.map((chunk) => [chunk.data, chunk.peak])).toEqual([
+      [btoa('webm-1'), null]
+    ])
   })
 })
 
@@ -220,7 +283,24 @@ describe('readAudioTaken', () => {
     })
     expect(read?.chunks).toEqual([{ startedAt: EPOCH, durationMs: 10_000, data: Buffer.from('ok') }])
     expect(read?.tracks).toBe(2)
+    expect(read?.state).toBe('running')
     expect(read?.error).toHaveLength(200)
+  })
+
+  it('keeps a level only when it is a sane number', () => {
+    const data = btoa('ok')
+    const read = readAudioTaken({
+      chunks: [
+        { startedAt: EPOCH, durationMs: 1, data, peak: 0.5 },
+        { startedAt: EPOCH, durationMs: 1, data, peak: null },
+        { startedAt: EPOCH, durationMs: 1, data, peak: -1 },
+        { startedAt: EPOCH, durationMs: 1, data, peak: 'loud' }
+      ],
+      tracks: 1,
+      muted: 1
+    })
+    expect(read?.chunks.map((chunk) => chunk.peak)).toEqual([0.5, undefined, undefined, undefined])
+    expect(read?.muted).toBe(1)
   })
 
   it('reads a missing recorder as null', () => {
@@ -277,7 +357,29 @@ describe('PageAudioWatch', () => {
       { flush: true, peers: false }
     ])
     expect(chunks).toEqual(['x', 'x', 'x', 'x', 'last'])
-    expect(events).toEqual(['page-audio-on'])
+    expect(events.filter((event) => event !== 'page-audio-chunk')).toEqual(['page-audio-on'])
+    expect(events.filter((event) => event === 'page-audio-chunk')).toHaveLength(5)
+  })
+
+  it("logs each chunk's size and level beside the state of the recording", async () => {
+    const logged: [string, Record<string, unknown> | undefined][] = []
+    const answer = {
+      chunks: [{ startedAt: EPOCH, durationMs: 10_000, data: btoa('abcd'), peak: 0.5 }],
+      tracks: 4,
+      muted: 1,
+      state: 'running',
+      error: ''
+    }
+    const { page } = fakeWorld(() => answer)
+    const watch = new PageAudioWatch(page, {
+      deliver: () => undefined,
+      log: (event, fields) => logged.push([event, fields])
+    })
+    await watch.tick()
+    expect(logged).toEqual([
+      ['page-audio-on', { tracks: 4, state: 'running' }],
+      ['page-audio-chunk', { ms: 10_000, bytes: 4, peakDb: -6, tracks: 4, muted: 1, state: 'running' }]
+    ])
   })
 
   it('logs once that the page cannot record, and stops asking', async () => {
@@ -291,16 +393,36 @@ describe('PageAudioWatch', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('passes over a failed call and logs a new page error once', async () => {
-    const events: string[] = []
-    let answer: unknown = null
-    const { page } = fakeWorld(() => answer)
-    const watch = new PageAudioWatch(page, { deliver: () => undefined, log: (event) => events.push(event) })
+  it('passes over a failed call, and logs each new reason once: no answer, a throw, a page error', async () => {
+    const logged: unknown[] = []
+    let answer: () => unknown = () => null
+    const { page } = fakeWorld(() => answer())
+    const watch = new PageAudioWatch(page, {
+      deliver: () => undefined,
+      log: (event, fields) => logged.push(event === 'page-audio-error' ? fields?.message : event)
+    })
     await watch.tick()
-    answer = { chunks: [], tracks: 1, state: 'running', error: 'NotSupportedError' }
+    await watch.tick()
+    answer = () => {
+      throw new Error('the page threw: TypeError: boom')
+    }
     await watch.tick()
     await watch.tick()
-    expect(events).toEqual(['page-audio-on', 'page-audio-error'])
+    answer = () => ({ chunks: [], tracks: 1, state: 'running', error: 'NotSupportedError' })
+    await watch.tick()
+    await watch.tick()
+    expect(logged).toEqual([
+      'the page gave no answer',
+      'the page threw: TypeError: boom',
+      'page-audio-on',
+      'NotSupportedError'
+    ])
+  })
+})
+
+describe('decibels', () => {
+  it('reads a linear peak as dBFS, with silence at -100', () => {
+    expect([decibels(1), decibels(0.5), decibels(0.001), decibels(0), decibels(1e-9)]).toEqual([0, -6, -60, -100, -100])
   })
 })
 

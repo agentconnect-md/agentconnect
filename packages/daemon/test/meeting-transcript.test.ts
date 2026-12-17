@@ -154,7 +154,7 @@ function transcriber(overrides: Partial<TranscriberDeps> = {}) {
     fatal: (detail) => fatal.push(detail),
     now: () => clock.now,
     sleep: async () => undefined,
-    log: { warn: () => undefined },
+    log: { info: () => undefined, warn: () => undefined },
     ...overrides
   }
   return { t: new MeetingTranscriber(deps), rows, fatal, clock }
@@ -262,6 +262,20 @@ describe('a meeting transcript', () => {
     expect(bySeq(rows).map((r) => [r.seq, r.text])).toEqual([
       [2, 'said flaky'],
       [3, null]
+    ])
+  })
+
+  it('logs each transcribed chunk by its length only, silence included', async () => {
+    const lines: string[] = []
+    const { t } = transcriber({
+      log: { info: (line) => lines.push(line), warn: () => undefined },
+      transcribe: async (_c, audio) => (audio.data.toString() === 'silence' ? '' : 'hello there')
+    })
+    t.receive(reply({ chunks: [chunk(1, 30, 'silence'), chunk(2, 40, 'words')] }))
+    await t.finish({ discard: false })
+    expect(lines).toEqual([
+      `meetings: ${MEETING} chunk 1 transcribed: 0 chars`,
+      `meetings: ${MEETING} chunk 2 transcribed: 11 chars`
     ])
   })
 
