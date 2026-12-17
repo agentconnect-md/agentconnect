@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   POOL_LABEL,
@@ -537,6 +537,7 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(m.name)
   const [saving, setSaving] = useState(false)
+  const renameOnClose = useRef(false)
 
   const s = status(presentedDaemonStatus(m))
   const online = m.status === 'online'
@@ -743,6 +744,13 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
       <div className={hasActions ? 'hidden flex-none desktop:block' : 'hidden'} onClick={(e) => e.stopPropagation()}>
         <DropdownMenu
           ariaLabel={t('daemonActions')}
+          // The open menu traps focus, so the rename input mounts only after it closes or it blurs and saves at once.
+          onCloseAutoFocus={(event) => {
+            if (!renameOnClose.current) return
+            renameOnClose.current = false
+            event.preventDefault()
+            beginEdit()
+          }}
           trigger={
             <button className="iconbtn h-7 w-7" aria-label={t('daemonActions')} title={t('daemonActions')}>
               <Icon name="ellipsis" size={16} />
@@ -751,7 +759,7 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
         >
           <DaemonApprovalAction daemon={m} menu />
           {m.canEdit && (
-            <MenuItem onSelect={beginEdit}>
+            <MenuItem onSelect={() => (renameOnClose.current = true)}>
               <Icon name="pencil" size={15} />
               {t('rename')}
             </MenuItem>
