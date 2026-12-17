@@ -382,6 +382,18 @@ describe('a meeting through its runner', () => {
     expect(await join('session-3', 'https://meet.google.com/xyz-abcd-efg')).toEqual({ ok: false, code: 'no_account' })
   })
 
+  it("ignores, but acknowledges, a sibling slot's frames about this slot's attempt", async () => {
+    const { other, start, meeting } = await placed()
+    await other.acked(other.send({ type: 'slot/crashed', attemptId: start.attemptId, what: 'browser', at: Date.now() }))
+    await other.acked(
+      other.send({ type: 'slot/state', attemptId: start.attemptId, state: 'failed', reason: 'refused', at: Date.now() })
+    )
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'joining' })
+    expect(await prisma.meetingAttempt.findUnique({ where: { id: start.attemptId } })).toMatchObject({
+      state: 'assigned'
+    })
+  })
+
   it('treats a live attempt a reconnecting runner does not name as a crash (§5.4)', async () => {
     const { runner, start, meeting } = await placed()
     await runner.acked(

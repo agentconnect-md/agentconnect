@@ -161,12 +161,12 @@ export class RunnerHub {
     const pod = await prisma.pod.findFirst({
       where: { podName: identity.podName, state: { in: ['starting', 'ready', 'draining'] } }
     })
-    // A warm pod before its claim is recorded: the runner waits and dials again (§9.4).
     // A container's token names its slot; a runner that claims another slot is refused, not told to wait.
     if (hello.slot !== identity.slot) {
       socket.close(RUNNER_CLOSE_UNAUTHORIZED, 'not this slot')
       return undefined
     }
+    // A warm pod before its claim is recorded: the runner waits and dials again (§9.4).
     if (!pod || (pod.podUid && pod.podUid !== identity.podUid) || hello.podName !== identity.podName) {
       socket.close(RUNNER_CLOSE_NOT_CLAIMED, 'not claimed')
       return undefined
@@ -250,6 +250,11 @@ export class RunnerHub {
       return
     }
     if (!(await this.fresh(slot, frame.n))) return
+    // A connection acts only on attempts of its own pod and slot; a frame naming another's is acknowledged and ignored.
+    if (await this.foreign(slot, frame)) {
+      await this.acknowledge(slot, frame.n)
+      return
+    }
     switch (frame.type) {
       case 'slot/state':
         if (await this.stale(slot, frame.attemptId, frame.state)) break
@@ -276,6 +281,26 @@ export class RunnerHub {
         break
     }
     await this.acknowledge(slot, frame.n)
+  }
+
+  /** Whether a frame names an attempt, or a chat of a meeting, that lives on another pod or slot. */
+  private async foreign(slot: Slot, frame: RunnerToService): Promise<boolean> {
+    const { prisma } = this.deps
+    const mine = { podId: slot.podId, slot: slot.slot }
+    if (frame.type === 'slot/chat/result') {
+      const chat = await prisma.chatMessage.findUnique({ where: { id: frame.chatId }, select: { meetingId: true } })
+      if (!chat) return false
+      return (
+        (await prisma.meetingAttempt.count({ where: { id: frame.attemptId, meetingId: chat.meetingId, ...mine } })) ===
+        0
+      )
+    }
+    if (!('attemptId' in frame) || !frame.attemptId) return false
+    const attempt = await prisma.meetingAttempt.findUnique({
+      where: { id: frame.attemptId },
+      select: { podId: true, slot: true }
+    })
+    return attempt !== null && (attempt.podId !== mine.podId || attempt.slot !== mine.slot)
   }
 
   /** A runner still running an attempt the service has ended, such as one that reached it after its 15 seconds, is told to drop it (§5.2). */
