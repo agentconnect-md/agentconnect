@@ -22,6 +22,16 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the fifth revision** (2026-12-17, from the fourth review round):
+
+- A revocation and a join are ordered by an authorization epoch, so a late revocation cannot end
+  a meeting granted after the integration was turned on again, and a join granted before a
+  revocation cannot start after it (§9.3).
+- The daemon's wake bound is per routing ticket and per kind, so mentions cannot use up the
+  wake that starts the summary (§8.3).
+- A pod whose runners stay unreachable is released after a bound, which also stops a browser
+  that a revocation could not reach (§5.3).
+
 **Changes in the fourth revision** (2026-12-17, from the third review round):
 
 - A runner that goes silent is never replaced: a second browser starts only after the cluster
@@ -229,6 +239,7 @@ so a rotated Secret is read without a new image.
 | `MEETING_POD_READY_TIMEOUT_SEC`    | `180`                       | A claimed pod whose runners have not connected by then is released and replaced.               |
 | `MEETING_RUNNER_HEARTBEAT_SEC`     | `10`                        | A runner's heartbeat interval.                                                                 |
 | `MEETING_RUNNER_UNREACHABLE_SEC`   | `45`                        | A slot silent this long is unreachable: nothing new is placed on it (§5.3).                    |
+| `MEETING_RUNNER_FENCE_SEC`         | `300`                       | A pod whose runners have all been unreachable this long is released (§5.3).                    |
 | `MEETING_REJOIN_MAX`               | `2`                         | Restarts of a meeting's browser before it fails (§5.5).                                        |
 | `MEETING_ACCOUNT_MAX_MEETINGS`     | `20`                        | Meetings one account may be in at once; an account row may set its own.                        |
 | `MEETING_SIGN_IN_TIMEOUT_SEC`      | `30`                        | A sign-in with no Google session by then has failed.                                           |
@@ -333,7 +344,9 @@ against that warm pool, the way a daemon pool member claims a managed Computer
 `joinMeeting` places the meeting inside one database transaction in `meeting-api`, so the
 answer is immediate:
 
-1. Verify the token. Parse the Meet code from the URL and rebuild the URL from it; the browser
+1. Verify the token, and inside the transaction refuse it as `not_enabled` when its
+   authorization epoch is below one revoked for its organization or agent (§9.3). Parse the Meet
+   code from the URL and rebuild the URL from it; the browser
    never opens the URL as given, which matters more now that it is signed in.
 2. Look for a live meeting of the organization with that code. The owner session gets it back;
    anyone else gets `already_joined` (§3.2).
@@ -381,6 +394,13 @@ The scheduler's leader runs every 10 seconds:
   meeting twice and leave a browser recording that `leaveMeeting` cannot reach. The meeting
   stays as it is; the runner's own leave rules still end it, and it reconciles when the runner
   returns (§5.4).
+- **A bound on unreachable.** A pod all of whose runners have been unreachable for
+  `MEETING_RUNNER_FENCE_SEC` has its claim deleted. That deletes the pod, which is the cluster's
+  word: its browsers are gone, their reservations end, and their meetings restart elsewhere
+  (§5.5), except one that was told to leave or was revoked meanwhile, which ends. The clock
+  counts only time in which the service could have heard the runner: it restarts when the
+  scheduler takes the Lease and while `meeting-api` has no ready replica, so an outage of the
+  service itself releases nothing.
 - **Lost needs the cluster's word.** A slot is `lost` only when Kubernetes reports its
   container terminated or its pod gone. The scheduler watches the pods it claimed for that. A
   runner that hangs is restarted by its container's liveness probe, which is such a report. Only
@@ -710,9 +730,10 @@ content with the tools. It has the shape of the pull-request feedback continuati
   that needs a person, such as an approval, is asked of the meeting's requester, whom the frame
   names. That is a new entry in the order of [assistant-mode.md](assistant-mode.md) §5.1, ahead
   of the responsible user (§22, Q6).
-- **The daemon bounds wakes too.** It delivers at most one `mentioned` wake a minute and at
-  most 200 events for one meeting, whatever the service sends, so the limit does not rest on
-  trusting the service.
+- **The daemon bounds wakes too**, per routing ticket, whose id the Control Plane puts on the
+  frame: each of `admitted`, `failed`, `ended` and `ready` once, and `mentioned` at most once a
+  minute. The kinds do not share an allowance, so mentions can never use up the wake that starts
+  the summary, and the bound rests on nothing the service supplies.
 - **[risk]** A transcript is other people's speech, and a meeting may include people outside
   the organization, so one sentence could talk the agent into posting internal information in
   the chat. The fixed sentence says that transcript content is what others said and not an
@@ -752,6 +773,7 @@ the key of `MEETING_SERVICE_TOKEN_KEY_FILE`.
 | `usr` | string                   | `join` only: the requester.                                                              |
 | `usn` | string                   | `join` only: the requester's display name, for the joining line.                         |
 | `agn` | string                   | `join` only: the agent's display name, for the chat prefix and the `mentioned` match.    |
+| `aep` | integer                  | `join` only: the organization's authorization epoch when the grant was made (§9.3).      |
 | `rte` | string                   | `join` only: the routing ticket below.                                                   |
 
 The daemon gets it with a new request on the daemon wire, behind `meeting-service-v1`:
@@ -777,8 +799,8 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
 
 **The routing ticket**, which lets the Control Plane relay events without a row of its own:
 `amrt1.<base64url(claims)>.<base64url(HMAC-SHA256)>`, signed with a key only the Control Plane
-holds, derived from its token signing root as the webchat token's key is. Its claims are `org`,
-`agt`, `ses`, `usr`, `iat` and `exp`, 48 hours after `iat`: the 4-hour cap, the final
+holds, derived from its token signing root as the webchat token's key is. Its claims are `tid`, an id
+of its own, `org`, `agt`, `ses`, `usr`, `iat` and `exp`, 48 hours after `iat`: the 4-hour cap, the final
 transcript and the outbox's day, with room. The service stores it with the meeting and sends it
 back with each event. It cannot read or change it, so it can only wake a session the Control
 Plane granted a join to.
@@ -863,6 +885,7 @@ output: { sent: true, at: string }
 | ------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------- |
 | `forbidden`                     | all                              | The token's scope does not admit the tool, or the session is not the owner (§3.2).  |
 | `not_found`                     | all but `joinMeeting`            | No such meeting for this organization and agent.                                    |
+| `not_enabled`                   | `joinMeeting`                    | The grant was made before a revocation that has since arrived (§9.3).               |
 | `invalid_url`                   | `joinMeeting`                    | Not a Google Meet link.                                                             |
 | `already_joined`                | `joinMeeting`                    | The organization's bot is in that meeting from another session.                     |
 | `busy`                          | `joinMeeting`                    | No slot or no free account (§5.2), or a key rotation is in progress.                |
@@ -902,19 +925,19 @@ result, and answers:
   drops the event.
 
 ```text
-session/meeting-event         { eventId, sessionId, agentId, meetingId, seq, kind, requesterUserId, at }
+session/meeting-event         { eventId, ticketId, sessionId, agentId, meetingId, seq, kind, requesterUserId, at }
 session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code }
 ```
 
 - **At least once.** The service keeps each event in its outbox and resends a `retry` with
   backoff, for at most `MEETING_OUTBOX_MAX_AGE_SEC`.
-- **Deduplication** is the daemon's: it keys on (`meetingId`, `seq`) and remembers the highest
-  `seq` it delivered for a meeting.
+- **Deduplication** is the daemon's: it keys on (`ticketId`, `seq`) and remembers the highest
+  `seq` it delivered for a ticket.
 - **Order.** `seq` counts up per meeting. The daemon drops an event whose `seq` is not above the
   highest it delivered, so a late `ended` after `ready` is dropped, which loses nothing because
   the later event implies it.
 - **No content.** The frame has no field for text. The daemon's sentence is chosen by `kind`.
-  The session, agent and requester on the frame come from the ticket, never from the service's
+  The ticket id, session, agent and requester on the frame come from the ticket, never from the service's
   own fields.
 - **A Control Plane outage** delays events. The daemon's token lasts five minutes, so after
   that the tools stop as well until the Control Plane is back. The runner's leave rules still
@@ -923,20 +946,35 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
 **Control Plane to service: revoke.** One route on `meeting-api`, with an `admin` session token.
 
 ```text
-POST /v1/internal/revocations   { id, orgId, agentId?, action: "end" | "delete" }   → { accepted: true }
+POST /v1/internal/revocations   { id, orgId, agentId?, action: "end" | "delete", epoch }   → { accepted: true }
 ```
 
-| When                                                                                               | `action` | What the service does                                                                                |
-| -------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
-| The integration is turned off for an organization or an agent, or `MEETINGS_ENABLED` is turned off | `end`    | Ends their live meetings with reason `revoked`. What was recorded is finalized and kept.             |
-| An organization or an agent is deleted                                                             | `delete` | Ends their live meetings with reason `deleted`, deletes their objects and purges their rows (§10.4). |
+| When                                                          | `action` | What the service does                                                                                |
+| ------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
+| The integration is turned off for an organization or an agent | `end`    | Ends their live meetings with reason `revoked`. What was recorded is finalized and kept.             |
+| An organization or an agent is deleted                        | `delete` | Ends their live meetings with reason `deleted`, deletes their objects and purges their rows (§10.4). |
 
 - **Durable.** The Control Plane writes the revocation as a row in the same transaction that
   turns the switch off or deletes the organization or agent, as it records a deleted
   organization's artifacts for their reaper ([artifacts.md](artifacts.md)). A reaper sends it
   and retries with backoff until the service answers `accepted`, then deletes the row. A
   rollout or an outage of the service therefore delays a revocation and never loses it.
-- **Idempotent.** The service keys on `id`; a repeat does nothing more.
+- **Ordered by an authorization epoch.** Each organization's integration row holds an epoch,
+  a counter that the same transaction raises by one. A join grant carries the epoch it was made
+  under (`aep`), and the service stores it with the meeting. A revocation carries the epoch it
+  raised the counter to and applies only to meetings whose epoch is below it. The service
+  keeps, for each organization and each agent, the highest epoch revoked.
+  - _A late revocation._ If the integration is turned on again and a meeting starts before an
+    old `end` arrives, that meeting's epoch is not below the revocation's, so it is left alone.
+  - _A join that lost the race._ A join granted before a revocation and placed after it has an
+    epoch below the revoked one. Placement checks that inside its transaction, under a lock on
+    the same rows the revocation updates, and refuses it as `not_enabled` (§5.2).
+  - _A repeat_ changes nothing, since the epoch it carries is already recorded.
+- **A browser the service cannot reach** is stopped by the bound of §5.3, and after a `delete`
+  the service refuses any upload for that organization or agent.
+- **`MEETINGS_ENABLED`** is a deployment variable, with no transaction to write a row in.
+  Turning it off stops grants and removes the tools; an operator who also wants live meetings
+  ended runs `agentconnect-meeting-service meetings end --all`.
 - **One call at the moment of the change.** This is not a poll, and it is not a row per
   meeting: the Control Plane still knows nothing about any meeting (§10.2).
 - An owner session that is closed has no revocation; §3.2 says what happens then.
@@ -1060,6 +1098,7 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 | `requester_name`     | text        | For the joining line.                                            |
 | `agent_name`         | text        | For the chat prefix and the `mentioned` match.                   |
 | `route_ticket`       | text        | The Control Plane's routing ticket (§9.1).                       |
+| `auth_epoch`         | bigint      | The authorization epoch of the join grant (§9.3).                |
 | `meeting_code`       | text        | Parsed from the link.                                            |
 | `idempotency_key`    | text null   |                                                                  |
 | `state`              | enum        | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`. |
@@ -1303,8 +1342,9 @@ Indexes: unique (`meeting_id`, `seq`); (`next_attempt_at`) where `delivered_at` 
 
 Index: (`org_id`, `ended_at`).
 
-**`revocation_seen`**: `id` uuid primary key, `received_at` timestamptz. The revocations already
-applied, so a repeat does nothing (§9.3); a row is deleted after 30 days.
+**`revocation_scope`**: primary key (`org_id`, `agent_id`), where an empty `agent_id` means the
+whole organization; `revoked_epoch` bigint, `deleted` boolean, `updated_at` timestamptz. The
+highest epoch revoked for each scope, which placement reads under a lock (§9.3).
 
 A transition, its history row and its outbox row are written in one transaction, so an event is
 never sent for a state that was not stored.
@@ -1314,12 +1354,13 @@ never sent for a state that was not stored.
 The Control Plane keeps no meeting record. What it holds for this feature:
 
 - **the integration switch**: one row per organization that turned Google Meeting on
-  (`meeting_integration`: `org_id`, `enabled_at`, `enabled_by_user_id`, `notice_accepted_at`),
+  (`meeting_integration`: `org_id`, `enabled`, `epoch`, `enabled_at`, `enabled_by_user_id`,
+  `notice_accepted_at`), which stays when the integration is off so that the epoch only rises,
   and the existing Meetings setting on the agent (§19);
 - **the keys** that sign session tokens and routing tickets (§9.1), which are configuration and
   not rows;
 - **the revocation outbox** (`meeting_revocation`: `id`, `org_id`, `agent_id`, `action`,
-  `created_at`, `attempts`, `next_attempt_at`): one row per switch turned off or organization or
+  `epoch`, `created_at`, `attempts`, `next_attempt_at`): one row per switch turned off or organization or
   agent deleted, kept only until the service accepts it (§9.3).
 
 It has no table for meetings, events or usage.
@@ -1636,9 +1677,8 @@ without the email integration has no such entry.
 - **Two limits only.** A full pool answers `busy`. An organization out of credits is refused at
   the join by the key server, with that refusal's own message. A meeting in progress is not cut
   off when credits run out (§7.2).
-- **Turning it off.** Turning the integration off for an organization or an agent, or turning
-  `MEETINGS_ENABLED` off, stops new joins, removes the tools and ends the live meetings it
-  covers, through the durable revocation of §9.3: someone who turns a recording integration off
+- **Turning it off.** Turning the integration off for an organization or an agent stops new
+  joins, removes the tools and ends the live meetings it covers, through the durable revocation of §9.3: someone who turns a recording integration off
   expects the recording to stop. What was recorded is kept until retention, and turning the
   integration on again gives the owner session access to it. Deleting an organization or an
   agent also deletes their content at once (§22, Q1).
@@ -1750,7 +1790,8 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - the leave rules on a fake clock: alone, the audio veto, "unknown" stopping the clock, silence,
   the cap;
 - unreachable against lost: silence reserves and never replaces; a container the cluster
-  reports terminated does;
+  reports terminated does; the bound that releases a pod, and the clock that does not run while
+  the service is down;
 - the chat limiter, the `mentioned` matcher and its interval, the Meet URL rebuild, download
   signatures.
 
@@ -1768,7 +1809,8 @@ Plane's suite does):
 - the outbox: `retry`, `rejected`, a duplicate, a reorder, a Control Plane that is down and
   comes back;
 - a key server refusal at the join and a gateway refusal during the call;
-- the revocation route (`end`, `delete`, a repeat) and retention;
+- the revocation route: `end`, `delete`, a repeat, a late `end` after the integration is on
+  again, a join granted before a revocation and placed after it; retention;
 - **a fake Meet page:** a static site that reproduces the sign-in redirect, the join screen, the
   waiting room, the call, the participant panel, the chat panel, chat turned off, the "still
   there" prompt and the end screen. A real Chrome under Xvfb drives it with the runner, a fake
@@ -1778,7 +1820,8 @@ Plane's suite does):
 
 **On the daemon and the Control Plane:** the grant and its refusals, and that it answers only a
 daemon serving the agent; the relay route's three answers; the event frame, its deduplication
-and its feature gate, and the daemon's own wake bound; the revocation outbox written in the
+and its feature gate, and the daemon's wake bound per ticket and kind, with `ready` delivered
+after many mentions; the revocation outbox written in the
 transaction and retried until accepted; the invite scheduler against a fake service, including
 `already_joined` and a moved event.
 
