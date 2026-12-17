@@ -10,6 +10,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
 vi.mock('@/i18n/actions', () => ({ setLocale: (locale: string) => setLocale(locale) }))
 vi.mock('@/components/ui', () => ({ Icon: ({ name }: { name: string }) => <span data-icon={name} /> }))
 
+import { DropdownMenu } from '@/components/ui/DropdownMenu'
 import { LanguageSubmenu } from './LanguageSwitcher'
 
 let root: Root | undefined
@@ -25,23 +26,32 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-async function render(onPicked = vi.fn()) {
+async function render() {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
-  await act(async () => root?.render(<LanguageSubmenu onPicked={onPicked} />))
-  return container.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!
+  await act(async () =>
+    root?.render(
+      <DropdownMenu trigger={<button data-account="">Account</button>}>
+        <LanguageSubmenu />
+      </DropdownMenu>
+    )
+  )
+  await act(async () => container!.querySelector<HTMLButtonElement>('[data-account]')!.click())
+  return document.querySelector<HTMLButtonElement>('[role="menu"] [aria-haspopup="menu"]')!
 }
+
+const menus = () => document.querySelectorAll('[role="menu"]')
 
 describe('LanguageSubmenu', () => {
   it('opens the locale list as a submenu with the current locale checked', async () => {
     const trigger = await render()
     expect(trigger.textContent).toBe('Language')
-    expect(container!.querySelector('[role="menu"]')).toBeNull()
+    expect(menus()).toHaveLength(1)
 
     await act(async () => trigger.click())
 
-    const items = [...container!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
     expect(items.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
       ['English', 'true'],
       ['简体中文 (Beta)', 'false']
@@ -49,24 +59,22 @@ describe('LanguageSubmenu', () => {
   })
 
   it('switches locale and closes the parent menu when another locale is picked', async () => {
-    const onPicked = vi.fn()
-    const trigger = await render(onPicked)
+    const trigger = await render()
     await act(async () => trigger.click())
 
-    const zh = container!.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="false"]')!
+    const zh = document.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="false"]')!
     await act(async () => zh.click())
 
     expect(setLocale).toHaveBeenCalledWith('zh-CN')
     expect(refresh).toHaveBeenCalled()
-    expect(onPicked).toHaveBeenCalled()
-    expect(container!.querySelector('[role="menu"]')).toBeNull()
+    expect(menus()).toHaveLength(0)
   })
 
   it('does not reload for the locale already in use', async () => {
     const trigger = await render()
     await act(async () => trigger.click())
 
-    const en = container!.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]')!
+    const en = document.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]')!
     await act(async () => en.click())
 
     expect(setLocale).not.toHaveBeenCalled()

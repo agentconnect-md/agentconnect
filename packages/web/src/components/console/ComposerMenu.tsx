@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Icon } from '@/components/ui'
+import { DropdownMenu, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSearch } from '@/components/ui/DropdownMenu'
 import { useTranslations } from 'next-intl'
 import { isImeKey } from '@/lib/ime'
 
@@ -35,7 +36,6 @@ export function ComposerMenu({
   placement = 'up',
   leading,
   trailing,
-  footer,
   className,
   triggerClassName,
   iconOnly = false,
@@ -50,37 +50,26 @@ export function ComposerMenu({
   options: ComposerMenuChoice[]
   open: boolean
   align?: 'left' | 'right'
-  /** Which way the menu opens. Default 'up' suits a bottom-docked composer; use
-   *  'down' when the trigger sits near the top of its scroll container (Home). */
+  /** 'up' suits a bottom-docked composer; 'down' a trigger near the top of its scroll container (Home). */
   placement?: 'up' | 'down'
   /** Optional node rendered before the label (e.g. an agent avatar / model mark). */
   leading?: ReactNode
   /** Optional node rendered after the label, before the chevron (e.g. a "fast" badge). */
   trailing?: ReactNode
-  /** Optional row rendered below the options, behind a divider (e.g. the Fast-mode toggle). */
-  footer?: ReactNode
   className?: string
   /** Overrides the default trigger look (e.g. the Home composer's design pills). */
   triggerClassName?: string
-  /** Icon-only trigger (e.g. the Home composer's "+ add agents" chip): render only
-   *  `leading` — no selected-value label, no chevron. */
+  /** Render only `leading` on the trigger, with no label and no chevron, as the "+ add agents" chip does. */
   iconOnly?: boolean
-  /** Hover-tooltip the trigger + options with the generic "<title>: <label>" text. Turn
-   *  off for self-explanatory menus (model / effort / permission) where that reads as
-   *  noise; a choice's own `description` is shown either way. */
+  /** Hint "<title>: <label>" on the trigger and options; a choice's own `description` shows either way. */
   tooltips?: boolean
-  /** Render a keyword filter above the options — for unbounded lists (agents), not
-   *  the fixed three-or-four-choice menus. The filter takes focus when the menu opens;
-   *  Enter picks the first match, ArrowDown steps into the list. */
+  /** A filter above an unbounded list (agents): it takes focus on open, Enter picks the first match, ArrowDown steps in. */
   searchable?: boolean
   searchPlaceholder?: string
   onOpenChange: (open: boolean) => void
   onChange: (value: string) => void
 }) {
   const t = useTranslations('Common.composerMenu')
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const menuId = useId()
-  const headingId = useId()
   const [query, setQuery] = useState('')
   // A fresh open always starts unfiltered — a stale query would hide the list.
   useEffect(() => {
@@ -88,153 +77,93 @@ export function ComposerMenu({
   }, [open])
   const selected = options.find((choice) => choice.value === value) ?? options[0]
   const visible = searchable ? options.filter((choice) => matches(choice, query)) : options
-  // A choice's own description always shows: `tooltips` only governs the generic
-  // "<title>: <label>" fallback, which is the part that reads as noise.
+  // `tooltips` governs only the generic "<title>: <label>" fallback, never a choice's own description.
   const tooltipFor = (choice: ComposerMenuChoice | undefined) =>
     choice?.description ?? (tooltips ? (choice ? `${title}: ${choice.label}` : title) : undefined)
 
-  const closeAndFocus = () => {
-    onOpenChange(false)
-    requestAnimationFrame(() => triggerRef.current?.focus())
-  }
-
   const pick = (next: string) => {
     onChange(next)
-    closeAndFocus()
-  }
-
-  const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-    // An IME candidate window owns Enter / arrows / Escape while composing — confirm,
-    // navigate, cancel. Acting on them would pick an agent or close the menu before a
-    // CJK term is committed, so leave the whole handler to the IME.
-    if (isImeKey(event)) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      closeAndFocus()
-      return
-    }
-    const inSearch = event.target instanceof HTMLInputElement
-    if (inSearch && event.key === 'Enter') {
-      event.preventDefault()
-      if (visible[0]) pick(visible[0].value)
-      return
-    }
-    // Home/End move the caret inside the search box; only the arrows leave it.
-    if (!['ArrowDown', 'ArrowUp', ...(inSearch ? [] : ['Home', 'End'])].includes(event.key)) return
-    event.preventDefault()
-    const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
-    if (options.length === 0) return
-    const current = options.indexOf(document.activeElement as HTMLButtonElement)
-    // From the search box (not in the list) ArrowDown enters at the top, ArrowUp at the bottom.
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? options.length - 1
-          : current === -1
-            ? event.key === 'ArrowDown'
-              ? 0
-              : options.length - 1
-            : (current + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
-    options[next]?.focus()
+    onOpenChange(false)
   }
 
   return (
     // Let labeled triggers shrink and truncate while icon-only triggers keep their width.
-    <div className={`relative ${iconOnly ? 'flex-none' : 'min-w-0'} ${className ?? ''}`}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`${triggerClassName ?? DEFAULT_TRIGGER} min-w-0 max-w-full`}
-        aria-label={`${title}: ${selected?.label ?? value}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        title={tooltipFor(selected)}
-        onClick={() => onOpenChange(!open)}
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-          event.preventDefault()
-          onOpenChange(true)
-        }}
-      >
-        {leading}
-        {!iconOnly && <span className="truncate">{selected?.label ?? value}</span>}
-        {trailing}
-        {!iconOnly && <Icon name="chevron-down" size={13} color="var(--text-tertiary)" className="flex-none" />}
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => onOpenChange(false)} />
-          <div
-            id={menuId}
-            role="menu"
-            // The search box's own placeholder names the list, so a searchable menu
-            // drops the heading row rather than stacking two labels; the menu keeps
-            // the same accessible name via aria-label.
-            {...(searchable ? { 'aria-label': title } : { 'aria-labelledby': headingId })}
-            className={`absolute z-50 rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg) ${
-              searchable ? 'min-w-[220px]' : 'min-w-[148px]'
-            } ${placement === 'down' ? 'top-[calc(100%+8px)]' : 'bottom-[calc(100%+8px)]'} ${
-              align === 'left' ? 'left-0' : 'right-0'
-            }`}
-            onKeyDown={moveFocus}
+    <div className={`${iconOnly ? 'flex-none' : 'min-w-0'} ${className ?? ''}`}>
+      <DropdownMenu
+        open={open}
+        onOpenChange={onOpenChange}
+        side={placement === 'down' ? 'bottom' : 'top'}
+        align={align === 'left' ? 'start' : 'end'}
+        sideOffset={8}
+        ariaLabel={title}
+        className={`z-50 rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg) ${
+          searchable ? 'min-w-[220px]' : 'min-w-[148px]'
+        }`}
+        trigger={
+          <button
+            type="button"
+            className={`${triggerClassName ?? DEFAULT_TRIGGER} min-w-0 max-w-full`}
+            aria-label={`${title}: ${selected?.label ?? value}`}
+            title={tooltipFor(selected)}
           >
-            {!searchable && (
-              <div
-                id={headingId}
-                className="px-2 pt-[5px] pb-1 font-sans text-[10.5px] font-semibold leading-normal text-(--text-tertiary)"
-              >
-                {title}
-              </div>
-            )}
-            {searchable && (
-              // px-2 matches the options' own inset, so the field's border lines up
-              // with the option icons below instead of running wider than the list.
-              <div className="px-2 pt-[3px]">
-                <input
-                  type="search"
-                  role="searchbox"
-                  aria-label={`Filter ${title.toLowerCase()}`}
-                  className="fsearch"
-                  value={query}
-                  placeholder={searchPlaceholder}
-                  autoFocus
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              </div>
-            )}
-            {/* Options scroll within a capped height so a long list (e.g. dozens of
-                models) never runs off-screen; the heading above stays put. */}
-            <div className="max-h-[300px] overflow-y-auto overflow-x-hidden">
-              {visible.map((choice) => {
-                const selectedChoice = choice.value === selected?.value
-                return (
-                  <button
-                    key={choice.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={selectedChoice}
-                    autoFocus={selectedChoice && !searchable}
-                    title={tooltipFor(choice)}
-                    className={`fopt min-h-8 gap-2 rounded-md px-2 py-[5px] text-[12px] ${
-                      selectedChoice ? 'bg-(--surface-hover) text-(--text-primary)' : ''
-                    } ${choice.dimmed ? 'opacity-55' : ''}`}
-                    onClick={() => pick(choice.value)}
-                  >
-                    {choice.leading}
-                    <span className="min-w-0 flex-1 truncate text-left">{choice.label}</span>
-                    {selectedChoice && <Icon name="check" size={14} color="var(--brand)" className="flex-none" />}
-                  </button>
-                )
-              })}
-              {searchable && visible.length === 0 && <div className="fnohit">{t('noMatches')}</div>}
-            </div>
-            {footer && <div className="mt-1 border-t border-(--border-subtle)">{footer}</div>}
+            {leading}
+            {!iconOnly && <span className="truncate">{selected?.label ?? value}</span>}
+            {trailing}
+            {!iconOnly && <Icon name="chevron-down" size={13} color="var(--text-tertiary)" className="flex-none" />}
+          </button>
+        }
+      >
+        {/* The search box's placeholder names a searchable list, so only a fixed menu shows its title. */}
+        {searchable ? (
+          // px-2 matches the options' own inset, so the field lines up with the option icons below.
+          <div className="px-2 pt-[3px]">
+            <MenuSearch
+              type="search"
+              role="searchbox"
+              aria-label={`Filter ${title.toLowerCase()}`}
+              className="fsearch"
+              value={query}
+              placeholder={searchPlaceholder}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                // An IME candidate window owns Enter while composing.
+                if (event.key !== 'Enter' || isImeKey(event)) return
+                event.preventDefault()
+                if (visible[0]) pick(visible[0].value)
+              }}
+            />
           </div>
-        </>
-      )}
+        ) : (
+          <MenuLabel className="px-2 pt-[5px] pb-1 font-sans text-[10.5px] font-semibold leading-normal text-(--text-tertiary)">
+            {title}
+          </MenuLabel>
+        )}
+        {/* Options scroll within a capped height so a long list never runs off-screen. */}
+        <MenuRadioGroup
+          value={selected?.value ?? ''}
+          onValueChange={onChange}
+          className="max-h-[300px] overflow-y-auto overflow-x-hidden"
+        >
+          {visible.map((choice) => {
+            const selectedChoice = choice.value === selected?.value
+            return (
+              <MenuRadioItem
+                key={choice.value}
+                value={choice.value}
+                title={tooltipFor(choice)}
+                className={`fopt min-h-8 gap-2 rounded-md px-2 py-[5px] text-[12px] ${
+                  selectedChoice ? 'bg-(--surface-hover) text-(--text-primary)' : ''
+                } ${choice.dimmed ? 'opacity-55' : ''}`}
+              >
+                {choice.leading}
+                <span className="min-w-0 flex-1 truncate text-left">{choice.label}</span>
+                {selectedChoice && <Icon name="check" size={14} color="var(--brand)" className="flex-none" />}
+              </MenuRadioItem>
+            )
+          })}
+          {searchable && visible.length === 0 && <div className="fnohit">{t('noMatches')}</div>}
+        </MenuRadioGroup>
+      </DropdownMenu>
     </div>
   )
 }

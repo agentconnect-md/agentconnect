@@ -87,7 +87,7 @@ import { agentStrategyValue, HOST_STRATEGY, strategyModelSource, strategyUsesIma
 import { memberDisplayName, openCoordinatorConversation } from '@/lib/api'
 import { opensCoordinator, prewarmAgentOnOpen, prewarmsOnOpen } from '@/components/console/playground/coordinator'
 import { isImeKey } from '@/lib/ime'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem } from '@/components/ui/DropdownMenu'
 
 // Design composer selectors: agent/model are "pills" (rounded, with a leading
 // mark), effort/permission are plain "chips". Full literal strings so Tailwind's
@@ -269,7 +269,6 @@ export default function HomeView() {
   const readyFiles = files.flatMap((f) => (f.status === 'ready' && f.attachment ? [f.attachment] : []))
   // Which selector menu is open (only one at a time), and the run-runtime overrides.
   const [menu, setMenu] = useState<'agent' | 'model' | 'attach' | null>(null)
-  const attachMenuRef = useMenuKeys(() => setMenu(null))
   const [runtime, setRuntime] = useState<{
     runtime?: string
     model?: string
@@ -728,42 +727,31 @@ export default function HomeView() {
           </div>
         )}
         <div className="relative flex items-end gap-[6px] px-[10px] pb-[9px]">
-          <div className="relative flex-none self-start">
-            <button
-              type="button"
-              className="flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-(--text-tertiary) hover:bg-(--surface-hover) hover:text-(--text-secondary)"
-              aria-label={t('composer.attachFile')}
-              aria-haspopup="menu"
-              aria-expanded={menu === 'attach'}
-              title={t('composer.attachFile')}
-              disabled={imagePreparing || coordinatorOpening}
-              onClick={() => setMenu((cur) => (cur === 'attach' ? null : 'attach'))}
-            >
-              {imagePreparing ? <Spinner size={14} /> : <Icon name="paperclip" size={15} />}
-            </button>
-            {menu === 'attach' && (
-              <>
-                <div aria-hidden="true" className="fixed inset-0 z-40" onClick={() => setMenu(null)}></div>
-                <div
-                  ref={attachMenuRef}
-                  role="menu"
-                  className="absolute top-[calc(100%+8px)] left-0 z-50 w-[166px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
+          <div className="flex-none self-start">
+            <DropdownMenu
+              open={menu === 'attach'}
+              onOpenChange={(open) => setMenu(open ? 'attach' : null)}
+              align="start"
+              sideOffset={8}
+              ariaLabel={t('composer.attachFile')}
+              className="z-50 w-[166px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
+              trigger={
+                <button
+                  type="button"
+                  className="flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-(--text-tertiary) hover:bg-(--surface-hover) hover:text-(--text-secondary)"
+                  aria-label={t('composer.attachFile')}
+                  title={t('composer.attachFile')}
+                  disabled={imagePreparing || coordinatorOpening}
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="fopt"
-                    onClick={() => {
-                      setMenu(null)
-                      imageInputRef.current?.click()
-                    }}
-                  >
-                    <Icon name="paperclip" size={16} color="var(--text-secondary)" />
-                    {t('composer.addFiles')}
-                  </button>
-                </div>
-              </>
-            )}
+                  {imagePreparing ? <Spinner size={14} /> : <Icon name="paperclip" size={15} />}
+                </button>
+              }
+            >
+              <MenuItem className="fopt" onSelect={() => imageInputRef.current?.click()}>
+                <Icon name="paperclip" size={16} color="var(--text-secondary)" />
+                {t('composer.addFiles')}
+              </MenuItem>
+            </DropdownMenu>
           </div>
           {/* Let the toolbar wrap and truncate a chip that is wider than the available space. */}
           <div className="flex min-h-[30px] min-w-0 flex-1 flex-wrap items-center gap-[6px]">

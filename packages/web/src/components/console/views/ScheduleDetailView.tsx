@@ -31,7 +31,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { AgentIconView, LoadingState, PlatformMark } from '@/components/marks'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { ZoneSwitch } from '../ZoneSwitch'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 
 function fmtStarted(iso: string, timeZone?: string): string {
   const d = new Date(iso)
@@ -63,8 +63,6 @@ export default function ScheduleDetailView() {
   const { openModal } = useModal()
   const isMobile = useIsMobile()
   const [busy, setBusy] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const [notice, setNotice] = useState<string | null>(null)
   const clock = useScheduleTimeZone()
   const runStyle = {
@@ -176,7 +174,6 @@ export default function ScheduleDetailView() {
   }
 
   const remove = async () => {
-    setMenuOpen(false)
     await deleteCron(c.id)
     router.push(orgPath('/crons'))
   }
@@ -474,42 +471,28 @@ export default function ScheduleDetailView() {
             <Icon name="play" size={14} />
             {t('runNow')}
           </Button>
-          <div className="relative flex-none">
-            <button
-              className="iconbtn"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((v) => !v)}
-              title={t('scheduleActions')}
-            >
-              <Icon name="ellipsis" size={16} />
-            </button>
-            {menuOpen && (
+          <DropdownMenu
+            ariaLabel={t('scheduleActions')}
+            trigger={
+              <button className="iconbtn flex-none" aria-label={t('scheduleActions')} title={t('scheduleActions')}>
+                <Icon name="ellipsis" size={16} />
+              </button>
+            }
+          >
+            {editable && (
               <>
-                <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-                <div ref={menuRef} className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
-                  {editable && (
-                    <>
-                      <button
-                        className="dmi"
-                        onClick={() => {
-                          setMenuOpen(false)
-                          openModal('cron', c)
-                        }}
-                      >
-                        <Icon name="pencil" size={14} />
-                        {t('edit')}
-                      </button>
-                      <div className="dmsep" />
-                    </>
-                  )}
-                  <button className="dmi danger" onClick={() => void remove()}>
-                    <Icon name="trash" size={14} />
-                    {t('delete')}
-                  </button>
-                </div>
+                <MenuItem onSelect={() => openModal('cron', c)}>
+                  <Icon name="pencil" size={14} />
+                  {t('edit')}
+                </MenuItem>
+                <MenuSeparator />
               </>
             )}
-          </div>
+            <MenuItem danger onSelect={() => void remove()}>
+              <Icon name="trash" size={14} />
+              {t('delete')}
+            </MenuItem>
+          </DropdownMenu>
         </div>
       </div>
       <div className="mt-[9px] mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">

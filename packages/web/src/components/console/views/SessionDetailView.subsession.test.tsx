@@ -510,8 +510,9 @@ describe.each([
     const picker = container?.querySelector<HTMLInputElement>('input[type="file"]')
     expect(picker?.getAttribute('accept')).toBe('image/*')
     await act(async () => button('Attach a file')?.click())
-    expect(text()).toContain('Add images')
-    expect(text()).not.toContain('Add files')
+    // The menu portals out of the page container.
+    expect(document.body.textContent).toContain('Add images')
+    expect(document.body.textContent).not.toContain('Add files')
   })
 
   it('offers files too where nothing mirrors the continued session', async () => {
@@ -519,7 +520,7 @@ describe.each([
     const picker = container?.querySelector<HTMLInputElement>('input[type="file"]')
     expect(picker?.hasAttribute('accept')).toBe(false)
     await act(async () => button('Attach a file')?.click())
-    expect(text()).toContain('Add files')
+    expect(document.body.textContent).toContain('Add files')
   })
 
   it('keeps tasks out of the Sessions rail', async () => {

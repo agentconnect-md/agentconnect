@@ -4,8 +4,9 @@
 // the onChanged callback.
 
 // Session visibility badge, and for its owner a private/org toggle that applies at once (session-visibility.md §4.3, §6).
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useState } from 'react'
 import { Icon } from '@/components/ui'
+import { DropdownMenu, MenuRadioGroup, MenuRadioItem } from '@/components/ui/DropdownMenu'
 import { Spinner } from '@/components/marks'
 import {
   putSessionVisibility,
@@ -54,26 +55,6 @@ export function SessionVisibilityControl({
   const effective: SessionVisibility = visibility ?? 'org'
   const change = useSessionVisibilityChange({ sessionId, effective, onChanged })
   const { busy, error } = change
-  const [open, setOpen] = useState(false)
-  const wrapRef = useRef<HTMLSpanElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const menuId = useId()
-  const headingId = useId()
-
-  useEffect(() => {
-    if (!open) return
-    const close = (event: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [open])
-
-  const pick = (next: MutableSessionVisibility) => {
-    setOpen(false)
-    change.pick(next)
-  }
-
   const scheduleLabel = scheduleAudience === 'selected' ? t('schedule') : t('owners')
   if (loading) {
     const privateSession = effective === 'private' || effective === 'editors' || effective === 'schedule'
@@ -184,103 +165,56 @@ export function SessionVisibilityControl({
     { value: 'private', icon: 'lock', label: t('private'), description: t('privateTitle') }
   ]
   const current = choices.find((choice) => choice.value === effective) ?? choices[0]!
-  const closeAndFocus = () => {
-    setOpen(false)
-    requestAnimationFrame(() => triggerRef.current?.focus())
-  }
-  const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-    event.preventDefault()
-    const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
-    const index = Math.max(0, options.indexOf(document.activeElement as HTMLButtonElement))
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? options.length - 1
-          : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
-    options[next]?.focus()
-  }
-
   return (
     <span className="inline-flex items-center gap-[6px]">
-      {/* Positioned only on desktop: on mobile the menu anchors to the header row, or it would run off the left edge. */}
-      <span
-        ref={wrapRef}
-        className="inline-flex flex-none desktop:relative"
-        // On the wrapper, not the menu: opening by click leaves focus on the trigger, and Escape there must not reach the dialog around it.
-        onKeyDown={(event) => {
-          if (!open || event.key !== 'Escape') return
-          event.preventDefault()
-          event.stopPropagation()
-          closeAndFocus()
-        }}
-      >
-        <button
-          ref={triggerRef}
-          type="button"
-          title={state === 'pending' ? (nativeMemory ? t('waiting') : t('waitingWithMemory')) : current.description}
-          disabled={busy}
-          aria-label={`${t('sessionVisibility')}: ${current.label}`}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-controls={open ? menuId : undefined}
-          className="inline-flex h-[26px] cursor-pointer items-center gap-[6px] rounded-sm border-0 bg-transparent p-0 font-sans text-[12.5px] font-medium leading-normal text-(--text-primary) hover:text-(--brand) focus-visible:outline-none focus-visible:shadow-(--focus-ring) disabled:cursor-default disabled:opacity-60"
-          onClick={() => setOpen((value) => !value)}
-          onKeyDown={(event) => {
-            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-            event.preventDefault()
-            setOpen(true)
-          }}
-        >
-          <Icon name={current.icon} size={13} color="var(--text-tertiary)" />
-          {current.label}
-          {state === 'pending' ? (
-            <Spinner size={10} />
-          ) : (
-            <Icon name="chevron-down" size={12} color="var(--text-tertiary)" />
-          )}
-        </button>
-        {open && (
-          <div
-            id={menuId}
-            role="menu"
-            aria-labelledby={headingId}
-            className="absolute top-[calc(100%+7px)] left-0 z-50 w-[300px] max-w-[calc(100vw-32px)] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg) max-desktop:top-full max-desktop:right-4 max-desktop:left-auto"
-            onKeyDown={moveFocus}
+      <DropdownMenu
+        align="start"
+        sideOffset={7}
+        ariaLabel={t('sessionVisibility')}
+        className="z-50 w-[300px] max-w-[calc(100vw-32px)] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-lg)"
+        trigger={
+          <button
+            type="button"
+            title={state === 'pending' ? (nativeMemory ? t('waiting') : t('waitingWithMemory')) : current.description}
+            disabled={busy}
+            aria-label={`${t('sessionVisibility')}: ${current.label}`}
+            className="inline-flex h-[26px] flex-none cursor-pointer items-center gap-[6px] rounded-sm border-0 bg-transparent p-0 font-sans text-[12.5px] font-medium leading-normal text-(--text-primary) hover:text-(--brand) focus-visible:outline-none focus-visible:shadow-(--focus-ring) disabled:cursor-default disabled:opacity-60"
           >
-            <span id={headingId} className="sr-only">
-              {t('sessionVisibility')}
-            </span>
-            {choices.map((choice) => {
-              const selected = choice.value === effective
-              return (
-                <button
-                  key={choice.value}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={selected}
-                  autoFocus={selected}
-                  className={`flex w-full cursor-pointer items-start gap-[10px] rounded-md border-0 px-3 py-[9px] text-left ${
-                    selected
-                      ? 'bg-(--surface-hover) text-(--text-primary)'
-                      : 'bg-transparent text-(--text-primary) hover:bg-(--surface-hover)'
-                  }`}
-                  onClick={() => pick(choice.value)}
-                >
-                  <Icon name={choice.icon} size={16} color="var(--text-tertiary)" className="mt-[2px] flex-none" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-sans text-[13px] font-semibold leading-normal">{choice.label}</span>
-                    <span className="mt-[2px] block font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                      {choice.description}
-                    </span>
+            <Icon name={current.icon} size={13} color="var(--text-tertiary)" />
+            {current.label}
+            {state === 'pending' ? (
+              <Spinner size={10} />
+            ) : (
+              <Icon name="chevron-down" size={12} color="var(--text-tertiary)" />
+            )}
+          </button>
+        }
+      >
+        <MenuRadioGroup value={effective} onValueChange={(next) => change.pick(next as MutableSessionVisibility)}>
+          {choices.map((choice) => {
+            const selected = choice.value === effective
+            return (
+              <MenuRadioItem
+                key={choice.value}
+                value={choice.value}
+                className={`flex w-full cursor-pointer items-start gap-[10px] rounded-md border-0 px-3 py-[9px] text-left ${
+                  selected
+                    ? 'bg-(--surface-hover) text-(--text-primary)'
+                    : 'bg-transparent text-(--text-primary) hover:bg-(--surface-hover)'
+                }`}
+              >
+                <Icon name={choice.icon} size={16} color="var(--text-tertiary)" className="mt-[2px] flex-none" />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-sans text-[13px] font-semibold leading-normal">{choice.label}</span>
+                  <span className="mt-[2px] block font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                    {choice.description}
                   </span>
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </span>
+                </span>
+              </MenuRadioItem>
+            )
+          })}
+        </MenuRadioGroup>
+      </DropdownMenu>
       {error && (
         <span role="alert" className="font-sans text-[11.5px] font-normal leading-normal text-(--status-error)">
           {error}

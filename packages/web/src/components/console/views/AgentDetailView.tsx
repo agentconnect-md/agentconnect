@@ -240,7 +240,7 @@ import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/prot
 import { CODE_HOST_PROJECTION, codeHostRecord } from '@/lib/code-hosts'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
 import { AgentKnowledgeCard } from '@/components/console/AgentKnowledgeCard'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 
 type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'tools' | 'activity'
 const HOOK_REFRESH_MS = 30_000
@@ -1099,10 +1099,9 @@ function AgentDetail() {
     return fam === 'pull_request' || fam === 'merge_request' || fam === 'issues'
   }
   const rowHasSettings = (h: HookDto) => rowCarriesReviews(h) || rowCarriesLabels(h)
-  // One open-state drives both agent-actions surfaces: the desktop kebab dropdown
-  // and the mobile bottom sheet (only one is ever visible — CSS gates them).
+  // The mobile bottom sheet and the desktop kebab menu each keep their own open state.
   const [actionsOpen, setActionsOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setActionsOpen(false))
+  const [menuOpen, setMenuOpen] = useState(false)
   const [actionSaving, setActionSaving] = useState(false)
   const [actionErr, setActionErr] = useState<string | null>(null)
   const [playgroundFailed, setPlaygroundFailed] = useState(false)
@@ -1110,9 +1109,9 @@ function AgentDetail() {
     setActionErr(null)
     setActionsOpen(true)
   }
-  const toggleActions = () => {
-    setActionErr(null)
-    setActionsOpen((v) => !v)
+  const onMenuOpenChange = (open: boolean) => {
+    if (open) setActionErr(null)
+    setMenuOpen(open)
   }
 
   // Effective agent-call reachability over the whole roster: an A→B edge exists
@@ -1299,6 +1298,7 @@ function AgentDetail() {
     try {
       await updateAgent(da.id, { pause: !da.pause })
       setActionsOpen(false)
+      setMenuOpen(false)
     } catch (e) {
       setActionErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -1404,49 +1404,43 @@ function AgentDetail() {
             {t('actions.playground')}
           </Button>
           {da.canEdit && (
-            <div className="relative">
-              <button
-                className="iconbtn"
-                aria-expanded={actionsOpen}
-                onClick={toggleActions}
-                title={t('actions.agentActions')}
+            <DropdownMenu
+              open={menuOpen}
+              onOpenChange={onMenuOpenChange}
+              ariaLabel={t('actions.agentActions')}
+              trigger={
+                <button className="iconbtn" aria-label={t('actions.agentActions')} title={t('actions.agentActions')}>
+                  <Icon name="ellipsis" size={16} />
+                </button>
+              }
+            >
+              {/* Edit lives on the General card now, not here; Pause stays open to show its outcome. */}
+              <MenuItem
+                disabled={actionSaving}
+                onSelect={(event) => {
+                  event.preventDefault()
+                  void togglePause()
+                }}
               >
-                <Icon name="ellipsis" size={16} />
-              </button>
-              {actionsOpen && (
+                <Icon name={pauseActionIcon} size={15} />
+                {actionSaving ? t('actions.saving') : pauseActionLabel}
+              </MenuItem>
+              {actionErr && (
+                <div className="px-[14px] py-[8px] font-sans text-[12px] font-normal leading-normal text-(--red-600)">
+                  {actionErr}
+                </div>
+              )}
+              {/* Built-in preset agents are permanent — no Delete (the CP refuses it too). */}
+              {!da.builtin && (
                 <>
-                  <div onClick={() => setActionsOpen(false)} className="fixed inset-0 z-[45]" />
-                  <div ref={menuRef} className="dmenu" onClick={(e) => e.stopPropagation()}>
-                    {/* Edit lives on the General card now, not here. */}
-                    <button className="dmi" onClick={() => void togglePause()} disabled={actionSaving}>
-                      <Icon name={pauseActionIcon} size={15} />
-                      {actionSaving ? t('actions.saving') : pauseActionLabel}
-                    </button>
-                    {actionErr && (
-                      <div className="px-[14px] py-[8px] font-sans text-[12px] font-normal leading-normal text-(--red-600)">
-                        {actionErr}
-                      </div>
-                    )}
-                    {/* Built-in preset agents are permanent — no Delete (the CP refuses it too). */}
-                    {!da.builtin && (
-                      <>
-                        <div className="dmsep" />
-                        <button
-                          className="dmi danger"
-                          onClick={() => {
-                            setActionsOpen(false)
-                            openModal('deleteAgent', da)
-                          }}
-                        >
-                          <Icon name="trash" size={15} />
-                          {t('actions.delete')}
-                        </button>
-                      </>
-                    )}
-                  </div>
+                  <MenuSeparator />
+                  <MenuItem danger onSelect={() => openModal('deleteAgent', da)}>
+                    <Icon name="trash" size={15} />
+                    {t('actions.delete')}
+                  </MenuItem>
                 </>
               )}
-            </div>
+            </DropdownMenu>
           )}
         </div>
       </div>
@@ -3687,8 +3681,7 @@ function AgentDetail() {
         </Dialog>
       )}
 
-      {/* Mobile agent-actions bottom sheet (Pause/Unpause / Delete) — same open-state as the
-          desktop kebab dropdown above; CSS decides which surface shows. */}
+      {/* Mobile agent-actions bottom sheet (Pause/Unpause / Delete); the desktop kebab menu is separate. */}
       {actionsOpen && (
         <div
           onClick={() => setActionsOpen(false)}

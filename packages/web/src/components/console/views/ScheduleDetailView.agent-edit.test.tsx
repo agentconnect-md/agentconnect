@@ -100,11 +100,11 @@ const offered = async () => {
   if (actions) await act(async () => actions.click())
   return {
     toggle: host!.querySelector('[role="switch"]') !== null,
-    edit: [...host!.querySelectorAll('button')].some(
+    edit: [...document.querySelectorAll('button')].some(
       (b) => b.textContent === 'Edit' || b.getAttribute('aria-label') === 'Edit schedule'
     ),
     run: [...host!.querySelectorAll('button')].some((b) => b.textContent === 'Run now'),
-    delete: [...host!.querySelectorAll('button')].some((b) => b.textContent === 'Delete')
+    delete: [...document.querySelectorAll('button')].some((b) => b.textContent === 'Delete')
   }
 }
 

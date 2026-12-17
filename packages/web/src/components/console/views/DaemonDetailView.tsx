@@ -60,7 +60,7 @@ import {
   strategyRuntimeModels
 } from '@/lib/execution-strategy'
 import { useStrategyNames } from '@/components/console/ExecutionStrategyField'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 
 export default function DaemonDetailView() {
   const t = useTranslations('Daemons.detail')
@@ -74,8 +74,6 @@ export default function DaemonDetailView() {
   const { daemons, agents, daemonsLoading, memberSets, enrollInGroup, withdrawFromGroup } = useConsoleData()
   const { openModal } = useModal()
   const isMobile = useIsMobile()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setMenuOpen(false))
   // Group membership is admitted HERE, on the machine whose runtime authority moves
   // (daemon-groups.md §2, §3) — the group's own page only reads it.
   const [groupBusy, setGroupBusy] = useState(false)
@@ -232,7 +230,7 @@ export default function DaemonDetailView() {
         </div>
         {daemon.approval?.status === 'approved' && (
           <div className="px-4">
-            <DaemonApprovalAction daemon={daemon} menu />
+            <DaemonApprovalAction daemon={daemon} row />
           </div>
         )}
         {/* meta strip */}
@@ -675,106 +673,68 @@ export default function DaemonDetailView() {
         </div>
         {/* No menu at all when the caller may do none of it (a pool member is nobody's to
             edit, restart or detach) — an empty popover is worse than a missing button. */}
-        <div className={daemon.canEdit || canRestart ? 'relative flex-none' : 'hidden'}>
-          <button
-            className="iconbtn"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((v) => !v)}
-            title={t('actions.daemonActions')}
-          >
-            <Icon name="ellipsis" size={16} />
-          </button>
-          {menuOpen && (
+        <DropdownMenu
+          ariaLabel={t('actions.daemonActions')}
+          trigger={
+            <button
+              className={daemon.canEdit || canRestart ? 'iconbtn flex-none' : 'hidden'}
+              aria-label={t('actions.daemonActions')}
+              title={t('actions.daemonActions')}
+            >
+              <Icon name="ellipsis" size={16} />
+            </button>
+          }
+        >
+          <DaemonApprovalAction daemon={daemon} menu />
+          {daemon.canEdit && (
+            <MenuItem onSelect={() => openModal('editDaemon', daemon)}>
+              <Icon name="pencil" size={15} />
+              {t('actions.edit')}
+            </MenuItem>
+          )}
+          {canRestart && (
+            <MenuItem onSelect={() => openModal('restartDaemon', daemon)}>
+              <Icon name="refresh-cw" size={15} />
+              {t('actions.restart')}
+            </MenuItem>
+          )}
+          {/* Owner-only; leaving is refused while the machine still holds live work (409, shown in the banner). */}
+          {groupsOffered && activeOrg?.role === 'owner' && !groupBusy && (
             <>
-              <div onClick={() => setMenuOpen(false)} className="fixed inset-0 z-45" />
-              <div ref={menuRef} className="dmenu right-0" onClick={(e) => e.stopPropagation()}>
-                <DaemonApprovalAction daemon={daemon} menu />
-                {daemon.canEdit && (
-                  <button
-                    className="dmi"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      openModal('editDaemon', daemon)
-                    }}
+              {group ? (
+                <MenuItem onSelect={() => void runGroupOp(() => withdrawFromGroup(group.setId, daemon.daemonId))}>
+                  <Icon name="log-out" size={15} />
+                  {t('actions.leave', { name: group.name })}
+                </MenuItem>
+              ) : (
+                memberSets.map((g) => (
+                  <MenuItem
+                    key={g.setId}
+                    onSelect={() => void runGroupOp(() => enrollInGroup(g.setId, daemon.daemonId))}
                   >
-                    <Icon name="pencil" size={15} />
-                    {t('actions.edit')}
-                  </button>
-                )}
-                {canRestart && (
-                  <button
-                    className="dmi"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      openModal('restartDaemon', daemon)
-                    }}
-                  >
-                    <Icon name="refresh-cw" size={15} />
-                    {t('actions.restart')}
-                  </button>
-                )}
-                {/* Owner-only; leaving is refused while the machine still holds live work (409, shown in the banner). */}
-                {groupsOffered && activeOrg?.role === 'owner' && !groupBusy && (
-                  <>
-                    {group ? (
-                      <button
-                        className="dmi"
-                        onClick={() => {
-                          setMenuOpen(false)
-                          void runGroupOp(() => withdrawFromGroup(group.setId, daemon.daemonId))
-                        }}
-                      >
-                        <Icon name="log-out" size={15} />
-                        {t('actions.leave', { name: group.name })}
-                      </button>
-                    ) : (
-                      memberSets.map((g) => (
-                        <button
-                          key={g.setId}
-                          className="dmi"
-                          onClick={() => {
-                            setMenuOpen(false)
-                            void runGroupOp(() => enrollInGroup(g.setId, daemon.daemonId))
-                          }}
-                        >
-                          <Icon name="boxes" size={15} />
-                          {t('actions.join', { name: g.name })}
-                        </button>
-                      ))
-                    )}
-                  </>
-                )}
-                {offline && !pending && daemon.canEdit && (
-                  <>
-                    {daemon.canIssueKey && (
-                      <button
-                        className="dmi"
-                        onClick={() => {
-                          setMenuOpen(false)
-                          openModal('reconnectDaemon', daemon)
-                        }}
-                      >
-                        <Icon name="refresh-cw" size={15} />
-                        {t('actions.reconnect')}
-                      </button>
-                    )}
-                    <div className="dmsep" />
-                    <button
-                      className="dmi danger"
-                      onClick={() => {
-                        setMenuOpen(false)
-                        openModal('deleteDaemon', daemon)
-                      }}
-                    >
-                      <Icon name="trash" size={15} />
-                      {t('actions.deleteDaemon')}
-                    </button>
-                  </>
-                )}
-              </div>
+                    <Icon name="boxes" size={15} />
+                    {t('actions.join', { name: g.name })}
+                  </MenuItem>
+                ))
+              )}
             </>
           )}
-        </div>
+          {offline && !pending && daemon.canEdit && (
+            <>
+              {daemon.canIssueKey && (
+                <MenuItem onSelect={() => openModal('reconnectDaemon', daemon)}>
+                  <Icon name="refresh-cw" size={15} />
+                  {t('actions.reconnect')}
+                </MenuItem>
+              )}
+              <MenuSeparator />
+              <MenuItem danger onSelect={() => openModal('deleteDaemon', daemon)}>
+                <Icon name="trash" size={15} />
+                {t('actions.deleteDaemon')}
+              </MenuItem>
+            </>
+          )}
+        </DropdownMenu>
       </div>
 
       <DaemonApprovalNotice daemon={daemon} />

@@ -182,10 +182,11 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     - Anything that takes focus above a dialog (a menu, a picker, a drawer, a
       nested dialog) portals into `useOverlayRoot()`, not `document.body`, and
       claims Escape for itself, with `EscapeLayer` or by being a `Dialog`. A
-      menu built on `AnchoredFlyout` gets both.
+      `DropdownMenu` (rule 26) or a menu built on `AnchoredFlyout` gets both.
     - Content hosted by `ModalProvider` passes its own `onClose` to
       `DialogHeader`; the host's is a different function.
-    - Only `components/ui` imports `@radix-ui/*`.
+    - Only `components/ui` imports `@radix-ui/*`, and `components/ui` imports
+      nothing from `components/console`.
     - A test sends Escape as a bubbling `keydown` from the focused element.
 
     A few layers are hand-written on purpose and are not patterns to copy: the
@@ -261,6 +262,36 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     import everything else in `components/ui` by its own path**, such as
     `@/components/ui/Dialog`. A file inside `components/ui` imports its
     siblings by relative path, never through the barrel.
+
+26. **A menu behind a button is `DropdownMenu`.** `components/ui/DropdownMenu.tsx`
+    wraps the Radix menu. It owns the arrow keys, typeahead, Escape, a click
+    outside, placement and handing focus back to the trigger.
+    - Pass the trigger element as `trigger`, with no `onClick` or `aria-*`
+      state of its own, and give the menu an `ariaLabel`. Pass `open` and
+      `onOpenChange` only when something else opens or closes it.
+    - Rows are `MenuItem` (`danger` for a destructive one; `asChild` around a
+      `Link` or `<a>`), `MenuRadioGroup` with `MenuRadioItem` for a single
+      choice, `MenuSeparator`, `MenuLabel`, and `MenuSub` or `MenuSubmenu` for
+      a nested list. Put an action in `onSelect`; the menu closes by itself,
+      unless the handler calls `event.preventDefault()` to stay open.
+    - A filter box is `MenuSearch`. Its menu clears a query on Escape through
+      `onEscapeKeyDown`.
+    - Style with `className`, `.dmenu` and `.dmi` by default. Place with `side`,
+      `align` and `sideOffset`, never with `absolute`, `top-*` or `right-*`.
+    - Do not write a click-catching backdrop, an outside-click listener, a
+      `keydown` handler for the arrows or Escape, or `role="menu"` by hand.
+    - Escape and focus while a menu is open: the menu takes Escape first and
+      marks it handled, so the `Dialog` or `EscapeLayer` under it stays open.
+      After an item runs, focus goes back to the trigger, unless the item moved
+      it on, for example into a `Dialog` it opened. That dialog hands focus back
+      to the menu's trigger when it closes.
+    - The menu portals out of the page, so a test looks for its rows in
+      `document`, not in the component's container.
+
+    Two menus are hand-written on purpose: `ThreadRootActions`, which opens on a
+    long press and has no trigger, and `WorkspaceScopePicker`, a split button
+    whose two triggers share one menu. `AnchoredFlyout` menus move in a later
+    batch.
 
 ## Worked example
 

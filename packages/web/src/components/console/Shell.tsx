@@ -12,7 +12,7 @@
 
 import { Dialog } from '@/components/ui/Dialog'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
-import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { SiModelcontextprotocol } from 'react-icons/si'
 import { SWRConfig } from 'swr'
@@ -45,7 +45,8 @@ import { TooltipLayer } from './Tooltip'
 import { SearchOpenContext } from './search-open'
 import { LoadingState, LogoMark, OrgIconView } from '@/components/marks'
 import LanguageSwitcher, { LanguageSubmenu } from '@/components/LanguageSwitcher'
-import { MenuSubmenu } from '@/components/MenuSubmenu'
+import { MenuSubmenu } from '@/components/ui/MenuSubmenu'
+import { DropdownMenu, MenuItem, MenuSearch, MenuSeparator } from '@/components/ui/DropdownMenu'
 import { Avatar, Icon } from '@/components/ui'
 import { getUser, isAuthConfigured, logout } from '@/lib/auth'
 import { useProfile } from '@/lib/profile'
@@ -77,7 +78,6 @@ import { useNavHolds } from './useNavHolds'
 import { HELP_LINK_DEFAULTS, helpDocsBase, helpSupportUrl } from '@/lib/help-links'
 import { DaemonApprovalCount } from './DaemonApproval'
 import { KnowledgeSuggestionCount } from './KnowledgeSuggestionCount'
-import { useMenuKeys } from '@/lib/menu-keys'
 
 // The push bar's title, as `.mtop-title` draws it, for a title its viewer may rename in place.
 const MOBILE_TITLE = 'min-w-0 truncate font-sans text-[17px] font-semibold leading-normal text-(--text-primary)'
@@ -252,150 +252,134 @@ function RailAccount({
   onSignOut: () => void
 }) {
   const t = useTranslations('Shell')
-  const [open, setOpen] = useState(false)
   const [orgQuery, setOrgQuery] = useState('')
-  const triggerRef = useRef<HTMLButtonElement>(null)
   const orgName = activeOrg ? (activeOrg.name ?? activeOrg.slug) : ''
   const searchable = orgs.length > ORG_SEARCH_THRESHOLD
   const shownOrgs = searchable ? filterOrgs(orgs, orgQuery) : orgs
 
   return (
-    <div className="relative min-w-0 flex-1">
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => {
+    <div className="min-w-0 flex-1">
+      <DropdownMenu
+        onOpenChange={(next) => next && setOrgQuery('')}
+        side="top"
+        align="start"
+        sideOffset={8}
+        ariaLabel={t('actions.account')}
+        className="w-[238px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)"
+        // A query clears before Escape closes the menu.
+        onEscapeKeyDown={(event) => {
+          if (!orgQuery) return
+          event.preventDefault()
           setOrgQuery('')
-          setOpen((v) => !v)
         }}
-        className="pfbtn"
-        title={collapsed ? display.name : t('actions.account')}
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        <span className="pfav relative">
-          <Avatar src={display.picture} initials={display.initials} size={26} fontSize={10} />
-          {/* The active org rides the avatar as a corner badge — its own uploaded icon
-          when it has one, else its color + initial. Ringed in the rail's plum so it
-          reads as a badge stamped on the avatar rather than a second avatar beside it,
-          and it is the only org cue left once the rail collapses and the name goes. */}
-          {activeOrg && (
-            <OrgIconView
-              icon={activeOrg.icon}
-              iconUrl={activeOrg.iconUrl}
-              label={orgName}
-              fallbackColor={orgColor(activeOrg.id)}
-              size={14}
-              className="absolute -right-[3px] -bottom-[3px] rounded-[4px] text-[8px] ring-2 ring-(--surface-inverse)"
-            />
-          )}
-        </span>
-        <span className="pfname min-w-0 flex-1 overflow-hidden">
-          <span className="block truncate font-sans text-[12.5px] font-semibold leading-normal text-white">
-            {display.name}
-          </span>
-          {orgName && (
-            <span className="mono block truncate text-[10.5px] font-medium text-(--text-inverse-dim)">{orgName}</span>
-          )}
-        </span>
-        {/* Collapsed the rail has no room for it, and the badge above already says
-        which org — so the switch affordance rides with the name, not the avatar. */}
-        {!collapsed && <Icon name="chevrons-up-down" size={14} color="var(--text-inverse-dim)" className="flex-none" />}
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-45" onClick={() => setOpen(false)} />
-          <EscapeLayer
-            // Focus sat in the menu being removed, so Escape hands it back to the trigger.
-            onEscape={() => {
-              setOpen(false)
-              triggerRef.current?.focus()
-            }}
-          />
-          <div className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-[238px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)">
-            {display.email && (
-              <div className="mono truncate px-3 pt-2 pb-[6px] text-[11px] text-(--text-tertiary)">{display.email}</div>
-            )}
-            {/* Cap the org list so a long membership scrolls instead of pushing the menu off-screen. */}
-            <div className="max-h-[min(320px,40vh)] overflow-y-auto">
-              {searchable && shownOrgs.length === 0 && (
-                <div className="px-[10px] py-2 text-[12.5px] text-(--text-tertiary)">{t('organization.noMatch')}</div>
+        trigger={
+          <button type="button" className="pfbtn" title={collapsed ? display.name : t('actions.account')}>
+            <span className="pfav relative">
+              <Avatar src={display.picture} initials={display.initials} size={26} fontSize={10} />
+              {/* The active org rides the avatar as a corner badge — its own uploaded icon
+              when it has one, else its color + initial. Ringed in the rail's plum so it
+              reads as a badge stamped on the avatar rather than a second avatar beside it,
+              and it is the only org cue left once the rail collapses and the name goes. */}
+              {activeOrg && (
+                <OrgIconView
+                  icon={activeOrg.icon}
+                  iconUrl={activeOrg.iconUrl}
+                  label={orgName}
+                  fallbackColor={orgColor(activeOrg.id)}
+                  size={14}
+                  className="absolute -right-[3px] -bottom-[3px] rounded-[4px] text-[8px] ring-2 ring-(--surface-inverse)"
+                />
               )}
-              {shownOrgs.map((o) => (
-                <button
-                  key={o.id}
-                  className="dmi justify-between"
-                  onClick={() => {
-                    setActiveOrg(o.id)
-                    setOpen(false)
-                  }}
-                >
-                  <span className="inline-flex min-w-0 items-center gap-[9px]">
-                    <OrgIconView
-                      icon={o.icon}
-                      iconUrl={o.iconUrl}
-                      label={o.name ?? o.slug}
-                      fallbackColor={orgColor(o.id)}
-                      size={22}
-                      className="rounded-[5px] text-[11px]"
-                    />
-                    <span className="truncate">{o.name ?? o.slug}</span>
-                  </span>
-                  {o.id === activeOrg?.id && <Icon name="check" size={15} color="var(--brand)" className="flex-none" />}
-                </button>
-              ))}
-            </div>
-            {searchable && (
-              <OrgSearchField
-                value={orgQuery}
-                onChange={setOrgQuery}
-                className="mx-[3px] mt-1 mb-[2px] rounded-md border border-(--border-default) px-[9px] py-[6px]"
-              />
+            </span>
+            <span className="pfname min-w-0 flex-1 overflow-hidden">
+              <span className="block truncate font-sans text-[12.5px] font-semibold leading-normal text-white">
+                {display.name}
+              </span>
+              {orgName && (
+                <span className="mono block truncate text-[10.5px] font-medium text-(--text-inverse-dim)">
+                  {orgName}
+                </span>
+              )}
+            </span>
+            {/* Collapsed the rail has no room for it, and the badge above already says
+            which org — so the switch affordance rides with the name, not the avatar. */}
+            {!collapsed && (
+              <Icon name="chevrons-up-down" size={14} color="var(--text-inverse-dim)" className="flex-none" />
             )}
-            {canCreateOrg && (
-              <button
-                className="dmi"
-                onClick={() => {
-                  setOpen(false)
-                  onCreateOrg()
-                }}
-              >
-                <Icon name="plus" size={15} color="var(--text-tertiary)" />
-                {t('actions.createOrganization')}
-              </button>
-            )}
-            <div className="dmsep" />
-            <Link href={orgPath('/profile')} className="dmi no-underline" onClick={() => setOpen(false)}>
-              <Icon name="circle-user-round" size={15} color="var(--text-tertiary)" />
-              {t('navigation.profile')}
-            </Link>
-            <Link href={orgPath('/settings')} className="dmi no-underline" onClick={() => setOpen(false)}>
-              <Icon name="settings" size={15} color="var(--text-tertiary)" />
-              {t('navigation.organizationSettings')}
-            </Link>
-            <LanguageSubmenu onPicked={() => setOpen(false)} />
-            <div className="dmsep" />
-            <MenuSubmenu
-              icon="sun-moon"
-              label={t('actions.theme')}
-              options={THEME_OPTIONS.map((value) => ({ value, label: t(THEME_MENU_LABEL[value]) }))}
-              value={theme}
-              onSelect={onSelectTheme}
-              onPicked={() => setOpen(false)}
-            />
-            <div className="dmsep" />
-            <button className="dmi" onClick={onSignOut}>
-              <Icon name="log-out" size={15} color="var(--text-tertiary)" />
-              {t('actions.signOut')}
-            </button>
-          </div>
-        </>
-      )}
+          </button>
+        }
+      >
+        {display.email && (
+          <div className="mono truncate px-3 pt-2 pb-[6px] text-[11px] text-(--text-tertiary)">{display.email}</div>
+        )}
+        {/* Cap the org list so a long membership scrolls instead of pushing the menu off-screen. */}
+        <div className="max-h-[min(320px,40vh)] overflow-y-auto">
+          {searchable && shownOrgs.length === 0 && (
+            <div className="px-[10px] py-2 text-[12.5px] text-(--text-tertiary)">{t('organization.noMatch')}</div>
+          )}
+          {shownOrgs.map((o) => (
+            <MenuItem key={o.id} className="dmi justify-between" onSelect={() => setActiveOrg(o.id)}>
+              <span className="inline-flex min-w-0 items-center gap-[9px]">
+                <OrgIconView
+                  icon={o.icon}
+                  iconUrl={o.iconUrl}
+                  label={o.name ?? o.slug}
+                  fallbackColor={orgColor(o.id)}
+                  size={22}
+                  className="rounded-[5px] text-[11px]"
+                />
+                <span className="truncate">{o.name ?? o.slug}</span>
+              </span>
+              {o.id === activeOrg?.id && <Icon name="check" size={15} color="var(--brand)" className="flex-none" />}
+            </MenuItem>
+          ))}
+        </div>
+        {searchable && (
+          <OrgSearchField
+            value={orgQuery}
+            onChange={setOrgQuery}
+            className="mx-[3px] mt-1 mb-[2px] rounded-md border border-(--border-default) px-[9px] py-[6px]"
+          />
+        )}
+        {canCreateOrg && (
+          <MenuItem onSelect={onCreateOrg}>
+            <Icon name="plus" size={15} color="var(--text-tertiary)" />
+            {t('actions.createOrganization')}
+          </MenuItem>
+        )}
+        <MenuSeparator />
+        <MenuItem asChild>
+          <Link href={orgPath('/profile')} className="dmi no-underline">
+            <Icon name="circle-user-round" size={15} color="var(--text-tertiary)" />
+            {t('navigation.profile')}
+          </Link>
+        </MenuItem>
+        <MenuItem asChild>
+          <Link href={orgPath('/settings')} className="dmi no-underline">
+            <Icon name="settings" size={15} color="var(--text-tertiary)" />
+            {t('navigation.organizationSettings')}
+          </Link>
+        </MenuItem>
+        <LanguageSubmenu />
+        <MenuSeparator />
+        <MenuSubmenu
+          icon="sun-moon"
+          label={t('actions.theme')}
+          options={THEME_OPTIONS.map((value) => ({ value, label: t(THEME_MENU_LABEL[value]) }))}
+          value={theme}
+          onSelect={onSelectTheme}
+        />
+        <MenuSeparator />
+        <MenuItem onSelect={onSignOut}>
+          <Icon name="log-out" size={15} color="var(--text-tertiary)" />
+          {t('actions.signOut')}
+        </MenuItem>
+      </DropdownMenu>
     </div>
   )
 }
 
-/** Org switcher filter; Escape clears a query before it reaches the menu's own Escape. */
+/** Org switcher filter; the menu clears a query on Escape before it closes. */
 function OrgSearchField({
   value,
   onChange,
@@ -409,16 +393,9 @@ function OrgSearchField({
   return (
     <label className={`flex items-center gap-2 ${className}`}>
       <Icon name="search" size={14} color="var(--text-tertiary)" className="flex-none" />
-      <input
-        autoFocus
+      <MenuSearch
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) {
-            e.preventDefault()
-            onChange('')
-          }
-        }}
         placeholder={t('organization.search')}
         aria-label={t('organization.search')}
         className="min-w-0 flex-1 border-0 bg-transparent font-sans text-[13px] text-(--text-primary) outline-none"
@@ -499,8 +476,6 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
   // (?new=1 marks a deliberate extra-org visit so /welcome doesn't bounce back).
   const goCreateOrg = () => router.push('/welcome?new=1')
   // Rail-footer help popover + the shortcuts modal it can open.
-  const [helpMenu, setHelpMenu] = useState(false)
-  const helpMenuRef = useMenuKeys(() => setHelpMenu(false))
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [connectAiOpen, setConnectAiOpen] = useState(false)
   const [githubNotice, setGithubNotice] = useState<GithubCallbackNotice | null>(null)
@@ -884,94 +859,70 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                 </div>
                 {/* Same 22px box as the brand row's search button, and the same 2px
               inset from the rail's edge — the two sit on one vertical centre line. */}
-                <div className="railhelp relative mr-[2px] flex-none">
-                  <button
-                    type="button"
-                    aria-expanded={helpMenu}
-                    onClick={() => setHelpMenu((v) => !v)}
-                    className="railiconbtn"
-                    title={t('help.menu')}
-                    aria-label={t('help.menu')}
-                  >
-                    <Icon name="circle-question-mark" size={16} color={helpMenu ? 'var(--brand)' : undefined} />
-                  </button>
-                  {helpMenu && (
-                    <>
-                      <div className="fixed inset-0 z-45" onClick={() => setHelpMenu(false)} />
-                      <div
-                        ref={helpMenuRef}
-                        className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-max rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)"
+                <div className="railhelp mr-[2px] flex-none">
+                  <DropdownMenu
+                    side="top"
+                    align="start"
+                    sideOffset={8}
+                    ariaLabel={t('help.menu')}
+                    className="z-50 w-max rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)"
+                    trigger={
+                      <button
+                        type="button"
+                        className="railiconbtn group"
+                        title={t('help.menu')}
+                        aria-label={t('help.menu')}
                       >
-                        {/* The desktop way back to a skipped checklist, both auth modes — the
-                          pill has no other desktop re-entry point. Owner-only, like the
-                          checklist itself. */}
-                        {activeOrg?.role === 'owner' && (
-                          <button
-                            className="dmi"
-                            onClick={() => {
-                              setHelpMenu(false)
-                              openGettingStarted()
-                            }}
-                          >
-                            <Icon name="rocket" size={15} color="var(--text-tertiary)" />
-                            {t('help.gettingStarted')}
-                          </button>
+                        <Icon
+                          name="circle-question-mark"
+                          size={16}
+                          className="group-data-[state=open]:text-(--brand)"
+                        />
+                      </button>
+                    }
+                  >
+                    {/* The desktop way back to a skipped checklist, both auth modes; owner-only, like the checklist itself. */}
+                    {activeOrg?.role === 'owner' && (
+                      <MenuItem onSelect={openGettingStarted}>
+                        <Icon name="rocket" size={15} color="var(--text-tertiary)" />
+                        {t('help.gettingStarted')}
+                      </MenuItem>
+                    )}
+                    <MenuItem onSelect={() => setConnectAiOpen(true)}>
+                      <SiModelcontextprotocol className="text-(--text-tertiary)" aria-hidden />
+                      {t('help.connectAi')}
+                    </MenuItem>
+                    <MenuItem asChild>
+                      <a className="dmi no-underline" href={help.docs} target="_blank" rel="noopener noreferrer">
+                        <Icon name="book-open" size={15} color="var(--text-tertiary)" />
+                        {t('help.documentation')}
+                      </a>
+                    </MenuItem>
+                    {/* No-auth has no account menu, so its language control lives here. */}
+                    {!authOn && <LanguageSubmenu />}
+                    <MenuSeparator />
+                    <MenuItem onSelect={() => setShortcutsOpen(true)}>
+                      <Icon name="command" size={15} color="var(--text-tertiary)" />
+                      {t('help.keyboardShortcuts')}
+                    </MenuItem>
+                    <MenuItem asChild>
+                      <a className="dmi no-underline" href={help.releases} target="_blank" rel="noopener noreferrer">
+                        <Icon name="gift" size={15} color="var(--text-tertiary)" />
+                        {t('help.whatsNew')}
+                        {help.version && (
+                          <span className="rounded-full bg-(--surface-active) px-[6px] font-mono text-[10px] font-medium leading-[16px] text-(--text-tertiary)">
+                            {help.version}
+                          </span>
                         )}
-                        <button
-                          className="dmi"
-                          onClick={() => {
-                            setHelpMenu(false)
-                            setConnectAiOpen(true)
-                          }}
-                        >
-                          <SiModelcontextprotocol className="text-(--text-tertiary)" aria-hidden />
-                          {t('help.connectAi')}
-                        </button>
-                        <a
-                          className="dmi no-underline"
-                          href={help.docs}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => setHelpMenu(false)}
-                        >
-                          <Icon name="book-open" size={15} color="var(--text-tertiary)" />
-                          {t('help.documentation')}
-                        </a>
-                        {/* No-auth has no account menu, so its language control lives here. */}
-                        {!authOn && <LanguageSubmenu onPicked={() => setHelpMenu(false)} />}
-                        <div className="dmsep" />
-                        <button
-                          className="dmi"
-                          onClick={() => {
-                            setHelpMenu(false)
-                            setShortcutsOpen(true)
-                          }}
-                        >
-                          <Icon name="command" size={15} color="var(--text-tertiary)" />
-                          {t('help.keyboardShortcuts')}
-                        </button>
-                        <a
-                          className="dmi no-underline"
-                          href={help.releases}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => setHelpMenu(false)}
-                        >
-                          <Icon name="gift" size={15} color="var(--text-tertiary)" />
-                          {t('help.whatsNew')}
-                          {help.version && (
-                            <span className="rounded-full bg-(--surface-active) px-[6px] font-mono text-[10px] font-medium leading-[16px] text-(--text-tertiary)">
-                              {help.version}
-                            </span>
-                          )}
-                        </a>
-                        <a className="dmi no-underline" href={help.support} onClick={() => setHelpMenu(false)}>
-                          <Icon name="life-buoy" size={15} color="var(--text-tertiary)" />
-                          {t('help.support')}
-                        </a>
-                      </div>
-                    </>
-                  )}
+                      </a>
+                    </MenuItem>
+                    <MenuItem asChild>
+                      <a className="dmi no-underline" href={help.support}>
+                        <Icon name="life-buoy" size={15} color="var(--text-tertiary)" />
+                        {t('help.support')}
+                      </a>
+                    </MenuItem>
+                  </DropdownMenu>
                 </div>
               </div>
             </aside>
@@ -1214,45 +1165,44 @@ function UserMenu({
   onSignOut: () => void
 }) {
   const t = useTranslations('Shell')
-  const [open, setOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setOpen(false))
   return (
-    <div className="relative">
-      <button
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="cursor-pointer border-0 bg-transparent p-0 leading-[0]"
-        title={t('actions.yourProfile')}
-      >
-        <Avatar src={display.picture} initials={display.initials} size={30} fontSize={11} />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div ref={menuRef} className="usermenu">
-            <div className="usermenu-head">
-              <Avatar src={display.picture} initials={display.initials} size={34} fontSize={12} />
-              <div className="min-w-0">
-                <div className="font-sans text-[13px] font-semibold leading-normal">{display.name}</div>
-                {display.email && <div className="mono text-[11px] text-(--text-tertiary)">{display.email}</div>}
-              </div>
-            </div>
-            <Link href={orgPath('/profile')} className="usermenu-item no-underline" onClick={() => setOpen(false)}>
-              <Icon name="user" size={15} color="var(--text-tertiary)" />
-              {t('actions.yourProfile')}
-            </Link>
-            <Link href={orgPath('/settings')} className="usermenu-item no-underline" onClick={() => setOpen(false)}>
-              <Icon name="settings" size={15} color="var(--text-tertiary)" />
-              {t('navigation.organizationSettings')}
-            </Link>
-            <button className="usermenu-item" onClick={onSignOut}>
-              <Icon name="log-out" size={15} color="var(--text-tertiary)" />
-              {t('actions.signOut')}
-            </button>
-          </div>
-        </>
-      )}
-    </div>
+    <DropdownMenu
+      ariaLabel={t('actions.yourProfile')}
+      className="usermenu"
+      trigger={
+        <button
+          className="cursor-pointer border-0 bg-transparent p-0 leading-[0]"
+          title={t('actions.yourProfile')}
+          aria-label={t('actions.yourProfile')}
+        >
+          <Avatar src={display.picture} initials={display.initials} size={30} fontSize={11} />
+        </button>
+      }
+    >
+      <div className="usermenu-head">
+        <Avatar src={display.picture} initials={display.initials} size={34} fontSize={12} />
+        <div className="min-w-0">
+          <div className="font-sans text-[13px] font-semibold leading-normal">{display.name}</div>
+          {display.email && <div className="mono text-[11px] text-(--text-tertiary)">{display.email}</div>}
+        </div>
+      </div>
+      <MenuItem asChild>
+        <Link href={orgPath('/profile')} className="usermenu-item no-underline">
+          <Icon name="user" size={15} color="var(--text-tertiary)" />
+          {t('actions.yourProfile')}
+        </Link>
+      </MenuItem>
+      <MenuItem asChild>
+        <Link href={orgPath('/settings')} className="usermenu-item no-underline">
+          <Icon name="settings" size={15} color="var(--text-tertiary)" />
+          {t('navigation.organizationSettings')}
+        </Link>
+      </MenuItem>
+      <MenuItem className="usermenu-item" onSelect={onSignOut}>
+        <Icon name="log-out" size={15} color="var(--text-tertiary)" />
+        {t('actions.signOut')}
+      </MenuItem>
+    </DropdownMenu>
   )
 }
 

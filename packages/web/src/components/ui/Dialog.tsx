@@ -66,8 +66,13 @@ export function Dialog({
   const [opener] = useState(() => {
     const held = typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)
     const host = held?.closest<HTMLElement>('[role="dialog"]')
+    // A menu item that opens a dialog is gone by the time it closes; its menu's trigger stands in.
+    const menu = held?.closest<HTMLElement>('[role="menu"][id]')
+    const trigger = menu ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) : null
     // `body` means nothing held focus: handing it "back" would only take it from whoever the caller focuses on close.
-    return held && held !== document.body ? [held, ...((host && openers.get(host)) ?? [])] : []
+    return held && held !== document.body
+      ? [held, ...(trigger ? [trigger] : []), ...((host && openers.get(host)) ?? [])]
+      : []
   })
   const state = useMemo(() => ({ node, titleId, busy, onClose }), [node, titleId, busy, onClose])
   useEffect(() => {

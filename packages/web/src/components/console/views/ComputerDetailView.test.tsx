@@ -144,7 +144,7 @@ describe('ComputerDetailView', () => {
     mocks.stopComputer.mockResolvedValue(stopped)
     const el = render(computer())
     openMenu(el)
-    const disable = button(el, 'Disable agents')
+    const disable = button(document.body, 'Disable agents')
     expect(disable).toHaveLength(1)
     expect(disable[0]!.getAttribute('role')).toBe('menuitem')
     await act(async () => disable[0]!.click())
@@ -168,7 +168,7 @@ describe('ComputerDetailView', () => {
     mocks.revokeComputer.mockResolvedValue(computer({ status: 'revoked' }))
     const el = render(computer())
     openMenu(el)
-    act(() => button(el, 'Revoke')[0]!.click())
+    act(() => button(document.body, 'Revoke')[0]!.click())
     expect(document.body.textContent).toContain('Revoke computer')
     const confirm = button(document.body, 'Revoke').at(-1)!
     await act(async () => confirm.click())
@@ -380,7 +380,7 @@ describe('ComputerDetailView', () => {
     expect(mocks.wakeComputer).toHaveBeenCalledWith('c1')
 
     openMenu(el)
-    act(() => button(el, 'Reset desktop')[0]!.click())
+    act(() => button(document.body, 'Reset desktop')[0]!.click())
     expect(mocks.resetComputer).not.toHaveBeenCalled()
     expect(document.body.textContent).toContain('deleting all files, browser profiles, and sign-ins')
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
@@ -393,8 +393,8 @@ describe('ComputerDetailView', () => {
     const own = render(computer())
     expect(own.querySelector('[data-pool-chip]')).toBeNull()
     openMenu(own)
-    expect(button(own, 'Sleep')).toHaveLength(0)
-    expect(button(own, 'Reset desktop')).toHaveLength(0)
+    expect(button(document.body, 'Sleep')).toHaveLength(0)
+    expect(button(document.body, 'Reset desktop')).toHaveLength(0)
     act(() => root.unmount())
     const session = render(
       computer({
@@ -407,7 +407,7 @@ describe('ComputerDetailView', () => {
     )
     expect(session.textContent).toContain('New for each session')
     openMenu(session)
-    expect([...session.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual([
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual([
       'Disable agents',
       'Revoke',
       'Delete'

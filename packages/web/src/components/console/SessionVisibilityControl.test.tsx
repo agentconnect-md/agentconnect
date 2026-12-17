@@ -102,10 +102,10 @@ describe('SessionVisibilityControl', () => {
     })
     const trigger = container.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!
     await act(async () => trigger.click())
-    expect(container.querySelector('[role="menu"]')).toBeTruthy()
+    expect(document.querySelector('[role="menu"]')).toBeTruthy()
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     await act(async () => void trigger.dispatchEvent(escape))
-    expect(container.querySelector('[role="menu"]')).toBeNull()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(escape.defaultPrevented).toBe(true)
   })
 
@@ -121,8 +121,8 @@ describe('SessionVisibilityControl', () => {
     const everyone = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Everyone')
     expect(everyone?.title).toBe('Everyone in your organization can see this session.')
     await act(async () => everyone?.click())
-    expect(container.textContent).toContain('Only you can see this session.')
-    const privateButton = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Private'))
+    expect(document.body.textContent).toContain('Only you can see this session.')
+    const privateButton = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Private'))
     await act(async () => privateButton?.click())
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(put).toHaveBeenCalledWith('acp-1', 'private')

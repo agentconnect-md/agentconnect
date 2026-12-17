@@ -444,7 +444,7 @@ describe('the artifact viewer on a session page (artifacts.md §11.2)', () => {
     nav.search = `artifact=${ARTIFACT}&artifactRevision=2&artifactPath=%2Fdocs.html`
     await open()
     await click('[data-testid="artifact-viewer"] button[aria-haspopup="menu"]')
-    const r1 = [...(container?.querySelectorAll('[role="menuitemradio"]') ?? [])].find((item) =>
+    const r1 = [...document.querySelectorAll('[role="menuitemradio"]')].find((item) =>
       item.textContent?.startsWith('Revision 1')
     ) as HTMLElement
     await act(async () => r1.click())

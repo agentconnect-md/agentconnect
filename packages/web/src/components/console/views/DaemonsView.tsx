@@ -34,7 +34,7 @@ import ProviderKeysSection from '../ProviderKeysSection'
 import { SectionHeader } from '../SectionHeader'
 import { useTranslations } from 'next-intl'
 import { isImeKey } from '@/lib/ime'
-import { useMenuKeys } from '@/lib/menu-keys'
+import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 
 export default function DaemonsView() {
   const t = useTranslations('Daemons')
@@ -218,8 +218,6 @@ function GroupCard({ group, daemons }: { group: MemberSetRow; daemons: DaemonRow
   const t = useTranslations('Daemons')
   const { orgPath, activeOrg } = useOrgs()
   const router = useRouter()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setMenuOpen(false))
   const s = status(groupFleetStatus(group, daemons))
   const members = daemons.filter((d) => group.memberDaemonIds.includes(d.daemonId))
   const serving = members.filter((d) => d.status === 'online').length
@@ -280,44 +278,25 @@ function GroupCard({ group, daemons }: { group: MemberSetRow; daemons: DaemonRow
       <Icon name="chevron-right" size={16} color="var(--text-tertiary)" className="desktop:hidden" />
       {/* Desktop-only like a daemon card's: below 769px the chevron leads to the group's page, which carries both. */}
       {activeOrg?.role === 'owner' && (
-        <span className="relative hidden flex-none justify-end desktop:flex" onClick={(e) => e.stopPropagation()}>
-          <button
-            className="iconbtn h-7 w-7"
-            aria-label={t('groupActions')}
-            title={t('groupActions')}
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((v) => !v)}
+        <span className="hidden flex-none justify-end desktop:flex" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenu
+            ariaLabel={t('groupActions')}
+            trigger={
+              <button className="iconbtn h-7 w-7" aria-label={t('groupActions')} title={t('groupActions')}>
+                <Icon name="ellipsis" size={16} />
+              </button>
+            }
           >
-            <Icon name="ellipsis" size={16} />
-          </button>
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-[49]" onClick={() => setMenuOpen(false)} />
-              <span ref={menuRef} className="dmenu top-8">
-                <button
-                  className="dmi"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    openModal('group', group)
-                  }}
-                >
-                  <Icon name="pencil" size={15} />
-                  {t('editGroup')}
-                </button>
-                <span className="dmsep" />
-                <button
-                  className="dmi danger"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    openModal('deleteGroup', group)
-                  }}
-                >
-                  <Icon name="trash" size={15} />
-                  {t('removeGroup')}
-                </button>
-              </span>
-            </>
-          )}
+            <MenuItem onSelect={() => openModal('group', group)}>
+              <Icon name="pencil" size={15} />
+              {t('editGroup')}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem danger onSelect={() => openModal('deleteGroup', group)}>
+              <Icon name="trash" size={15} />
+              {t('removeGroup')}
+            </MenuItem>
+          </DropdownMenu>
         </span>
       )}
     </div>
@@ -558,8 +537,6 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(m.name)
   const [saving, setSaving] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useMenuKeys(() => setMenuOpen(false))
 
   const s = status(presentedDaemonStatus(m))
   const online = m.status === 'online'
@@ -763,83 +740,44 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
       </div>
       {/* Hidden outright when the caller may do none of it — the CP refuses every item here without edit rights. */}
       <DaemonApprovalAction daemon={m} />
-      <div className={hasActions ? 'relative hidden flex-none desktop:block' : 'hidden'}>
-        <button
-          className="iconbtn h-7 w-7"
-          onClick={(e) => {
-            e.stopPropagation()
-            setMenuOpen((v) => !v)
-          }}
-          aria-expanded={menuOpen}
-          title={t('daemonActions')}
+      <div className={hasActions ? 'hidden flex-none desktop:block' : 'hidden'} onClick={(e) => e.stopPropagation()}>
+        <DropdownMenu
+          ariaLabel={t('daemonActions')}
+          trigger={
+            <button className="iconbtn h-7 w-7" aria-label={t('daemonActions')} title={t('daemonActions')}>
+              <Icon name="ellipsis" size={16} />
+            </button>
+          }
         >
-          <Icon name="ellipsis" size={16} />
-        </button>
-        {menuOpen && (
-          <>
-            <div
-              onClick={(e) => {
-                e.stopPropagation()
-                setMenuOpen(false)
-              }}
-              className="fixed inset-0 z-[45]"
-            />
-            <div ref={menuRef} className="dmenu" onClick={(e) => e.stopPropagation()}>
-              <DaemonApprovalAction daemon={m} menu />
-              {m.canEdit && (
-                <button
-                  className="dmi"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    beginEdit()
-                  }}
-                >
-                  <Icon name="pencil" size={15} />
-                  {t('rename')}
-                </button>
-              )}
-              {canRestart && (
-                <button
-                  className="dmi"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    openModal('restartDaemon', m)
-                  }}
-                >
+          <DaemonApprovalAction daemon={m} menu />
+          {m.canEdit && (
+            <MenuItem onSelect={beginEdit}>
+              <Icon name="pencil" size={15} />
+              {t('rename')}
+            </MenuItem>
+          )}
+          {canRestart && (
+            <MenuItem onSelect={() => openModal('restartDaemon', m)}>
+              <Icon name="refresh-cw" size={15} />
+              {t('restart')}
+            </MenuItem>
+          )}
+          {offline && !pending && m.canEdit && (
+            <>
+              {m.canIssueKey && (
+                <MenuItem onSelect={() => openModal('reconnectDaemon', m)}>
                   <Icon name="refresh-cw" size={15} />
-                  {t('restart')}
-                </button>
+                  {t('reconnect')}
+                </MenuItem>
               )}
-              {offline && !pending && m.canEdit && (
-                <>
-                  {m.canIssueKey && (
-                    <button
-                      className="dmi"
-                      onClick={() => {
-                        setMenuOpen(false)
-                        openModal('reconnectDaemon', m)
-                      }}
-                    >
-                      <Icon name="refresh-cw" size={15} />
-                      {t('reconnect')}
-                    </button>
-                  )}
-                  <div className="dmsep" />
-                  <button
-                    className="dmi danger"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      openModal('deleteDaemon', m)
-                    }}
-                  >
-                    <Icon name="trash" size={15} />
-                    {t('delete')}
-                  </button>
-                </>
-              )}
-            </div>
-          </>
-        )}
+              <MenuSeparator />
+              <MenuItem danger onSelect={() => openModal('deleteDaemon', m)}>
+                <Icon name="trash" size={15} />
+                {t('delete')}
+              </MenuItem>
+            </>
+          )}
+        </DropdownMenu>
       </div>
     </div>
   )
