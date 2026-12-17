@@ -132,6 +132,7 @@ export class LiveTranscriber implements AudioSink {
       const meeting = await tx.meeting.findUnique({ where: { id: chunk.meetingId } })
       if (!meeting) return false
       const now = clock.now()
+      // Counted before the replay check: a replayed chunk's call was still answered, and billed.
       await countTranscription(tx, meeting, 1, chunk.durationMs, now)
       if (!text) return false
       // A chunk replayed after a crash is stored once.

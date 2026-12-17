@@ -1,7 +1,10 @@
 // The transcription calls (google-meeting-service.md §7.2): OpenAI's `/audio/transcriptions` at MEETING_OPENAI_BASE_URL, the gateway where one is set.
 import { z } from 'zod'
 
-export const CALL_TIMEOUT_MS = 120_000
+/** A live chunk is ten seconds; its call should never take long. */
+export const LIVE_CALL_TIMEOUT_MS = 30_000
+/** A final piece is twenty minutes of audio, and diarizing it takes a while. */
+export const FINAL_CALL_TIMEOUT_MS = 10 * 60_000
 
 export class TranscribeError extends Error {
   constructor(
@@ -42,20 +45,16 @@ export interface TranscriptionClient {
   }): Promise<DiarizedSegment[]>
 }
 
-export function openAiTranscription(opts: {
-  baseUrl: string
-  fetch?: typeof fetch
-  timeoutMs?: number
-}): TranscriptionClient {
+export function openAiTranscription(opts: { baseUrl: string; fetch?: typeof fetch }): TranscriptionClient {
   const doFetch = opts.fetch ?? fetch
-  const call = async (key: string, form: FormData): Promise<unknown> => {
+  const call = async (key: string, form: FormData, timeoutMs: number): Promise<unknown> => {
     let res: Response
     try {
       res = await doFetch(`${opts.baseUrl}/audio/transcriptions`, {
         method: 'POST',
         headers: { authorization: `Bearer ${key}` },
         body: form,
-        signal: AbortSignal.timeout(opts.timeoutMs ?? CALL_TIMEOUT_MS)
+        signal: AbortSignal.timeout(timeoutMs)
       })
     } catch (error) {
       throw new TranscribeError(
@@ -81,7 +80,7 @@ export function openAiTranscription(opts: {
       form.set('file', file(audio), 'chunk.ogg')
       form.set('model', model)
       form.set('response_format', 'json')
-      const parsed = Text.safeParse(await call(key, form))
+      const parsed = Text.safeParse(await call(key, form, LIVE_CALL_TIMEOUT_MS))
       if (!parsed.success) throw new TranscribeError(200, 'transcription answered in an unknown shape')
       return parsed.data.text.trim()
     },
@@ -95,7 +94,7 @@ export function openAiTranscription(opts: {
         form.append('known_speaker_names[]', ref.name)
         form.append('known_speaker_references[]', `data:audio/ogg;base64,${ref.clip.toString('base64')}`)
       }
-      const parsed = Diarized.safeParse(await call(key, form))
+      const parsed = Diarized.safeParse(await call(key, form, FINAL_CALL_TIMEOUT_MS))
       if (!parsed.success) throw new TranscribeError(200, 'diarization answered in an unknown shape')
       return parsed.data.segments
     }

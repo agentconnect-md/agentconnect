@@ -16,6 +16,8 @@ export const FINAL_TRIES = 3
 export const PIECE_MS = 20 * 60_000
 /** Waits after the end before the pass starts, for the runner's last upload to complete. */
 export const SETTLE_MS = 30_000
+/** The live text stands only once the live pass has had time to finish the last chunks, retries included. */
+export const LIVE_SETTLE_MS = 5 * 60_000
 /** How long a failed pass waits before the next try. */
 export const RETRY_AFTER_MS = 2 * 60_000
 /** An attempt in the call whose file never arrived is given up on after this, as the open-upload sweep does. */
@@ -127,6 +129,8 @@ export class Finalizer {
       } catch (error) {
         this.failedAt.set(meeting.id, now)
         this.log('final-failed', { meeting: meeting.id, error: errorName(error) })
+        // The next try is minutes away; it asks for a key of its own.
+        await this.deps.transcription?.credentials.release(meeting.id)
       }
     }
     return ready
@@ -173,6 +177,13 @@ export class Finalizer {
         this.log('final-gave-up', { meeting: meeting.id, error: errorName(error) })
       }
     }
+    const standing = await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })
+    if (
+      transcription &&
+      standing.transcriptState !== 'final' &&
+      this.deps.clock.now().getTime() - meeting.endedAt!.getTime() < LIVE_SETTLE_MS
+    )
+      return false
     const done = await this.ready(meeting.id)
     await transcription?.credentials.release(meeting.id)
     return done

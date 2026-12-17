@@ -333,6 +333,8 @@ describe('the final pass (§7.2, §12.6)', () => {
       expect(await app.scheduler!.finalize()).toBe(0)
       t += RETRY_AFTER_MS
     }
+    // The live text stands only once the live pass has had its time.
+    expect(await app.scheduler!.finalize()).toBe(1)
     expect(openai.calls).toHaveLength(FINAL_TRIES)
     const row = await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })
     expect(row).toMatchObject({ transcriptState: 'live', finalizeAttempts: FINAL_TRIES, lastEventSeq: 3 })

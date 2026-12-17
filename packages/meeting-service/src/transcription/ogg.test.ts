@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { oggOpus } from '../../test/ogg-fixture.js'
+import { NO_GRANULE, oggOpus, opusHeaders, page, PRE_SKIP, rawPage, second as packets } from '../../test/ogg-fixture.js'
 import { cut, durationMs, oggCrc, OggError, pieces, readOggOpus } from './ogg.js'
 
 const second = (piece: Buffer, page: number): number => {
@@ -44,9 +44,40 @@ describe('cutting a recording (§7.2)', () => {
     ])
   })
 
-  it('ignores a page cut short at the end, and refuses what is not Ogg Opus', () => {
+  it('ignores a page cut short or junk at the end, and refuses what is not Ogg Opus', () => {
     const whole = oggOpus(5)
     expect(durationMs(readOggOpus(whole.subarray(0, whole.length - 10)))).toBe(4_000)
+    expect(durationMs(readOggOpus(Buffer.concat([whole, Buffer.alloc(64)])))).toBe(5_000)
     expect(() => readOggOpus(Buffer.from('not audio at all, not at all'))).toThrow(OggError)
+  })
+
+  it('computes the checksum Ogg specifies', () => {
+    // CRC-32 with polynomial 0x04c11db7, no reflection, zero start and no final XOR: POSIX cksum's check value, uninverted.
+    expect(oggCrc(Buffer.from('123456789'))).toBe(0x89a1897f)
+  })
+
+  it('never opens a piece on a continued packet, nor ends one without a granule', () => {
+    // Second 1 holds only the start of a 600-byte packet; second 2 continues it.
+    const big = Buffer.alloc(600, 7)
+    const ogg = readOggOpus(
+      Buffer.concat([
+        ...opusHeaders(),
+        page(0, BigInt(PRE_SKIP + 48_000), 2, packets(0)),
+        rawPage(0, NO_GRANULE, 3, [255, 255], big.subarray(0, 510)),
+        rawPage(
+          0x01,
+          BigInt(PRE_SKIP + 96_000),
+          4,
+          [90, ...packets(2).map((p) => p.length)],
+          Buffer.concat([big.subarray(510), ...packets(2)])
+        ),
+        page(0x04, BigInt(PRE_SKIP + 144_000), 5, packets(3))
+      ])
+    )
+    const late = readOggOpus(cut(ogg, 1_500, 3_000)!.data)
+    expect(late.audio.map((p) => p.headerType & 0x01)).toEqual([0, 1, 0])
+    const early = readOggOpus(cut(ogg, 0, 1_200)!.data)
+    expect(early.audio).toHaveLength(3)
+    expect(early.audio.at(-1)!.granule).not.toBe(NO_GRANULE)
   })
 })

@@ -46,11 +46,14 @@ export function oggCrc(page: Buffer): number {
   return crc
 }
 
-/** Reads the pages of one logical stream; a page cut short at the end, as a crashed recorder leaves, is ignored. */
+/** Reads the pages of one logical stream; a page cut short or junk at the end, as a crashed recorder leaves, is ignored. */
 export function readOggOpus(data: Buffer): OggOpus {
   const pages: Page[] = []
   for (let at = 0; at + 27 <= data.length;) {
-    if (data.readUInt32LE(at) !== CAPTURE || data[at + 4] !== 0) throw new OggError(`no page at byte ${at}`)
+    if (data.readUInt32LE(at) !== CAPTURE || data[at + 4] !== 0) {
+      if (pages.length === 0) throw new OggError('not an Ogg stream')
+      break
+    }
     const count = data[at + 26]!
     if (at + 27 + count > data.length) break
     let body = 0
@@ -104,8 +107,12 @@ export function cut(ogg: OggOpus, fromMs: number, toMs: number): OggPiece | null
   while (first > 0 && ogg.audio[first]!.headerType & CONTINUED) first--
   let last = first
   while (last + 1 < ogg.audio.length && ms(ogg.audio[last + 1]!.fromSample, ogg.preSkip) < toMs) last++
-  // A packet left open on the last page would be cut in half.
-  while (last + 1 < ogg.audio.length && ogg.audio[last + 1]!.headerType & CONTINUED) last++
+  // A packet left open on the last page would be cut in half, and the last page needs a granule to end on.
+  while (
+    last + 1 < ogg.audio.length &&
+    (ogg.audio[last + 1]!.headerType & CONTINUED || ogg.audio[last]!.granule === NO_GRANULE)
+  )
+    last++
   const base = ogg.audio[first]!.fromSample
   const pages = [...ogg.headers, ...ogg.audio.slice(first, last + 1)]
   const out = pages.map((page, i) => {

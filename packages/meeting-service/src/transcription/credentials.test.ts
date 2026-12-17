@@ -3,7 +3,7 @@ import { keyServerCredentials, staticCredentials } from './credentials.js'
 
 const payer = { meetingId: 'm-1', orgId: 'org-1', agentId: 'agent-1', sessionId: 'session-1' }
 
-function keyServer(answers: { issue?: () => Response } = {}) {
+function keyServer(answers: { issue?: () => Response | Promise<Response> } = {}) {
   let t = 1_000_000
   const requests: { path: string; auth: string | null; body: Record<string, unknown> }[] = []
   let n = 0
@@ -24,7 +24,8 @@ function keyServer(answers: { issue?: () => Response } = {}) {
     ttlSec: 600,
     clock: { now: () => new Date(t) },
     fetch,
-    readFile: () => 'service-token\n'
+    readFile: () => 'service-token\n',
+    retireAfterMs: 1
   })
   return { credentials, requests, advance: (ms: number) => (t += ms) }
 }
@@ -48,7 +49,8 @@ describe('the key server credential (§7.2)', () => {
     await credentials.keyFor(payer)
     advance(300_000)
     expect(await credentials.keyFor(payer)).toBe('key-2')
-    await new Promise((resolve) => setImmediate(resolve))
+    // The replaced key is revoked once calls already sent with it have had their time.
+    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(requests.filter((r) => r.path === '/v1/revoke-key').map((r) => r.body)).toEqual([{ keyId: 'kid-1' }])
     await credentials.release('m-1')
     expect(requests.filter((r) => r.path === '/v1/revoke-key').map((r) => r.body)).toEqual([
@@ -74,6 +76,21 @@ describe('the key server credential (§7.2)', () => {
     await expect(server.credentials.keyFor(payer)).rejects.toThrow('HTTP 503 unavailable')
     const greedy = keyServer({ issue: () => Response.json({ keyId: 'k', key: 'k', expiresInSeconds: 9_999 }) })
     await expect(greedy.credentials.keyFor(payer)).rejects.toThrow('grant refused')
+  })
+
+  it('revokes a key whose issue lands after the process stopped, and issues nothing more', async () => {
+    let land: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (land = resolve))
+    const slow = keyServer({
+      issue: () => gate.then(() => Response.json({ keyId: 'late', key: 'late-key', expiresInSeconds: 600 }))
+    })
+    const asked = slow.credentials.keyFor(payer)
+    const closing = slow.credentials.close()
+    land()
+    await closing
+    await expect(asked).rejects.toThrow('closed')
+    expect(slow.requests.filter((r) => r.path === '/v1/revoke-key').map((r) => r.body)).toEqual([{ keyId: 'late' }])
+    await expect(slow.credentials.keyFor(payer)).rejects.toThrow('closed')
   })
 
   it('reads the static key from its file and never revokes it', async () => {

@@ -11,6 +11,8 @@ import {
 import type { Clock } from '../clock.js'
 
 const REQUEST_TIMEOUT_MS = 10_000
+/** A replaced key is revoked once the calls already sent with it have had their time. */
+export const RETIRE_AFTER_MS = 12 * 60_000
 /** A static key file is read again after this long, so a rotated Secret is picked up. */
 const STATIC_REREAD_MS = 60_000
 
@@ -70,6 +72,8 @@ export interface KeyServerOptions {
   clock: Clock
   fetch?: typeof fetch
   readFile?: (path: string) => string
+  /** How long a replaced key stays valid for calls already sent with it. */
+  retireAfterMs?: number
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -79,6 +83,9 @@ export function keyServerCredentials(opts: KeyServerOptions): Credentials {
   const readFile = opts.readFile ?? ((p: string) => readFileSync(p, 'utf8'))
   const grants = new Map<string, Grant>()
   const pending = new Map<string, Promise<Grant>>()
+  // Replaced keys wait out calls already in flight with them before they are revoked.
+  const retiring = new Map<Grant, NodeJS.Timeout>()
+  let closed = false
   const now = (): number => opts.clock.now().getTime()
 
   const post = async (path: string, body: unknown): Promise<unknown> => {
@@ -144,8 +151,18 @@ export function keyServerCredentials(opts: KeyServerOptions): Credentials {
     }
   }
 
+  const retire = (grant: Grant): void => {
+    const timer = setTimeout(() => {
+      retiring.delete(grant)
+      void revoke(grant)
+    }, opts.retireAfterMs ?? RETIRE_AFTER_MS)
+    timer.unref()
+    retiring.set(grant, timer)
+  }
+
   return {
     async keyFor(payer) {
+      if (closed) throw new CredentialError('credentials closed')
       const held = grants.get(payer.meetingId)
       if (held && (held.refreshAt === undefined || now() < held.refreshAt)) {
         held.usedAt = now()
@@ -158,10 +175,15 @@ export function keyServerCredentials(opts: KeyServerOptions): Credentials {
       }
       try {
         const grant = await next
+        // A key issued while the process stopped is revoked at once.
+        if (closed) {
+          await revoke(grant)
+          throw new CredentialError('credentials closed')
+        }
         const old = grants.get(payer.meetingId)
         if (old !== grant) {
           grants.set(payer.meetingId, grant)
-          if (old) void revoke(old)
+          if (old) retire(old)
         }
         return grant.key
       } catch (error) {
@@ -171,6 +193,8 @@ export function keyServerCredentials(opts: KeyServerOptions): Credentials {
       }
     },
     async release(meetingId) {
+      // An issue in flight lands first, so its key is the one revoked.
+      await pending.get(meetingId)?.catch(() => undefined)
       const grant = grants.get(meetingId)
       if (!grant) return
       grants.delete(meetingId)
@@ -178,9 +202,13 @@ export function keyServerCredentials(opts: KeyServerOptions): Credentials {
     },
     held: () => new Map([...grants].map(([id, grant]) => [id, grant.usedAt])),
     async close() {
-      const all = [...grants.values()]
+      closed = true
+      const all = [...grants.values(), ...retiring.keys()]
+      for (const timer of retiring.values()) clearTimeout(timer)
+      retiring.clear()
       grants.clear()
       await Promise.all(all.map(revoke))
+      await Promise.allSettled(pending.values())
     }
   }
 }

@@ -86,26 +86,29 @@ export class EventSender {
       results = new Map()
     }
     let delivered = 0
+    const answeredAt = clock.now()
+    // Only a row still pending is changed: another leader may have settled it meanwhile, and delivery is at least once.
     for (const row of due) {
       const result = results.get(row.id)
+      const pending = { id: row.id, deliveredAt: null, droppedReason: null }
       if (result?.status === 'delivered') {
         delivered++
-        await prisma.eventOutbox.update({
-          where: { id: row.id },
-          data: { deliveredAt: now, attempts: { increment: 1 } }
+        await prisma.eventOutbox.updateMany({
+          where: pending,
+          data: { deliveredAt: answeredAt, attempts: { increment: 1 } }
         })
       } else if (result?.status === 'rejected') {
         this.log('event-rejected', { meeting: row.meeting_id, seq: row.seq, code: result.code ?? 'rejected' })
-        await prisma.eventOutbox.update({
-          where: { id: row.id },
+        await prisma.eventOutbox.updateMany({
+          where: pending,
           data: { droppedReason: result.code ?? 'rejected', attempts: { increment: 1 } }
         })
       } else {
-        await prisma.eventOutbox.update({
-          where: { id: row.id },
+        await prisma.eventOutbox.updateMany({
+          where: pending,
           data: {
             attempts: row.attempts + 1,
-            nextAttemptAt: new Date(now.getTime() + outboxBackoffMs(row.attempts + 1))
+            nextAttemptAt: new Date(answeredAt.getTime() + outboxBackoffMs(row.attempts + 1))
           }
         })
       }
