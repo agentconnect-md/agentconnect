@@ -91,16 +91,19 @@ async function boot(opts: { features: readonly string[]; credential: boolean; sp
 }
 
 describe('meeting tools in a running daemon', () => {
-  it("lists them once the CP serves meetings, the spec has them and the organization's OpenAI key resolves", async () => {
+  it('lists them to the first session after a start, before the OpenAI key check answers, and asks for the key', async () => {
     const { daemon, d, names, requestProviderCredentials } = await boot({
       features: [MEETINGS_FEATURE],
       credential: true,
       spec: SPEC
     })
     try {
-      expect(names()).toEqual([])
-      await vi.waitFor(() => expect(names()).toEqual(MEETING_NAMES))
-      expect(requestProviderCredentials).toHaveBeenCalledWith({ agentId: 'bot-a', provider: 'openai' })
+      expect(names()).toEqual(MEETING_NAMES)
+      await vi.waitFor(() =>
+        expect(requestProviderCredentials).toHaveBeenCalledWith({ agentId: 'bot-a', provider: 'openai' })
+      )
+      await d.meetings.credential('bot-a')
+      expect(names()).toEqual(MEETING_NAMES)
       expect(names(checkCoordinate('7'))).toEqual([])
       expect(names(notesCoordinate('run-1'))).toEqual([])
     } finally {

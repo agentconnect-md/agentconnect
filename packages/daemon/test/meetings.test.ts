@@ -5,9 +5,10 @@ import type { AgentMeetingsSpec, ComputerChannelGrantRequest } from '@agentconne
 import { NOBODY, type ReadAsker, type TurnAskers } from '../src/assistant/place-access.js'
 import { ComputerChannel, ComputerChannelError, type ComputerTarget } from '../src/computer/data-plane.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
-import { JOIN_MEETING_ARGS, meetingToolsFor } from '../src/mcp/ops/meetings.js'
+import { JOIN_MEETING_ARGS, joinMeeting, meetingToolsFor } from '../src/mcp/ops/meetings.js'
 import { parseArgs } from '../src/mcp/ops/args.js'
 import {
+  MEETING_CREDENTIAL_TTL_MS,
   Meetings,
   meetingChatLine,
   meetingNotesNotice,
@@ -171,13 +172,38 @@ describe('meeting tool gating', () => {
     expect(h.meetings.offered(AGENT)).toBe(false)
     const unset = await harness({ spec: undefined })
     expect(unset.meetings.offered(AGENT)).toBe(false)
-    // The credential is asked in the background; the tools appear once it resolves.
-    const fresh = await harness()
-    expect(fresh.meetings.offered(AGENT)).toBe(false)
-    await vi.waitFor(() => expect(fresh.meetings.offered(AGENT)).toBe(true))
+    const present = await harness()
+    expect(await present.meetings.credential(AGENT)).toBe(true)
+    expect(present.meetings.offered(AGENT)).toBe(true)
     const none = await harness({ credential: false })
     expect(await none.meetings.credential(AGENT)).toBe(false)
     expect(none.meetings.offered(AGENT)).toBe(false)
+  })
+
+  it('lists them before the first credential check answers, and starts that check', async () => {
+    let asked = 0
+    let answer: (present: boolean) => void = () => undefined
+    const h = await harness({
+      credential: () => {
+        asked += 1
+        return new Promise<boolean>((resolve) => (answer = resolve))
+      }
+    })
+    expect(h.meetings.offered(AGENT)).toBe(true)
+    expect(asked).toBe(1)
+    answer(false)
+    await vi.waitFor(() => expect(h.meetings.offered(AGENT)).toBe(false))
+  })
+
+  it('refreshes a stale answer in the background and keeps it meanwhile', async () => {
+    const clock = { now: 1_000_000 }
+    let asked = 0
+    const h = await harness({ clock, credential: async () => (asked += 1) === 1 })
+    expect(await h.meetings.credential(AGENT)).toBe(true)
+    clock.now += MEETING_CREDENTIAL_TTL_MS + 1
+    expect(h.meetings.offered(AGENT)).toBe(true)
+    expect(asked).toBe(2)
+    await vi.waitFor(() => expect(h.meetings.offered(AGENT)).toBe(false))
   })
 
   it('keeps the last answer when the credential cannot be asked', async () => {
@@ -281,7 +307,13 @@ describe('joinMeeting', () => {
 
   it('refuses without a credential, and from the daemon location', async () => {
     const h = await harness({ credential: false })
-    expect(await h.meetings.join(request())).toMatchObject({ state: 'failed', reason: 'no_credential' })
+    // Offered on a cold cache, so the join's own check is what refuses.
+    expect(h.meetings.offered(AGENT)).toBe(true)
+    expect(await h.meetings.join(request())).toMatchObject({
+      state: 'failed',
+      reason: 'no_credential',
+      message: expect.stringContaining('Meetings need an OpenAI key to transcribe')
+    })
     expect(await h.store.meetings.live()).toEqual([])
     const daemon = await harness({ spec: { ...SPEC, location: { kind: 'daemon' } } })
     expect(await daemon.meetings.join(request())).toMatchObject({ state: 'failed', reason: 'unsupported' })
@@ -656,6 +688,14 @@ describe('the session side', () => {
     expect(port.offered(ctx())).toBe(true)
     expect(port.offered(ctx(checkCoordinate('d-1')))).toBe(false)
     expect(port.offered(ctx(notesCoordinate('run-1')))).toBe(false)
+  })
+
+  it('answers a join after the credential was found absent with the key message, not as unavailable', async () => {
+    const { h, port } = await tools({ people: [ALICE], nobody: false }, [], { credential: false })
+    expect(h.meetings.offered(AGENT)).toBe(false)
+    expect(await joinMeeting(ctx(), { url: 'https://meet.google.com/abc-defg-hij' }, { meetings: port })).toMatchObject(
+      { state: 'failed', reason: 'no_credential', message: expect.stringContaining('Meetings need an OpenAI key') }
+    )
   })
 
   it('compares askers by person', () => {
