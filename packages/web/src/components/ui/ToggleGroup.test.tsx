@@ -93,3 +93,11 @@ it('keeps a single choice chosen when its item is pressed again', () => {
   act(() => items()[1]!.click())
   expect(onChange).toHaveBeenCalledWith('browser')
 })
+
+it('requires a single group to be controlled', () => {
+  // @ts-expect-error a single group needs `value`: Radix would clear an uncontrolled choice.
+  void (<ToggleGroup type="single" aria-label="View" defaultValue="desktop" />)
+  // @ts-expect-error a single group needs `value` even with no `defaultValue`.
+  void (<ToggleGroup type="single" aria-label="View" />)
+  void (<ToggleGroup type="multiple" aria-label="Platforms" defaultValue={['slack']} />)
+})
