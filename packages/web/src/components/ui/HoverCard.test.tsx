@@ -45,6 +45,7 @@ it('opens after a dwell, describes its trigger, and closes when the pointer leav
   expect(tip()?.textContent).toBe('details')
   expect(trigger().getAttribute('aria-describedby')).toBe(tip()!.id)
   expect(tip()!.closest<HTMLElement>('[data-radix-popper-content-wrapper]')?.style.position).toBe('fixed')
+  expect(tip()!.style.maxHeight).toBe('var(--radix-popover-content-available-height)')
   mouse(trigger(), 'mouseout')
   expect(tip()).toBeNull()
 })
@@ -57,6 +58,8 @@ it('keeps an interactive card open while the pointer crosses onto it', () => {
   mouse(tip()!, 'mouseover')
   act(() => vi.advanceTimersByTime(500))
   expect(tip()).not.toBeNull()
+  // A long card scrolls rather than running off the viewport.
+  expect(tip()!.className).toContain('overflow-y-auto')
   mouse(tip()!, 'mouseout')
   act(() => vi.advanceTimersByTime(150))
   expect(tip()).toBeNull()

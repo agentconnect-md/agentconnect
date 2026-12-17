@@ -56,14 +56,19 @@ export function useHoverCard({
             sideOffset={6}
             collisionPadding={8}
             hideWhenDetached
-            style={{ width, maxWidth: 'calc(100vw - 16px)' }}
+            // Capped to the room Radix measured; an interactive card scrolls so its links stay reachable.
+            style={{
+              width,
+              maxWidth: 'calc(100vw - 16px)',
+              maxHeight: 'var(--radix-popover-content-available-height)'
+            }}
             // A hint never takes focus, and gives none back.
             onOpenAutoFocus={(event) => event.preventDefault()}
             onCloseAutoFocus={(event) => event.preventDefault()}
             // Escape closes the card alone, not the dialog it sits in.
             onEscapeKeyDown={(event) => event.stopPropagation()}
             {...(interactive ? { onMouseEnter: () => clearTimeout(timer.current), onMouseLeave: leave } : {})}
-            className={`${interactive ? '' : 'pointer-events-none '}z-[1100] block overflow-hidden rounded-md border border-(--border-default) bg-(--surface-card) px-[11px] py-[9px] text-left shadow-(--shadow-lg) outline-none`}
+            className={`${interactive ? 'overflow-y-auto' : 'pointer-events-none overflow-hidden'} z-[1100] block rounded-md border border-(--border-default) bg-(--surface-card) px-[11px] py-[9px] text-left shadow-(--shadow-lg) outline-none`}
           >
             {content}
           </Popover.Content>
