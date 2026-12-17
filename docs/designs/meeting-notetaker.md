@@ -16,7 +16,8 @@
 >   audience and the recording on a notes revision (D5, D9, §6).
 >
 > Still in force: the join findings of §2, the join module of `packages/meeting`, the
-> `meetings` switch (§8.1), the two leave rules (alone for 2 minutes, silent for 10) with new
+> `meetings` switch (§8.1, except that turning it off no longer ends a meeting in progress), the
+> two leave rules (alone for 2 minutes, silent for 10) with new
 > readers, and the calendar invite (§7), which now calls the service.
 
 **Status:** Approved, being built behind the `meetings` feature switch (§8.1). Product decisions
