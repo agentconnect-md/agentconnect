@@ -338,6 +338,9 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       a view, a browser tab or a category. Its items become `role="radio"` with
       `aria-checked`, and pressing the chosen item again keeps it chosen. Use a
       value other than `''` for an "All" item.
+    - A single group is always controlled: it takes `value` and never
+      `defaultValue`, because Radix clears an uncontrolled choice before the
+      wrapper can keep it. The props type enforces this.
     - Name the group with `aria-label` or `aria-labelledby`, and style each
       `ToggleItem` with `className`.
     - Choice cards stay a `RadioGroup` (rule 19), and a pill bar stays
