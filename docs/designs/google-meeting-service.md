@@ -1,7 +1,7 @@
 # Google Meeting: a Standalone Meeting Service
 
 **Status:** Draft under review, not built. The decisions of §21 were made by the owner on
-2026-12-17. One question is open, raised in review (§22), and §22 also lists what is decided later. Parts that milestone 1 (§20) must
+2026-12-17. No question is open; §22 lists what is decided later. Parts that milestone 1 (§20) must
 prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -21,6 +21,13 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 (the feedback lane the event wake is shaped like, §8.3),
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
+
+**Changes in the eighth revision** (2026-12-17, the owner's answer to the question raised in
+review):
+
+- When the Control Plane grants a join it asks the key server's `OrgStanding` once, and a
+  suspended organization's join is refused. This is not a credit check, and nothing is asked
+  again afterwards (§9.1, decision 15).
 
 **Changes in the seventh revision** (2026-12-17, the owner's answers to the last four questions):
 
@@ -611,13 +618,13 @@ call is the gateway's rule, and the bot records and transcribes to the end.
   3. read the usage out of a transcription response and record it with the organization,
      agent and session of the credential, as for any other call;
   4. price `MEETING_TRANSCRIBE_MODEL` and `MEETING_DIARIZE_MODEL` on that endpoint.
-- **A join is not asked about the organization's standing.** [key-server.md](key-server.md)
-  §2.3 has the Control Plane ask `OrgStanding` before every start of Cloud compute, because
-  compute that makes no model call is invisible to the gateway. A join starts a browser before
-  any transcription credential is asked for, and by the owner's decisions it makes no credit
-  check, so a suspended organization can still hold browsers of the shared pool, for up to
-  4 hours each, recording without transcription. Whether the join grant should ask is open
-  (§22, Q1).
+- **A join asks about the organization's standing, in the Control Plane.** A join starts a
+  browser before any transcription credential is asked for, and compute that makes no model
+  call is invisible to the gateway. So the join grant is one of the starts of Cloud compute
+  before which the Control Plane asks `OrgStanding` ([key-server.md](key-server.md) §2.3), once,
+  and a suspended organization's join is refused (§9.1). It reads a verdict and no balance: the
+  meeting service still makes no credit check, nothing is asked during a call, and a call
+  already in progress runs to its end whatever happens to the organization's credits.
 - **The link is the condition for turning the feature on.** `MEETINGS_ENABLED` is on for a
   Cloud deployment only where the service is configured with the key server and the four
   points above are in place. Until then only the test deployment runs it, on the static key of
@@ -853,18 +860,27 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
                       { ok: false, code, message }
 ```
 
-| Refusal `code` | When                                                                                       |
-| -------------- | ------------------------------------------------------------------------------------------ |
-| `not_enabled`  | A `join` grant when the deployment, the organization or the agent has the integration off. |
-| `no_requester` | A `join` grant for a turn with no person.                                                  |
-| `unavailable`  | The Control Plane could not decide.                                                        |
+| Refusal `code`         | When                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `not_enabled`          | A `join` grant when the deployment, the organization or the agent has the integration off, or the agent no longer exists. |
+| `org_suspended`        | A `join` grant when the key server's `OrgStanding` refuses the organization; `message` is the key server's own.           |
+| `standing_unavailable` | A `join` grant when the key server could not say; the Control Plane fails closed.                                         |
+| `no_requester`         | A `join` grant for a turn with no person.                                                                                 |
+| `unavailable`          | The Control Plane could not decide.                                                                                       |
 
 - The Control Plane answers `meeting/grant` only to a daemon that serves the agent, as it does
   for `computer-channel/grant`, since the owner rule rests on the session that daemon names.
-- A `join` grant is where standing is checked, once: the agent exists, and the deployment, the
-  organization and the agent have the integration on. This is the check made at join time; the
-  service asks nothing more, and no change is told to it afterwards (§14). A `use` grant checks
-  only that the daemon serves the agent.
+- A `join` grant is where standing is checked, once, by the Control Plane: the agent still
+  exists; the deployment, the organization and the agent have the integration on; and the
+  organization is not suspended. Nothing is polled afterwards, and no change is told to the
+  service (§14). A `use` grant checks only that the daemon serves the agent.
+- **The suspension check is `OrgStanding`,** asked as [key-server.md](key-server.md) §2.3
+  defines it for every other start of Cloud compute, with the same answers: `allowed` lets the
+  grant through; `org_suspended` refuses it with the key server's message unchanged; no answer
+  fails closed; a key server without the route allows; an answer stands for 30 seconds per
+  organization. A deployment with no key server asks nothing. It is not a check of the credit
+  balance: what suspends an organization is the key server's own rule, and neither the Control
+  Plane nor the meeting service reads a balance.
 - The requester is the invoker's member id, or their platform identity when no member account
   is linked.
 
@@ -1468,7 +1484,7 @@ sequenceDiagram
     participant R as Runner
     A->>D: joinMeeting(url)
     D->>C: meeting/grant scope join
-    C->>C: agent exists, integration and agent switch on, sign the routing ticket
+    C->>C: agent exists, integration on, organization not suspended, sign the routing ticket
     C-->>D: token
     D->>S: tools/call joinMeeting
     S->>S: place: account, slot, ticket (one transaction)
@@ -1633,6 +1649,7 @@ sequenceDiagram
 
 | Failure                                  | What happens                                                                                                                                                              |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The organization is suspended            | The join grant is refused as `org_suspended` with the key server's message, and the tool returns it. Nothing is placed. A scheduled invite gets a refusal turn.           |
 | The pool is full                         | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                  |
 | No free account                          | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                              |
 | An account fails to sign in              | The attempt fails, the account is `unhealthy` and an alert is raised; the meeting is tried once with the next account in a new slot, and otherwise fails as `no_account`. |
@@ -1690,7 +1707,8 @@ without the email integration has no such entry.
   transcribed (`meeting_usage`), for operators to read. What an organization pays for is the
   transcription, billed by the deployment's AI gateway once it serves transcription (§7.2). The
   meeting service checks no credits.
-- **One limit.** A full pool answers `busy`.
+- **Two limits.** A full pool answers `busy`, and a suspended organization's join is refused
+  by the Control Plane (§9.1). Neither is a credit check.
 - **Turning it off.** Turning the integration off for an organization or an agent refuses new
   joins: `joinMeeting` is no longer offered. A meeting already in progress is not ended; it runs
   to its end by its own leave rules. The session that started it keeps `leaveMeeting`,
@@ -1719,7 +1737,7 @@ The rules join [high-availability.md](high-availability.md) with milestone 2.
 | `meeting-idp`             | New sign-ins fail and their meetings fail as `no_account` once every account has failed; live meetings are unaffected, but a crashed browser cannot rejoin.                                       |
 | The service's database    | As all of `meeting-api`, plus runners buffer.                                                                                                                                                     |
 | The Control Plane         | No new join, and after five minutes no tool call, since a token cannot be renewed. Live meetings go on and end by the runner's rules, up to the 4-hour cap; events are delivered when it is back. |
-| The key server or gateway | Joins are unaffected. Live transcription is skipped and the final pass retried (§12.8).                                                                                                           |
+| The key server or gateway | A join grant fails closed while the key server cannot say whether the organization is suspended (§9.1). Live transcription is skipped and the final pass retried (§12.8).                         |
 | The object store          | The service answers uploads with 503 and runners keep recording to the pod's disk and retry; a pod whose disk fills ends its meetings as `failed`. Downloads fail.                                |
 | The sandbox controller    | No pod can be claimed or released; meetings on pods that exist go on.                                                                                                                             |
 
@@ -1851,7 +1869,8 @@ Plane's suite does):
 **On the daemon and the Control Plane:** the grant and its refusals, and that it answers only a
 daemon serving the agent; the relay route's three answers; the event frame, its deduplication
 and its feature gate, and the daemon's wake bound per ticket and kind, with `ready` delivered
-after many mentions; a grant refused for a deleted agent; the invite scheduler against a fake service, including
+after many mentions; a grant refused for a deleted agent, and for a suspended organization, with the key
+server's message unchanged, failing closed with no answer and allowing with no route; the invite scheduler against a fake service, including
 `already_joined` and a moved event.
 
 **Milestone 1, on live Meet**, before the rest is built: the checks of §20.
@@ -1957,8 +1976,11 @@ All made by the owner.
 14. **The Control Plane keeps no row per meeting**, and no table for revocations or deletions
     either. Meeting records, the session to route to, usage and state live in the meeting
     service only (§9.3, §10.2).
-15. **Standing is checked once, at join time:** the agent exists and the integration is on.
-    There is no periodic poll, no reconcile and no deletion propagation (§9.1, §9.3).
+15. **Standing is checked once, at join time, by the Control Plane:** the agent still exists,
+    the integration is on, and the organization is not suspended, which it asks the key
+    server's `OrgStanding`. Nothing is polled afterwards, and there is no reconcile and no
+    deletion propagation. The check is in the Control Plane, not the meeting service, and it is
+    not a credit check (§9.1, §9.3).
 16. **Turning the integration off does not end a meeting in progress.** It runs to its end;
     only `joinMeeting` goes away. The session that started a meeting keeps `leaveMeeting`,
     `getMeeting`, `readTranscript`, `getRecording` and `sendChat` for meetings that already
@@ -1985,16 +2007,10 @@ All made by the owner.
 23. **Phase 1 records audio only; recording the screen is phase 2.** This changes the first
     request, which asked for both (§7.1).
 
-## 22. Open question, and what is decided later
+## 22. Decided later
 
-**One question is open.** It was raised in review of the seventh revision and the owner has not
-seen it yet.
-
-| #   | Question                                                                                                                                                                                                                                                           | Recommendation                                                                                                                                                                                                                                                                                                                                                                              |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Q1  | Should the Control Plane ask the key server's `OrgStanding` when it grants a join, on a deployment that has a key server? [key-server.md](key-server.md) §2.3 asks it before every start of Cloud compute; a join starts a browser, and today nothing asks (§7.2). | Yes. It is a step of the Control Plane's grant, with the answers and the fail-closed rule §2.3 already defines, so the meeting service still checks no credits, keeps no row and ends no meeting in progress. It bears on the owner's decisions 8 and 15, which is why the text above is unchanged until the owner answers. Without it a suspended organization can occupy the shared pool. |
-
-**Decided later**, and not needed by phase 1's service:
+No question is open. One thing is left for a later decision, and phase 1's service does not
+need it:
 
 - **How a meeting's artifact is organised:** its layout, its folder, and whether the notes and
   the recording are one artifact or two. What is fixed already is §7.3: a recording published
