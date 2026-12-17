@@ -4,9 +4,9 @@ ARG RUNTIME_SANDBOX_BASE=ghcr.io/agentconnect-md/runtime-sandbox:base-20261121-0
 ARG RUNTIME_SANDBOX_FULL_BASE=ghcr.io/agentconnect-md/runtime-sandbox-full:base-20261121-055758@sha256:6995a86217fe14745214f233ef496e0f4b3e52bf22db078bed75ae9986a33bc6
 
 ARG AGENT_BROWSER_VERSION=0.45.1
-ARG CLAUDE_ACP_VERSION=0.118.0
-ARG CODEX_ACP_VERSION=2.16.0-agentconnect.1
-ARG DEEPSEEK_HARNESS_ACP_VERSION=0.4.43
+ARG CLAUDE_ACP_VERSION=0.118.1
+ARG CODEX_ACP_VERSION=2.16.1-agentconnect.1
+ARG DEEPSEEK_HARNESS_ACP_VERSION=0.4.44
 ARG OPENCODE_VERSION=2.2.7
 
 # Release builds install applications over stable system bases, then add daemon-versioned helpers.
