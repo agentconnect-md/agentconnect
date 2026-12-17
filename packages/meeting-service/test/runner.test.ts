@@ -132,7 +132,10 @@ beforeEach(async () => {
   app = await buildApp({
     config,
     prisma,
-    review: async (token) => tokens[token] ?? null,
+    review: async (token) => {
+      if (token === 'outage-token') throw new Error('the API server is unreachable')
+      return tokens[token] ?? null
+    },
     objectStore: store,
     audio: { accept: async (chunk) => void chunks.push(chunk) }
   })
@@ -169,6 +172,16 @@ describe('the runner connection (§9.4)', () => {
     expect(await runner.closedWith()).toBe(4422)
     const row = await prisma.podSlot.findUniqueOrThrow({ where: { podId_slot: { podId, slot: 0 } } })
     expect(row.runnerAck).toBe(0n)
+  })
+
+  it('asks a runner to dial again, and an upload to retry, when the token review itself fails', async () => {
+    expect(await (await Runner.open('outage-token')).closedWith()).toBe(1013)
+    const put = await fetch(`${base}/v1/runner/attempts/${crypto.randomUUID()}/files/audio/parts/1`, {
+      method: 'PUT',
+      headers: { authorization: 'Bearer outage-token', 'content-type': 'application/octet-stream' },
+      body: Buffer.from('x')
+    })
+    expect(put.status).toBe(503)
   })
 
   it('records the slot, readies the pod once every slot connected, and acknowledges', async () => {

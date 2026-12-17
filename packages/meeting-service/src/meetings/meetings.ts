@@ -40,6 +40,10 @@ const isUniqueViolation = (error: unknown): boolean =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
 const rawUnique = (error: unknown): boolean => /23505|unique/i.test(error instanceof Error ? error.message : '')
 
+/** When the runner says a move happened, kept between the attempt's placement and now against clock skew. */
+const reportedAt = (at: number | undefined, from: Date, now: Date): Date =>
+  at === undefined ? now : new Date(Math.min(now.getTime(), Math.max(from.getTime(), at)))
+
 export class Meetings {
   constructor(
     private readonly prisma: PrismaClient,
@@ -180,6 +184,8 @@ export class Meetings {
         report = { ...report, state: 'ended', reason: attempt.leaveReason as AttemptReason }
       const now = this.clock.now()
       await this.moveAttempt(tx, attempt, report, now)
+      if (report.state === 'in_call' && !attempt.inCallAt && attempt.meeting.admittedAt)
+        await this.placeRejoin(tx, attempt, attempt.meeting.admittedAt, reportedAt(report.at, attempt.createdAt, now))
       const meeting = attempt.meeting
       if (meeting.currentAttemptId !== attempt.id) return null
       const next = step(
@@ -408,6 +414,23 @@ export class Meetings {
       })
     }
     return next.id
+  }
+
+  /** A rejoin's files and audio count from when it got back in, so its offset and the gap before it end there (§5.5). */
+  private async placeRejoin(
+    tx: Prisma.TransactionClient,
+    attempt: MeetingAttempt,
+    admittedAt: Date,
+    now: Date
+  ): Promise<void> {
+    const offset = Math.max(0, now.getTime() - admittedAt.getTime())
+    await tx.meetingAttempt.update({ where: { id: attempt.id }, data: { clockOffsetMs: offset } })
+    const gap = await tx.transcriptSegment.findFirst({
+      where: { meetingId: attempt.meetingId, version: 'live', kind: 'gap' },
+      orderBy: { seq: 'desc' }
+    })
+    if (gap && gap.endMs <= offset)
+      await tx.transcriptSegment.update({ where: { id: gap.id }, data: { endMs: offset } })
   }
 
   /** `leaveMeeting` or the operator: marks the attempt to leave and tells its runner; a meeting not admitted yet fails as `left` (§11). */

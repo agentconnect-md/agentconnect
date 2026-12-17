@@ -315,6 +315,45 @@ describe('lost pods and slots (§5.3, §5.5)', () => {
     expect(cluster.claims.has(claimName(pod))).toBe(false)
   })
 
+  it('places a rejoin on the meeting clock from when it got back in, and ends the gap there', async () => {
+    await readyPod()
+    const meeting = await join()
+    const first = await inCall(meeting.id)
+    advance(60_000)
+    await app.meetings.report(first.id, { state: 'failed', reason: 'browser_crashed' })
+    advance(30_000)
+    const second = await inCall(meeting.id)
+    expect(second.part).toBe(2)
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: second.id } })).clockOffsetMs).toBe(90_000)
+    expect(await prisma.transcriptSegment.findFirstOrThrow({ where: { meetingId: meeting.id } })).toMatchObject({
+      kind: 'gap',
+      startMs: 60_000,
+      endMs: 90_000,
+      gapReason: 'browser_restarted'
+    })
+  })
+
+  it("takes a replayed rejoin's time from the runner, within the attempt's life", async () => {
+    await readyPod()
+    const meeting = await join()
+    const first = await inCall(meeting.id)
+    advance(60_000)
+    await app.meetings.report(first.id, { state: 'failed', reason: 'browser_crashed' })
+    const second = await attemptOf(meeting.id)
+    advance(10_000)
+    const backIn = t
+    advance(20_000)
+    await app.meetings.report(second.id, { state: 'in_call', at: backIn })
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: second.id } })).clockOffsetMs).toBe(70_000)
+    const third = await attemptOf(meeting.id)
+    expect(third.id).toBe(second.id)
+    advance(1_000)
+    await app.meetings.report(second.id, { state: 'failed', reason: 'browser_crashed' })
+    const fourth = await attemptOf(meeting.id)
+    await app.meetings.report(fourth.id, { state: 'in_call', at: 0 })
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: fourth.id } })).clockOffsetMs).toBe(91_000)
+  })
+
   it('ends a meeting told to leave when its browser crashes before confirming, without a replacement', async () => {
     await readyPod()
     const meeting = await join()
