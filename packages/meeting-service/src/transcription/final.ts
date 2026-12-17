@@ -287,7 +287,7 @@ export class Finalizer {
     return prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
       const fresh = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId } })
-      if (fresh.readyAt || fresh.finalizeAttempts !== claim) return false
+      if (fresh.readyAt || fresh.finalizeAttempts !== claim || this.expired(fresh)) return false
       const live = await tx.transcriptSegment.findMany({
         where: { meetingId, version: 'live' },
         orderBy: { seq: 'asc' }
@@ -323,7 +323,7 @@ export class Finalizer {
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
         const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId } })
-        if (meeting.readyAt || meeting.finalizeAttempts !== attempts) return false
+        if (meeting.readyAt || meeting.finalizeAttempts !== attempts || this.expired(meeting)) return false
         const version = meeting.transcriptState === 'final' ? 'final' : 'live'
         const [segments, participants, audio, inCall] = await Promise.all([
           tx.transcriptSegment.findMany({ where: { meetingId, version }, orderBy: { seq: 'asc' } }),
@@ -374,6 +374,11 @@ export class Finalizer {
       },
       { timeout: READY_TX_TIMEOUT_MS }
     )
+  }
+
+  /** Past retention nothing more is written, checked under the lock retention's purge takes (§10.4). */
+  private expired(meeting: Meeting): boolean {
+    return !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= this.deps.clock.now())
   }
 
   private log(event: string, fields: Record<string, unknown> = {}): void {

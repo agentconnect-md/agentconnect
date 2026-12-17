@@ -86,6 +86,16 @@ describe('a listing and the lifecycle read (§10.4)', () => {
     await expect(store.list('../x/')).rejects.toThrow('bad object prefix')
   })
 
+  it('throws on a page cut short or without its pagination state, never answering empty', async () => {
+    const pages = [
+      '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>meetings/org/m/aud',
+      '<ListBucketResult><Contents><Key>meetings/org/m/audio-1.ogg</Key></Contents></ListBucketResult>',
+      '<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>'
+    ]
+    const { store } = fakeStore(() => new Response(pages.shift()!, { status: 200 }))
+    for (let i = 0; i < 3; i++) await expect(store.list('org/m/')).rejects.toThrow('list failed')
+  })
+
   it("reads the bucket's lifecycle, null when it has none, and throws on a refusal", async () => {
     const answers = [
       new Response('<LifecycleConfiguration/>', { status: 200 }),

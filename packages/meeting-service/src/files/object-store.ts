@@ -175,11 +175,14 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
         const query: Record<string, string> = { 'list-type': '2', prefix: `${opts.prefix}${prefix}` }
         if (token) query['continuation-token'] = token
         const xml = await (await ok(await send({ method: 'GET', key: null, query }), 'list')).text()
+        // A page cut short or malformed is an error, never an empty listing, so retention tries again.
+        const state = /<IsTruncated>(true|false)<\/IsTruncated>/.exec(xml)?.[1]
+        if (!state || !/<\/ListBucketResult>\s*$/.test(xml)) throw new ObjectStoreError(200, 'list')
         for (const match of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
           const key = unescapeXml(match[1]!)
           if (key.startsWith(opts.prefix)) keys.push(key.slice(opts.prefix.length))
         }
-        const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml)
+        const truncated = state === 'true'
         token = truncated
           ? unescapeXml(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1] ?? '')
           : ''

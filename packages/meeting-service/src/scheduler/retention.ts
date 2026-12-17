@@ -21,6 +21,8 @@ export const PURGED_ROW_KEEP_DAYS = 90
 export const USAGE_KEEP_DAYS = 365
 /** Meetings purged per run at most, so one run cannot hold the leader for long. */
 export const PURGE_MAX_PER_RUN = 200
+/** One meeting's purge holds its lock across the object deletes, bounded by this. */
+export const PURGE_TX_TIMEOUT_MS = 120_000
 /** An expired meeting still holding content this long past its expiry is the "retention not finishing" alert (§16). */
 export const RETENTION_BEHIND_MS = DAY_MS
 
@@ -112,19 +114,27 @@ export class Retention {
     return purged
   }
 
-  /** Objects first, so a failed delete leaves the meeting to the next run; then its rows, and `purged_at` last. */
+  /** All under the meeting's lock, which the finalizer's writes take too: a failed delete rolls back and leaves the meeting to the next run. */
   private async purgeMeeting(meetingId: string, orgId: string): Promise<void> {
     const { prisma, store, clock } = this.deps
-    const keys = await store.list(Recordings.meetingPrefix(orgId, meetingId))
-    for (const key of keys) await store.delete(key)
-    await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
-      await tx.transcriptSegment.deleteMany({ where: { meetingId } })
-      await tx.meetingParticipant.deleteMany({ where: { meetingId } })
-      await tx.chatMessage.deleteMany({ where: { meetingId } })
-      await tx.recordingFile.updateMany({ where: { meetingId }, data: { state: 'deleted', uploadId: null, parts: [] } })
-      await tx.meeting.update({ where: { id: meetingId }, data: { purgedAt: clock.now() } })
-    })
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
+        const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId }, select: { purgedAt: true } })
+        if (meeting.purgedAt) return
+        const keys = await store.list(Recordings.meetingPrefix(orgId, meetingId))
+        for (const key of keys) await store.delete(key)
+        await tx.transcriptSegment.deleteMany({ where: { meetingId } })
+        await tx.meetingParticipant.deleteMany({ where: { meetingId } })
+        await tx.chatMessage.deleteMany({ where: { meetingId } })
+        await tx.recordingFile.updateMany({
+          where: { meetingId },
+          data: { state: 'deleted', uploadId: null, parts: [] }
+        })
+        await tx.meeting.update({ where: { id: meetingId }, data: { purgedAt: clock.now() } })
+      },
+      { timeout: PURGE_TX_TIMEOUT_MS }
+    )
   }
 
   /** Sign-in tickets expired for an hour. */

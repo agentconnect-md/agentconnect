@@ -217,6 +217,17 @@ describe('retention (§10.4)', () => {
     expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).purgedAt).not.toBeNull()
   })
 
+  it('lets no finalizer write a transcript once the meeting expired', async () => {
+    const { meeting, prefix } = await endedMeeting()
+    store.objects.delete(`${prefix}transcript.json`)
+    advance(7 * DAY)
+    expect(await scheduler.finalize()).toBe(0)
+    expect(store.objects.has(`${prefix}transcript.json`)).toBe(false)
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).readyAt).toBeNull()
+    await scheduler.housekeep()
+    expect([...store.objects.keys()].filter((key) => key.startsWith(prefix))).toEqual([])
+  })
+
   it('deletes tickets an hour after they expired and audit rows past their retention', async () => {
     const meeting = await join()
     const attempt = await current(meeting.id)
