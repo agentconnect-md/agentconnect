@@ -118,6 +118,9 @@ service, which the deployment runs once for all organizations:
   transcripts in the service's database, both for 7 days (§7.3); audio goes to the
   transcription provider;
 - an organization that runs its own daemons cannot choose another store in phase 1;
+- deleting an organization or an agent deletes nothing here: its recordings and transcripts stay,
+  reachable by nobody, until they expire. The meeting row, with the organization's and the
+  requester's ids and no content, stays 90 days longer, and the usage row a year (§10.4);
 - the Control Plane still stores and carries no meeting content: it sees the kind of each event
   and the session it is for.
 
@@ -174,6 +177,27 @@ RBAC and NetworkPolicy.
   into no pod, and the meeting template takes no environment and no volume from a claim
   (`envVarsInjectionPolicy` and `volumeClaimTemplatesPolicy` are `Disallowed`, as on the Computer
   template), so a claim cannot ask for it (§22, Q2).
+
+**An exception to the control/agents split.** The chart keeps pods that run untrusted work in
+an agents namespace, which carries what the control namespace must not: the `restricted` Pod
+Security level and a default-deny NetworkPolicy floor
+(`charts/agentconnect/templates/agents-namespace.yaml`). A meeting pod is that class of
+workload, a browser signed in to a shared account that renders pages and media from meetings
+with outside participants, and by decision 18 it runs in the control namespace. Three things
+follow, and the design answers each without the namespace:
+
+- **Nothing enforces `restricted` on these pods.** The template is written to pass it (no
+  root, no privilege escalation, all capabilities dropped, the default seccomp profile), and a
+  chart test renders it and checks it against that level, since the namespace's label cannot.
+- **There is no deny floor under the template's managed policy.** The chart therefore renders a
+  default-deny NetworkPolicy that selects every pod with the meeting label, in both directions,
+  beside the policy that opens the list below. A meeting pod whose managed policy failed to
+  apply is closed, not open.
+- **The sandbox controller creates pods in the control namespace**, where it creates none
+  today on a split install, and the scheduler's service account can list and watch pods there.
+
+The alternative that keeps the split without a namespace of its own is the install's existing
+agents namespace, where managed Computers already go by default; §22, Q3 puts it to the owner.
 
 The meeting template's managed NetworkPolicy and the policies beside it allow:
 
@@ -288,7 +312,8 @@ browser trusts. Google only redirects the browser there and never calls it.
 | `MEETING_SERVICE_TOKEN_FILE`     | unset   | The shared secret the relay route accepts, where no projected token is used.               |
 
 Bot accounts are rows the operator manages with the service's command line
-(`agentconnect-meeting-service accounts add|disable|list|check`), not configuration.
+(`agentconnect-meeting-service accounts add|disable|list|check`), not configuration. The same
+command line ends a meeting (`meetings end <meetingId>`), for an operator who must stop a bot.
 
 ## 5. The pod pool and scheduling
 
@@ -381,8 +406,9 @@ The scheduler's leader runs every 10 seconds:
   stays as it is; the runner's own leave rules still end it, and it reconciles when the runner
   returns (§5.4).
 - **A bound on unreachable.** A pod all of whose runners have been unreachable for
-  `MEETING_RUNNER_FENCE_SEC` has its claim deleted. That deletes the pod, which is the cluster's
-  word: its browsers are gone, their reservations end, and their meetings restart elsewhere
+  `MEETING_RUNNER_FENCE_SEC` has its claim deleted. Deleting a claim is only a request: the
+  reservations end when the cluster reports the pod gone, and only then do its meetings restart
+  elsewhere
   (§5.5), except one that was told to leave meanwhile, which ends. The clock
   counts only time in which the service could have heard the runner: it restarts when the
   scheduler takes the Lease and while `meeting-api` has no ready replica, so an outage of the
@@ -573,7 +599,9 @@ bot records and transcribes to the end.
   ([meeting-notetaker.md](meeting-notetaker.md) §9.1).
 - **Until then**, and in a self-hosted deployment, the service uses the static key of
   `MEETING_OPENAI_API_KEY_FILE`, and nothing is attributed or billed. The test deployment runs
-  this way.
+  this way, and it is the only Cloud deployment with `MEETINGS_ENABLED` on: on a static key
+  there is no attribution and no limit but the pool's size, so the switch stays off elsewhere
+  until the external work lands.
 
 **Two passes.**
 
@@ -1606,8 +1634,9 @@ without the email integration has no such entry.
 - The integration shows only in a deployment configured with a meeting service. An
   organization owner opens **Google Meeting** under Integrations and confirms a one-time notice:
   a signed-in bot joins, records audio and the screen and transcribes; the recording and the
-  transcript are kept for 7 days by the deployment's meeting service unless the agent saves
-  them as an artifact (§7.3); whoever can continue the conversation that started a join can get
+  transcript are kept by the deployment's meeting service for the configured number of days, 7
+  by default, unless the agent saves them as an artifact, and deleting the organization does not
+  remove them sooner (§7.3); whoever can continue the conversation that started a join can get
   them (§3.2); a meeting in progress is not stopped by turning the integration off; and use must
   follow Meet's terms. It is then turned on per agent in the agent's Tools.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
@@ -1621,8 +1650,9 @@ without the email integration has no such entry.
 - **Turning it off.** Turning the integration off for an organization or an agent, or turning
   `MEETINGS_ENABLED` off, refuses new joins and removes the tools. A meeting already in progress
   is not ended: it runs to its end by its own leave rules. With the tools gone the session
-  cannot read it; turning the integration on again gives the owner session what was recorded,
-  within the 7 days.
+  can neither read it nor leave it (§22, Q4); turning the integration on again gives the owner
+  session what was recorded, within the 7 days. An operator can end any meeting with
+  `agentconnect-meeting-service meetings end`.
 - **Deleting an organization or an agent.** Nothing is propagated to the service. No new join
   is possible, since no grant is signed for a deleted agent. A meeting in progress runs to its
   end, at most 4 hours. Its files are then reachable by nobody and expire after 7 days;
@@ -1706,6 +1736,8 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 
 - **The signing key** (§6.1): what it can do is bounded by the organizational unit, and it is
   mounted into one process no page ever reaches.
+- **Untrusted pods in the control namespace** (§4.3): an exception to the chart's split, held
+  by a template checked against `restricted` and a default-deny policy on the meeting label.
 - **The key in a namespace it shares** (§4.3): one Role names the Secret for one service
   account, and what RBAC cannot stop, a pod created to mount it, is left to who may create pods
   there.
@@ -1758,7 +1790,8 @@ Plane's suite does):
 - a transcription call the gateway refuses, handled as any failed call;
 - retention at 7 days, and that neither a switch-off nor a deleted agent ends a live meeting;
 - the chart: no Role grants `get` on Secrets without `resourceNames`, and none grants `list` or
-  `watch`;
+  `watch`; the meeting template passes the `restricted` level; a default-deny policy selects
+  the meeting label;
 - **a fake Meet page:** a static site that reproduces the sign-in redirect, the join screen, the
   waiting room, the call, the participant panel, the chat panel, chat turned off, the "still
   there" prompt and the end screen. A real Chrome under Xvfb drives it with the runner, a fake
@@ -1885,17 +1918,20 @@ All made by the owner.
 20. **A wake that needs a person asks the meeting's requester**, in the session that started
     the join (§8.3).
 21. **The key server and gateway changes for transcription are an external dependency**, done
-    by others. Until then the service uses a static key, on the test deployment too (§7.2).
+    by others. Until then the test deployment uses a static key, and the feature is on only there
+    (§7.2).
 22. **Kept as proposed:** the email-first sign-in, `busy` while the pool scales up, a
     five-minute token, signature audit kept a year, and an undelivered event dropped after a
     day.
 
 ## 22. Open questions
 
-The earlier questions are all answered (§21). These two follow from the answers. The text above
-assumes the recommendation.
+The earlier questions are all answered (§21). These four follow from the answers and from the review of them. The text above
+assumes the owner's decisions as they stand.
 
-| #   | Question                                                                                                                                  | Recommendation                                                                                                                                                                                                                                                                      |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Q1  | A long meeting's video can exceed the 200 MB an artifact revision holds, so it could not be kept beyond 7 days. Is that acceptable?       | Yes for phase 1: measure the video's size in milestone 1 first. If it matters, the choice is between a lower video bitrate and letting a recording published from a meeting stand outside the 200 MB sum, as the manifest role `recording` did for the first design's notes (§7.3). |
-| Q2  | With the key in the namespace every service shares, RBAC stops an API read but not a pod created to mount the Secret. Is that acceptable? | Yes: only the chart's installer and the sandbox controller create pods there, the chart mounts the key nowhere, and a claim cannot ask for a volume (§4.3).                                                                                                                         |
+| #   | Question                                                                                                                                          | Recommendation                                                                                                                                                                                                                                                                                                                 |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Q1  | A long meeting's video can exceed the 200 MB an artifact revision holds, so it could not be kept beyond 7 days. Is that acceptable?               | Yes for phase 1: measure the video's size in milestone 1 first. If it matters, the choice is between a lower video bitrate and letting a recording published from a meeting stand outside the 200 MB sum, as the manifest role `recording` did for the first design's notes (§7.3).                                            |
+| Q2  | With the key in the namespace every service shares, RBAC stops an API read but not a pod created to mount the Secret. Is that acceptable?         | Yes: only the chart's installer and the sandbox controller create pods there, the chart mounts the key nowhere, and a claim cannot ask for a volume (§4.3).                                                                                                                                                                    |
+| Q3  | Meeting pods in the control namespace are an exception to the chart's control/agents split (§4.3). Keep it, or use the existing agents namespace? | The owner decided the control namespace (decision 18), and the text follows that. The existing agents namespace would keep the split without adding a namespace: it already enforces `restricted` and a deny floor, and managed Computers default to it. The service's three Deployments would stay where they are either way. |
+| Q4  | After the integration is turned off, may the owner session still leave and read a meeting that already exists?                                    | Yes: it refuses no new join, and without it nobody in the product can stop a bot for up to 4 hours. A `use` grant already checks only that the daemon serves the agent; the daemon would keep the five tools other than `joinMeeting` for a session that owns a meeting. Otherwise only the operator command ends it (§14).    |
