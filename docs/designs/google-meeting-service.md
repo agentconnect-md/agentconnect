@@ -221,14 +221,14 @@ variables of §4.5 and requires `features.meetings`. Phase 1 has no Compose form
 
 The pod's shape is chart values, because it is the template that fixes it:
 
-| Value                                   | Default              | Meaning                                                                                                            |
-| --------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `meetingService.pool.browsersPerPod`    | `4`                  | Browser containers the template renders.                                                                           |
-| `meetingService.pool.warmReplicas`      | `1`                  | Unclaimed pods the SandboxWarmPool keeps prewarmed.                                                                |
-| `meetingService.pool.browser.resources` | 1 CPU, 2Gi memory    | Requests and limits of each browser container.                                                                     |
-| `meetingService.pool.image`             | required             | The meeting image: Chrome, Xvfb, PulseAudio, an audio recorder and the runner. Screen capture joins it in phase 2. |
-| `meetingService.pool.namespace`         | the agents namespace | Where meeting pods run, resolved as `computerPool.namespace` is.                                                   |
-| `meetingService.pool.nodeSelector`      | none                 | Where meeting pods may run.                                                                                        |
+| Value                                   | Default              | Meaning                                                                                                                                                          |
+| --------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meetingService.pool.browsersPerPod`    | `4`                  | Browser containers the template renders.                                                                                                                         |
+| `meetingService.pool.warmReplicas`      | `1`                  | Unclaimed pods the SandboxWarmPool keeps prewarmed.                                                                                                              |
+| `meetingService.pool.browser.resources` | 1 CPU, 2Gi memory    | Requests and limits of each browser container.                                                                                                                   |
+| `meetingService.pool.image` / `tag`     | `<registry>/meeting` | The meeting image: Chrome, Xvfb, PulseAudio, an audio recorder and the runner. Tagged like the release unless `tag` pins it. Screen capture joins it in phase 2. |
+| `meetingService.pool.namespace`         | the agents namespace | Where meeting pods run, resolved as `computerPool.namespace` is.                                                                                                 |
+| `meetingService.pool.nodeSelector`      | none                 | Where meeting pods may run.                                                                                                                                      |
 
 ### 4.5 Configuration
 
