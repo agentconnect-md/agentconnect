@@ -37,6 +37,10 @@ export function pgNotifier(connectionString: string, log: (event: string) => voi
     async subscribe(handler) {
       let client: pg.Client | undefined
       let stopped = false
+      // A reconnect that fails is tried again until it holds; kicks missed meanwhile are caught up on the runners' heartbeats.
+      const retry = (): void => {
+        if (!stopped) setTimeout(() => void connect().catch(retry), 1000)
+      }
       const connect = async (): Promise<void> => {
         if (stopped) return
         const next = new pg.Client({ connectionString, application_name: API_LISTENER })
@@ -44,13 +48,22 @@ export function pgNotifier(connectionString: string, log: (event: string) => voi
           const kick = parse(msg.payload)
           if (kick) handler(kick)
         })
+        let lost = false
         next.on('error', () => {
+          if (lost) return
+          lost = true
           log('notifier-lost')
           void next.end().catch(() => undefined)
-          if (!stopped) setTimeout(() => void connect().catch(() => undefined), 1000)
+          retry()
         })
-        await next.connect()
-        await next.query(`LISTEN ${CHANNEL}`)
+        try {
+          await next.connect()
+          await next.query(`LISTEN ${CHANNEL}`)
+        } catch (error) {
+          lost = true
+          void next.end().catch(() => undefined)
+          throw error
+        }
         client = next
       }
       await connect()

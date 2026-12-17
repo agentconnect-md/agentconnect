@@ -289,6 +289,13 @@ describe('a meeting through its runner', () => {
     expect((await prisma.meetingAttempt.findUnique({ where: { id: attemptId } }))!.egressIp).toBe('203.0.113.5')
   })
 
+  it("catches up a leave whose kick was lost on the runner's next heartbeat", async () => {
+    const { runner, start } = await placed()
+    await prisma.meetingAttempt.update({ where: { id: start.attemptId }, data: { leaveReason: 'operator_ended' } })
+    runner.send({ type: 'runner/heartbeat', attemptId: start.attemptId, state: 'signing_in' }, false)
+    expect(await runner.until('slot/leave')).toMatchObject({ attemptId: start.attemptId, reason: 'operator_ended' })
+  })
+
   it('tells the runner to leave, and a leave before admission fails the meeting as left', async () => {
     const { runner, start, meeting } = await placed()
     await app.meetings.leave(meeting.id, 'left')

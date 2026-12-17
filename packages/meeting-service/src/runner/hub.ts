@@ -233,6 +233,8 @@ export class RunnerHub {
         where: { podId_slot: { podId: slot.podId, slot: slot.slot } },
         data: { lastSeenAt: clock.now() }
       })
+      // A kick lost while a replica's listener was down is caught up here.
+      this.serial(slot, () => this.deliver(slot))
       return
     }
     if (frame.type === 'runner/hello') return

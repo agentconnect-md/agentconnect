@@ -27,7 +27,12 @@ class FakeCluster implements PoolCluster {
   async createClaim(podRowId: string) {
     this.claims.set(claimName(podRowId), { name: claimName(podRowId), podRowId })
   }
+  failDeletes = 0
   async deleteClaim(name: string) {
+    if (this.failDeletes > 0) {
+      this.failDeletes--
+      throw new Error('the API server refused')
+    }
     this.claims.delete(name)
   }
   async listClaims() {
@@ -367,6 +372,19 @@ describe('the fence (§5.3)', () => {
     expect(cluster.claims.has(claimName(pod))).toBe(false)
     expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).state).toBe('draining')
     expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).state).toBe('in_call')
+  })
+
+  it('tries a fence again when deleting the claim failed', async () => {
+    const pod = await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    advance(301_000)
+    cluster.failDeletes = 1
+    await expect(scheduler.sweep()).rejects.toThrow('refused')
+    expect(cluster.claims.has(claimName(pod))).toBe(true)
+    await scheduler.sweep()
+    expect(cluster.claims.has(claimName(pod))).toBe(false)
+    expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).state).toBe('draining')
   })
 
   it('counts silence only from when this replica took the Lease', async () => {

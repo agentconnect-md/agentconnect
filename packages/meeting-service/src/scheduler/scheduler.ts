@@ -232,11 +232,12 @@ export class Scheduler {
 
   /** Deleting the claim is only a request: the pod's meetings stay reserved until the cluster reports it gone. */
   private async fence(row: PodRow): Promise<void> {
-    this.log('pod-fenced', { pod: row.id })
-    this.fencedPods.add(row.id)
     await this.deps.cluster.deleteClaim(row.claimName)
     if (row.state !== 'draining')
       await this.deps.prisma.pod.update({ where: { id: row.id }, data: { state: 'draining' } })
+    // Recorded only once both took, so a failure is tried again on the next sweep.
+    this.fencedPods.add(row.id)
+    this.log('pod-fenced', { pod: row.id })
   }
 
   /** Releases a pod only if, under the lock placement takes, it is still in its state and holds no live attempt. */
