@@ -80,6 +80,21 @@ describe('recordings beside an artifact document', () => {
     expect(await reasonOf(begin(h, agent, sessionId, { entry: 'cover.png', files: [image, recording()] }))).toBe(
       'notes-format'
     )
+    // A Word document is a document too, but only Markdown or HTML may carry recordings.
+    for (const mediaType of [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/octet-stream'
+    ]) {
+      const docx = manifestOf(['minutes.docx', 'docx', mediaType]).files[0]!
+      expect(
+        await reasonOf(
+          begin(h, agent, sessionId, {
+            entry: 'minutes.docx',
+            files: [docx, recording('part-1.webm', 'audio/webm', 201 * 1024 * 1024)]
+          })
+        )
+      ).toBe('notes-format')
+    }
     expect(await reasonOf(begin(h, agent, sessionId, withRecordings(recording('call.webm', 'video/webm'))))).toBe(
       'notes-format'
     )

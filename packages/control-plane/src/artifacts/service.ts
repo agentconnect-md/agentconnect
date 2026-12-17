@@ -377,8 +377,9 @@ function isNotesManifest(manifest: ArtifactManifest, meeting: boolean): boolean 
 /** Why recordings may not ride beside this manifest's document, or undefined; the organization's switch is checked apart (google-meeting-service.md §7.3). */
 function recordingManifestProblem(manifest: ArtifactManifest): string | undefined {
   const entry = manifest.files.find((file) => file.path === manifest.entry)
-  const kind = entry ? artifactKind(entry.mediaType, entry.path) : undefined
-  if (!entry || entry.role !== undefined || (kind !== 'document' && kind !== 'page'))
+  const linkable =
+    entry && (isMarkdown(entry.mediaType, entry.path) || artifactKind(entry.mediaType, entry.path) === 'page')
+  if (!entry || entry.role !== undefined || !linkable)
     return 'a recording rides beside a document that links to it: make the entry a Markdown or HTML document'
   if (manifest.files.some((file) => file.role === 'recording' && !file.mediaType.toLowerCase().startsWith('audio/')))
     return 'a recording is an audio file'
