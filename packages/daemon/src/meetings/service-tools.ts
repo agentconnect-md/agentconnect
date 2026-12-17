@@ -50,7 +50,8 @@ export const SERVICE_JOIN_MEETING_TOOL: ToolDescriptor = {
     'Google Meet link (https://meet.google.com/abc-defg-hij) is accepted. It returns a meetingId at once while the ' +
     'notetaker signs in and joins; the host may have to admit it. This conversation is told when it is in the call, ' +
     'when it leaves, when the transcript is ready and when someone says your name, so do not poll. Only this ' +
-    'conversation can read the meeting afterwards. A meeting this conversation already joined returns that one.',
+    'conversation can read the meeting afterwards. A meeting this conversation already joined returns that one. ' +
+    'To join later, take a followUp that calls joinMeeting when it comes back, at or a minute before the start time.',
   inputSchema: obj(
     {
       url: {
