@@ -1,12 +1,9 @@
 import { z } from 'zod'
-import {
-  DECISION_PROVIDER_PROFILES,
-  PROVIDER_KEY_PROFILES,
-  isOpenModelId,
-  type DecisionCatalogReply
-} from '@agentconnect.md/protocol'
+import { PROVIDER_KEY_PROFILES, isOpenModelId, type DecisionCatalogReply } from '@agentconnect.md/protocol'
 
 type CatalogModel = DecisionCatalogReply['providers'][number]['models'][number]
+// OpenRouter's Decisions API takes every question type for every model.
+const QUESTION_TYPES: CatalogModel['questionTypes'] = ['boolean', 'choice', 'score']
 
 /** How long a fetched model list is served before the next catalog read refreshes it. */
 export const MODEL_DISCOVERY_TTL_MS = 60 * 60 * 1000
@@ -74,7 +71,7 @@ export class OpenRouterModelDiscovery {
         .map((model) => ({
           id: model.id,
           label: label(model.name, model.id),
-          questionTypes: ['boolean', 'choice', 'score'] as CatalogModel['questionTypes']
+          questionTypes: QUESTION_TYPES
         }))
       this.nextAt = this.now() + MODEL_DISCOVERY_TTL_MS
     } catch (error) {
@@ -82,9 +79,4 @@ export class OpenRouterModelDiscovery {
       this.warn?.(`OpenRouter Decision model list unavailable: ${error instanceof Error ? error.message : 'error'}`)
     }
   }
-}
-
-/** The shipped profile for a provider, by id. */
-export function shippedProfile(id: string) {
-  return DECISION_PROVIDER_PROFILES.find((profile) => profile.id === id)
 }

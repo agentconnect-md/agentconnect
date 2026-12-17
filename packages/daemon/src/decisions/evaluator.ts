@@ -156,7 +156,6 @@ export interface DecisionEvaluatorDeps {
 export class DecisionEvaluator {
   private active = 0
   private readonly shutdown = new AbortController()
-
   private readonly discovery: OpenRouterModelDiscovery | undefined
 
   constructor(private readonly deps: DecisionEvaluatorDeps) {
@@ -177,7 +176,7 @@ export class DecisionEvaluator {
     }
   }
 
-  /** Resolves once a model discovery in flight has settled. */
+  /** Resolves once a model discovery in flight has settled, so a test can read the merged catalog. */
   async catalogSettled(): Promise<void> {
     await this.discovery?.settled()
   }
