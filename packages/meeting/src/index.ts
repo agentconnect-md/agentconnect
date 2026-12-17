@@ -1,6 +1,8 @@
 // The Google Meet join module (meeting-notetaker.md §3, §4): run in process by the daemon or a Computer's desktop daemon.
 export {
+  ALONE_LEAVE_MS,
   JOIN_DEFAULTS,
+  SILENCE_LEAVE_MS,
   UnsupportedError,
   chromeLauncher,
   desktopSession,
