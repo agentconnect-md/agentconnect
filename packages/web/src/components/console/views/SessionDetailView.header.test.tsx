@@ -452,12 +452,14 @@ describe('the one-line session header', () => {
     await act(async () => requests.focus())
     expect(requests.getAttribute('aria-expanded')).toBe('true')
     await act(async () => {
-      details.parentElement!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }))
+      details.parentElement!.dispatchEvent(
+        new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: document.body })
+      )
     })
     expect(requests.getAttribute('aria-expanded')).toBe('false')
     const panel = document.getElementById(details.getAttribute('aria-controls')!)
     expect(panel?.getAttribute('role')).toBe('dialog')
-    expect(panel?.className).not.toContain('invisible')
+    expect(panel?.getAttribute('aria-label')).toBe('Session details')
   })
 
   it.each(['details', 'requests'])('toggles %s by tap and closes it on an outside press', async (name) => {
@@ -468,14 +470,20 @@ describe('the one-line session header', () => {
     await act(async () => trigger.click())
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     await act(async () => trigger.click())
-    await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+    // Radix listens for a press outside a tick after the panel opens, and settles it on the click that follows.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+    await act(async () => {
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      document.body.click()
+      await Promise.resolve()
+    })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('opens who is in the session from the faces, with who can see it at the foot', async () => {
     await render()
     await act(async () => header()!.querySelector<HTMLButtonElement>('[data-header-people]')!.click())
-    const dialog = container?.querySelector('[data-header-people-dialog]')
+    const dialog = document.querySelector('[data-header-people-dialog]')
     expect(dialog?.getAttribute('aria-label')).toBe('Who is in this session')
     expect(dialog?.textContent).toContain('Ops bot')
     expect(dialog?.textContent).toContain('model-a')

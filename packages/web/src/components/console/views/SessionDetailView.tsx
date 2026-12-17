@@ -3,7 +3,6 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -82,7 +81,7 @@ import { FollowUpTaskSummary } from '@/components/console/follow-up'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
 import { SessionModelSelectionResult } from '@/components/console/decisions/SessionModelSelectionResult'
 import { HeaderPeople, personSub } from '@/components/console/HeaderPeople'
-import { useHeaderPopover } from '@/components/console/header-popover'
+import { HeaderPopover, useHeaderPopover } from '@/components/ui/HeaderPopover'
 import { TranscriptApprovalsProvider, UnplacedApprovals } from '@/components/console/TurnApprovals'
 import { approvalMembersOf, isMultiAgent } from '@/components/console/approval-members'
 import { approvalTurnStart, type ApprovalTurnAnchor } from '@/components/console/approval-placement'
@@ -1151,15 +1150,8 @@ export default function SessionDetailView() {
   const [shareOpen, setShareOpen] = useState(false)
   // A message's Share: the page's Share dialog, its Copy link pointing at that message.
   const [messageShare, setMessageShare] = useState<string | null>(null)
-  const detailTooltipId = useId()
-  const requestsTooltipId = useId()
-  const {
-    ref: detailPopoverRef,
-    open: detailOpen,
-    setPresence: updateDetailPresence,
-    toggleTap: toggleDetailTap,
-    reset: resetDetailPopover
-  } = useHeaderPopover()
+  const detailPopover = useHeaderPopover()
+  const resetDetailPopover = detailPopover.reset
   const requestsPopover = useHeaderPopover()
   // A resolver NULL that persists past the grace window is a real not-found
   // (invisible or nonexistent, indistinguishable by design §7); within it,
@@ -4231,108 +4223,53 @@ export default function SessionDetailView() {
                 }))}
               />
               {requestsPanel && (
-                // The pill says how many wait for this reader; the popover keeps the answered history too.
-                <div
-                  ref={requestsPopover.ref}
-                  className="flex flex-none items-center desktop:relative"
-                  // One header popover at a time: entering Requests closes Details.
-                  onMouseEnter={() => {
-                    resetDetailPopover()
-                    requestsPopover.setPresence('hovered', true)
-                  }}
-                  onMouseLeave={() => requestsPopover.setPresence('hovered', false)}
-                  onFocus={() => {
-                    resetDetailPopover()
-                    requestsPopover.setPresence('focused', true)
-                  }}
-                  // Ignore focus moving inside the wrapper, so tabbing from the trigger into Allow/Deny works.
-                  onBlur={(event) => {
-                    if (event.currentTarget.contains(event.relatedTarget)) return
-                    requestsPopover.setPresence('focused', false)
-                  }}
+                // The pill says how many wait for this reader; the popover keeps the answered history too. One header popover at a time.
+                <HeaderPopover
+                  state={requestsPopover}
+                  onEnter={resetDetailPopover}
+                  ariaLabel={t('approvalRequests')}
+                  panelClassName="desktop:w-[min(420px,calc(100vw-64px))]"
+                  trigger={(props) => (
+                    <button
+                      type="button"
+                      data-header-requests={pendingRequestCount > 0 ? 'pending' : 'history'}
+                      className={
+                        pendingRequestCount > 0
+                          ? 'inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-full border-0 bg-(--status-paused-soft) px-[7px] font-sans text-[12px] font-semibold leading-normal text-[#9a6500] transition-colors focus-visible:outline-none focus-visible:shadow-(--focus-ring)'
+                          : `${HEADER_ICON_BTN} cursor-pointer border-0 bg-transparent`
+                      }
+                      aria-label={
+                        pendingRequestCount > 0 ? t('requestsWaiting', { count: pendingRequestCount }) : t('requests')
+                      }
+                      {...props}
+                    >
+                      <Icon name={pendingRequestCount > 0 ? 'shield-exclamation-point' : 'shield-check'} size={15} />
+                      {pendingRequestCount > 0 ? <span>{pendingRequestCount}</span> : null}
+                    </button>
+                  )}
                 >
+                  {requestsPanel}
+                </HeaderPopover>
+              )}
+              <HeaderPopover
+                state={detailPopover}
+                onEnter={requestsPopover.reset}
+                ariaLabel={t('sessionDetails')}
+                panelClassName="px-0 py-[5px] desktop:w-max desktop:min-w-[216px]"
+                trigger={(props) => (
                   <button
                     type="button"
-                    data-header-requests={pendingRequestCount > 0 ? 'pending' : 'history'}
-                    className={
-                      pendingRequestCount > 0
-                        ? 'inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-full border-0 bg-(--status-paused-soft) px-[7px] font-sans text-[12px] font-semibold leading-normal text-[#9a6500] transition-colors focus-visible:outline-none focus-visible:shadow-(--focus-ring)'
-                        : `${HEADER_ICON_BTN} cursor-pointer border-0 bg-transparent`
-                    }
-                    aria-label={
-                      pendingRequestCount > 0 ? t('requestsWaiting', { count: pendingRequestCount }) : t('requests')
-                    }
-                    aria-haspopup="dialog"
-                    aria-expanded={requestsPopover.open}
-                    aria-controls={requestsTooltipId}
-                    onClick={requestsPopover.toggleTap}
+                    data-header-details=""
+                    className={`${HEADER_ICON_BTN} cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:shadow-(--focus-ring)`}
+                    aria-label={t('details')}
+                    {...props}
                   >
-                    <Icon name={pendingRequestCount > 0 ? 'shield-exclamation-point' : 'shield-check'} size={15} />
-                    {pendingRequestCount > 0 ? <span>{pendingRequestCount}</span> : null}
+                    <Icon name="info" size={15} />
                   </button>
-                  {/* dialog, not tooltip: Allow/Deny live inside, and a tooltip role
-                misrepresents interactive content to assistive tech. */}
-                  <div
-                    id={requestsTooltipId}
-                    role="dialog"
-                    aria-label={t('approvalRequests')}
-                    className={`absolute top-full right-4 left-4 z-50 pt-[5px] transition-[opacity,visibility] desktop:right-0 desktop:left-auto ${
-                      requestsPopover.open
-                        ? 'pointer-events-auto visible opacity-100'
-                        : 'pointer-events-none invisible opacity-0'
-                    }`}
-                  >
-                    <div className="max-h-[min(340px,60vh)] overflow-auto rounded-[9px] border border-(--border-default) bg-(--surface-card) shadow-(--shadow-lg) desktop:w-[min(420px,calc(100vw-64px))]">
-                      {requestsPanel}
-                    </div>
-                  </div>
-                </div>
-              )}
-              {/* `flex` on the wrapper keeps the button on the row's centre line; the transparent padding bridges trigger and panel for the hover. */}
-              <div
-                ref={detailPopoverRef}
-                className="flex flex-none items-center desktop:relative"
-                // And entering Details closes Requests.
-                onMouseEnter={() => {
-                  requestsPopover.reset()
-                  updateDetailPresence('hovered', true)
-                }}
-                onMouseLeave={() => updateDetailPresence('hovered', false)}
-                onFocus={() => {
-                  requestsPopover.reset()
-                  updateDetailPresence('focused', true)
-                }}
-                // Focus moving between descendants (trigger to panel) must not drop presence.
-                onBlur={(event) => {
-                  if (event.currentTarget.contains(event.relatedTarget)) return
-                  updateDetailPresence('focused', false)
-                }}
+                )}
               >
-                <button
-                  type="button"
-                  data-header-details=""
-                  className={`${HEADER_ICON_BTN} cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:shadow-(--focus-ring)`}
-                  aria-label={t('details')}
-                  aria-haspopup="dialog"
-                  aria-controls={detailTooltipId}
-                  aria-expanded={detailOpen}
-                  onClick={toggleDetailTap}
-                >
-                  <Icon name="info" size={15} />
-                </button>
-                <div
-                  id={detailTooltipId}
-                  role="dialog"
-                  aria-label={t('sessionDetails')}
-                  className={`absolute top-full right-4 left-4 z-50 pt-[5px] transition-[opacity,visibility] desktop:right-0 desktop:left-auto desktop:w-max ${
-                    detailOpen ? 'pointer-events-auto visible opacity-100' : 'pointer-events-none invisible opacity-0'
-                  }`}
-                >
-                  <div className="max-h-[min(340px,60vh)] overflow-auto rounded-[9px] border border-(--border-default) bg-(--surface-card) px-0 py-[5px] shadow-(--shadow-lg) desktop:min-w-[216px]">
-                    {detailPanel}
-                  </div>
-                </div>
-              </div>
+                {detailPanel}
+              </HeaderPopover>
               {/* Share: who can see the session, and its link. */}
               <button
                 type="button"

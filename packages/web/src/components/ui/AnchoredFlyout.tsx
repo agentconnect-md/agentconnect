@@ -30,6 +30,9 @@ interface AnchoredFlyoutProps {
   viewportMargin?: number
   className?: string
   triggerClassName?: string
+  /** Controlled: pass both when something outside opens or closes it, as a composer keeping one menu open at a time does. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 /** A popover anchored to a caller-drawn trigger, on Radix Popover: it owns placement, collisions, layering, Escape, outside dismissal and focus. */
@@ -45,21 +48,34 @@ export function AnchoredFlyout({
   gap = 5,
   viewportMargin = 8,
   className = '',
-  triggerClassName = ''
+  triggerClassName = '',
+  open: controlledOpen,
+  onOpenChange
 }: AnchoredFlyoutProps) {
   const anchorRef = useRef<HTMLSpanElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const [open, setOpen] = useState(false)
+  const [innerOpen, setInnerOpen] = useState(false)
+  const open = controlledOpen ?? innerOpen
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlledOpen === undefined) setInnerOpen(next)
+      onOpenChange?.(next)
+    },
+    [controlledOpen, onOpenChange]
+  )
   const menuId = useId()
   const overlayRoot = useOverlayRoot()
 
-  const close = useCallback((restoreFocus = false) => {
-    const focusTrigger = () => anchorRef.current?.querySelector<HTMLElement>('button, [href]')?.focus()
-    // Focus still inside the closing flyout would be dropped with it, so it goes back to the trigger at once.
-    if (menuRef.current?.contains(document.activeElement)) focusTrigger()
-    else if (restoreFocus) requestAnimationFrame(focusTrigger)
-    setOpen(false)
-  }, [])
+  const close = useCallback(
+    (restoreFocus = false) => {
+      const focusTrigger = () => anchorRef.current?.querySelector<HTMLElement>('button, [href]')?.focus()
+      // Focus still inside the closing flyout would be dropped with it, so it goes back to the trigger at once.
+      if (menuRef.current?.contains(document.activeElement)) focusTrigger()
+      else if (restoreFocus) requestAnimationFrame(focusTrigger)
+      setOpen(false)
+    },
+    [setOpen]
+  )
   const toggle = () => (open ? close(true) : setOpen(true))
 
   const controls = { open, menuId, toggle, close }

@@ -251,7 +251,15 @@ async function recordRunConfig(config: Partial<SessionDetailDto>) {
 }
 
 const picker = () => container?.querySelector<HTMLButtonElement>('button[aria-label="Model"]')
-const details = () => container?.querySelector('[role="dialog"][aria-label="Session details"]')?.textContent ?? ''
+// Details is a popover: open it (pinned, so it stays) before reading it.
+const openDetails = () => {
+  if (document.querySelector('[role="dialog"][aria-label="Session details"]')) return
+  act(() => container?.querySelector<HTMLButtonElement>('[data-header-details]')?.click())
+}
+const details = () => {
+  openDetails()
+  return document.querySelector('[role="dialog"][aria-label="Session details"]')?.textContent ?? ''
+}
 
 beforeEach(() => {
   wire.id = 'session-1'

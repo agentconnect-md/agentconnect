@@ -237,8 +237,12 @@ async function render() {
   }
 }
 
-/** The header's Requests popover, as the desktop page keeps it mounted. */
-const popover = () => container?.querySelector('[role="dialog"][aria-label="Approval requests"]')
+/** The header's Requests popover, opened (pinned) when the page offers it. */
+const popover = () => {
+  const open = () => document.querySelector('[role="dialog"][aria-label="Approval requests"]')
+  if (!open()) act(() => container?.querySelector<HTMLButtonElement>('[data-header-requests]')?.click())
+  return open()
+}
 /** The proposal rows outside that popover: the pending-requests strip. */
 const stripRows = () =>
   [...(container?.querySelectorAll('[data-conversation-proposal="proposal-1"]') ?? [])].filter(

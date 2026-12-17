@@ -1,0 +1,146 @@
+'use client'
+
+import * as Popover from '@radix-ui/react-popover'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useOverlayRoot } from './Dialog'
+
+// The pointer crosses the gap between trigger and panel within this time.
+const GRACE_MS = 120
+
+/** A page header's hover-or-tap popover state: hover or focus shows it, a tap pins it, Escape dismisses it until both leave. */
+export function useHeaderPopover() {
+  const [state, setState] = useState({ hovered: false, focused: false, tapped: false, dismissed: false })
+  const open = (state.hovered || state.focused || state.tapped) && !state.dismissed
+  const setPresence = useCallback(
+    (key: 'hovered' | 'focused', value: boolean) =>
+      setState((current) => {
+        const next = { ...current, [key]: value }
+        return { ...next, dismissed: next.hovered || next.focused || next.tapped ? current.dismissed : false }
+      }),
+    []
+  )
+  const toggleTap = useCallback(
+    () => setState((current) => ({ ...current, tapped: !current.tapped, dismissed: current.tapped })),
+    []
+  )
+  // Stable, so session-switch reset effects can depend on it.
+  const reset = useCallback(() => setState({ hovered: false, focused: false, tapped: false, dismissed: false }), [])
+  const dismiss = useCallback(() => setState((current) => ({ ...current, tapped: false, dismissed: true })), [])
+  return { open, setPresence, toggleTap, reset, dismiss }
+}
+
+export type HeaderPopoverState = ReturnType<typeof useHeaderPopover>
+
+/** Spread onto the trigger `<button>`. */
+export interface HeaderPopoverTriggerProps {
+  'aria-haspopup': 'dialog'
+  'aria-expanded': boolean
+  'aria-controls': string | undefined
+  onClick: () => void
+}
+
+/** The panel of a `useHeaderPopover`: Radix places it, keeps it in the viewport, and closes it on Escape or a press outside. */
+export function HeaderPopover({
+  state,
+  trigger,
+  ariaLabel,
+  openOnFocus = true,
+  onEnter,
+  className = '',
+  panelClassName = '',
+  panelData,
+  children
+}: {
+  state: HeaderPopoverState
+  trigger: (props: HeaderPopoverTriggerProps) => ReactNode
+  ariaLabel: string
+  /** Keyboard focus shows it too; off where a tap or click is the only way in. */
+  openOnFocus?: boolean
+  /** Runs as the pointer or focus arrives, so a sibling header popover can close first. */
+  onEnter?: () => void
+  className?: string
+  panelClassName?: string
+  /** `data-*` attributes for the panel, which tests and styles find it by. */
+  panelData?: { [key: `data-${string}`]: string }
+  children: ReactNode
+}) {
+  const id = useId()
+  const wrap = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const overlayRoot = useOverlayRoot()
+  useEffect(() => () => clearTimeout(leave.current), [])
+  const within = (node: EventTarget | null) =>
+    node instanceof Node && (!!wrap.current?.contains(node) || !!panel.current?.contains(node))
+  const { setPresence } = state
+
+  return (
+    // Hover is mouse only: a tap's emulated enter would otherwise hold the panel open past a second tap.
+    <div
+      ref={wrap}
+      className={`flex flex-none items-center ${className}`}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'mouse') return
+        clearTimeout(leave.current)
+        onEnter?.()
+        setPresence('hovered', true)
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== 'mouse') return
+        leave.current = setTimeout(() => setPresence('hovered', false), GRACE_MS)
+      }}
+      {...(openOnFocus
+        ? {
+            onFocus: () => {
+              onEnter?.()
+              setPresence('focused', true)
+            },
+            // Focus moving between the trigger and the portaled panel keeps it.
+            onBlur: (event: { relatedTarget: EventTarget | null }) => {
+              if (!within(event.relatedTarget)) setPresence('focused', false)
+            }
+          }
+        : {})}
+    >
+      <Popover.Root open={state.open} onOpenChange={(next) => !next && state.dismiss()} modal={false}>
+        <Popover.Anchor asChild>
+          {trigger({
+            'aria-haspopup': 'dialog',
+            'aria-expanded': state.open,
+            'aria-controls': state.open ? id : undefined,
+            onClick: state.toggleTap
+          })}
+        </Popover.Anchor>
+        <Popover.Portal container={overlayRoot}>
+          <Popover.Content
+            ref={panel}
+            {...panelData}
+            id={id}
+            role="dialog"
+            aria-label={ariaLabel}
+            side="bottom"
+            align="end"
+            sideOffset={5}
+            collisionPadding={16}
+            hideWhenDetached
+            // A hover or a glance never takes focus, and gives none back.
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            // Escape closes this panel alone, not the dialog or page under it.
+            onEscapeKeyDown={(event) => event.stopPropagation()}
+            // A press outside clears every reason it was open, so the next hover shows it again.
+            onPointerDownOutside={(event) => {
+              event.preventDefault()
+              if (!within(event.target)) state.reset()
+            }}
+            // Focus leaving is the blur handler's to judge.
+            onFocusOutside={(event) => event.preventDefault()}
+            className={`z-50 max-h-[min(340px,60vh)] max-w-[calc(100vw-32px)] overflow-auto rounded-[9px] border border-(--border-default) bg-(--surface-card) shadow-(--shadow-lg) outline-none max-desktop:w-[calc(100vw-32px)] ${panelClassName}`}
+          >
+            {children}
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </div>
+  )
+}

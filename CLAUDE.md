@@ -134,8 +134,8 @@ rule, the single `desktop:`/`max-desktop:` breakpoint, `shadow-(--shadow-*)`,
 the SWC same-line-space gotcha) **and before adding a dialog, drawer, menu or
 any other overlay** (rule 17: a modal layer is the `Dialog` from
 `components/ui`, never a hand-written backdrop). Inline `style` is reserved for
-data-driven values only. Read rules 18–29 before adding segmented controls,
-single-choice cards, tabs, a dropdown, a form field, a copy button, a switch, a menu, a flyout, a hover card or a row of pressed buttons. Use the components in `components/ui` for these.
+data-driven values only. Read rules 18–30 before adding segmented controls,
+single-choice cards, tabs, a dropdown, a form field, a copy button, a switch, a menu, a flyout, a hover card, a row of pressed buttons or a header popover. Use the components in `components/ui` for these.
 
 The console has a **≤768px mobile responsive layer** — the `max-width: 768px`
 media block in `globals.css` plus `lib/use-is-mobile.ts` (`useIsMobile()`,
