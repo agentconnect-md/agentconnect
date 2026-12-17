@@ -282,9 +282,8 @@ describe('a meeting notes run', () => {
       if (!recorded) continue
       const text = sent[0]!.text
       expect(text).toContain(`   ${MEETING_NO_TRANSCRIPT_LINE}`)
-      // If the publish went out without the recording, the line is replaced so it never promises audio that is not there.
-      expect(text).toContain('the recording could not be attached')
-      expect(text).toContain(`   ${MEETING_NO_RECORDING_LINE}`)
+      // The daemon swaps the line itself when the recording is left out, so the run is never asked to.
+      expect(text).not.toContain(MEETING_NO_RECORDING_LINE)
       expect(text).toContain('exactly this one line and nothing else')
       expect(text).toContain('titled "Meeting abc-defg-hij · 2026-12-15"')
       expect(text).not.toContain('MEETING-TRANSCRIPT')

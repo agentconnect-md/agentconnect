@@ -364,7 +364,17 @@ describe("a meeting's recording in a running daemon", () => {
         const port = d.artifactPort()
         const found = await port.recording(ctx(notesCoordinate('run-1')))
         expect(found).toEqual(
-          served ? { path: 'recording.webm', mediaType: 'audio/webm', bytes: Buffer.from('webm') } : undefined
+          served
+            ? {
+                path: 'recording.webm',
+                mediaType: 'audio/webm',
+                bytes: Buffer.from('webm'),
+                without: {
+                  from: 'No transcript: nothing was transcribed. The recording is attached.',
+                  to: 'No transcript: nothing was transcribed. The recording could not be attached.'
+                }
+              }
+            : undefined
         )
         expect(await port.recording(ctx('append:1'))).toBeUndefined()
         // Over the deployment's file-transfer limit, the notes go without it.

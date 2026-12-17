@@ -161,7 +161,7 @@ export function meetingNotesPrompt(
 
 /** The one line a meeting's notes hold when nothing was transcribed but the call was recorded. */
 export const MEETING_NO_TRANSCRIPT_LINE = 'No transcript: nothing was transcribed. The recording is attached.'
-/** The line instead when the publish says the recording could not be attached. */
+/** The line the daemon publishes instead when the recording is left out of the publish. */
 export const MEETING_NO_RECORDING_LINE = 'No transcript: nothing was transcribed. The recording could not be attached.'
 
 /** The run's prompt when nothing was transcribed but the recording is attached: the notes are exactly one line. */
@@ -179,9 +179,6 @@ export function meetingNoTranscriptPrompt(job: MeetingNotesJob): string {
     job.artifactId
       ? `3. Publish that one \`.md\` file, not a directory, with \`publishArtifact\` (artifactId ${JSON.stringify(job.artifactId)}); the notes keep their title.`
       : `3. Publish that one \`.md\` file, not a directory, with \`publishArtifact\`, titled ${JSON.stringify(job.title)}.`,
-    "4. Only if publishArtifact's notice says the recording could not be attached: replace the line with exactly",
-    `   ${MEETING_NO_RECORDING_LINE}`,
-    '   and publish the file again with the artifactId it returned and its revision as `baseRevision`.',
     '',
     'You cannot send messages, read other conversations or use other tools here. Do not add anything to the line.'
   ].join('\n')

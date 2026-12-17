@@ -472,6 +472,34 @@ describe('publishArtifact of a meeting’s notes with its recording (meeting-not
     expect([result.entry, result.files]).toEqual(['notes.md', 1])
   })
 
+  it('publishes the no-transcript line as “could not be attached” when the recording is left out', async () => {
+    const from = 'No transcript: nothing was transcribed. The recording is attached.'
+    const to = 'No transcript: nothing was transcribed. The recording could not be attached.'
+    for (const [doc, rewritten] of [
+      [`${from}\n`, true],
+      [`# Notes\n\n${from}\n`, false]
+    ] as const) {
+      const h = harness(doc)
+      const begin = h.port.begin
+      h.port.begin = async (req) => {
+        if (req.manifest.files.some((f) => f.role === 'recording'))
+          throw new WireError('CONFLICT', 'over quota', false, { reason: 'org-limit' })
+        return await begin(req)
+      }
+      h.port.recording = async () => ({ ...recording, without: { from, to } })
+      await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)
+      const sent = rewritten ? `${to}\n` : doc
+      expect(h.begins.at(-1)!.manifest.files).toEqual([
+        { path: 'notes.md', sha256: sha(sent), bytes: Buffer.byteLength(sent), mediaType: 'text/markdown' }
+      ])
+      expect(h.puts.map((put) => put.body)).toEqual([sent])
+    }
+    // With the recording attached, the line stands as the agent wrote it.
+    const kept = harness(`${from}\n`, { recording: async () => ({ ...recording, without: { from, to } }) })
+    await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, kept.deps)
+    expect(kept.puts.find((put) => put.url.endsWith('notes.md'))!.body).toBe(`${from}\n`)
+  })
+
   it('says nothing of a recording that was attached', async () => {
     const h = harness('# Notes\n', { recording: async () => recording })
     const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {

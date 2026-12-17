@@ -1508,7 +1508,7 @@ import { MEETING_NOTES_MAX_AGE_MS, Meetings } from './meetings/service.js'
 import { MEETING_RECORDING_MEDIA_TYPE, MEETING_RECORDING_PATH, MeetingRecordings } from './meetings/recording.js'
 import { MeetingInviteScheduler } from './meetings/invites.js'
 import { MeetingNotes } from './meetings/notes.js'
-import { meetingNotesTitle } from './notes/meeting.js'
+import { MEETING_NO_RECORDING_LINE, MEETING_NO_TRANSCRIPT_LINE, meetingNotesTitle } from './notes/meeting.js'
 import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcription.js'
 import { MeetingSessionTools } from './meetings/tools.js'
 import { connectComputerMcp } from './computer/data-plane.js'
@@ -13979,7 +13979,12 @@ export class Daemon {
       )
       return undefined
     }
-    return { path: MEETING_RECORDING_PATH, mediaType: MEETING_RECORDING_MEDIA_TYPE, bytes: read.bytes }
+    return {
+      path: MEETING_RECORDING_PATH,
+      mediaType: MEETING_RECORDING_MEDIA_TYPE,
+      bytes: read.bytes,
+      without: { from: MEETING_NO_TRANSCRIPT_LINE, to: MEETING_NO_RECORDING_LINE }
+    }
   }
 
   /** Delete recordings no live or owed meeting needs: at startup, then at most hourly on the check sweep. */

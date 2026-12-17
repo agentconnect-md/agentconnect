@@ -56,6 +56,7 @@ import {
   ArtifactToolError,
   buildArtifactManifest,
   type ArtifactSourceFile,
+  type BuiltArtifactManifest,
   type ArtifactSourceTree
 } from '../../artifacts/manifest.js'
 import type { ArtifactFilePut } from '../../artifacts/outputs-dir.js'
@@ -139,6 +140,8 @@ export interface ArtifactRecording {
   path: string
   mediaType: string
   bytes: Buffer
+  /** A one-file document reading exactly `from` is published as `to` when the recording is left out, so it never promises it. */
+  without?: { from: string; to: string }
 }
 
 export interface ArtifactToolDeps {
@@ -889,14 +892,16 @@ async function uploadAll(
   tree: ArtifactSourceTree,
   files: ArtifactSourceFile[],
   uploads: { path: string; url: string; headers: Record<string, string> }[],
-  port: ArtifactPort
+  port: ArtifactPort,
+  rewritten: ReadonlyMap<string, Buffer> = new Map()
 ): Promise<void> {
   const byPath = new Map(uploads.map((upload) => [upload.path, upload]))
   await eachLimited(files, PUT_CONCURRENCY, async (file) => {
     const upload = byPath.get(file.path)
     if (!upload)
       throw new Error(`publishArtifact: the control plane signed no upload for "${file.path}" — publish again.`)
-    const read = await tree.read(file.rel, file.bytes)
+    const own = rewritten.get(file.path)
+    const read = own ? { bytes: own } : await tree.read(file.rel, file.bytes)
     if (!read || !('bytes' in read) || sha256Hex(read.bytes) !== file.sha256)
       throw new ArtifactToolError(
         `publishArtifact: "${file.path}" changed while it was being published — publish again once it is final.`
@@ -929,6 +934,24 @@ async function putFile(
 export const MEETING_RECORDING_NOT_ATTACHED =
   "The meeting's recording could not be attached, so these notes were published without it"
 
+/** The agent's one-file document rewritten as `without` says, for a publish that leaves the recording out; undefined when it does not read exactly `from`. */
+async function rewrittenWithout(
+  tree: ArtifactSourceTree,
+  built: { manifest: ArtifactManifest; files: ArtifactSourceFile[] },
+  without: { from: string; to: string } | undefined,
+  maxBytes: number
+): Promise<{ manifest: ArtifactManifest; files: ArtifactSourceFile[]; bytes: Buffer } | undefined> {
+  const [file, ...more] = built.files
+  if (!without || !file || more.length) return undefined
+  const read = await tree.read(file.rel, maxBytes)
+  if (!read || !('bytes' in read) || sha256Hex(read.bytes) !== file.sha256) return undefined
+  if (read.bytes.toString('utf8').trim() !== without.from) return undefined
+  const bytes = Buffer.from(`${without.to}\n`)
+  const changed = { ...file, sha256: sha256Hex(bytes), bytes: bytes.length }
+  const { rel: _rel, ...listed } = changed
+  return { manifest: { entry: built.manifest.entry, files: [listed] }, files: [changed], bytes }
+}
+
 /** Refusals of a publish carrying a recording that the same publish without it may pass: its size, or a CP that takes no recording here. */
 const RECORDING_REFUSALS = new Set(['too-large', 'revision-limit', 'org-limit', 'notes-format'])
 
@@ -937,7 +960,10 @@ async function withRecording(
   ctx: SessionContext,
   port: ArtifactPort,
   manifest: ArtifactManifest
-): Promise<{ manifest: ArtifactManifest; file: ArtifactManifestFile; bytes: Buffer } | undefined> {
+): Promise<
+  | { manifest: ArtifactManifest; file: ArtifactManifestFile; bytes: Buffer; without?: ArtifactRecording['without'] }
+  | undefined
+> {
   const found = await port.recording?.(ctx).catch(() => undefined)
   if (!found || found.bytes.length === 0) return undefined
   const file = {
@@ -949,7 +975,7 @@ async function withRecording(
   }
   const checked = ArtifactManifest.safeParse({ entry: manifest.entry, files: [...manifest.files, file] })
   if (!checked.success || artifactRevisionLimitProblem(checked.data)) return undefined
-  return { manifest: checked.data, file, bytes: found.bytes }
+  return { manifest: checked.data, file, bytes: found.bytes, ...(found.without ? { without: found.without } : {}) }
 }
 
 /** Mark a card as written, keeping the set bounded; false when this process already wrote it. */
@@ -1006,7 +1032,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   const source = await port.source(ctx, a.path)
   if (!source.ok) throw new Error(SOURCE_REFUSALS[source.reason](label))
 
-  let built
+  let built: BuiltArtifactManifest
   try {
     built = await buildArtifactManifest(source.tree, {
       label,
@@ -1035,6 +1061,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   // A meeting's notes carry its recording beside the agent's file, which the agent never handles (meeting-notetaker.md §6).
   let recording = isNotesCoordinate(ctx.thread) ? await withRecording(ctx, port, built.manifest) : undefined
   let recordingRefused: string | undefined
+  const rewritten = new Map<string, Buffer>()
 
   const creating = a.artifactId === undefined
   const organizationConversation = creating && (await port.organizationConversation?.(ctx).catch(() => false))
@@ -1070,7 +1097,12 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
       // A refused recording is left out and the notes published without it, so they are never lost with it.
       if (!(err instanceof WireError) || !RECORDING_REFUSALS.has(String(err.details?.reason))) throw err
       recordingRefused = String(err.details?.reason)
+      const without = await rewrittenWithout(source.tree, built, recording.without, port.maxFileBytes())
       recording = undefined
+      if (!without) return await beginWith(built.manifest)
+      // A note that said the recording is attached says instead that it could not be, before anything is published.
+      built = { ...built, manifest: without.manifest, files: without.files }
+      rewritten.set(without.files[0]!.path, without.bytes)
       return await beginWith(built.manifest)
     }
   })
@@ -1080,7 +1112,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     const { state: _state, ...ready } = begun
     published = ready
   } else {
-    await uploadAll(source.tree, built.files, begun.uploads, port)
+    await uploadAll(source.tree, built.files, begun.uploads, port, rewritten)
     if (recording) {
       const upload = begun.uploads.find((u) => u.path === recording!.file.path)
       if (!upload)
@@ -1104,10 +1136,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   if (!forkedFrom && !creating && a.title !== undefined && a.title !== published.title)
     notices.push(`A new revision keeps the artifact’s title "${published.title}"; only people rename it.`)
   if (built.skipped.length) notices.push(`Left out: ${built.skipped.join(', ')}.`)
-  if (recordingRefused)
-    notices.push(
-      `${MEETING_RECORDING_NOT_ATTACHED} (${recordingRefused}). If your notes say it is attached, publish them again without saying so.`
-    )
+  if (recordingRefused) notices.push(`${MEETING_RECORDING_NOT_ATTACHED} (${recordingRefused}).`)
   if (!forkedFrom && a.baseRevision !== undefined && !checked)
     notices.push(
       'This control plane does not check base revisions yet, so this revision became the latest without checking ' +
