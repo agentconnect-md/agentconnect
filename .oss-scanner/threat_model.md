@@ -259,26 +259,31 @@ a finding must show more than that.
 16. **Meeting pods and their runner endpoint** (`meeting-service/src/http/runner-routes.ts`,
     `runner/hub.ts`, `k8s/token-review.ts`, `google-meeting-service.md` §4.3, §5.1, §9.4). A meeting pod
     runs untrusted Meet pages in Chrome while signed in to a shared bot account, so it is treated as
-    hostile. It lives in the agents namespace under the `restricted` level and default deny; its egress
-    is DNS, `meeting-api`, `meeting-idp`, and the public internet (`pool.egressTo`, private ranges
-    excepted) on 443 and Meet's media ports, never the object store; it holds no signing key,
-    transcription key or object-store credential. Its runners authenticate with the pod's projected
-    token (audience `ac-meeting-service`) through TokenReview and must name a pod the service has
-    claimed (otherwise 4409); a refused token closes with 4401, and a review the cluster cannot answer
-    with 1013. Frames are numbered and must arrive exactly in order; uploads are bounded and written
-    only under the attempt's own prefix. Chrome runs with `--no-sandbox` (a `restricted` pod has no user
-    namespaces), and one pod token covers every slot in the pod, so a page that takes over one browser
-    could speak as a sibling slot: accepted while open in the design's §17, and removed by
-    `browsersPerPod: 1`.
+    hostile. Where the chart renders a separate agents namespace, the pod runs there under the
+    `restricted` level and default deny; a single-namespace install gets neither (§4.3). Its egress
+    is DNS, `meeting-api`, `meeting-idp`, and public addresses (`pool.egressTo`) on 443 and Meet's media
+    ports, so a public object-store endpoint is reachable, but the pod holds no object-store
+    credential, signing key or transcription key. Runners authenticate with the pod's projected token
+    (audience `ac-meeting-service`) through TokenReview and must name a pod the service has claimed
+    (otherwise 4409); a refused token closes with 4401, and a review the cluster cannot answer closes
+    with 1013 (retry). Frames are numbered and must arrive exactly in order; upload parts are bounded
+    and written only under the attempt's own prefix. **Open and in scope:** one pod token covers every slot in the
+    pod, Chrome runs with `--no-sandbox` (a `restricted` pod has no user namespaces), and
+    `meetingService.pool.browsersPerPod` defaults to 4, so one pod holds meetings of different
+    organizations. A page that takes over one browser can read the pod token and say hello as a
+    sibling slot, which would receive that slot's `slot/start` (its meeting URL and sign-in ticket)
+    and upload into its attempt. The design closes this before a pod runs more than one browser
+    (§5.1, §17): a token per container bound to its slot, or `browsersPerPod: 1`.
 17. **The meeting IdP** (`meeting-service/src/idp/`, `http/idp-routes.ts`, `google-meeting-service.md`
     §6, §9.5). Its signature signs a Google sign-in for any account in the bot organizational unit, so a
-    forged or replayed request is the prize. It signs only with a one-use ticket the service issued for
-    that attempt, from that pod's address, for an AuthnRequest from Google's issuer to Google's consumer
-    URL, never twice for one request id; every refusal reads the same and is audited by reason. The
-    signing key is read from a Secret through the API by the IdP's ServiceAccount alone (RBAC `get` on
-    that one name) and never mounted; a principal that may create pods in that namespace could still
-    mount it, an accepted phase-1 risk until the key moves to a KMS. Its TLS certificate is self-signed
-    and pinned by the runner through its SPKI hash.
+    forged or replayed request is the prize. It signs at most once per ticket: a one-use ticket the
+    service issued for that attempt, presented from that pod's address, for an AuthnRequest from
+    Google's issuer to Google's consumer URL. The request id is audited, not checked for uniqueness on
+    its own. Every refusal reads the same and is audited by reason. The signing key is read from a
+    Secret through the API by the IdP's ServiceAccount alone (RBAC `get` on that one name) and never
+    mounted; a principal that may create pods in that namespace could still mount it, a risk the
+    owner accepted for phase 1 until the key moves to a KMS. Its TLS certificate is self-signed and
+    pinned by the runner through its SPKI hash.
 
 ## Invariants worth attacking
 
@@ -561,11 +566,19 @@ a finding must show more than that.
   admission (`handlePermissionChoice`); anything else is refused and changes nothing. A tap on a
   settled or unknown card only replaces the card, without asking core.
 
-- **Meeting content rests only in the meeting service** (`google-meeting-service.md` §3.3, §10): the
-  CP keeps no meeting table and carries no meeting content, only a body-free event for the session
-  that started a meeting. Only that owner session may read a meeting, its transcript or its files,
-  and a second session of the same organization learns only `already_joined`. Recordings and
-  transcripts expire after 7 days; a download URL is served by the service, never the object store.
+- **Meeting content rests only in the meeting service, once its milestones land**
+  (`google-meeting-service.md` §3.3, §10, §20). Built today (milestone 2): the meeting pods, the runner
+  endpoint and uploads, the IdP and the scheduler; the only join is the operator's `meetings join`. The
+  Control Plane's join check and event relay, the signed tool token, the owner-session read rule and
+  download URLs arrive with milestone 3, and the retention purge with milestone 4. Until milestone 5
+  the first build (`meeting-notetaker.md`) still runs under the same `features.meetings` flag: daemons
+  join meetings themselves or through a Computer, and the Control Plane accepts a meeting's notes with
+  its recording as an artifact. The target: the CP keeps no meeting table and carries no meeting
+  content, only the owner session reads a meeting, and the service's copies expire
+  `MEETING_RETENTION_DAYS` (7 by default) after the meeting ends, apart from what an agent publishes as
+  an artifact. The operator's CLI (`meetings get`, `meetings download`) reads every organization's
+  meetings with the service's own credentials, and deleting an organization deletes nothing here
+  until expiry; neither is a finding.
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
   the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token
   signed by the deployment's APNs `.p8` key (`push.apns.p8`); both keys are write-only deployment

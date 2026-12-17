@@ -102,9 +102,9 @@ unreachable, a meeting's browser keeps recording and its runner buffers numbered
 parts, replaying them from the last acknowledged one after it reconnects; silence alone never
 replaces a meeting. A token review the cluster cannot answer closes the runner's socket as
 retryable, not refused. The scheduler is one Lease holder; while it changes hands, pool changes
-and lost-pod handling pause and nothing already in a pod stops. While the Control Plane is down
-no new join is granted, and tool tokens lapse after five minutes; meetings in progress still end
-by their own leave rules.
+and lost-pod handling pause and nothing already in a pod stops. From milestone 3, when the
+Control Plane grants joins and tool tokens: while it is down no new join is granted, and tool
+tokens lapse after five minutes; meetings in progress still end by their own leave rules.
 
 ## Reliability Requirements
 
