@@ -143,10 +143,12 @@ export class Meetings {
   /** The ready pod with the fewest live attempts and a free, reachable slot, locked; its lowest free slot (§5.2 step 4). */
   private async pickSlot(
     tx: Prisma.TransactionClient,
-    onPod?: string
+    exclude?: { podId: string; slot: number }
   ): Promise<{ podId: string; slot: number } | null> {
     const seen = new Date(this.clock.now().getTime() - this.options.unreachableSec * 1000)
-    const only = onPod ? Prisma.sql`AND p.id = ${onPod}::uuid` : Prisma.empty
+    const only = exclude
+      ? Prisma.sql`AND NOT (p.id = ${exclude.podId}::uuid AND s.slot = ${exclude.slot})`
+      : Prisma.empty
     const rows = await tx.$queryRaw<{ pod_id: string; slot: number }[]>`
       SELECT p.id AS pod_id, s.slot
       FROM pod p
@@ -168,8 +170,14 @@ export class Meetings {
     actor: 'runner' | 'service' = 'runner'
   ): Promise<void> {
     const follow = await this.prisma.$transaction(async (tx) => {
+      const owner = await tx.meetingAttempt.findUnique({ where: { id: attemptId }, select: { meetingId: true } })
+      if (!owner) return null
+      await this.lockMeeting(tx, owner.meetingId)
       const attempt = await tx.meetingAttempt.findUnique({ where: { id: attemptId }, include: { meeting: true } })
       if (!attempt || attempt.state === 'ended' || attempt.state === 'failed') return null
+      // A leave the runner had not confirmed wins over a crash, so the meeting ends instead of restarting.
+      if (attempt.leaveReason && (report.state === 'ended' || report.state === 'failed'))
+        report = { ...report, state: 'ended', reason: attempt.leaveReason as AttemptReason }
       const now = this.clock.now()
       await this.moveAttempt(tx, attempt, report, now)
       const meeting = attempt.meeting
@@ -344,7 +352,9 @@ export class Meetings {
     now: Date
   ): Promise<string | null> {
     const elsewhere = gap === 'pod_lost'
-    const slot = elsewhere ? await this.pickSlot(tx) : { podId: attempt.podId, slot: attempt.slot }
+    const slot = elsewhere
+      ? await this.pickSlot(tx, { podId: attempt.podId, slot: attempt.slot })
+      : { podId: attempt.podId, slot: attempt.slot }
     const account = await tx.botAccount.findUnique({ where: { id: attempt.accountId } })
     if (!slot || account?.state !== 'healthy') {
       await this.moveMeeting(
@@ -406,6 +416,7 @@ export class Meetings {
     reason: Extract<MeetingEndReason, 'left' | 'operator_ended'>
   ): Promise<Meeting | null> {
     const result = await this.prisma.$transaction(async (tx) => {
+      await this.lockMeeting(tx, meetingId)
       const meeting = await tx.meeting.findUnique({ where: { id: meetingId } })
       if (!meeting || !MEETING_LIVE_STATES.includes(meeting.state as (typeof MEETING_LIVE_STATES)[number]))
         return { meeting, kick: null }
@@ -422,6 +433,7 @@ export class Meetings {
     const stale = await this.prisma.meetingAttempt.findMany({ where: { state: 'assigned', createdAt: { lt: cutoff } } })
     for (const attempt of stale) {
       await this.prisma.$transaction(async (tx) => {
+        await this.lockMeeting(tx, attempt.meetingId)
         const fresh = await tx.meetingAttempt.findUnique({ where: { id: attempt.id }, include: { meeting: true } })
         if (fresh?.state !== 'assigned') return
         const now = this.clock.now()
@@ -442,19 +454,23 @@ export class Meetings {
     return stale.length
   }
 
-  /** The cluster reports a slot's container, or with no slot the whole pod, gone: its attempts end, and their meetings restart elsewhere or end (§5.3). */
-  async slotLost(podId: string, slot?: number): Promise<void> {
+  /** The cluster reports a slot's container, or with no slot the whole pod, gone: attempts placed before `since` end, and their meetings restart elsewhere or end (§5.3). */
+  async slotLost(podId: string, slot?: number, since?: Date): Promise<void> {
+    // The slot takes nothing new until a runner started after the loss connects again.
+    if (slot !== undefined)
+      await this.prisma.podSlot.updateMany({
+        where: { podId, slot, ...(since ? { connectedAt: { lt: since } } : {}) },
+        data: { connectedAt: null }
+      })
     const live = await this.prisma.meetingAttempt.findMany({
-      where: { podId, ...(slot === undefined ? {} : { slot }), state: { notIn: ['ended', 'failed'] } }
+      where: {
+        podId,
+        ...(slot === undefined ? {} : { slot }),
+        ...(since ? { createdAt: { lt: since } } : {}),
+        state: { notIn: ['ended', 'failed'] }
+      }
     })
-    for (const attempt of live) {
-      const reason = attempt.leaveReason as Extract<MeetingEndReason, 'left' | 'operator_ended'> | null
-      await this.report(
-        attempt.id,
-        reason ? { state: 'ended', reason } : { state: 'failed', reason: 'pod_lost' },
-        'service'
-      )
-    }
+    for (const attempt of live) await this.report(attempt.id, { state: 'failed', reason: 'pod_lost' }, 'service')
   }
 
   /** The attempt still assigned to a slot, the one a connecting runner is sent (§5.2). */
@@ -467,6 +483,11 @@ export class Meetings {
 
   get(meetingId: string): Promise<Meeting | null> {
     return this.prisma.meeting.findUnique({ where: { id: meetingId } })
+  }
+
+  /** Serializes a meeting's leave, its reports and its replacement attempts. */
+  private async lockMeeting(tx: Prisma.TransactionClient, meetingId: string): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
   }
 
   private async kickAttempt(attemptId: string | null): Promise<void> {

@@ -1,6 +1,7 @@
 // Runner connections (google-meeting-service.md §9.4): one WebSocket per browser slot, numbered frames acknowledged, work delivered on a kick.
 import {
   RUNNER_CLOSE_NOT_CLAIMED,
+  RUNNER_CLOSE_REPLAY,
   RunnerToService,
   SlotAudio,
   meetUrl,
@@ -111,8 +112,16 @@ export class RunnerHub {
   connect(socket: RunnerSocket, identity: RunnerIdentity): RunnerConnection {
     let bound: Slot | undefined
     let pending: Promise<unknown> = Promise.resolve()
+    let broken = false
+    // A frame that fails stops the connection, so nothing after it is acknowledged and the runner replays from the last ack.
     const run = (work: () => Promise<unknown>) => {
-      pending = pending.then(work).catch((error: unknown) => this.log('runner-frame-error', { error: message(error) }))
+      pending = pending
+        .then(() => (broken ? undefined : work()))
+        .catch((error: unknown) => {
+          broken = true
+          this.log('runner-frame-error', { error: message(error) })
+          socket.close(RUNNER_CLOSE_REPLAY, 'replay')
+        })
     }
     return {
       text: (raw: string) =>
@@ -227,6 +236,7 @@ export class RunnerHub {
       return
     }
     if (frame.type === 'runner/hello') return
+    if (slot.audio) throw new FrameGap('an audio header without its bytes')
     if (frame.type === 'slot/audio') {
       slot.audio = { header: frame, attemptId: frame.attemptId }
       return
@@ -274,7 +284,7 @@ export class RunnerHub {
   private async audioBytes(slot: Slot, data: Buffer): Promise<void> {
     const pending = slot.audio
     slot.audio = undefined
-    if (!pending || data.length !== pending.header.bytes) return
+    if (!pending || data.length !== pending.header.bytes) throw new FrameGap('audio bytes without a matching header')
     const header = pending.header
     if (!(await this.fresh(slot, header.n))) return
     const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: header.attemptId } })
@@ -310,10 +320,13 @@ export class RunnerHub {
     const row = await this.deps.prisma.podSlot.findUnique({
       where: { podId_slot: { podId: slot.podId, slot: slot.slot } }
     })
-    if (row && n <= Number(row.runnerAck)) {
-      slot.socket.send({ type: 'runner/ack', n: Number(row.runnerAck) })
+    const ack = Number(row?.runnerAck ?? 0)
+    if (n <= ack) {
+      slot.socket.send({ type: 'runner/ack', n: ack })
       return false
     }
+    // The acknowledgement covers every frame up to n, so one may only follow the last stored.
+    if (n !== ack + 1) throw new FrameGap(`frame ${n} after ${ack}`)
     return true
   }
 
@@ -402,6 +415,10 @@ export interface RunnerConnection {
   text(raw: string): void
   binary(data: Buffer): void
   closed(): void
+}
+
+class FrameGap extends Error {
+  override name = 'FrameGap'
 }
 
 const key = (podId: string, slot: number): string => `${podId}:${slot}`

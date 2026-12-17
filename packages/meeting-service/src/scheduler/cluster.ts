@@ -18,6 +18,8 @@ export interface ClusterContainer {
   slot: number
   restarts: number
   terminated: boolean
+  /** When the container's current run started, if it is running. */
+  startedAt?: Date
 }
 
 export interface ClusterPod {
@@ -44,7 +46,11 @@ interface PodObject {
   status?: {
     phase?: string
     podIP?: string
-    containerStatuses?: Array<{ name?: string; restartCount?: number; state?: { terminated?: unknown } }>
+    containerStatuses?: Array<{
+      name?: string
+      restartCount?: number
+      state?: { terminated?: unknown; running?: { startedAt?: string } }
+    }>
   }
 }
 
@@ -64,7 +70,8 @@ export function podFromObject(object: PodObject): ClusterPod | null {
     browsers.push({
       slot: Number(match[1]),
       restarts: status.restartCount ?? 0,
-      terminated: Boolean(status.state?.terminated)
+      terminated: Boolean(status.state?.terminated),
+      ...(status.state?.running?.startedAt ? { startedAt: new Date(status.state.running.startedAt) } : {})
     })
   }
   const phase = object.status?.phase

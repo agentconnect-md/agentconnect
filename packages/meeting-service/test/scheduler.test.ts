@@ -263,18 +263,64 @@ describe('lost pods and slots (§5.3, §5.5)', () => {
     })
   })
 
-  it('ends a slot whose browser container restarted, and leaves the pod', async () => {
+  it('ends a slot whose browser container restarted, places its replacement elsewhere, and keeps the slot out until a runner returns', async () => {
     const pod = await readyPod()
     advance(1)
     await readyPod()
     const meeting = await join()
     const attempt = await inCall(meeting.id)
     await scheduler.sweep()
-    cluster.pods.get(pod)!.browsers[attempt.slot]!.restarts = 1
+    const browser = cluster.pods.get(pod)!.browsers[attempt.slot]!
+    browser.restarts = 1
+    browser.startedAt = new Date(t + 1)
+    advance(2)
     await scheduler.sweep()
     expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).reason).toBe('pod_lost')
     expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).state).toBe('ready')
-    expect((await attemptOf(meeting.id)).part).toBe(2)
+    const next = await attemptOf(meeting.id)
+    expect(next.part).toBe(2)
+    expect({ podId: next.podId, slot: next.slot }).not.toEqual({ podId: pod, slot: attempt.slot })
+    const lost = await prisma.podSlot.findUniqueOrThrow({ where: { podId_slot: { podId: pod, slot: attempt.slot } } })
+    expect(lost.connectedAt).toBeNull()
+    const other = await attemptOf((await join('xyz-abcd-efg')).id)
+    expect({ podId: other.podId, slot: other.slot }).not.toEqual({ podId: pod, slot: attempt.slot })
+  })
+
+  it('leaves an attempt placed after the container restarted alone', async () => {
+    const pod = await readyPod()
+    const meeting = await join()
+    const attempt = await inCall(meeting.id)
+    await scheduler.sweep()
+    const browser = cluster.pods.get(pod)!.browsers[attempt.slot]!
+    browser.restarts = 1
+    browser.startedAt = new Date(t - 1)
+    await scheduler.sweep()
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).state).toBe('in_call')
+  })
+
+  it('finishes the attempts of a pod marked lost by a sweep that stopped part-way', async () => {
+    const pod = await readyPod()
+    advance(1)
+    const spare = await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    await prisma.pod.update({ where: { id: pod }, data: { state: 'lost' } })
+    await scheduler.sweep()
+    expect(await attemptOf(meeting.id)).toMatchObject({ part: 2, podId: spare })
+    expect(cluster.claims.has(claimName(pod))).toBe(false)
+  })
+
+  it('ends a meeting told to leave when its browser crashes before confirming, without a replacement', async () => {
+    await readyPod()
+    const meeting = await join()
+    const attempt = await inCall(meeting.id)
+    await app.meetings.leave(meeting.id, 'left')
+    await app.meetings.report(attempt.id, { state: 'failed', reason: 'browser_crashed' })
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      state: 'ended',
+      reason: 'left'
+    })
+    expect(await prisma.meetingAttempt.count()).toBe(1)
   })
 
   it('finishes an upload left open on a lost pod with what arrived', async () => {

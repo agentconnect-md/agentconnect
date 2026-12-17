@@ -155,6 +155,22 @@ describe('the runner connection (§9.4)', () => {
     expect(await warm.closedWith()).toBe(4409)
   })
 
+  it('closes with 4422 on a numbered frame that skips one, acknowledging nothing past the gap', async () => {
+    const runner = await hello('pod-1-token', 0)
+    runner.ws.send(
+      JSON.stringify({
+        type: 'slot/chat/result',
+        n: 2,
+        attemptId: crypto.randomUUID(),
+        chatId: crypto.randomUUID(),
+        ok: true
+      })
+    )
+    expect(await runner.closedWith()).toBe(4422)
+    const row = await prisma.podSlot.findUniqueOrThrow({ where: { podId_slot: { podId, slot: 0 } } })
+    expect(row.runnerAck).toBe(0n)
+  })
+
   it('records the slot, readies the pod once every slot connected, and acknowledges', async () => {
     await hello('pod-1-token', 0)
     expect((await prisma.pod.findUnique({ where: { id: podId } }))!.state).toBe('starting')

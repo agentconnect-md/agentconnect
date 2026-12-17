@@ -120,10 +120,22 @@ export class Scheduler {
         this.restarts.set(key, browser.restarts)
         if (browser.terminated || (seen !== undefined && browser.restarts > seen)) {
           this.log('slot-lost', { pod: row.id, slot: browser.slot })
-          await this.deps.meetings.slotLost(row.id, browser.slot)
+          // Only what was placed before the container's current run is lost; a new runner may already hold a restart.
+          await this.deps.meetings.slotLost(row.id, browser.slot, browser.terminated ? undefined : browser.startedAt)
         }
       }
     }
+    await this.finishLost()
+  }
+
+  /** Ends what is still live on lost pods, so a sweep cut short by a crash or an error is finished by the next. */
+  private async finishLost(): Promise<void> {
+    const left = await this.deps.prisma.meetingAttempt.findMany({
+      where: { state: { notIn: ['ended', 'failed'] }, pod: { state: 'lost' } },
+      distinct: ['podId'],
+      select: { podId: true }
+    })
+    for (const { podId } of left) await this.deps.meetings.slotLost(podId)
   }
 
   private async lose(row: PodRow, why: string): Promise<void> {
@@ -132,7 +144,6 @@ export class Scheduler {
       where: { id: row.id },
       data: { state: 'lost', deletedAt: this.deps.clock.now() }
     })
-    await this.deps.meetings.slotLost(row.id)
     await this.deps.cluster.deleteClaim(row.claimName)
   }
 
@@ -171,8 +182,7 @@ export class Scheduler {
     for (const { row, since } of idle) {
       if (excess <= 0) break
       if (now.getTime() - since < config.MEETING_POOL_IDLE_DELETE_SEC * 1000) continue
-      await this.delete(row, 'idle')
-      excess--
+      if (await this.delete(row, 'idle')) excess--
     }
   }
 
@@ -229,13 +239,22 @@ export class Scheduler {
       await this.deps.prisma.pod.update({ where: { id: row.id }, data: { state: 'draining' } })
   }
 
-  private async delete(row: PodRow, why: string): Promise<void> {
-    this.log('pod-released', { pod: row.id, why })
-    await this.deps.prisma.pod.update({
-      where: { id: row.id },
-      data: { state: 'deleted', deletedAt: this.deps.clock.now() }
+  /** Releases a pod only if, under the lock placement takes, it is still in its state and holds no live attempt. */
+  private async delete(row: PodRow, why: string): Promise<boolean> {
+    const released = await this.deps.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM pod WHERE id = ${row.id}::uuid FOR UPDATE`
+      const live = await tx.meetingAttempt.count({ where: { podId: row.id, state: { notIn: ['ended', 'failed'] } } })
+      if (live > 0) return false
+      const moved = await tx.pod.updateMany({
+        where: { id: row.id, state: row.state },
+        data: { state: 'deleted', deletedAt: this.deps.clock.now() }
+      })
+      return moved.count === 1
     })
+    if (!released) return false
+    this.log('pod-released', { pod: row.id, why })
     await this.deps.cluster.deleteClaim(row.claimName)
+    return true
   }
 
   /** Claims new pods up to the target, never beyond the maximum. */
