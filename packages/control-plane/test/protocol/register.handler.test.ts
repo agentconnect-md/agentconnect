@@ -18,6 +18,7 @@ import {
 import type { ArtifactService } from '../../src/artifacts/service.js'
 import { describe, it, expect, vi } from 'vitest'
 import {
+  ARTIFACT_RECORDINGS_FEATURE,
   AGENT_MEMORY_STORE_V1_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
   FRAME_FRAGMENTS_FEATURE,
@@ -189,7 +190,8 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
       await seedReconcileState()
       const h = buildWsHarness(prisma)
       if (on) h.deps.meetingsEnabled = true
-      if (store) h.deps.artifacts = { foldersServed: () => true } as unknown as ArtifactService
+      if (store)
+        h.deps.artifacts = { foldersServed: () => true, recordingsServed: () => false } as unknown as ArtifactService
       const { stub } = await authThenAwaitOk(h)
       stub.inject('register', registerPayload(), { id: REG_ID })
       const ok = await stub.expectFrame('register/ok')
@@ -197,6 +199,20 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
       expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_FEATURE)).toBe(on && store)
       expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_ATTENDEES_FEATURE)).toBe(on && store)
       expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_RECORDING_FEATURE)).toBe(on && store)
+    }
+  )
+
+  it.each([false, true])(
+    'advertises artifact-recordings-v1 only where artifacts take recordings (%s)',
+    async (recordings) => {
+      await seedReconcileState()
+      const h = buildWsHarness(prisma)
+      h.deps.artifacts = { foldersServed: () => true, recordingsServed: () => recordings } as unknown as ArtifactService
+      const { stub } = await authThenAwaitOk(h)
+      stub.inject('register', registerPayload(), { id: REG_ID })
+      const ok = await stub.expectFrame('register/ok')
+      if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
+      expect(ok.payload.serverFeatures?.includes(ARTIFACT_RECORDINGS_FEATURE)).toBe(recordings)
     }
   )
 

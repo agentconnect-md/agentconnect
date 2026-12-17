@@ -19,6 +19,8 @@ export const ARTIFACT_FORK_FEATURE = 'artifact-fork-v1'
 export const ARTIFACT_SHARING_FEATURE = 'artifact-sharing-v1'
 /** This CP takes `folderId` on a publish's begin and reports where it went, and answers `artifact/folder/create|list` (artifacts.md §7.2, §15). */
 export const ARTIFACT_FOLDERS_FEATURE = 'artifact-folders-v1'
+/** This CP takes `recording` files beside an artifact's document while its organization has Google Meeting on (google-meeting-service.md §7.3). */
+export const ARTIFACT_RECORDINGS_FEATURE = 'artifact-recordings-v1'
 
 /** Files one revision may hold (artifacts.md §10.2). */
 export const ARTIFACT_MAX_FILES = 200
@@ -67,7 +69,7 @@ export function formatArtifactBytes(bytes: number): string {
   return bytes >= mb && bytes % mb === 0 ? `${bytes / mb} MB` : `${bytes} bytes`
 }
 
-/** What a file is beyond content: `recording` is a meeting's call audio in its notes (meeting-notetaker.md §6), outside §10.2's byte limit. */
+/** What a file is beyond content: `recording` is a meeting's call audio, outside §10.2's byte limit (google-meeting-service.md §7.3). */
 export const ArtifactFileRole = z.enum(['recording'])
 export type ArtifactFileRole = z.infer<typeof ArtifactFileRole>
 
@@ -124,7 +126,7 @@ export const ArtifactManifestFile = z.object({
   // An empty file has nothing to sign a checksum PUT for; the daemon leaves it out.
   bytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   mediaType: ArtifactMediaType,
-  // Only a meeting's notes carry one; send only to a CP advertising `notes-meeting-recording-v1`.
+  // A meeting's notes carry one toward `notes-meeting-recording-v1`, any artifact's document several toward `artifact-recordings-v1`.
   role: ArtifactFileRole.optional()
 })
 export type ArtifactManifestFile = z.infer<typeof ArtifactManifestFile>

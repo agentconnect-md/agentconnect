@@ -78,7 +78,7 @@ import type { ReadAccessResolver } from '../orchestrator/readAccess.js'
 import type { ArtifactShareService } from './shares.js'
 import { revisionExpired, unfinishedRevisionExpired } from './retention.js'
 import { manifestChanges } from './stale-base.js'
-import { isMarkdown } from './kind.js'
+import { artifactKind, isMarkdown } from './kind.js'
 import {
   ArtifactIdempotencyConflictError,
   ArtifactOrgLimitError,
@@ -288,6 +288,8 @@ export interface ArtifactServiceDeps {
   memberAccess?: ArtifactMemberAccess
   /** The organization's artifact total in bytes, null for none; absent sets no total (artifacts.md §10.2). */
   orgBytesLimit?: (orgId: string) => Promise<number | null>
+  /** The organization's Google Meeting switch where a meeting service is configured; absent, only a meeting's notes carry a recording. */
+  meetingIntegration?: (orgId: string) => Promise<boolean>
   /** The console's origin, for absolute links. */
   webAppUrl?: string
   /** The PUT lifetime the bucket signs (`limits.putUrlSeconds`); a deletion sweeps once more after it. */
@@ -320,6 +322,8 @@ export interface ArtifactService {
   delete(orgId: string, req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
   /** Whether `folderId` and `artifact/folder/*` are served: this service was given folders (§15). */
   foldersServed(): boolean
+  /** Whether an artifact's document may carry `recording` files: the deployment has a meeting service (google-meeting-service.md §7.3). */
+  recordingsServed(): boolean
   /** `artifact/folder/create`: a folder for the turn's person, with the defaults of where it was created (§15). */
   createFolder(orgId: string, req: ArtifactFolderCreateReq): Promise<ArtifactFolderCreateOk>
   /** `artifact/folder/list`: a page of the folders the turn's person can view (§15). */
@@ -368,6 +372,18 @@ function isNotesManifest(manifest: ArtifactManifest, meeting: boolean): boolean 
   const [recording, ...more] = recordings
   if (!recording) return true
   return meeting && more.length === 0 && RECORDING_MEDIA_TYPES[recording.path] === recording.mediaType
+}
+
+/** Why recordings may not ride beside this manifest's document, or undefined; the organization's switch is checked apart (google-meeting-service.md §7.3). */
+function recordingManifestProblem(manifest: ArtifactManifest): string | undefined {
+  const entry = manifest.files.find((file) => file.path === manifest.entry)
+  const linkable =
+    entry && (isMarkdown(entry.mediaType, entry.path) || artifactKind(entry.mediaType, entry.path) === 'page')
+  if (!entry || entry.role !== undefined || !linkable)
+    return 'a recording rides beside a document that links to it: make the entry a Markdown or HTML document'
+  if (manifest.files.some((file) => file.role === 'recording' && !file.mediaType.toLowerCase().startsWith('audio/')))
+    return 'a recording is an audio file'
+  return undefined
 }
 
 /** Who can open the artifact or folder now under the sharing model, for the agent to pass on (§7.2); public through a folder above too. */
@@ -1020,9 +1036,18 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           : 'notes are one Markdown file'
         throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', message)
       }
-      // Only a meeting's notes carry a recording, the one file left out of the revision's byte limit.
+      // Recordings are left out of the revision's byte limit: a meeting's notes carry one, another document several while Google Meeting is on.
       if (!session.notesSource && req.manifest.files.some((file) => file.role !== undefined)) {
-        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', "only a meeting's notes carry a recording")
+        if (!deps.meetingIntegration)
+          throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', "only a meeting's notes carry a recording")
+        const problem = recordingManifestProblem(req.manifest)
+        if (problem) throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', problem)
+        if (!(await deps.meetingIntegration(orgId)))
+          throw new ArtifactRefusal(
+            'notes-format',
+            'BAD_PAYLOAD',
+            'recordings ride an artifact only while the organization has Google Meeting on'
+          )
       }
       // A notes run has no person behind it and publishes as its own kind (notes.md §5).
       const person = await personOfTurn(orgId, agent.id, session, req.initiator)
@@ -1509,6 +1534,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     },
 
     foldersServed: () => deps.folders !== undefined,
+    recordingsServed: () => deps.meetingIntegration !== undefined,
 
     async createFolder(orgId, req) {
       const folders = requireFolders()
