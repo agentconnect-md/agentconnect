@@ -1,0 +1,119 @@
+import { PassThrough } from 'node:stream'
+import { describe, expect, it } from 'vitest'
+import type { AudioChunk } from '../../src/audio.js'
+import { LEVEL_FLOOR_DB, LevelMeter, dbfs } from '../../src/runner/level.js'
+import { SlotRecording, type EncoderProcess } from '../../src/runner/recording.js'
+import { FakeProcess } from '../fakes.js'
+
+// One second of s16le mono at 16 kHz with every sample at `amplitude`.
+const second = (amplitude: number): Buffer => {
+  const pcm = Buffer.alloc(32_000)
+  for (let i = 0; i < 16_000; i++) pcm.writeInt16LE(i % 2 ? amplitude : -amplitude, i * 2)
+  return pcm
+}
+
+class FakeEncoder implements EncoderProcess {
+  readonly stdin = new PassThrough()
+  readonly stdout = new PassThrough()
+  readonly exited: Promise<number | null>
+  pcm = 0
+  private resolve!: (code: number | null) => void
+  constructor() {
+    this.exited = new Promise((resolve) => (this.resolve = resolve))
+    // Encodes by naming the bytes it took, and closes when its input ends.
+    this.stdin.on('data', (data: Buffer) => {
+      this.pcm += data.length
+      this.stdout.write(Buffer.from(`[${data.length}]`))
+    })
+    this.stdin.on('end', () => this.exit(0))
+  }
+  exit(code: number | null): void {
+    this.stdout.end()
+    this.resolve(code)
+  }
+  kill(): void {
+    this.exit(null)
+  }
+}
+
+function setup() {
+  let now = 1_000_000
+  const capture = new FakeProcess()
+  const encoder = new FakeEncoder()
+  const chunks: AudioChunk[] = []
+  const file: string[] = []
+  const levels: number[] = []
+  const crashes: string[] = []
+  const recording = new SlotRecording({
+    capture: () => capture,
+    encoder: () => encoder,
+    encodeChunk: async (pcm) => Buffer.from(`ogg:${pcm.length}`),
+    chunkMs: 2000,
+    now: () => now,
+    onChunk: (chunk) => chunks.push(chunk),
+    onFile: (data) => file.push(data.toString()),
+    onLevel: (_at, db) => levels.push(db),
+    onCrash: (detail) => crashes.push(detail),
+    log: () => undefined
+  })
+  return { recording, capture, encoder, chunks, file, levels, crashes, tick: (ms: number) => (now += ms) }
+}
+
+describe('a slot recording (§7.1)', () => {
+  it('cuts live chunks, streams the same PCM into one file, and reads the level', async () => {
+    const t = setup()
+    t.recording.start()
+    t.tick(1000)
+    t.capture.write(second(3277))
+    t.tick(1000)
+    t.capture.write(second(0))
+    t.tick(1000)
+    t.capture.write(second(3277).subarray(0, 16_000))
+    // 1.5 s at -20 dBFS and 1 s of silence.
+    expect(t.recording.level()).toBeCloseTo(-22.2, 1)
+    await t.recording.stop()
+    expect(t.chunks.map((c) => [c.seq, c.durationMs, c.data.toString()])).toEqual([
+      [1, 2000, 'ogg:64000'],
+      [2, 500, 'ogg:16000']
+    ])
+    expect(t.encoder.pcm).toBe(80_000)
+    expect(t.file.join('')).toBe('[32000][32000][16000]')
+    expect(t.levels).toEqual([expect.closeTo(-20, 0), LEVEL_FLOOR_DB])
+    expect(t.crashes).toEqual([])
+  })
+
+  it('reports a capture that dies on its own as a crash, and never restarts it', async () => {
+    const t = setup()
+    t.recording.start()
+    t.capture.write(second(1000))
+    t.capture.exit(1)
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    expect(t.crashes).toEqual(['the capture exited (1)'])
+    await t.recording.stop()
+    expect(t.chunks).toHaveLength(1)
+  })
+
+  it('reports an encoder that dies as a crash', async () => {
+    const t = setup()
+    t.recording.start()
+    t.encoder.exit(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(t.crashes).toEqual(['the encoder exited (1)'])
+    expect(t.capture.killed).toBe(1)
+  })
+})
+
+describe('the level meter (§7.4)', () => {
+  it('is RMS in dBFS, floored for silence, across odd byte boundaries', () => {
+    expect(dbfs(0, 0)).toBe(LEVEL_FLOOR_DB)
+    expect(dbfs(32_768 * 32_768 * 4, 4)).toBe(0)
+    const blocks: number[] = []
+    const meter = new LevelMeter((db) => blocks.push(db), 1000)
+    const pcm = second(16_384)
+    meter.add(pcm.subarray(0, 1001))
+    meter.add(pcm.subarray(1001))
+    expect(blocks).toEqual([expect.closeTo(-6, 0)])
+    expect(meter.take()).toBeCloseTo(-6, 0)
+    expect(meter.take()).toBe(LEVEL_FLOOR_DB)
+  })
+})

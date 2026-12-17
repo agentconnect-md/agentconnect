@@ -89,9 +89,14 @@ const settle = async (until: () => boolean): Promise<void> => {
 
 describe('a signed-in join', () => {
   it('sets the ticket cookie, signs in email first, then opens only the rebuilt Meet URL and joins without a name', async () => {
-    const { join, admitted, page } = setup(signedInScenes())
+    let navigatedAtSignIn: string[] | undefined
+    const { join, admitted, page } = setup(signedInScenes(), {
+      onSignedIn: () => (navigatedAtSignIn = [...page().navigated])
+    })
     await admitted
     const p = page()
+    // Told once the session holds, before the meeting opens.
+    expect(navigatedAtSignIn).toEqual([GOOGLE_SIGN_IN_URL])
     await settle(() => p.panel === 'people')
     expect(p.cookiesSet).toEqual([
       {

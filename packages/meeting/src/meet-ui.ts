@@ -19,6 +19,9 @@ export const WAITING =
 /** The meeting ended or the agent was removed or left, once in the call; a vanished Leave button also ends it. */
 export const ENDED = /You've been removed|You left the meeting|The call ended/i
 
+/** Whether an ended call's detail says the bot was removed rather than the meeting ending. */
+export const REMOVED = /You've been removed/i
+
 /** A control the join looks for: a role and a name matched against its text or label. */
 export interface Matcher {
   role: Control['role']

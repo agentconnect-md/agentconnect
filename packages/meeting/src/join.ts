@@ -102,6 +102,8 @@ export interface JoinMeetingOptions {
   // The wait after a refusal, times 1 to 1.5.
   retryDelayMs?: number
   onStatus?: (status: JoinStatus) => void
+  // A signed-in join calls this once the browser holds a Google session, before it opens the meeting.
+  onSignedIn?: () => void
   // Given, the join turns Meet's captions on in the call and hands over the settled blocks, for speaker names.
   onCaptions?: (batch: CaptionBatch) => void
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
@@ -498,6 +500,11 @@ class JoinRunner implements MeetingJoin {
       if (page.closed) return failed('browser_lost', 'the browser closed while signing in')
       if (hasGoogleSession(await page.cookies(GOOGLE_COOKIE_URLS).catch(() => []))) {
         this.log('signed-in')
+        try {
+          this.options.onSignedIn?.()
+        } catch {
+          // A listener's failure is its own.
+        }
         return undefined
       }
       // Kept apart from a failed sign-in, so an IdP that is down never marks the account unhealthy (§15).

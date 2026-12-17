@@ -168,6 +168,22 @@ describe('ClientTransport.dial', () => {
     await server.close()
   })
 
+  it('sends the given upgrade headers, such as a bearer credential', async () => {
+    const wss = new WebSocketServer({ port: 0 })
+    await new Promise<void>((r) => wss.once('listening', () => r()))
+    const header = new Promise<string | undefined>((resolve) =>
+      wss.once('connection', (_ws, req) => resolve(req.headers.authorization))
+    )
+    const t = await ClientTransport.dial(`ws://127.0.0.1:${(wss.address() as AddressInfo).port}`, {
+      subprotocol: 'test.sub.v1',
+      path: '/v1/runner/ws',
+      headers: { authorization: 'Bearer token-1' }
+    })
+    expect(await header).toBe('Bearer token-1')
+    t.close(1000, 'done')
+    await new Promise<void>((r) => wss.close(() => r()))
+  })
+
   it('contains a post-open socket error (oversized frame) as a close, never an unhandled throw', async () => {
     // A server frame past the 256 KiB cap makes the client ws emit a post-open
     // 'error'; the transport folds it into terminate()→'close' instead of letting

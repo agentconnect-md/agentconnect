@@ -1,0 +1,340 @@
+import { describe, expect, it } from 'vitest'
+import { MeetingChatError } from '../../src/join.js'
+import type { NumberedFrame } from '../../src/runner/link.js'
+import { JOIN_FAILURE_REASONS } from '../../src/runner/slot.js'
+import type { JoinFailureReason } from '../../src/status.js'
+import { A1, A2, CHAT, flush, slotHarness, startFrame } from './slot-fakes.js'
+
+async function inCall(h: ReturnType<typeof slotHarness>, attemptId = A1) {
+  h.slot.handle(startFrame(attemptId))
+  await flush()
+  const join = h.joins.at(-1)!
+  join.signedIn()
+  join.move('waiting')
+  join.move('in_call')
+  await flush()
+  return join
+}
+
+describe('a slot running an attempt (§12.3–§12.5)', () => {
+  it('signs in through the IdP, reports each state, records from admission, and ends on a leave after storing the file', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    expect(join.options).toMatchObject({
+      code: 'https://meet.google.com/abc-defg-hij',
+      signIn: {
+        email: 'notetaker@bots.example.test',
+        idpUrl: 'https://meeting-idp.example.test',
+        ticket: 'tkt_0123456789abcdef',
+        idpSpki: ['c3BraQ=='],
+        timeoutMs: 30_000
+      },
+      devtools: 'pipe',
+      size: { width: 1280, height: 720 },
+      env: { PULSE_SINK: 'meeting_6c1f9a2e' },
+      chromeArgs: ['--no-sandbox'],
+      admitTimeoutMs: 600_000
+    })
+    expect(h.states()).toEqual(['signing_in', 'joining', 'waiting', 'in_call'])
+    const recording = h.recordings[0]!
+    expect(recording.started).toBe(1)
+    expect(recording.hooks.chunkMs).toBe(10_000)
+    const t0 = h.clock.now()
+    recording.hooks.onChunk({ seq: 1, startedAt: t0 + 5, durationMs: 10_000, data: Buffer.from('ogg-1') })
+    recording.hooks.onChunk({ seq: 3, startedAt: t0 + 20_005, durationMs: 10_000, data: Buffer.from('ogg-3') })
+    recording.hooks.onFile(Buffer.from('OggS'))
+    expect(h.sent.filter((s) => s.frame.type === 'slot/audio').map((s) => [s.frame, s.data?.toString()])).toEqual([
+      [{ type: 'slot/audio', attemptId: A1, seq: 1, startMs: 5, durationMs: 10_000, bytes: 5 }, 'ogg-1'],
+      [{ type: 'slot/audio', attemptId: A1, seq: 3, startMs: 20_005, durationMs: 10_000, bytes: 5 }, 'ogg-3']
+    ])
+    expect(h.uploads[0]!.data).toEqual(['OggS'])
+    expect(h.slot.attempt()).toEqual({ attemptId: A1, state: 'in_call' })
+    expect(h.slot.heartbeat()).toEqual({ attemptId: A1, state: 'in_call' })
+
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    await h.slot.idle()
+    expect(join.leaves).toBe(1)
+    expect(recording.stopped).toBe(1)
+    // §12.5: the file is stored before the end is reported, and the slot is cleaned after.
+    expect(h.events.slice(-3)).toEqual(['upload-finished', 'state:ended', 'media-closed'])
+    expect(h.states().at(-1)).toBe('ended:left')
+    expect(h.sweeps()).toBe(1)
+    expect(h.slot.heartbeat()).toEqual({ state: 'idle' })
+    expect(h.slot.attempt()).toEqual({ attemptId: A1, state: 'ended' })
+  })
+
+  it.each([
+    [{ state: 'ended' as const, detail: "You've been removed from the meeting" }, 'ended:removed'],
+    [{ state: 'ended' as const, detail: 'The call ended' }, 'ended:meeting_ended'],
+    [{ state: 'ended' as const, detail: 'the call controls disappeared' }, 'ended:meeting_ended'],
+    [{ state: 'failed' as const, reason: 'sign_in_failed' as const }, 'failed:sign_in_failed'],
+    [{ state: 'failed' as const, reason: 'idp_unreachable' as const }, 'failed:idp_unreachable'],
+    [{ state: 'failed' as const, reason: 'admit_timeout' as const }, 'failed:waiting_timeout'],
+    [{ state: 'failed' as const, reason: 'denied' as const }, 'failed:denied'],
+    [{ state: 'failed' as const, reason: 'refused' as const }, 'failed:refused'],
+    [{ state: 'failed' as const, reason: 'invalid_meeting' as const }, 'failed:meeting_not_found'],
+    [{ state: 'failed' as const, reason: 'internal' as const }, 'failed:join_timeout']
+  ])('reports a join that ends as %o with %s', async (status, expected) => {
+    const h = slotHarness()
+    h.slot.handle(startFrame())
+    await flush()
+    h.joins[0]!.end(status)
+    await h.slot.idle()
+    expect(h.states()).toEqual(['signing_in', expected])
+    expect(h.closed).toEqual([A1])
+  })
+
+  it('maps every failure of the join library deliberately', () => {
+    const reasons = Object.keys(JOIN_FAILURE_REASONS) as JoinFailureReason[]
+    expect(reasons.sort()).toEqual(
+      [
+        'admit_timeout',
+        'browser_lost',
+        'computer_stopped',
+        'computer_unavailable',
+        'daemon_stopped',
+        'denied',
+        'idp_unreachable',
+        'internal',
+        'invalid_meeting',
+        'no_credential',
+        'no_guests',
+        'refused',
+        'sign_in_failed',
+        'transcription_failed',
+        'unsupported'
+      ].sort()
+    )
+    expect(JOIN_FAILURE_REASONS.browser_lost).toBe('crash')
+  })
+
+  it('leaves with the reason a stale leave gives, and ignores a leave for another attempt', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    h.slot.handle({ type: 'slot/leave', attemptId: A2, reason: 'left' })
+    expect(join.leaves).toBe(0)
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'stale' })
+    await h.slot.idle()
+    expect(h.states().at(-1)).toBe('ended:stale')
+  })
+
+  it('fails a join that reaches neither the waiting room nor the call in time', async () => {
+    const h = slotHarness()
+    h.slot.handle(startFrame())
+    await flush()
+    h.joins[0]!.signedIn()
+    await h.advance(120_000, 10_000)
+    await h.slot.idle()
+    expect(h.joins[0]!.leaves).toBe(1)
+    expect(h.states()).toEqual(['signing_in', 'joining', 'failed:join_timeout'])
+  })
+
+  it('ignores a start for the attempt it runs, and runs one for the next attempt after the current ends', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    h.slot.handle(startFrame(A1))
+    h.slot.handle(startFrame(A2))
+    await flush()
+    expect(h.joins).toHaveLength(1)
+    join.end({ state: 'ended', detail: 'The call ended' })
+    await flush()
+    expect(h.states()).toContain('ended:meeting_ended')
+    expect(h.joins).toHaveLength(2)
+    expect(h.slot.attempt()).toEqual({ attemptId: A2, state: 'signing_in' })
+    h.slot.handle(startFrame(A1))
+    await flush()
+    expect(h.joins).toHaveLength(2)
+  })
+
+  it('ignores the start, leave and chat the service sends again for work it already has', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    const lines: string[] = []
+    join.chat = async (text) => void lines.push(text)
+    h.slot.handle(startFrame(A1))
+    h.slot.handle({ type: 'slot/chat', attemptId: A1, chatId: CHAT, text: 'hello' })
+    h.slot.handle({ type: 'slot/chat', attemptId: A1, chatId: CHAT, text: 'hello' })
+    await flush()
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    h.slot.handle(startFrame(A1))
+    await h.slot.idle()
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    h.slot.handle(startFrame(A1))
+    await flush()
+    expect(h.joins).toHaveLength(1)
+    expect(join.leaves).toBe(1)
+    expect(lines).toEqual(['hello'])
+    expect(h.frames('slot/chat/result')).toHaveLength(1)
+    expect(h.states().filter((s) => s.startsWith('ended'))).toEqual(['ended:left'])
+  })
+
+  it('reports the end of a queued attempt that is told to leave before it started', async () => {
+    const h = slotHarness()
+    await inCall(h)
+    h.slot.handle(startFrame(A2))
+    h.slot.handle({ type: 'slot/leave', attemptId: A2, reason: 'left' })
+    expect(h.frames('slot/state').at(-1)).toMatchObject({ attemptId: A2, state: 'ended', reason: 'left' })
+  })
+})
+
+describe('a crash (§5.5, §12.7)', () => {
+  it('reports a browser that died as slot/crashed, cleans the slot, and waits for the next start', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    join.end({ state: 'failed', reason: 'browser_lost', detail: 'the browser closed during the call' })
+    await h.slot.idle()
+    expect(h.frames('slot/crashed')).toEqual([
+      { type: 'slot/crashed', attemptId: A1, what: 'browser', at: h.clock.now() }
+    ])
+    expect(h.states()).toEqual(['signing_in', 'joining', 'waiting', 'in_call'])
+    expect(h.recordings[0]!.stopped).toBe(1)
+    expect(h.uploads[0]!.finished).toBe(1)
+    expect(h.closed).toEqual([A1])
+    expect(h.sweeps()).toBe(1)
+    h.slot.handle(startFrame(A2))
+    await flush()
+    expect(h.joins).toHaveLength(2)
+    expect(h.joins[1]!.options.signIn?.ticket).toBe('tkt_0123456789abcdef')
+  })
+
+  it('leaves the call and reports a recorder that died as slot/crashed', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    h.recordings[0]!.hooks.onCrash('the capture exited (1)')
+    await h.slot.idle()
+    expect(join.leaves).toBe(1)
+    expect(h.frames('slot/crashed')).toEqual([
+      { type: 'slot/crashed', attemptId: A1, what: 'recorder', at: h.clock.now() }
+    ])
+    expect(h.states().at(-1)).toBe('in_call')
+  })
+
+  it('reports a sink that cannot be made as a recorder crash', async () => {
+    const h = slotHarness({
+      media: async () => {
+        throw new Error('the PulseAudio server did not answer in time')
+      }
+    })
+    h.slot.handle(startFrame())
+    await h.slot.idle()
+    expect(h.joins).toHaveLength(0)
+    expect(h.frames('slot/crashed')).toMatchObject([{ attemptId: A1, what: 'recorder' }])
+  })
+})
+
+describe('chat (§12.4)', () => {
+  it('posts a line and answers with its result', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    const lines: string[] = []
+    join.chat = async (text) => void lines.push(text)
+    h.slot.handle({ type: 'slot/chat', attemptId: A1, chatId: CHAT, text: 'hello' })
+    await flush()
+    join.chat = async () => {
+      throw new MeetingChatError('chat_disabled', 'the host turned chat off')
+    }
+    h.slot.handle({ type: 'slot/chat', attemptId: A1, chatId: crypto.randomUUID(), text: 'again' })
+    await flush()
+    join.chat = async () => {
+      throw new MeetingChatError('chat_failed', 'the meeting chat could not be opened')
+    }
+    h.slot.handle({ type: 'slot/chat', attemptId: A1, chatId: crypto.randomUUID(), text: 'again' })
+    await flush()
+    join.chat = async () => {
+      throw new Error('page gone')
+    }
+    h.slot.handle({ type: 'slot/chat', attemptId: A1, chatId: crypto.randomUUID(), text: 'again' })
+    h.slot.handle({ type: 'slot/chat', attemptId: A2, chatId: crypto.randomUUID(), text: 'elsewhere' })
+    await flush()
+    expect(lines).toEqual(['hello'])
+    const results = h.frames('slot/chat/result') as Extract<NumberedFrame, { type: 'slot/chat/result' }>[]
+    expect(results.map((f) => (f.code ? [f.ok, f.code] : [f.ok]))).toEqual([
+      [true],
+      [false, 'chat_disabled'],
+      [false, 'failed'],
+      [false, 'not_in_call'],
+      [false, 'failed']
+    ])
+  })
+
+  it('answers not_in_call before admission', async () => {
+    const h = slotHarness()
+    h.slot.handle(startFrame())
+    await flush()
+    h.slot.handle({ type: 'slot/chat', attemptId: A1, chatId: CHAT, text: 'hello' })
+    await flush()
+    expect(h.frames('slot/chat/result')).toEqual([
+      { type: 'slot/chat/result', attemptId: A1, chatId: CHAT, ok: false, code: 'not_in_call' }
+    ])
+  })
+})
+
+describe('observations and the leave rules (§7.4)', () => {
+  it('reports the panel and the level every 10 seconds and leaves after two minutes alone', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    await h.advance(10_000)
+    expect(h.frames('slot/observation')).toEqual([
+      {
+        type: 'slot/observation',
+        attemptId: A1,
+        at: h.clock.now(),
+        count: 3,
+        participants: ['Ada', 'Grace', 'AgentConnect Notetaker'],
+        levelDb: -30
+      }
+    ])
+    join.people = { count: 1, names: ['AgentConnect Notetaker'] }
+    await h.advance(110_000)
+    expect(join.leaves).toBe(0)
+    await h.advance(20_000)
+    await h.slot.idle()
+    expect(join.leaves).toBe(1)
+    expect(h.states().at(-1)).toBe('ended:alone')
+  })
+
+  it('keeps the bot in while sound is heard, and leaves after ten minutes of silence', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    join.people = { count: 1, names: ['AgentConnect Notetaker'] }
+    const recording = h.recordings[0]!
+    for (let i = 0; i < 18; i++) {
+      recording.hooks.onLevel(h.clock.now(), -20)
+      await h.advance(10_000)
+    }
+    expect(join.leaves).toBe(0)
+    join.people = { count: null, names: null }
+    await h.advance(600_000, 10_000)
+    await h.slot.idle()
+    expect(h.states().at(-1)).toBe('ended:silent')
+    expect(h.frames('slot/observation').at(-1)).toMatchObject({ count: null, participants: null })
+  })
+
+  it('leaves at the maximum duration', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    const recording = h.recordings[0]!
+    for (let t = 0; t < 4 * 3_600_000; t += 60_000) {
+      recording.hooks.onLevel(h.clock.now(), -20)
+      await h.advance(60_000, 10_000)
+    }
+    await h.slot.idle()
+    expect(join.leaves).toBe(1)
+    expect(h.states().at(-1)).toBe('ended:max_duration')
+  })
+})
+
+describe('shutdown', () => {
+  it('leaves the call and stores the file without reporting an end', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    await h.slot.shutdown()
+    expect(join.leaves).toBe(1)
+    expect(h.uploads[0]!.finished).toBe(1)
+    expect(h.states().at(-1)).toBe('in_call')
+    expect(h.frames('slot/crashed')).toEqual([])
+    h.slot.handle(startFrame(A2))
+    expect(h.joins).toHaveLength(1)
+  })
+})

@@ -14,7 +14,7 @@
 #
 # Usage: component-versions.sh <release-tag vX.Y.Z | vX.Y.Z-rc.N>
 # Stdout (GITHUB_OUTPUT-ready): `<component>=<effective tag>` for controlPlane, web,
-# relay, meetingService, mem0, mem0Backend, setup, daemon and computer, plus `previousTag=<tag>` — the channel's
+# relay, meetingService, meeting, mem0, mem0Backend, setup, daemon and computer, plus `previousTag=<tag>` — the channel's
 # previous release ('' on its first) that build.yaml's runtime-image legs compare their
 # content fingerprints against; the runtime images have no path closure here.
 # Requires the full tag list and history (CI: actions/checkout fetch-depth: 0);
@@ -54,6 +54,7 @@ MEETING_SERVICE_PATHS="packages/meeting-service packages/protocol packages/conne
 DAEMON_PATHS="packages/daemon packages/activation-policy packages/message packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store packages/meeting $COMMON"
 # The computer image has its own Dockerfile under packages/computer; COMMON still covers the install inputs it copies.
 COMPUTER_PATHS="packages/computer packages/protocol packages/connection packages/meeting $COMMON"
+MEETING_PATHS="packages/meeting packages/protocol packages/connection $COMMON"
 # The backend's application source is the immutable external context declared in
 # docker-bake.hcl. Changes to that pin, its owned Dockerfile, or this resolver
 # rebuild the image; unrelated app/package changes leave it on its effective tag.
@@ -107,6 +108,7 @@ printf 'mem0Backend=%s\n' "$(effective "$MEM0_BACKEND_PATHS")"
 printf 'setup=%s\n' "$(effective "$SETUP_PATHS")"
 printf 'daemon=%s\n' "$(effective "$DAEMON_PATHS")"
 printf 'computer=%s\n' "$(effective "$COMPUTER_PATHS")"
+printf 'meeting=%s\n' "$(effective "$MEETING_PATHS")"
 
 # The runtime images are decided by content in their build legs, which need only the channel's previous release.
 PREVIOUS=""

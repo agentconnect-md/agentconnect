@@ -584,6 +584,9 @@ importers:
 
   packages/meeting:
     dependencies:
+      '@agentconnect.md/connection':
+        specifier: workspace:*
+        version: link:../connection
       '@agentconnect.md/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -591,6 +594,9 @@ importers:
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -600,6 +606,9 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.1.7(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      ws:
+        specifier: ^8.23.2
+        version: 8.23.2
 
   packages/meeting-service:
     dependencies:
