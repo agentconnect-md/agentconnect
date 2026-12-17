@@ -16,7 +16,7 @@ import { memoryObjectStore } from '../src/files/object-store.js'
 import { memoryNotifier } from '../src/runner/notifier.js'
 import { prisma } from './setup.db.js'
 
-const POD = { podName: 'meeting-pod-1', podUid: 'uid-1' }
+const POD = { podName: 'meeting-pod-1', podUid: 'uid-1', slot: 0 }
 const AGENT = '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11'
 const OTHER_AGENT = '1c0a7d5f-9b63-4e1c-8a54-3c8f1f6e9b22'
 const DAEMON = '4c1a7e2b-9d3f-4a6b-8e5c-7f2d1b0a9c33'
