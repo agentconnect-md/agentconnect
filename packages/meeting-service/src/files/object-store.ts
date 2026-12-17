@@ -189,10 +189,17 @@ export function memoryObjectStore(): ObjectStore & { objects: Map<string, Buffer
       const match = range ? /^bytes=(\d+)-(\d*)$/.exec(range) : null
       if (match) {
         const start = Number(match[1])
-        const end = match[2] ? Number(match[2]) : body.length - 1
-        return new Response(new Uint8Array(body.subarray(start, end + 1)), { status: 206 })
+        const end = Math.min(match[2] ? Number(match[2]) : body.length - 1, body.length - 1)
+        if (start > end) throw new ObjectStoreError(416, 'GET')
+        return new Response(new Uint8Array(body.subarray(start, end + 1)), {
+          status: 206,
+          headers: {
+            'content-length': String(end - start + 1),
+            'content-range': `bytes ${start}-${end}/${body.length}`
+          }
+        })
       }
-      return new Response(new Uint8Array(body), { status: 200 })
+      return new Response(new Uint8Array(body), { status: 200, headers: { 'content-length': String(body.length) } })
     },
     async delete(key) {
       objects.delete(key)

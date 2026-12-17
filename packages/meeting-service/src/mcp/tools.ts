@@ -1,0 +1,277 @@
+// The six agent tools (google-meeting-service.md §8.2, §9.2) over the service's records; each answers its output or throws a ToolError.
+import {
+  MEETING_LIVE_STATES,
+  type GetMeetingOutput,
+  type GetRecordingOutput,
+  type MeetingServiceState,
+  type MeetingSessionTokenClaims,
+  type MeetingToolErrorCode,
+  type ReadTranscriptOutput
+} from '@agentconnect.md/protocol'
+import type { Secrets } from '../auth/secrets.js'
+import type { Clock } from '../clock.js'
+import { signDownloadUrl } from '../files/downloads.js'
+import type { Meeting } from '../generated/prisma/client.js'
+import { chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
+import type { Kick, Meetings } from '../meetings/meetings.js'
+import type { PrismaClient } from '../persistence/prisma.js'
+
+export const DEFAULT_TRANSCRIPT_LIMIT = 200
+/** How long `sendChat` waits for the runner's `slot/chat/result`. */
+export const CHAT_RESULT_TIMEOUT_MS = 20_000
+const CHAT_POLL_MS = 150
+
+export class ToolError extends Error {
+  constructor(
+    readonly code: MeetingToolErrorCode,
+    message: string
+  ) {
+    super(message)
+    this.name = 'ToolError'
+  }
+}
+
+export interface MeetingToolsDeps {
+  prisma: PrismaClient
+  clock: Clock
+  meetings: Meetings
+  secrets: Secrets
+  kick: Kick
+  publicUrl: string
+  downloadTtlSec: number
+  unreachableSec: number
+  chat: ChatLimits
+  chatResultTimeoutMs?: number
+}
+
+const iso = (at: Date | null): string | undefined => at?.toISOString()
+const isLive = (state: string): boolean => (MEETING_LIVE_STATES as readonly string[]).includes(state)
+
+export class MeetingTools {
+  constructor(private readonly deps: MeetingToolsDeps) {}
+
+  async joinMeeting(
+    caller: MeetingSessionTokenClaims,
+    input: { url: string; idempotencyKey?: string | undefined }
+  ): Promise<{ meetingId: string; state: MeetingServiceState; created: boolean }> {
+    // The protocol schema guarantees a join token carries these three.
+    const answer = await this.deps.meetings.join({
+      orgId: caller.org,
+      agentId: caller.agt,
+      sessionId: caller.ses,
+      requesterUserId: caller.usr!,
+      agentName: caller.agn!,
+      routeTicket: caller.rte!,
+      url: input.url,
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {})
+    })
+    if (answer.ok) return { meetingId: answer.meeting.id, state: answer.meeting.state, created: answer.created }
+    switch (answer.code) {
+      case 'invalid_url':
+        throw new ToolError('invalid_url', 'Not a Google Meet link.')
+      case 'already_joined':
+        throw new ToolError(
+          'already_joined',
+          "The organization's notetaker is already in this meeting from another conversation."
+        )
+      case 'busy':
+        throw new ToolError('busy', 'No meeting browser or account is free right now; try again in a few minutes.')
+      case 'no_account':
+        throw new ToolError('no_account', 'No meeting account is available.')
+    }
+  }
+
+  async getMeeting(caller: MeetingSessionTokenClaims, meetingId: string): Promise<GetMeetingOutput> {
+    const meeting = await this.owned(caller, meetingId)
+    return {
+      meetingId: meeting.id,
+      state: meeting.state,
+      ...(meeting.reason && (meeting.state === 'ended' || meeting.state === 'failed')
+        ? { reason: meeting.reason }
+        : {}),
+      createdAt: meeting.createdAt.toISOString(),
+      ...(meeting.admittedAt ? { admittedAt: iso(meeting.admittedAt) } : {}),
+      ...(meeting.endedAt ? { endedAt: iso(meeting.endedAt) } : {}),
+      ...(meeting.readyAt ? { readyAt: iso(meeting.readyAt) } : {}),
+      restarts: meeting.restarts,
+      // A final pass that failed falls back to the live text (§12.8).
+      transcript: meeting.transcriptState === 'failed' ? 'live' : meeting.transcriptState,
+      recording: meeting.recordingState === 'failed' ? 'none' : meeting.recordingState
+    }
+  }
+
+  async leaveMeeting(caller: MeetingSessionTokenClaims, meetingId: string): Promise<{ state: MeetingServiceState }> {
+    const meeting = await this.owned(caller, meetingId)
+    if (!isLive(meeting.state)) throw new ToolError('not_in_call', 'The meeting is not live.')
+    const left = await this.deps.meetings.leave(meeting.id, 'left')
+    if (!left || !isLive(left.state)) throw new ToolError('not_in_call', 'The meeting is not live.')
+    // The leave is stored and reaches the runner when it is back; the caller learns it has not gone yet (§5.4).
+    if (left.currentAttemptId && !(await this.runnerReachable(left.currentAttemptId)))
+      throw new ToolError('unavailable', 'The meeting browser cannot be reached now; it will leave once it is back.')
+    return { state: left.state }
+  }
+
+  async readTranscript(
+    caller: MeetingSessionTokenClaims,
+    input: { meetingId: string; after?: number | undefined; limit?: number | undefined }
+  ): Promise<ReadTranscriptOutput> {
+    const meeting = await this.owned(caller, input.meetingId)
+    this.notExpired(meeting)
+    const version = meeting.transcriptState === 'final' ? 'final' : 'live'
+    const limit = input.limit ?? DEFAULT_TRANSCRIPT_LIMIT
+    const rows = await this.deps.prisma.transcriptSegment.findMany({
+      where: { meetingId: meeting.id, version, ...(input.after !== undefined ? { seq: { gt: input.after } } : {}) },
+      orderBy: { seq: 'asc' },
+      take: limit + 1
+    })
+    const page = rows.slice(0, limit)
+    const participants = await this.deps.prisma.meetingParticipant.findMany({
+      where: { meetingId: meeting.id },
+      orderBy: [{ firstSeenAt: 'asc' }, { name: 'asc' }],
+      select: { name: true }
+    })
+    return {
+      version,
+      segments: page.map((row) =>
+        row.kind === 'gap'
+          ? {
+              seq: row.seq,
+              startMs: row.startMs,
+              endMs: row.endMs,
+              gap: row.gapReason === 'pod_lost' ? 'pod_lost' : 'browser_restarted'
+            }
+          : {
+              seq: row.seq,
+              startMs: row.startMs,
+              endMs: row.endMs,
+              ...(row.speaker ? { speaker: row.speaker } : {}),
+              text: row.text ?? ''
+            }
+      ),
+      ...(rows.length > limit && page.length > 0 ? { next: page[page.length - 1]!.seq } : {}),
+      participants: participants.map((p) => p.name)
+    }
+  }
+
+  async getRecording(caller: MeetingSessionTokenClaims, meetingId: string): Promise<GetRecordingOutput> {
+    const meeting = await this.owned(caller, meetingId)
+    this.notExpired(meeting)
+    if (!meeting.readyAt) throw new ToolError('not_ready', 'The recording is not ready yet.')
+    const key = this.deps.secrets.downloadKey()
+    if (!key) throw new ToolError('unavailable', 'Downloads are not configured.')
+    const files = await this.deps.prisma.recordingFile.findMany({
+      where: { meetingId: meeting.id, state: { in: ['ready', 'partial'] } },
+      orderBy: [{ kind: 'asc' }, { part: 'asc' }]
+    })
+    const exp = Math.floor(this.deps.clock.now().getTime() / 1000) + this.deps.downloadTtlSec
+    const expiresAt = new Date(exp * 1000).toISOString()
+    return {
+      partial: meeting.recordingState === 'partial' || files.some((file) => file.state === 'partial'),
+      files: files.map((file) => ({
+        kind: file.kind,
+        part: file.part,
+        ...(file.kind === 'audio' && file.startMs !== null ? { startMs: file.startMs } : {}),
+        ...(file.kind === 'audio' && file.endMs !== null ? { endMs: file.endMs } : {}),
+        url: signDownloadUrl(this.deps.publicUrl, file.id, exp, key),
+        contentType: file.contentType,
+        bytes: Number(file.bytes),
+        expiresAt
+      }))
+    }
+  }
+
+  async sendChat(
+    caller: MeetingSessionTokenClaims,
+    input: { meetingId: string; text: string }
+  ): Promise<{ sent: true; at: string }> {
+    await this.owned(caller, input.meetingId)
+    const { prisma, clock } = this.deps
+    // The rate is checked and spent under the meeting's row lock, so two replicas cannot both send.
+    const queued = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${input.meetingId}::uuid FOR UPDATE`
+      const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: input.meetingId } })
+      const now = clock.now()
+      const refusal = chatRefusal(meeting, input.text, now, this.deps.chat)
+      if (refusal) return { ok: false as const, refusal }
+      await tx.meeting.update({
+        where: { id: meeting.id },
+        data: { chatSentCount: { increment: 1 }, lastChatAt: now }
+      })
+      const chat = await tx.chatMessage.create({
+        data: {
+          meetingId: meeting.id,
+          kind: 'agent',
+          text: signedChat(meeting.agentName, input.text),
+          state: 'queued',
+          createdAt: now
+        }
+      })
+      const attempt = meeting.currentAttemptId
+        ? await tx.meetingAttempt.findUnique({ where: { id: meeting.currentAttemptId } })
+        : null
+      return { ok: true as const, chatId: chat.id, attempt }
+    })
+    if (!queued.ok) throw chatError(queued.refusal, this.deps.chat.maxChars)
+    if (queued.attempt) await this.deps.kick(queued.attempt.podId, queued.attempt.slot)
+    return this.awaitChat(queued.chatId)
+  }
+
+  /** Waits for the runner's result, which any replica may store; a message never confirmed is withdrawn. */
+  private async awaitChat(chatId: string): Promise<{ sent: true; at: string }> {
+    const deadline = Date.now() + (this.deps.chatResultTimeoutMs ?? CHAT_RESULT_TIMEOUT_MS)
+    for (;;) {
+      const chat = await this.deps.prisma.chatMessage.findUnique({ where: { id: chatId } })
+      if (chat?.state === 'sent') return { sent: true, at: (chat.sentAt ?? this.deps.clock.now()).toISOString() }
+      if (chat?.state === 'failed') {
+        if (chat.failCode === 'chat_disabled') throw new ToolError('chat_disabled', 'The host has turned chat off.')
+        if (chat.failCode === 'not_in_call') throw new ToolError('not_in_call', 'The meeting is not live.')
+        throw new ToolError('unavailable', 'The message could not be posted.')
+      }
+      if (Date.now() >= deadline) {
+        await this.deps.prisma.chatMessage.updateMany({
+          where: { id: chatId, state: 'queued' },
+          data: { state: 'failed', failCode: 'timeout' }
+        })
+        throw new ToolError('unavailable', 'The meeting browser did not confirm the message.')
+      }
+      await new Promise((resolve) => setTimeout(resolve, CHAT_POLL_MS))
+    }
+  }
+
+  /** The meeting when the caller's session owns it (§3.2): another organization or agent finds nothing, another session is refused. */
+  private async owned(caller: MeetingSessionTokenClaims, meetingId: string): Promise<Meeting> {
+    const meeting = await this.deps.meetings.get(meetingId)
+    if (!meeting || meeting.orgId !== caller.org || meeting.agentId !== caller.agt)
+      throw new ToolError('not_found', 'No such meeting.')
+    if (meeting.sessionId !== caller.ses)
+      throw new ToolError('forbidden', 'Only the conversation that started this meeting may use it.')
+    return meeting
+  }
+
+  private notExpired(meeting: Meeting): void {
+    const now = this.deps.clock.now()
+    if (meeting.purgedAt || (meeting.expiresAt && meeting.expiresAt <= now))
+      throw new ToolError('expired', "The meeting's recording and transcript have been deleted.")
+  }
+
+  private async runnerReachable(attemptId: string): Promise<boolean> {
+    const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: attemptId } })
+    if (!attempt) return true
+    const slot = await this.deps.prisma.podSlot.findUnique({
+      where: { podId_slot: { podId: attempt.podId, slot: attempt.slot } }
+    })
+    const seen = this.deps.clock.now().getTime() - this.deps.unreachableSec * 1000
+    return !!slot?.lastSeenAt && slot.lastSeenAt.getTime() >= seen
+  }
+}
+
+function chatError(refusal: 'not_in_call' | 'too_long' | 'rate_limited', maxChars: number): ToolError {
+  switch (refusal) {
+    case 'not_in_call':
+      return new ToolError('not_in_call', 'The meeting is not live.')
+    case 'too_long':
+      return new ToolError('too_long', `The message is over ${maxChars} characters.`)
+    case 'rate_limited':
+      return new ToolError('rate_limited', 'Too many messages; wait before sending another.')
+  }
+}
