@@ -1,0 +1,36 @@
+// The participant panel (google-meeting-service.md §7.4): its rows, the bot's own included, read in the join's own world.
+
+/** One read of the panel; both null when it is unknown: the panel did not open, or no row could be read. */
+export interface ParticipantRead {
+  count: number | null
+  names: string[] | null
+}
+
+export const UNKNOWN_PARTICIPANTS: ParticipantRead = { count: null, names: null }
+
+/** The panel's rows as `{ names }`, or null while no participant list is shown; an English account labels the list "Participants". */
+export const PEOPLE_SCRIPT = String.raw`(() => {
+  const list = document.querySelector('[role=list][aria-label="Participants"]');
+  if (!list) return null;
+  const r = list.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return null;
+  const squash = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const names = [];
+  for (const row of list.querySelectorAll('[role=listitem]')) {
+    const name = squash(row.getAttribute('aria-label') || (row.innerText || '').split('\n')[0]);
+    if (name) names.push(name);
+    if (names.length >= 500) break;
+  }
+  return { names };
+})()`
+
+/** What PEOPLE_SCRIPT returned, as a read: no list, a malformed answer and zero rows are all unknown. */
+export function participantRead(value: unknown): ParticipantRead {
+  const names = (value as { names?: unknown } | null)?.names
+  if (!Array.isArray(names)) return UNKNOWN_PARTICIPANTS
+  const read = names.filter((name): name is string => typeof name === 'string' && name.length > 0)
+  return read.length ? { count: read.length, names: read } : UNKNOWN_PARTICIPANTS
+}
+
+/** Whether PEOPLE_SCRIPT found the list at all, rows or not. */
+export const panelShown = (value: unknown): boolean => Array.isArray((value as { names?: unknown } | null)?.names)

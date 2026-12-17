@@ -39,6 +39,14 @@ export const CHAT_FIELD: Matcher = { role: 'textbox', name: /^Send a message/i }
 /** The People control of the call's toolbar; its badge counts who is in the call, the agent included. */
 export const PEOPLE = button(/^(People|Show everyone)/i)
 
+/** The host turned chat off; unproven on a live page (google-meeting-service.md §8.2), so it matches the wordings seen in Meet's help. */
+export const CHAT_OFF =
+  /turned off (chat|messages|sending messages)|(chat|sending messages) (is|has been) turned off|only hosts can send messages/i
+
+/** Google's sign-in page in English (§6.1): the email field, then Next. */
+export const SIGN_IN_EMAIL: Matcher = { role: 'textbox', name: /^Email or phone$/i }
+export const SIGN_IN_NEXT = button(/^Next$/)
+
 /** Dialogs before the call; the controls under them are not touched until they are gone. */
 export const OVERLAYS = [
   /^Continue without (microphone|camera)/,

@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join, win32 } from 'node:path'
 import {
   PageAudioSession,
+  contractStatus,
   findChrome,
   joinMeeting,
   meetingAudioReply,
@@ -327,7 +328,7 @@ export class LocalMeetings implements MeetingLocalPort {
 
   private statusOf(entry: Entry): MeetingStatus {
     const status = entry.final ?? entry.join?.status() ?? { state: 'joining' as const, attempts: 0 }
-    return { meetingId: entry.meetingId, ...status }
+    return { meetingId: entry.meetingId, ...contractStatus(status) }
   }
 
   private track(meetingId: string, child: { kind: 'display' | 'browser'; pid: number }): void {

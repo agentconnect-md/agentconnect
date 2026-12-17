@@ -3,7 +3,8 @@ import { PassThrough } from 'node:stream'
 import type { RunningProcess } from '../src/audio.js'
 import type { BrowserLauncher, BrowserSession } from '../src/join.js'
 import type { Clock, InputSink, KeyInput, MouseInput, Rect } from '../src/input.js'
-import type { Control, ControlHit, MeetPage, PageSnapshot } from '../src/page.js'
+import type { Control, ControlHit, CookieSeen, CookieToSet, MeetPage, PageLocation, PageSnapshot } from '../src/page.js'
+import { PEOPLE_SCRIPT } from '../src/people.js'
 
 export const EPOCH = Date.UTC(2026, 0, 5, 9, 0, 0)
 
@@ -42,6 +43,8 @@ export interface FakeControl {
   hidden?: boolean
   // A scene to go to, or a change to make, when the control is clicked.
   press?: string | ((page: FakePage) => void)
+  // Shown only while this holds, e.g. while a side panel is open.
+  shown?: (page: FakePage) => boolean
 }
 
 export interface FakeScene {
@@ -49,6 +52,11 @@ export interface FakeScene {
   controls?: FakeControl[]
   // Moves on by itself after this long in the scene.
   after?: { ms: number; next: string }
+  // The top frame's URL, and the URL of a load that failed when the scene is Chrome's error page.
+  url?: string
+  unreachableUrl?: string
+  // Cookies the browser holds from entering the scene on.
+  cookies?: CookieSeen[]
 }
 
 export type Scenes = Record<string, FakeScene>
@@ -73,6 +81,11 @@ export class FakePage implements MeetPage {
   // What a script in the join's own world returns.
   isolated: (expression: string) => unknown = () => null
   readonly peerCalls: { args: readonly unknown[]; peers: boolean }[] = []
+  readonly cookiesSet: CookieToSet[] = []
+  readonly jar: CookieSeen[] = []
+  // Meet's one side panel, and the participant panel's rows: null when the list cannot be read.
+  panel: 'people' | 'chat' | undefined
+  people: string[] | null = ['Notetaker', 'Ada']
   // Answers the join's calls into the page's own world, as the test says.
   peerCall: (args: readonly unknown[], peers: boolean) => unknown = () => null
   private enteredAt = 0
@@ -84,7 +97,9 @@ export class FakePage implements MeetPage {
   constructor(
     private readonly scenes: Scenes,
     private readonly start: string,
-    private readonly clock: FakeClock
+    private readonly clock: FakeClock,
+    // The scene a navigation to a URL opens; the start scene without one.
+    private readonly route?: (url: string) => string
   ) {
     for (const scene of Object.values(scenes))
       for (const control of scene.controls ?? []) if (control.hidden && control.id) this.hidden.add(control.id)
@@ -102,11 +117,33 @@ export class FakePage implements MeetPage {
     if (!this.scenes[scene]) throw new Error(`no scene ${scene}`)
     this.scene = scene
     this.enteredAt = this.clock.now()
+    this.jar.push(...(this.scenes[scene]!.cookies ?? []))
   }
 
   async navigate(url: string): Promise<void> {
     this.navigated.push(url)
-    this.go(this.start)
+    this.go(this.route ? this.route(url) : this.start)
+  }
+
+  async setCookie(cookie: CookieToSet): Promise<void> {
+    if (this.closed) throw new Error('page closed')
+    this.cookiesSet.push(cookie)
+  }
+
+  async cookies(_urls: readonly string[]): Promise<CookieSeen[]> {
+    if (this.closed) throw new Error('page closed')
+    this.advance()
+    return [...this.jar]
+  }
+
+  async location(): Promise<PageLocation | null> {
+    if (this.closed) return null
+    this.advance()
+    const scene = this.scene ? this.scenes[this.scene]! : {}
+    return {
+      url: scene.url ?? 'about:blank',
+      ...(scene.unreachableUrl ? { unreachableUrl: scene.unreachableUrl } : {})
+    }
   }
 
   async snapshot(): Promise<PageSnapshot | null> {
@@ -130,6 +167,7 @@ export class FakePage implements MeetPage {
   async evaluateIsolated(expression: string): Promise<unknown> {
     if (this.closed) return null
     this.isolatedScripts.push(expression)
+    if (expression === PEOPLE_SCRIPT) return this.panel === 'people' && this.people ? { names: [...this.people] } : null
     return this.isolated(expression)
   }
 
@@ -155,7 +193,9 @@ export class FakePage implements MeetPage {
 
   private visible(): FakeControl[] {
     const scene = this.scene ? this.scenes[this.scene]! : {}
-    return (scene.controls ?? []).filter((control) => !control.id || !this.hidden.has(control.id))
+    return (scene.controls ?? []).filter(
+      (control) => (!control.id || !this.hidden.has(control.id)) && (control.shown?.(this) ?? true)
+    )
   }
 
   private describe(control: FakeControl): Control {
@@ -222,13 +262,13 @@ export class FakeLauncher implements BrowserLauncher {
 
   constructor(
     private readonly clock: FakeClock,
-    private readonly attempt: (n: number) => { scenes: Scenes; start: string } | Error
+    private readonly attempt: (n: number) => { scenes: Scenes; start: string; route?: (url: string) => string } | Error
   ) {}
 
   async open(n: number): Promise<BrowserSession> {
     const plan = this.attempt(n)
     if (plan instanceof Error) throw plan
-    const page = new FakePage(plan.scenes, plan.start, this.clock)
+    const page = new FakePage(plan.scenes, plan.start, this.clock, plan.route)
     this.pages.push(page)
     this.openedAt.push(this.clock.now())
     return {

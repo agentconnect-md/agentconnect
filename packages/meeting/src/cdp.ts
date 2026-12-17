@@ -1,4 +1,4 @@
-// A minimal DevTools protocol client over Node's global WebSocket: commands, events and flat target sessions.
+// A minimal DevTools protocol client over Node's global WebSocket or Chrome's debugging pipe: commands, events and flat target sessions.
 
 export class CdpError extends Error {
   override name = 'CdpError'
@@ -8,6 +8,17 @@ type Listener = (params: Record<string, unknown>, sessionId: string | undefined)
 
 const COMMAND_TIMEOUT_MS = 15_000
 
+/** One DevTools message channel: text out, text in, and its end. */
+interface Wire {
+  send(text: string): void
+  close(): void
+}
+
+interface WireEvents {
+  message(text: string): void
+  end(): void
+}
+
 /** One browser-level DevTools connection; page commands go to a flat session id. */
 export class CdpConnection {
   private readonly pending = new Map<number, { accept: (value: unknown) => void; reject: (error: Error) => void }>()
@@ -16,10 +27,36 @@ export class CdpConnection {
   private sequence = 0
   private ended = false
 
-  private constructor(private readonly socket: WebSocket) {
-    socket.addEventListener('message', (message) => this.receive(message.data))
-    socket.addEventListener('close', () => this.end())
-    socket.addEventListener('error', () => this.end())
+  private readonly wire: Wire
+
+  private constructor(open: (events: WireEvents) => Wire) {
+    this.wire = open({ message: (text) => this.receive(text), end: () => this.end() })
+  }
+
+  /** Talks over `--remote-debugging-pipe`: Chrome reads commands on its fd 3 and writes replies on its fd 4, each ended by a NUL. */
+  static overPipe(toChrome: NodeJS.WritableStream, fromChrome: NodeJS.ReadableStream): CdpConnection {
+    return new CdpConnection((events) => {
+      let buffered = ''
+      fromChrome.on('data', (chunk: Buffer | string) => {
+        buffered += chunk.toString()
+        let end: number
+        while ((end = buffered.indexOf('\0')) >= 0) {
+          const text = buffered.slice(0, end)
+          buffered = buffered.slice(end + 1)
+          events.message(text)
+        }
+      })
+      fromChrome.on('end', () => events.end())
+      fromChrome.on('error', () => events.end())
+      toChrome.on('error', () => events.end())
+      return {
+        send: (text) => void toChrome.write(`${text}\0`),
+        close: () => {
+          toChrome.end()
+          events.end()
+        }
+      }
+    })
   }
 
   /** Opens the browser's DevTools socket, e.g. `ws://127.0.0.1:<port>/devtools/browser/<id>`. */
@@ -34,7 +71,21 @@ export class CdpConnection {
         'open',
         () => {
           clearTimeout(timer)
-          resolve(new CdpConnection(socket))
+          resolve(
+            new CdpConnection((events) => {
+              socket.addEventListener('message', (message) => {
+                if (typeof message.data === 'string') events.message(message.data)
+              })
+              socket.addEventListener('close', () => events.end())
+              socket.addEventListener('error', () => events.end())
+              return {
+                send: (text) => socket.send(text),
+                close: () => {
+                  if (socket.readyState < WebSocket.CLOSING) socket.close()
+                }
+              }
+            })
+          )
         },
         { once: true }
       )
@@ -56,7 +107,8 @@ export class CdpConnection {
   async send<T = Record<string, unknown>>(
     method: string,
     params: Record<string, unknown> = {},
-    sessionId?: string
+    sessionId?: string,
+    timeoutMs = COMMAND_TIMEOUT_MS
   ): Promise<T> {
     if (this.ended) throw new CdpError('DevTools connection closed')
     const id = ++this.sequence
@@ -64,8 +116,8 @@ export class CdpConnection {
     try {
       return await new Promise<T>((resolve, reject) => {
         this.pending.set(id, { accept: (value) => resolve(value as T), reject })
-        timer = setTimeout(() => reject(new CdpError(`${method} timed out`)), COMMAND_TIMEOUT_MS)
-        this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+        timer = setTimeout(() => reject(new CdpError(`${method} timed out`)), timeoutMs)
+        this.wire.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
       })
     } finally {
       clearTimeout(timer)
@@ -87,12 +139,11 @@ export class CdpConnection {
   }
 
   close(): void {
-    if (this.socket.readyState < WebSocket.CLOSING) this.socket.close()
+    if (!this.ended) this.wire.close()
     this.end()
   }
 
-  private receive(data: unknown): void {
-    if (typeof data !== 'string') return
+  private receive(data: string): void {
     let message: {
       id?: number
       result?: unknown

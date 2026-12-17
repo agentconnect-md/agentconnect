@@ -25,6 +25,28 @@ export interface PageSnapshot {
 /** The control under a point, without its box. */
 export type ControlHit = Pick<Control, 'role' | 'text' | 'label'>
 
+/** A cookie set before a page asks for it: host-only (no Domain), for the host and path of `url`. */
+export interface CookieToSet {
+  name: string
+  value: string
+  url: string
+  httpOnly: boolean
+  secure: boolean
+  sameSite: 'Strict' | 'Lax' | 'None'
+}
+
+/** A cookie the browser holds, without its value. */
+export interface CookieSeen {
+  name: string
+  domain: string
+}
+
+/** Where the top frame is; `unreachableUrl` is set while it shows the error page of a load that failed. */
+export interface PageLocation {
+  url: string
+  unreachableUrl?: string
+}
+
 /** The page the join drives; the fake page of the tests implements it too. */
 export interface MeetPage {
   readonly input: InputSink
@@ -35,6 +57,11 @@ export interface MeetPage {
   controlAt(x: number, y: number): Promise<ControlHit | null>
   // Runs a script in a world of the join's own, which the page's scripts cannot see; null when it fails.
   evaluateIsolated(expression: string): Promise<unknown>
+  setCookie(cookie: CookieToSet): Promise<void>
+  // The cookies the browser would send to any of `urls`, names and domains only.
+  cookies(urls: readonly string[]): Promise<CookieSeen[]>
+  // Null while the frame tree cannot be read.
+  location(): Promise<PageLocation | null>
   // Calls a function in the page's own world on a holder kept across calls, with its RTCPeerConnections when `peers`; null when the call cannot be made, a throw when the function threw.
   callWithPeers(functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown>
 }
@@ -153,6 +180,32 @@ export class CdpMeetPage implements MeetPage {
 
   async snapshot(): Promise<PageSnapshot | null> {
     return (await this.evaluate(SNAPSHOT_SCRIPT)) as PageSnapshot | null
+  }
+
+  async setCookie(cookie: CookieToSet): Promise<void> {
+    const reply = await this.connection.send<{ success?: boolean }>('Network.setCookie', { ...cookie }, this.sessionId)
+    if (reply.success === false) throw new Error(`the browser refused the cookie ${cookie.name}`)
+  }
+
+  async cookies(urls: readonly string[]): Promise<CookieSeen[]> {
+    const { cookies } = await this.connection.send<{ cookies?: { name: string; domain: string }[] }>(
+      'Network.getCookies',
+      { urls: [...urls] },
+      this.sessionId
+    )
+    return (cookies ?? []).map(({ name, domain }) => ({ name, domain }))
+  }
+
+  async location(): Promise<PageLocation | null> {
+    try {
+      const { frameTree } = await this.connection.send<{
+        frameTree: { frame: { url: string; unreachableUrl?: string } }
+      }>('Page.getFrameTree', {}, this.sessionId)
+      const { url, unreachableUrl } = frameTree.frame
+      return { url, ...(unreachableUrl ? { unreachableUrl } : {}) }
+    } catch {
+      return null
+    }
   }
 
   async controlAt(x: number, y: number): Promise<ControlHit | null> {

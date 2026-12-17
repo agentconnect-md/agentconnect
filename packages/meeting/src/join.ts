@@ -1,8 +1,7 @@
-// The join: a DOM-polling state machine over one browser per attempt, retried with a fresh profile on a refusal (§2.3, §2.4).
+// The join: a DOM-polling state machine over one browser per attempt, as a guest retried on a refusal (§2.3, §2.4) or signed in once.
 import { CaptionWatch, type CaptionBatch } from './captions.js'
 import { PageAudioWatch, type PageAudioChunk } from './page-audio.js'
-import { CdpConnection } from './cdp.js'
-import { findChrome, launchChrome } from './chrome.js'
+import { findChrome, launchChrome, type DevtoolsChannel } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
 import { meetJoinUrl, parseMeetCode } from './meet-code.js'
 import {
@@ -10,6 +9,7 @@ import {
   CAMERA_OFF,
   CHAT,
   CHAT_FIELD,
+  CHAT_OFF,
   ENDED,
   GUEST,
   JOIN,
@@ -17,7 +17,10 @@ import {
   MIC_OFF,
   NAME_FIELD,
   OVERLAYS,
+  PEOPLE,
   REFUSED,
+  SIGN_IN_EMAIL,
+  SIGN_IN_NEXT,
   WAITING,
   deniedReason,
   find,
@@ -26,9 +29,21 @@ import {
   participantCount,
   type Matcher
 } from './meet-ui.js'
-import { CdpMeetPage, type MeetPage } from './page.js'
-import { DETAIL_MAX, isFinal, type JoinStatus, type MeetingFailureReason } from './status.js'
-import { findXvfb, startXvfb, type XvfbHandle } from './xvfb.js'
+import { CdpMeetPage, type MeetPage, type PageSnapshot } from './page.js'
+import { PEOPLE_SCRIPT, UNKNOWN_PARTICIPANTS, panelShown, participantRead, type ParticipantRead } from './people.js'
+import {
+  GOOGLE_COOKIE_URLS,
+  GOOGLE_SIGN_IN_URL,
+  IDP_REFUSED,
+  SIGN_IN_TICKET_COOKIE,
+  SIGN_IN_TIMEOUT_MS,
+  checkSignIn,
+  hasGoogleSession,
+  hostOf,
+  type SignInOptions
+} from './sign-in.js'
+import { DETAIL_MAX, isFinal, type JoinFailureReason, type JoinStatus } from './status.js'
+import { findXvfb, startXvfb, type ScreenSize, type XvfbHandle } from './xvfb.js'
 
 /** One browser for one attempt, with a fresh profile. */
 export interface BrowserSession {
@@ -47,10 +62,26 @@ export class UnsupportedError extends Error {
   override name = 'UnsupportedError'
 }
 
+/** Why a chat line was not posted; `chat_disabled` is the host having turned chat off. */
+export type ChatErrorCode = 'chat_disabled' | 'not_in_call' | 'chat_failed'
+
+export class MeetingChatError extends Error {
+  override name = 'MeetingChatError'
+  constructor(
+    readonly code: ChatErrorCode,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
 export interface JoinMeetingOptions {
   // A Meet code or `https://meet.google.com/<code>` link; the browser opens only the URL rebuilt from the code.
   code: string
+  // The guest's name; a signed-in join shows the account's and ignores it.
   displayName: string
+  // Given, the browser signs in to Google as this account first and joins as it, once, never as a guest.
+  signIn?: SignInOptions
   // The browser; found by findChrome when absent.
   chrome?: string
   // An X display to use instead of starting a private Xvfb (Linux); without one and without Xvfb, a desktop session's.
@@ -59,6 +90,10 @@ export interface JoinMeetingOptions {
   env?: NodeJS.ProcessEnv
   // Extra browser switches, e.g. a proxy; the launcher's own switches are dropped.
   chromeArgs?: readonly string[]
+  // DevTools on a loopback port (default) or on Chrome's pipe, where several browsers share one pod's loopback.
+  devtools?: DevtoolsChannel
+  // The size of the display and window.
+  size?: ScreenSize
   // Aborting leaves the meeting, as leave() does.
   signal?: AbortSignal
   admitTimeoutMs?: number
@@ -87,8 +122,10 @@ export interface JoinMeetingOptions {
 /** A running join. */
 export interface MeetingJoin {
   status(): JoinStatus
-  // Posts one line in the meeting chat; rejects unless in the call.
+  // Posts one line in the meeting chat; rejects with a MeetingChatError unless posted.
   sendChat(text: string): Promise<void>
+  // Reads the participant panel, opening it and keeping it open; unknown outside the call or while chat has the side panel.
+  participants(): Promise<ParticipantRead>
   // Leaves the call (or abandons the join), closes the browser and stops the display; resolves with the final status.
   leave(): Promise<JoinStatus>
   // Resolves with the final status once everything is closed; never rejects.
@@ -112,16 +149,22 @@ export const ALONE_LEAVE_MS = 2 * 60_000
 export const SILENCE_LEAVE_MS = 10 * 60_000
 const DEVICE_TRIES = 4
 const CLICK_TRIES = 5
+const PANEL_SETTLE_MS = 500
+
+/** Chat is off: the page says so, or its chat control or field is disabled. */
+const chatOff = (snapshot: PageSnapshot): boolean =>
+  CHAT_OFF.test(snapshot.text) ||
+  snapshot.controls.some((control) => control.disabled && (matches(CHAT, control) || matches(CHAT_FIELD, control)))
 
 interface Final {
   kind: 'final'
   state: 'ended' | 'failed'
-  reason?: MeetingFailureReason
+  reason?: JoinFailureReason
   detail?: string
 }
 type Outcome = { kind: 'refused'; detail: string } | Final
 
-const failed = (reason: MeetingFailureReason, detail?: string): Final => ({
+const failed = (reason: JoinFailureReason, detail?: string): Final => ({
   kind: 'final',
   state: 'failed',
   reason,
@@ -129,7 +172,7 @@ const failed = (reason: MeetingFailureReason, detail?: string): Final => ({
 })
 const ended = (detail?: string): Final => ({ kind: 'final', state: 'ended', ...(detail ? { detail } : {}) })
 
-/** Starts joining a Google Meet as a signed-out guest; returns at once with a handle to the running join. */
+/** Starts joining a Google Meet, as a signed-out guest or signed in; returns at once with a handle to the running join. */
 export function joinMeeting(options: JoinMeetingOptions): MeetingJoin {
   return new JoinRunner(options)
 }
@@ -158,7 +201,10 @@ export function meetingDisplay(options: {
 
 /** The browser launcher of a real join: Chrome on a fresh profile, on a private Xvfb when installed, else on the desktop. */
 export function chromeLauncher(
-  options: Pick<JoinMeetingOptions, 'chrome' | 'display' | 'env' | 'chromeArgs' | 'onChild'> & { pageAudio?: boolean }
+  options: Pick<JoinMeetingOptions, 'chrome' | 'display' | 'env' | 'chromeArgs' | 'onChild' | 'devtools' | 'size'> & {
+    pageAudio?: boolean
+    trustedSpki?: readonly string[]
+  }
 ): BrowserLauncher {
   const told = (kind: 'display' | 'browser', pid: number | undefined): void => {
     if (pid === undefined) return
@@ -179,7 +225,7 @@ export function chromeLauncher(
       if (where === 'xvfb') {
         if (!xvfb || xvfb.exited) {
           try {
-            xvfb = await startXvfb()
+            xvfb = await startXvfb({ size: options.size })
             told('display', xvfb.pid)
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new UnsupportedError('Xvfb is not installed')
@@ -196,13 +242,16 @@ export function chromeLauncher(
         desktop,
         pageAudio,
         env: options.env,
-        extraArgs: options.chromeArgs
+        extraArgs: options.chromeArgs,
+        size: options.size,
+        devtools: options.devtools,
+        trustedSpki: options.trustedSpki
       }).catch((error: NodeJS.ErrnoException) => {
         throw error.code === 'ENOENT' || error.code === 'EACCES' ? new UnsupportedError(`cannot run ${path}`) : error
       })
       told('browser', chrome.pid)
       try {
-        const connection = await CdpConnection.connect(chrome.devtoolsUrl)
+        const connection = await chrome.connect()
         chrome.onExit(() => connection.close())
         const page = await CdpMeetPage.attach(connection)
         return {
@@ -235,6 +284,10 @@ class JoinRunner implements MeetingJoin {
   private page: MeetPage | undefined
   private hand: HumanInput | undefined
   private queue: Promise<unknown> = Promise.resolve()
+  // The participant panel is kept open once a read or a signed-in join opened it.
+  private keepPeople = false
+  // Chat has the side panel: a head count read meanwhile is unknown.
+  private switching = false
 
   constructor(private readonly options: JoinMeetingOptions) {
     this.clock = options.clock ?? systemClock
@@ -257,32 +310,79 @@ class JoinRunner implements MeetingJoin {
 
   async sendChat(text: string): Promise<void> {
     const line = text.replace(/\s+/g, ' ').trim().slice(0, 500)
-    if (!line) throw new Error('the chat line is empty')
+    if (!line) throw new MeetingChatError('chat_failed', 'the chat line is empty')
     await this.exclusive(async () => {
       const page = this.page
       const hand = this.hand
-      if (this.current.state !== 'in_call' || !page || !hand || this.leaving) throw new Error('not in the call')
-      let snapshot = await page.snapshot()
-      if (!snapshot || !find(snapshot, CHAT_FIELD)) {
-        if (!snapshot || !find(snapshot, CHAT)) throw new Error('the meeting chat is not available')
-        await this.pauseBetween(500, 1200)
-        if (!(await this.click(CHAT))) throw new Error('the meeting chat could not be opened')
-        for (let i = 0; i < 5 && !(snapshot && find(snapshot, CHAT_FIELD)); i++) {
-          await this.clock.sleep(TICK_MS)
-          snapshot = await page.snapshot()
+      if (this.current.state !== 'in_call' || !page || !hand || this.leaving)
+        throw new MeetingChatError('not_in_call', 'not in the call')
+      this.switching = true
+      let opened = false
+      try {
+        let snapshot = await page.snapshot()
+        if (!snapshot || !find(snapshot, CHAT_FIELD)) {
+          if (snapshot && chatOff(snapshot)) throw new MeetingChatError('chat_disabled', 'the host turned chat off')
+          if (!snapshot || !find(snapshot, CHAT))
+            throw new MeetingChatError('chat_failed', 'the meeting chat is not available')
+          await this.pauseBetween(500, 1200)
+          if (!(await this.click(CHAT)))
+            throw new MeetingChatError('chat_failed', 'the meeting chat could not be opened')
+          opened = true
+          for (let i = 0; i < 5 && !(snapshot && (find(snapshot, CHAT_FIELD) || chatOff(snapshot))); i++) {
+            await this.clock.sleep(TICK_MS)
+            snapshot = await page.snapshot()
+          }
         }
+        if (snapshot && chatOff(snapshot)) throw new MeetingChatError('chat_disabled', 'the host turned chat off')
+        if (!snapshot || !find(snapshot, CHAT_FIELD))
+          throw new MeetingChatError('chat_failed', 'the meeting chat does not take messages')
+        if (!(await this.click(CHAT_FIELD)))
+          throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')
+        await hand.type(line)
+        await this.pauseBetween(200, 500)
+        await hand.pressKey('Enter')
+        this.log('chat-sent', { length: line.length })
+        opened = true
+      } finally {
+        if (opened) await this.afterChat(page).catch(() => undefined)
+        this.switching = false
       }
-      if (!snapshot || !find(snapshot, CHAT_FIELD)) throw new Error('the meeting chat does not take messages')
-      if (!(await this.click(CHAT_FIELD))) throw new Error('the meeting chat could not be focused')
-      await hand.type(line)
-      await this.pauseBetween(200, 500)
-      await hand.pressKey('Enter')
-      this.log('chat-sent', { length: line.length })
-      // A person closes the panel after posting; a field left open would take the captions shortcut's keystroke.
-      await this.pauseBetween(600, 1500)
-      const after = (await this.click(CHAT)) ? await page.snapshot() : null
-      if (!after || find(after, CHAT_FIELD)) this.log('chat-left-open')
     })
+  }
+
+  async participants(): Promise<ParticipantRead> {
+    if (this.switching || this.current.state !== 'in_call') return UNKNOWN_PARTICIPANTS
+    return this.exclusive(async () => {
+      const page = this.page
+      if (this.current.state !== 'in_call' || !page || this.leaving) return UNKNOWN_PARTICIPANTS
+      this.keepPeople = true
+      let value = await page.evaluateIsolated(PEOPLE_SCRIPT)
+      if (!panelShown(value)) value = (await this.openPeople(page)) ? await page.evaluateIsolated(PEOPLE_SCRIPT) : null
+      return participantRead(value)
+    }).catch(() => UNKNOWN_PARTICIPANTS)
+  }
+
+  // Back to the participant panel when it is kept open; otherwise the chat is closed as a person would.
+  private async afterChat(page: MeetPage): Promise<void> {
+    await this.pauseBetween(600, 1500)
+    if (this.keepPeople) {
+      if (!(await this.openPeople(page))) this.log('people-not-reopened')
+      return
+    }
+    // A field left open would take the captions shortcut's keystroke.
+    const after = (await this.click(CHAT)) ? await page.snapshot() : null
+    if (!after || find(after, CHAT_FIELD)) this.log('chat-left-open')
+  }
+
+  // Opens the participant panel unless it shows; Meet shows one side panel at a time, so this also leaves chat.
+  private async openPeople(page: MeetPage): Promise<boolean> {
+    if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
+    if (!(await this.click(PEOPLE))) return false
+    for (let i = 0; i < 3; i++) {
+      await this.clock.sleep(PANEL_SETTLE_MS)
+      if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
+    }
+    return false
   }
 
   private get leaving(): boolean {
@@ -298,8 +398,16 @@ class JoinRunner implements MeetingJoin {
       (error: unknown) => failed('internal', error instanceof Error ? error.message : String(error))
     )
     if (prepared) return this.finish(prepared)
-    const launcher = this.options.launcher ?? chromeLauncher({ ...this.options, pageAudio: !!this.options.onAudio })
-    const attempts = Math.max(1, Math.floor(this.options.attempts ?? JOIN_DEFAULTS.attempts))
+    const signIn = this.options.signIn
+    if (signIn) {
+      const checked = checkSignIn(signIn)
+      if ('problem' in checked) return this.finish(failed('internal', checked.problem))
+    }
+    const launcher =
+      this.options.launcher ??
+      chromeLauncher({ ...this.options, pageAudio: !!this.options.onAudio, trustedSpki: signIn?.idpSpki })
+    // A refusal is retried only as a guest, whose retries belong to the anonymous path.
+    const attempts = signIn ? 1 : Math.max(1, Math.floor(this.options.attempts ?? JOIN_DEFAULTS.attempts))
     let outcome: Outcome = failed('refused')
     try {
       for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -312,7 +420,7 @@ class JoinRunner implements MeetingJoin {
         if (outcome.kind === 'final') break
         this.log('refused', { attempt, text: outcome.detail })
         if (attempt === attempts) {
-          outcome = failed('refused', `refused ${attempts} times: ${outcome.detail}`)
+          outcome = failed('refused', attempts > 1 ? `refused ${attempts} times: ${outcome.detail}` : outcome.detail)
           break
         }
         const delay = (this.options.retryDelayMs ?? JOIN_DEFAULTS.retryDelayMs) * uniform(this.rng, 1, 1.5)
@@ -336,6 +444,10 @@ class JoinRunner implements MeetingJoin {
       this.page = session.page
       this.hand = new HumanInput(session.page.input, { rng: this.rng, clock: this.clock })
       await this.hand.place()
+      if (this.options.signIn) {
+        const signedIn = await this.signIn(session.page, this.hand, this.options.signIn)
+        if (signedIn) return signedIn
+      }
       const opened = await session.page.navigate(meetJoinUrl(code)).then(
         () => undefined,
         (error: Error) => failed('internal', error.message)
@@ -349,6 +461,72 @@ class JoinRunner implements MeetingJoin {
         this.hand = undefined
       })
       await session.close().catch(() => undefined)
+    }
+  }
+
+  // The ticket cookie on the IdP's host, Google's sign-in page, the bot's email, then a Google session cookie (google-meeting-service.md §12.3).
+  private async signIn(page: MeetPage, hand: HumanInput, signIn: SignInOptions): Promise<Final | undefined> {
+    // Checked before the browser started.
+    const idp = new URL(signIn.idpUrl)
+    try {
+      await page.setCookie({
+        name: SIGN_IN_TICKET_COOKIE,
+        value: signIn.ticket,
+        url: `${idp.origin}/`,
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax'
+      })
+    } catch (error) {
+      return failed('internal', `the sign-in ticket could not be set: ${(error as Error).message}`)
+    }
+    const opened = await page.navigate(GOOGLE_SIGN_IN_URL).then(
+      () => undefined,
+      (error: Error) => failed('internal', `Google's sign-in page did not load: ${error.message}`)
+    )
+    if (opened) return opened
+    this.log('sign-in-opened')
+    const timeoutMs = signIn.timeoutMs ?? SIGN_IN_TIMEOUT_MS
+    const deadline = this.clock.now() + timeoutMs
+    let submitted = false
+    for (;;) {
+      await this.clock.sleep(TICK_MS, this.stopping.signal)
+      if (this.leaving) return ended('left before joining')
+      if (page.closed) return failed('browser_lost', 'the browser closed while signing in')
+      if (hasGoogleSession(await page.cookies(GOOGLE_COOKIE_URLS).catch(() => []))) {
+        this.log('signed-in')
+        return undefined
+      }
+      // Kept apart from a failed sign-in, so an IdP that is down never marks the account unhealthy (§15).
+      const where = await page.location()
+      if (where?.unreachableUrl && hostOf(where.unreachableUrl) === idp.host)
+        return failed('idp_unreachable', 'the browser could not reach the IdP')
+      if (this.clock.now() > deadline)
+        return failed('sign_in_failed', `no Google session after ${Math.round(timeoutMs / 1000)} s`)
+      const snapshot = await page.snapshot()
+      if (!snapshot) continue
+      if (where && hostOf(where.url) === idp.host && IDP_REFUSED.test(snapshot.text))
+        return failed('sign_in_failed', 'the IdP refused the sign-in')
+      const field = find(snapshot, SIGN_IN_EMAIL)
+      if (submitted || !field) continue
+      await this.pauseBetween(400, 1000)
+      if (!(await this.click(SIGN_IN_EMAIL))) continue
+      if (field.value) await hand.clearField()
+      await hand.type(signIn.email)
+      await this.clock.sleep(300)
+      const typed = await page.snapshot()
+      if (!typed || find(typed, SIGN_IN_EMAIL)?.value !== signIn.email) {
+        this.log('sign-in-email-mistyped')
+        await hand.clearField()
+        continue
+      }
+      await this.pauseBetween(300, 900)
+      if (find(typed, SIGN_IN_NEXT)) submitted = await this.click(SIGN_IN_NEXT)
+      else {
+        await hand.pressKey('Enter')
+        submitted = true
+      }
+      if (submitted) this.log('sign-in-email-sent')
     }
   }
 
@@ -399,6 +577,9 @@ class JoinRunner implements MeetingJoin {
         if (await this.click(overlay)) this.log('dismissed', { overlay: overlay.name.source })
         continue
       }
+      // Signed in, Meet asks for no name; a guest path means the session did not hold.
+      if (this.options.signIn && (find(snapshot, GUEST) || find(snapshot, NAME_FIELD)))
+        return failed('sign_in_failed', 'Meet offered to join as a guest: the browser is not signed in')
       if (find(snapshot, GUEST)) {
         await this.pauseBetween(800, 2200)
         if (await this.click(GUEST)) this.log('continue-as-guest')
@@ -456,8 +637,13 @@ class JoinRunner implements MeetingJoin {
         : undefined
     // Recording starts before the chat notice and captions take the page.
     await audio?.tick()
+    // Signed in, the runner reads the head count from the participant panel and applies its own leave rules (§7.4).
+    const signedIn = !!this.options.signIn
+    if (signedIn) this.keepPeople = true
     this.update({ state: 'in_call', joinedAt: this.iso(joinedAt), detail: undefined })
     this.log('in-call')
+    if (signedIn && !(await this.exclusive(() => this.openPeople(page)).catch(() => false)))
+      this.log('people-not-opened')
     const onCaptions = this.options.onCaptions
     const captions = onCaptions
       ? new CaptionWatch(page, {
@@ -525,7 +711,8 @@ class JoinRunner implements MeetingJoin {
         await audio?.tick()
         // Decided after this tick's caption read, so words spoken just now keep the agent in.
         const now = this.clock.now()
-        if (aloneSince !== undefined && now - aloneSince >= ALONE_LEAVE_MS) return leaving('everyone else left')
+        if (!signedIn && aloneSince !== undefined && now - aloneSince >= ALONE_LEAVE_MS)
+          return leaving('everyone else left')
         const quietSince = captions?.quietSince()
         if (quietSince !== undefined && now - quietSince >= SILENCE_LEAVE_MS)
           return leaving(`nobody has spoken for ${SILENCE_LEAVE_MS / 60_000} minutes`)

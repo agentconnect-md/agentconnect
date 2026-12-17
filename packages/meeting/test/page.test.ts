@@ -1,6 +1,7 @@
-import { Script } from 'node:vm'
+import { runInNewContext, Script } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { CdpMeetPage, controlAtScript, SNAPSHOT_SCRIPT, type CdpTransport } from '../src/page.js'
+import { PEOPLE_SCRIPT, participantRead, UNKNOWN_PARTICIPANTS } from '../src/people.js'
 
 type Sent = { method: string; params: Record<string, unknown>; sessionId?: string }
 
@@ -81,7 +82,73 @@ describe('CdpMeetPage', () => {
     expect(page.closed).toBe(true)
   })
 
+  it('sets a host-only cookie, reads cookies without their values, and reports a load that failed', async () => {
+    const { sent, fake } = transport(({ method }) => {
+      if (method === 'Target.getTargets') return { targetInfos: [{ targetId: 'p1', type: 'page' }] }
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' }
+      if (method === 'Network.setCookie') return { success: true }
+      if (method === 'Network.getCookies') return { cookies: [{ name: 'SID', domain: '.google.com', value: 'secret' }] }
+      if (method === 'Page.getFrameTree')
+        return {
+          frameTree: {
+            frame: {
+              id: 'f',
+              url: 'chrome-error://chromewebdata/',
+              unreachableUrl: 'https://idp.example.test/saml/sso'
+            }
+          }
+        }
+      return {}
+    })
+    const page = await CdpMeetPage.attach(fake)
+    const cookie = {
+      name: 'ac_meeting_ticket',
+      value: 'tkt',
+      url: 'https://idp.example.test/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Lax' as const
+    }
+    await page.setCookie(cookie)
+    expect(sent.find((entry) => entry.method === 'Network.setCookie')).toEqual({
+      method: 'Network.setCookie',
+      params: cookie,
+      sessionId: 's1'
+    })
+    expect(await page.cookies(['https://accounts.google.com/'])).toEqual([{ name: 'SID', domain: '.google.com' }])
+    expect(sent.find((entry) => entry.method === 'Network.getCookies')!.params).toEqual({
+      urls: ['https://accounts.google.com/']
+    })
+    expect(await page.location()).toEqual({
+      url: 'chrome-error://chromewebdata/',
+      unreachableUrl: 'https://idp.example.test/saml/sso'
+    })
+  })
+
+  it('throws when the browser refuses a cookie, and reads an unreadable frame tree as nothing', async () => {
+    const { fake } = transport(({ method }) => {
+      if (method === 'Target.getTargets') return { targetInfos: [{ targetId: 'p1', type: 'page' }] }
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' }
+      if (method === 'Network.setCookie') return { success: false }
+      if (method === 'Page.getFrameTree') throw new Error('gone')
+      return {}
+    })
+    const page = await CdpMeetPage.attach(fake)
+    await expect(
+      page.setCookie({
+        name: 'n',
+        value: 'v',
+        url: 'https://idp.example.test/',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax'
+      })
+    ).rejects.toThrow(/refused the cookie n/)
+    expect(await page.location()).toBeNull()
+  })
+
   it('ships in-page scripts that parse as plain JavaScript', () => {
+    expect(() => new Script(PEOPLE_SCRIPT)).not.toThrow()
     expect(() => new Script(SNAPSHOT_SCRIPT)).not.toThrow()
     expect(() => new Script(controlAtScript(1, 2))).not.toThrow()
   })
@@ -181,5 +248,36 @@ describe('a call into the page with its peer connections', () => {
     t.throwInPage(false)
     expect(await page.callWithPeers('function () {}', [false], false)).toMatchObject({ on: 'holder-1' })
     expect(t.sent.filter((entry) => entry.method === 'Runtime.releaseObjectGroup')).toHaveLength(1)
+  })
+})
+
+describe('the participant panel script', () => {
+  // A static page with Meet's English participant list, or none.
+  const page = (rows: { label?: string; text?: string }[] | null, width = 320) => ({
+    document: {
+      querySelector: (selector: string) =>
+        selector === '[role=list][aria-label="Participants"]' && rows
+          ? {
+              getBoundingClientRect: () => ({ width, height: 400 }),
+              querySelectorAll: (inner: string) =>
+                inner === '[role=listitem]'
+                  ? rows.map((row) => ({ getAttribute: () => row.label ?? null, innerText: row.text ?? '' }))
+                  : []
+            }
+          : null
+    }
+  })
+  const run = (context: object): unknown => runInNewContext(PEOPLE_SCRIPT, context)
+
+  it("reads each row's name, the bot's own included", () => {
+    const value = run(page([{ label: 'AgentConnect Notetaker' }, { text: 'Ada  Lovelace\nMeeting host' }]))
+    expect(participantRead(value)).toEqual({ count: 2, names: ['AgentConnect Notetaker', 'Ada Lovelace'] })
+  })
+
+  it('finds no list when the panel is closed or collapsed, and reads zero rows as unknown', () => {
+    expect(run(page(null))).toBeNull()
+    expect(run(page([{ label: 'Ada' }], 0))).toBeNull()
+    expect(participantRead(run(page([])))).toEqual(UNKNOWN_PARTICIPANTS)
+    expect(participantRead({ names: 'x' })).toEqual(UNKNOWN_PARTICIPANTS)
   })
 })
