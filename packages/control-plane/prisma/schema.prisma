@@ -158,6 +158,7 @@ model Org {
   deviceLinks                DeviceLink[]
   pushNotices                PushNotice[]
   pushFarewells              PushFarewell[]
+  meetingIntegration         MeetingIntegration?
 
   @@index([createdByUserId])
   @@map("org")
@@ -6009,6 +6010,21 @@ model OrgSessionMonth {
 
   @@id([orgId, monthStart])
   @@map("org_session_month")
+}
+
+// The organization's Google Meeting switch (google-meeting-service.md §10.2); the meeting service holds every meeting record.
+model MeetingIntegration {
+  orgId            String    @id
+  enabled          Boolean   @default(false)
+  // The last time it was turned on, and by whom.
+  enabledAt        DateTime? @db.Timestamptz(6)
+  enabledByUserId  String?
+  // When an owner first confirmed the one-time notice (§14); kept by every later write.
+  noticeAcceptedAt DateTime? @db.Timestamptz(6)
+
+  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@map("meeting_integration")
 }
 
 // One row per session a daemon asked the CP to admit, so a re-sent admit answers the same and never counts twice (org-session-policy.md).

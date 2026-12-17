@@ -3978,6 +3978,30 @@ export type OrgSessionAdmission =
 /** A maintenance purpose the caller verified against the agent's own configuration, which the admission may exempt from the count. */
 export type OrgSessionMaintenance = 'memory-dream'
 
+/** The organization's Google Meeting switch (google-meeting-service.md §10.2); absent row ⇒ off, notice never accepted. */
+export interface MeetingIntegrationRecord {
+  orgId: string
+  enabled: boolean
+  enabledAt: Date | null
+  enabledByUserId: string | null
+  noticeAcceptedAt: Date | null
+}
+
+/** A switch write: the row after it, and the agents whose config revision it bumped because their spec follows the switch. */
+export interface MeetingIntegrationChange {
+  record: MeetingIntegrationRecord
+  agentIds: string[]
+}
+
+export interface MeetingIntegrationRepo {
+  get(orgId: string): Promise<MeetingIntegrationRecord | null>
+  /** Turn the switch; turning it on needs the notice accepted before or by this write, else `notice_required` and nothing changes. */
+  set(
+    orgId: string,
+    input: { enabled: boolean; userId: string; acceptNotice: boolean; now: Date }
+  ): Promise<MeetingIntegrationChange | 'notice_required'>
+}
+
 export interface OrgSessionPolicyRepo {
   /** Store the policy if its revision is above the stored one; returns the revision now held, or null when the org does not exist. */
   apply(orgId: string, policy: OrgSessionPolicyInput): Promise<number | null>

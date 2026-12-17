@@ -64,7 +64,9 @@ export const RuntimeConfigDto = z
     // Artifacts (artifacts.md §12): on only with a transfer bucket and a content domain, whose wildcard serves revisions.
     artifacts: PublicArtifacts.optional(),
     // The mobile app's Computer viewer (mobile-computer-viewer.md §7.1): false keeps the app on screenshots.
-    computerViewer: z.object({ appVideo: z.boolean() }).strict().optional()
+    computerViewer: z.object({ appVideo: z.boolean() }).strict().optional(),
+    // The deployment has a meeting service, so the console offers Google Meeting (google-meeting-service.md §14).
+    meetingService: z.object({ enabled: z.boolean() }).strict().optional()
   })
   .strict()
 
@@ -82,6 +84,8 @@ export interface RuntimeConfigRouteDeps {
   artifactsContentDomain?: string
   /** Whether the mobile app may play a Computer's video; false is the deployment's switch back to screenshots. */
   computerViewerAppVideo?: boolean
+  /** Whether the deployment has a meeting service, which the console offers as the Google Meeting integration. */
+  meetingService?: boolean
 }
 
 /** Public, secret-free auth config consumed by the prebuilt Web image at startup. */
@@ -95,7 +99,7 @@ export function runtimeConfigRoutes(deps: RuntimeConfigRouteDeps) {
           tags: [Tag.Deployment],
           summary: 'Get public runtime configuration',
           description:
-            'Returns the secret-free browser configuration loaded for this process: authentication, the GitLab instance the deployment talks to, whether console file transfer is available with its per-file cap and, when uploads may go in parts, the largest part, whether artifacts are enabled with the content domain their revisions render under and, while they are, the console page and bridge contract version the artifact viewer of the mobile app loads, and whether the mobile app may play a Computer’s video (`computerViewer.appVideo`; when false it stays on screenshots). A deployment change takes effect after restart.',
+            'Returns the secret-free browser configuration loaded for this process: authentication, the GitLab instance the deployment talks to, whether console file transfer is available with its per-file cap and, when uploads may go in parts, the largest part, whether artifacts are enabled with the content domain their revisions render under and, while they are, the console page and bridge contract version the artifact viewer of the mobile app loads, whether the mobile app may play a Computer’s video (`computerViewer.appVideo`; when false it stays on screenshots), and whether the deployment has a meeting service, which the console offers as the Google Meeting integration (`meetingService.enabled`). A deployment change takes effect after restart.',
           operationId: 'getRuntimeConfig',
           response: { 200: RuntimeConfigDto }
         }
@@ -111,7 +115,8 @@ export function runtimeConfigRoutes(deps: RuntimeConfigRouteDeps) {
           deps.artifactsContentDomain === undefined
             ? { enabled: false, contentDomain: null }
             : { enabled: true, contentDomain: deps.artifactsContentDomain, mobileHost: { ...MOBILE_ARTIFACT_HOST } },
-        computerViewer: { appVideo: deps.computerViewerAppVideo ?? true }
+        computerViewer: { appVideo: deps.computerViewerAppVideo ?? true },
+        meetingService: { enabled: deps.meetingService ?? false }
       })
     )
   }

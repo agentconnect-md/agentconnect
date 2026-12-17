@@ -141,6 +141,7 @@ import {
   PgCapabilityRequestRepo,
   PgSessionUsageRepo,
   PgOrgSessionPolicyRepo,
+  PgMeetingIntegrationRepo,
   PgAgentApiEntryRepo,
   PgWebchatConversationRepo,
   PgAhpSessionBindingRepo,
@@ -720,6 +721,7 @@ export function buildContainer(
     capabilityRequest: new PgCapabilityRequestRepo(prisma, pushTriggers),
     sessionUsage: new PgSessionUsageRepo(prisma),
     orgSessionPolicy: new PgOrgSessionPolicyRepo(prisma, sessionPolicyOptions),
+    meetingIntegration: new PgMeetingIntegrationRepo(prisma),
     agentApiEntry: new PgAgentApiEntryRepo(prisma),
     webchatConversation: new PgWebchatConversationRepo(prisma),
     ahpSessionBinding: new PgAhpSessionBindingRepo(prisma),
@@ -1010,6 +1012,12 @@ export function buildContainer(
   // The Gitea instance axis (gitea-integration.md §3): always resolved — an unset address is gitea.com.
   const giteaCfg = resolveGiteaInstanceConfig(config)
 
+  // The meeting service is configured (google-meeting-service.md §4.5): the organization switch then gates joins and the spec.
+  const meetingServiceConfigured = Boolean(
+    config.MEETINGS_ENABLED && config.MEETING_SERVICE_URL && config.MEETING_SERVICE_TOKEN_KEY_FILE
+  )
+  const orgMeetingIntegration = async (orgId: string): Promise<boolean> =>
+    (await repos.meetingIntegration.get(orgId))?.enabled === true
   // The ONE assembler of CP→daemon AgentSpecs — owns secret loading (the only
   // AgentSecretStore VALUE reader) + icon bases, shared by every emission path:
   // reconcile roster, agent/upsert replicate, icon refresh, move activation.
@@ -1054,7 +1062,8 @@ export function buildContainer(
     repos.githubApp,
     // The MCP providers each agent is restricted on, dropped from the spec an older daemon receives.
     repos.agentMcpToolPolicy,
-    config.MEETINGS_ENABLED
+    config.MEETINGS_ENABLED,
+    meetingServiceConfigured ? { enabled: orgMeetingIntegration } : undefined
   )
 
   // Browser webchat token mint/verify (§10, A4): a short-lived HS256 JWT bound to
@@ -1588,12 +1597,13 @@ export function buildContainer(
       : undefined)
   // The meeting service (google-meeting-service.md §9.1, §9.3): tokens and the event relay, only when configured and the switch is on.
   const meetingGrants =
-    config.MEETINGS_ENABLED && config.MEETING_SERVICE_URL && config.MEETING_SERVICE_TOKEN_KEY_FILE
+    meetingServiceConfigured && config.MEETING_SERVICE_URL && config.MEETING_SERVICE_TOKEN_KEY_FILE
       ? new MeetingGrants({
           serviceUrl: config.MEETING_SERVICE_URL,
           keys: new MeetingServiceKeys({ tokenKeyFile: config.MEETING_SERVICE_TOKEN_KEY_FILE, signingRoot, clock }),
           clock,
           ...(orgStanding ? { standing: orgStanding } : {}),
+          orgEnabled: orgMeetingIntegration,
           log: { warn: (o, m) => http.log.warn(o, m) }
         })
       : undefined
@@ -3067,6 +3077,7 @@ export function buildContainer(
       webchatProtocol: config.WEBCHAT_PROTOCOL,
       ahp: { enabled: config.AHP_MODE === 'on', publicAccess: config.AHP_PUBLIC_ACCESS },
       computerViewerAppVideo: config.COMPUTER_VIEWER_APP_VIDEO,
+      meetingService: meetingGrants !== undefined,
       ...(artifacts && artifactsContentDomain ? { artifactsContentDomain } : {}),
       ...(opts.deploymentConfig || gitlab
         ? {
@@ -3242,6 +3253,7 @@ export function buildContainer(
     usageWriter,
     ...(clusterWorkloadIdentity ? { clusterWorkloadIdentity } : {}),
     ...(meetingEventRelay ? { meetingEventRelay } : {}),
+    ...(meetingGrants ? { meetingIntegration: repos.meetingIntegration } : {}),
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
     events,
     mcpRateLimit: new McpRateLimiter(clock),

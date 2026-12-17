@@ -26,7 +26,7 @@ export interface MeetingGrantsDeps {
   clock: Clock
   /** The key server's org standing (key-server.md §2.3); absent, no organization is refused for standing. */
   standing?: OrgStanding
-  /** The organization's own switch, M4's `meeting_integration` row; absent, every organization has it on. */
+  /** The organization's `meeting_integration` switch (§10.2); absent only in test graphs, where every organization has it on. */
   orgEnabled?: (orgId: OrgId) => Promise<boolean>
   log?: { warn(obj: unknown, msg?: string): void }
 }

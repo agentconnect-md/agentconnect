@@ -128,8 +128,16 @@ export class AgentSpecAssembler {
     // The agent's per-tool MCP policies (mcp-tool-permissions.md §8); absent ⇒ no provider is restricted.
     private readonly mcpToolPolicies?: Pick<AgentMcpToolPolicyRepo, 'listForAgent'>,
     // The deployment's meetings switch (meeting-notetaker.md §8.1); off, every spec ships `meetings: null`.
-    private readonly meetingsEnabled = false
+    private readonly meetingsEnabled = false,
+    // The organization's Google Meeting switch, only where a meeting service is configured (google-meeting-service.md §8.1).
+    private readonly meetingIntegration?: { enabled(orgId: string): Promise<boolean> }
   ) {}
+
+  /** The organization's integration switch for the spec; undefined where no meeting service is configured. */
+  async meetingIntegrationOf(a: Pick<AgentRecord, 'orgId' | 'meetings'>): Promise<boolean | undefined> {
+    if (!this.meetingIntegration) return undefined
+    return this.meetingsEnabled && a.meetings?.enabled === true ? await this.meetingIntegration.enabled(a.orgId) : false
+  }
 
   /** The enabled MCP providers this agent is restricted on, which an older daemon must not attach at all. */
   async mcpRestrictedOf(a: Pick<AgentRecord, 'id' | 'orgId' | 'mcpServers'>): Promise<string[]> {
@@ -185,7 +193,8 @@ export class AgentSpecAssembler {
       apiGates,
       computers,
       gitCommitIdentity,
-      mcpRestricted
+      mcpRestricted,
+      meetingIntegration
     ] = await Promise.all([
       this.secrets.get(a.orgId, a.id),
       this.secrets.live(a.orgId, a.id),
@@ -200,7 +209,8 @@ export class AgentSpecAssembler {
       this.apiGatesOf(a),
       this.computersOf(a),
       this.gitCommitIdentityOf(a),
-      this.mcpRestrictedOf(a)
+      this.mcpRestrictedOf(a),
+      this.meetingIntegrationOf(a)
     ])
     // Live secrets ride beside the environment, never in it (capability-requests.md §4.9.2); always a full list, `[]` included, so a removal replicates.
     const spec: AssembledAgentSpec = {
@@ -217,7 +227,8 @@ export class AgentSpecAssembler {
         additionalInstallations,
         apiGates,
         computers,
-        gitCommitIdentity
+        gitCommitIdentity,
+        meetingIntegration
       ),
       liveSecrets
     }
@@ -393,7 +404,8 @@ export class AgentSpecAssembler {
     additionalInstallations: AgentAdditionalInstallation[] = [],
     apiGates: AgentApiGateProjections = {},
     computers: readonly string[] = [],
-    gitCommitIdentity?: GitCommitIdentity
+    gitCommitIdentity?: GitCommitIdentity,
+    meetingIntegration?: boolean
   ): AssembledAgentSpec {
     // Resolve by key across both sources BEFORE splitting into the two wire maps
     // (organization-secrets-and-variables.md §3.2), so the winner of a collision
@@ -415,7 +427,7 @@ export class AgentSpecAssembler {
       apiGates,
       computers,
       gitCommitIdentity,
-      agentMeetingsSpecOf(this.meetingsEnabled, a.meetings, a)
+      agentMeetingsSpecOf(this.meetingsEnabled, a.meetings, a, meetingIntegration)
     )
   }
 }
