@@ -61,7 +61,7 @@ export class EventSender {
     const due = await prisma.$queryRaw<Due[]>`
       SELECT o.id, o.meeting_id, o.seq, o.kind::text AS kind, o.created_at, o.attempts, m.route_ticket
       FROM event_outbox o JOIN meeting m ON m.id = o.meeting_id
-      WHERE o.delivered_at IS NULL AND o.dropped_reason IS NULL AND o.next_attempt_at <= ${now}
+      WHERE o.delivered_at IS NULL AND o.dropped_reason IS NULL AND o.next_attempt_at <= ${now} AND m.route_ticket <> ''
         AND NOT EXISTS (
           SELECT 1 FROM event_outbox e
           WHERE e.meeting_id = o.meeting_id AND e.seq < o.seq AND e.delivered_at IS NULL AND e.dropped_reason IS NULL)
