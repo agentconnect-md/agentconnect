@@ -1,6 +1,7 @@
 import { isNotesCoordinate, notesToolRefusal } from '../notes/scope.js'
 import { NOTES_HISTORY_ARGS, readConversationHistory, type NotesHistoryDeps } from '../notes/history.js'
 import { randomUUID } from 'node:crypto'
+import { MEETING_TOOL_NAMES } from '@agentconnect.md/protocol'
 import {
   listDecisions,
   evaluateDecision,
@@ -530,6 +531,8 @@ function askingForAnswer(target: unknown): unknown {
   }
 }
 
+const MEETING_SERVICE_TOOL_NAMES: ReadonlySet<string> = new Set(MEETING_TOOL_NAMES)
+
 // Execute a daemon tool; the bridge wraps its result or error as an MCP response.
 export async function executeTool(
   ctx: SessionContext,
@@ -598,7 +601,7 @@ export async function executeTool(
     if (handled !== undefined) return handled.result
   }
   // Meetings: forwarded to the meeting service toward a Control Plane that advertises it.
-  if (deps.meetingServiceTool) {
+  if (MEETING_SERVICE_TOOL_NAMES.has(name) && deps.meetingServiceTool) {
     const handled = await deps.meetingServiceTool(ctx, name, args)
     if (handled !== undefined) return handled.result
   }

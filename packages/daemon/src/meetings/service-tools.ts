@@ -38,7 +38,10 @@ export const SERVICE_READ_TRANSCRIPT_ARGS = z.object({
 })
 export const SERVICE_SEND_CHAT_ARGS = z.object({
   meetingId,
-  text: requiredString('text').max(MEETING_CHAT_MAX, `argument text must be at most ${MEETING_CHAT_MAX} characters`)
+  text: requiredString('text').refine(
+    (text) => [...text].length <= MEETING_CHAT_MAX,
+    `argument text must be at most ${MEETING_CHAT_MAX} characters`
+  )
 })
 
 const meetingIdProperty = { type: 'string', minLength: 1, description: 'The meetingId joinMeeting returned.' } as const

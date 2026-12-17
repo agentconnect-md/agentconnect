@@ -2,7 +2,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
-import type { MeetingGrantRequest, MeetingGrantResult } from '@agentconnect.md/protocol'
+import { MeetingRef, type MeetingGrantRequest, type MeetingGrantResult } from '@agentconnect.md/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
@@ -25,6 +25,8 @@ interface FakeService {
   calls: Array<{ tool: string; args: Record<string, unknown>; auth: string | null; path: string }>
   answers: Array<(args: Record<string, unknown>) => Answer>
   status: Array<number>
+  /** Every `tools/call` request, answered or not. */
+  toolCalls: number
 }
 
 const servers: Server[] = []
@@ -40,12 +42,13 @@ async function body(req: IncomingMessage): Promise<string> {
 
 /** A stateless Streamable HTTP `/mcp` with JSON responses, answering the six tools from a queue. */
 async function fakeService(): Promise<FakeService> {
-  const fake: Omit<FakeService, 'url'> = { calls: [], answers: [], status: [] }
+  const fake: Omit<FakeService, 'url'> = { calls: [], answers: [], status: [], toolCalls: 0 }
   let auth: string | null = null
   let path = ''
   const server = createServer((req, res) => {
     void (async () => {
       const text = req.method === 'POST' ? await body(req) : undefined
+      if (req.method === 'POST' && text?.includes('"tools/call"')) fake.toolCalls += 1
       const forced = req.method === 'POST' && text?.includes('"tools/call"') ? fake.status.shift() : undefined
       if (forced) {
         res.writeHead(forced, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'refused' }))
@@ -55,15 +58,20 @@ async function fakeService(): Promise<FakeService> {
       path = req.url ?? ''
       const mcp = new McpServer({ name: 'fake-meeting-service', version: '1.0.0' })
       for (const tool of ['joinMeeting', 'getMeeting', 'leaveMeeting', 'readTranscript', 'getRecording', 'sendChat'])
-        mcp.registerTool(tool, { inputSchema: z.object({}).passthrough() }, async (args: Record<string, unknown>) => {
-          fake.calls.push({ tool, args, auth, path })
-          const answer = fake.answers.shift()?.(args) ?? { structuredContent: { ok: true } }
-          return {
-            content: [{ type: 'text' as const, text: answer.text ?? JSON.stringify(answer.structuredContent ?? {}) }],
-            ...(answer.structuredContent ? { structuredContent: answer.structuredContent } : {}),
-            ...(answer.isError ? { isError: true } : {})
+        // getMeeting takes the real input schema, so the SDK's own rejection is what a bad call gets.
+        mcp.registerTool(
+          tool,
+          { inputSchema: tool === 'getMeeting' ? MeetingRef : z.object({}).passthrough() },
+          async (args: Record<string, unknown>) => {
+            fake.calls.push({ tool, args, auth, path })
+            const answer = fake.answers.shift()?.(args) ?? { structuredContent: { ok: true } }
+            return {
+              content: [{ type: 'text' as const, text: answer.text ?? JSON.stringify(answer.structuredContent ?? {}) }],
+              ...(answer.structuredContent ? { structuredContent: answer.structuredContent } : {}),
+              ...(answer.isError ? { isError: true } : {})
+            }
           }
-        })
+        )
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true
@@ -251,6 +259,19 @@ describe('MeetingServiceClient against a fake service', () => {
       code: 'unavailable'
     })
   })
+
+  it('reports the SDK refusing the input once, never retried as an outage', async () => {
+    const service = await fakeService()
+    const g = grants(service, () => T0)
+    const client = new MeetingServiceClient({ grants: () => g.source, now: () => T0 })
+    expect(await client.call(use(), 'getMeeting', { meetingId: 'not-a-uuid' })).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      message: expect.stringMatching(/meetingId/),
+      grant: false
+    })
+    expect(service.toolCalls).toBe(1)
+  })
 })
 
 describe('the client helpers', () => {
@@ -276,7 +297,7 @@ describe('the client helpers', () => {
     expect(outcomeOf({ content: [{ type: 'text', text: '{"b":2}' }] })).toEqual({ ok: true, result: { b: 2 } })
     expect(outcomeOf({ isError: true, content: [{ type: 'text', text: 'boom' }] })).toEqual({
       ok: false,
-      code: 'unavailable',
+      code: 'invalid_arguments',
       message: 'boom',
       grant: false
     })

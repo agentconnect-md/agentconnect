@@ -27,8 +27,8 @@ export interface MeetingCallTarget {
   joinKey?: string | undefined
 }
 
-/** A refusal the daemon reports: the CP's grant refusal or the service's tool error. */
-export type MeetingCallErrorCode = MeetingToolErrorCode | MeetingGrantRefusal
+/** A refusal the daemon reports: the CP's grant refusal, the service's tool error, or its SDK's schema rejection. */
+export type MeetingCallErrorCode = MeetingToolErrorCode | MeetingGrantRefusal | 'invalid_arguments'
 
 export type MeetingCallOutcome =
   | { ok: true; result: Record<string, unknown> }
@@ -233,7 +233,9 @@ export function outcomeOf(result: ToolResult): MeetingCallOutcome {
   if (result.isError === true) {
     const error = MeetingToolError.safeParse(result.structuredContent)
     if (error.success) return { ok: false, code: error.data.code, message: error.data.message, grant: false }
-    return { ok: false, code: 'unavailable', message: textOf(result) || 'The meeting service failed.', grant: false }
+    // An error with no code is the SDK refusing the input: never retried, and never reported as an outage.
+    const message = textOf(result) || 'The meeting service refused the arguments.'
+    return { ok: false, code: 'invalid_arguments', message, grant: false }
   }
   const structured = result.structuredContent
   if (structured !== null && typeof structured === 'object' && !Array.isArray(structured))

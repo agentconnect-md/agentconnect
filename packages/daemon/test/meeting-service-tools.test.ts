@@ -201,6 +201,10 @@ describe('forwarding the tools', () => {
     await expect(h.tools.call(ctx(), 'sendChat', { meetingId: MEETING, text: 'x'.repeat(501) })).rejects.toThrow(
       /at most 500/
     )
+    // Characters as the service counts them: an emoji is one.
+    await expect(
+      h.tools.call(ctx(), 'sendChat', { meetingId: MEETING, text: '\u{1F600}'.repeat(500) })
+    ).resolves.toBeDefined()
   })
 
   it('after the integration is off: no join, and only a session that started a meeting keeps the rest', async () => {
