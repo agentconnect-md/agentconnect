@@ -206,7 +206,38 @@ function rowOf(raw: unknown): MeetingRecord {
 }
 
 export class MeetingRecords {
+  private readonly deletedListeners: ((meetingIds: readonly string[]) => void)[] = []
+
   constructor(private readonly db: MeetingDatabase) {}
+
+  /** Told the meetings a delete took away, after it took, so what they hold off the store goes too. */
+  onDeleted(listener: (meetingIds: readonly string[]) => void): void {
+    this.deletedListeners.push(listener)
+  }
+
+  /** The meetings a delete outside this class took away. */
+  deleted(meetingIds: readonly string[]): void {
+    if (meetingIds.length === 0) return
+    for (const listener of this.deletedListeners) {
+      try {
+        listener(meetingIds)
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
+  }
+
+  /** Whether a meeting may still need its recording: it is live, its notes are not yet owed, or they are owed and not given up. */
+  async keepsRecording(meetingId: string, since: number): Promise<boolean> {
+    const { rows } = await this.db.query(
+      `SELECT 1 AS kept FROM meeting m LEFT JOIN meeting_notes n ON n.meetingId = m.meetingId
+        WHERE m.meetingId = ? AND (m.${LIVE_SQL}
+          OR (n.meetingId IS NULL AND m.joinedAt IS NOT NULL AND m.updatedAt >= ?)
+          OR (n.meetingId IS NOT NULL AND n.coveredAt IS NULL AND n.attempts < ? AND n.createdAt >= ?))`,
+      [meetingId, since, MEETING_NOTES_MAX_ATTEMPTS, since]
+    )
+    return rows.length > 0
+  }
 
   async insert(record: MeetingRecord): Promise<void> {
     await this.db.query(`INSERT INTO meeting (${COLUMNS}) VALUES (${COLUMNS.split(',').map(() => '?')})`, [
@@ -425,11 +456,14 @@ export class MeetingRecords {
 
   /** The agent's meetings go, with their transcripts and notes records. */
   async deleteForAgent(agentId: string): Promise<number> {
+    const { rows } = await this.db.query('SELECT meetingId FROM meeting WHERE agentId = ?', [agentId])
     await this.db.query(
       'DELETE FROM meeting_transcript WHERE meetingId IN (SELECT meetingId FROM meeting WHERE agentId = ?)',
       [agentId]
     )
     await this.db.query('DELETE FROM meeting_notes WHERE agentId = ?', [agentId])
-    return (await this.db.query('DELETE FROM meeting WHERE agentId = ?', [agentId])).changes
+    const changes = (await this.db.query('DELETE FROM meeting WHERE agentId = ?', [agentId])).changes
+    this.deleted(rows.map((row) => String((row as { meetingId: unknown }).meetingId)))
+    return changes
   }
 }

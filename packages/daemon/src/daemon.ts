@@ -192,6 +192,7 @@ import {
   MEETING_TRANSCRIPT_READS_FEATURE,
   NOTES_MEETING_FEATURE,
   NOTES_MEETING_ATTENDEES_FEATURE,
+  NOTES_MEETING_RECORDING_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
   CAPABILITY_REQUESTS_V3_FEATURE,
   CAPABILITY_REQUESTS_V4_FEATURE,
@@ -1503,10 +1504,11 @@ import type { CapabilityCardRow } from './store/capability-cards.js'
 import { capabilityRequestToolsFor } from './mcp/ops/capability-requests.js'
 import { meetingToolsFor } from './mcp/ops/meetings.js'
 import { LocalMeetings } from './meetings/local.js'
-import { Meetings } from './meetings/service.js'
+import { MEETING_NOTES_MAX_AGE_MS, Meetings } from './meetings/service.js'
+import { MEETING_RECORDING_MEDIA_TYPE, MEETING_RECORDING_PATH, MeetingRecordings } from './meetings/recording.js'
 import { MeetingInviteScheduler } from './meetings/invites.js'
 import { MeetingNotes } from './meetings/notes.js'
-import { meetingNotesTitle } from './notes/meeting.js'
+import { MEETING_NO_RECORDING_LINE, MEETING_NO_TRANSCRIPT_LINE, meetingNotesTitle } from './notes/meeting.js'
 import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcription.js'
 import { MeetingSessionTools } from './meetings/tools.js'
 import { connectComputerMcp } from './computer/data-plane.js'
@@ -2849,10 +2851,17 @@ export class Daemon {
     },
     log: { debug: (message) => this.log.debug(message), warn: (message) => this.log.warn(message) }
   })
+  /** Whole-call recordings of meetings joined here, kept in the data dir until their notes carry them (meeting-notetaker.md §6). */
+  private readonly meetingRecordings = new MeetingRecordings({
+    dir: () => join(this.root, 'meetings', 'recordings'),
+    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
+  })
+  private meetingRecordingsSweptAt = 0
   /** Meetings joined from this daemon itself (meeting-notetaker.md §4.2): Chrome and any Xvfb as children that end with it. */
   private readonly localMeetings = new LocalMeetings({
     dataDir: () => this.root,
     pool: () => this.k8s,
+    recordings: this.meetingRecordings,
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
   })
   /** Meetings (meeting-notetaker.md §5): the record, the join each one runs on a Computer or here, and their lifetime. */
@@ -2860,6 +2869,7 @@ export class Daemon {
     records: () => this.store.meetings,
     ownerId: () => (this.store.isShared ? this.cfg.daemonId : undefined),
     served: () => this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true,
+    recordingServed: () => this.meetingRecordingServed(),
     spec: (agentId) => this.agents.get(agentId)?.meetings,
     agentName: (agentId) => {
       const agent = this.agents.get(agentId)
@@ -2929,6 +2939,7 @@ export class Daemon {
       attendeesServed: () => this.cpClient?.supportsServerFeature?.(NOTES_MEETING_ATTENDEES_FEATURE) === true,
       notify: (meeting, text) => this.dispatchMeetingNotice(meeting, text, 'notes'),
       notesLink: (_agentId, artifactId) => this.notesLink(artifactId),
+      notesEnded: (meetingId) => this.meetingRecordings.remove(meetingId),
       now: () => this.clock.now(),
       log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
     })
@@ -5610,6 +5621,8 @@ export class Daemon {
     }
     await this.hydrateMicrosandboxSessions()
     this.store.setTranscriptMutationListener((mutation) => this.scheduleSessionActivity(mutation))
+    // A meeting deleted with its session or agent takes its recording with it.
+    this.store.meetings.onDeleted((meetingIds) => meetingIds.forEach((id) => this.meetingRecordings.remove(id)))
     // Every table's row retention, from one rule table. This member owns the cache rows it
     // stamped, so a peer's are reclaimed on the shorter window; no control-plane read here.
     this.storeRetention = new StoreRetentionSweeper({
@@ -7349,6 +7362,10 @@ export class Daemon {
     await this.meetings
       .recover()
       .catch((err) => this.log.warn(`meetings: startup settlement failed: ${formatErr(err)}`))
+    // After settlement, so a meeting cut short by the restart is owed its notes and keeps its recording.
+    await this.sweepMeetingRecordings().catch((err) =>
+      this.log.warn(`meetings: recording sweep failed: ${formatErr(err)}`)
+    )
     // Invites scheduled before the restart are joined from their rows (meeting-notetaker.md §7).
     this.meetingInvites.start()
     // After the inbox replay, whose receipts tell recovery which verdicts were already admitted.
@@ -13899,6 +13916,10 @@ export class Daemon {
       void this.notesWatch.sweep().catch((err) => this.log.warn(`notes sweep failed: ${formatErr(err)}`))
       // A meeting's notes and their link, retried here (meeting-notetaker.md §6).
       void this.meetingNotes.sweep().catch((err) => this.log.warn(`meeting notes sweep failed: ${formatErr(err)}`))
+      // Notes too old to run are given up here, and their recordings with them.
+      await this.sweepMeetingRecordings().catch((err) =>
+        this.log.warn(`meetings: recording sweep failed: ${formatErr(err)}`)
+      )
       await this.sweepWorkCanvases().catch((err) => this.log.warn(`work canvas sweep failed: ${formatErr(err)}`))
       // A sub-session failure report whose admission was refused is retried here (assistant-mode.md §5.7).
       await this.collab
@@ -13926,11 +13947,54 @@ export class Daemon {
       meetingTranscript: {
         transcript: (meetingId, before, limit) => this.store.meetings.transcript(meetingId, before, limit)
       },
+      // A recording over the transfer limit can never be attached, so the run does not promise it.
+      meetingRecording: (job) => {
+        const size = this.meetingRecordingServed() ? this.meetingRecordings.size(job.meeting.meetingId) : undefined
+        return size !== undefined && size <= (this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES)
+      },
       dispatch: (agentId, msg, onSessionReady) =>
         this.dispatch(agentId, msg, undefined, undefined, undefined, { onSessionReady }),
       newId: () => randomUUID()
     })
     return this.notesRunsService
+  }
+
+  /** Whether the Control Plane files a meeting's recording with its notes (meeting-notetaker.md §6). */
+  private meetingRecordingServed(): boolean {
+    return this.cpClient?.supportsServerFeature?.(NOTES_MEETING_RECORDING_FEATURE) === true
+  }
+
+  /** The recording a meeting's notes run publishes beside its file, capped at the deployment's file-transfer limit. */
+  private async meetingNotesRecording(ctx: SessionContext) {
+    if (!isNotesCoordinate(ctx.thread) || !this.meetingRecordingServed()) return undefined
+    const sessionId = await this.outwardSessionIdOf(ctx)
+    const run = sessionId ? this.notesRuns.runOf(sessionId) : undefined
+    if (run?.kind !== 'meeting') return undefined
+    const meetingId = run.job.meeting.meetingId
+    const read = this.meetingRecordings.read(meetingId, this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES)
+    if (!read) return undefined
+    if ('tooLarge' in read) {
+      this.log.warn(
+        `meetings: ${meetingId} recording is ${read.tooLarge} bytes, over the file limit; notes go without it`
+      )
+      return undefined
+    }
+    return {
+      path: MEETING_RECORDING_PATH,
+      mediaType: MEETING_RECORDING_MEDIA_TYPE,
+      bytes: read.bytes,
+      without: { from: MEETING_NO_TRANSCRIPT_LINE, to: MEETING_NO_RECORDING_LINE }
+    }
+  }
+
+  /** Delete recordings no live or owed meeting needs: at startup, then at most hourly on the check sweep. */
+  private async sweepMeetingRecordings(): Promise<void> {
+    const now = this.clock.now()
+    if (now - this.meetingRecordingsSweptAt < 60 * 60_000) return
+    this.meetingRecordingsSweptAt = now
+    await this.meetingRecordings.sweep((meetingId) =>
+      this.store.meetings.keepsRecording(meetingId, now - MEETING_NOTES_MAX_AGE_MS)
+    )
   }
 
   /** The platform a meeting's notes run is reported on: the starting conversation's chat platform, the requester's, else the legacy headless default. */
@@ -16649,16 +16713,26 @@ export class Daemon {
         const begun = await client()
           .beginArtifactPublish(req, this.orgForAgent(req.agentId))
           .catch((err: unknown) => {
-            if (err instanceof WireError && err.details?.reason === 'notes-format')
+            // A refusal of the recording is retried without it, so only that retry's answer decides.
+            const recording = req.manifest.files.some((file) => file.role === 'recording')
+            if (err instanceof WireError && err.details?.reason === 'notes-format' && !recording)
               this.notesRuns.noteRefused(req.sessionId)
             if (err instanceof WireError && err.details?.reason === 'not-found')
               this.notesRuns.noteGone(req.sessionId, req.artifactId)
+            if (err instanceof WireError && recording)
+              this.log.warn(`meetings: notes publish with the recording refused (${String(err.details?.reason)})`)
             throw err
           })
-        this.notesRuns.notePublished(req.sessionId, begun.artifactId)
+        // A notes run counts as published only once the revision is ready, so a failed upload keeps what it carried.
+        if (begun.state === 'ready') this.notesRuns.notePublished(req.sessionId, begun.artifactId)
+        else this.notesRuns.notePending(req.sessionId, begun.artifactId, begun.revision)
         return begun
       },
-      complete: (req) => client().completeArtifactPublish(req, this.orgForAgent(req.agentId)),
+      complete: async (req) => {
+        const done = await client().completeArtifactPublish(req, this.orgForAgent(req.agentId))
+        this.notesRuns.noteCompleted(req.artifactId, req.revision)
+        return done
+      },
       fetch: (req) =>
         client()
           .fetchArtifact(req, this.orgForAgent(req.agentId))
@@ -16681,6 +16755,7 @@ export class Daemon {
         return file ? sessionFileName(file.area, file.path) : path
       },
       source: (ctx, path) => this.artifactSource(ctx, path),
+      recording: (ctx) => this.meetingNotesRecording(ctx),
       recordCard: (ctx, text) => this.recordArtifactCard(ctx, text),
       writeOutputs: async (ctx, dirName, fill) => {
         const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)

@@ -21,6 +21,7 @@ import {
   type MeetingStatus
 } from '@agentconnect.md/protocol'
 import type { MeetingRecord } from '../store/meetings.js'
+import type { MeetingRecordings } from './recording.js'
 import type { MeetingLocalPort } from './service.js'
 import type { MeetingSource, SourceReply } from './source.js'
 
@@ -148,6 +149,8 @@ export interface LocalMeetingsDeps {
   platform?: NodeJS.Platform
   env?: NodeJS.ProcessEnv
   max?: number
+  /** Where a meeting that records the whole call appends it. */
+  recordings?: Pick<MeetingRecordings, 'append'>
   // Test seams.
   join?: (options: JoinMeetingOptions) => MeetingJoin
   audio?: (meetingId: string) => LocalMeetingAudio
@@ -193,8 +196,8 @@ export class LocalMeetings implements MeetingLocalPort {
     return this.support.missing
   }
 
-  source(record: MeetingRecord): MeetingSource {
-    return new LocalMeetingSource(this, record.meetingId)
+  source(record: MeetingRecord, options: { record?: boolean } = {}): MeetingSource {
+    return new LocalMeetingSource(this, record.meetingId, options.record === true)
   }
 
   /** How many meetings are joining or in a call here. */
@@ -221,8 +224,8 @@ export class LocalMeetings implements MeetingLocalPort {
     this.writeLedger()
   }
 
-  /** Start a join, or the status of the one this meetingId already names. */
-  begin(args: MeetingStartArgs): MeetingStatus {
+  /** Start a join, or the status of the one this meetingId already names; `record` also appends the whole call to its recording. */
+  begin(args: MeetingStartArgs, record = false): MeetingStatus {
     const known = this.entries.get(args.meetingId)
     if (known) return this.statusOf(known)
     const max = this.deps.max ?? MAX_LOCAL_MEETINGS
@@ -236,9 +239,11 @@ export class LocalMeetings implements MeetingLocalPort {
     const audio = this.deps.audio?.(args.meetingId) ?? new PageAudioSession()
     entry.audio = audio
     const support = this.support as { chrome: string }
+    const recordings = record ? this.deps.recordings : undefined
     const join = (this.deps.join ?? joinMeeting)({
       chrome: support.chrome,
       onAudio: (chunk) => audio.addChunk(chunk),
+      ...(recordings ? { onRecording: (data: Buffer) => recordings.append(args.meetingId, data) } : {}),
       onCaptions: (batch) => audio.addCaptions(batch),
       onChild: (child) => this.track(args.meetingId, child),
       code: args.code,
@@ -372,7 +377,8 @@ export class LocalMeetings implements MeetingLocalPort {
 class LocalMeetingSource implements MeetingSource {
   constructor(
     private readonly host: LocalMeetings,
-    private readonly meetingId: string
+    private readonly meetingId: string,
+    private readonly record: boolean
   ) {}
 
   async prepare(): Promise<{ ok: true }> {
@@ -380,7 +386,7 @@ class LocalMeetingSource implements MeetingSource {
   }
 
   async start(args: MeetingStartArgs): Promise<SourceReply<MeetingStatus>> {
-    return { ok: true, value: this.host.begin(args) }
+    return { ok: true, value: this.host.begin(args, this.record) }
   }
 
   async state(): Promise<SourceReply<MeetingStatus>> {

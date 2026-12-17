@@ -67,6 +67,7 @@ const WEB_MEDIA_TYPES: Record<string, string> = {
   otf: 'font/otf',
   wasm: 'application/wasm',
   webm: 'video/webm',
+  ogg: 'audio/ogg',
   log: 'text/plain'
 }
 
@@ -168,6 +169,7 @@ export async function buildArtifactManifest(
   const entry = pickEntry(entries, opts.entry, kind === 'dir', label)
 
   const files: ArtifactSourceFile[] = []
+  // The agent's own files only: a meeting's recording, the one file outside this sum, is added at publish and checked by artifactRevisionLimitProblem.
   let total = 0
   for (const { rel, path } of entries) {
     const budget = Math.min(opts.maxFileBytes, ARTIFACT_MAX_BYTES - total)

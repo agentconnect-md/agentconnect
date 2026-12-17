@@ -75,6 +75,7 @@ async function harness(
     notify?: (record: MeetingRecord) => boolean
     clock?: { now: number }
     transcription?: MeetingTranscriptionPort
+    recordingServed?: boolean
   } = {}
 ): Promise<Harness> {
   // One store and one daemon's meetings per test: a second harness replaces the first.
@@ -96,6 +97,7 @@ async function harness(
     records: () => s.meetings,
     ownerId: () => opts.owner,
     served: () => opts.served ?? true,
+    recordingServed: () => opts.recordingServed ?? false,
     spec: () => spec,
     agentName: () => 'Ada',
     hasCredential: typeof credential === 'function' ? credential : async () => credential ?? true,
@@ -323,6 +325,22 @@ describe('joinMeeting', () => {
   it('names the agent in the chat line when the requester has no name', () => {
     expect(meetingChatLine(undefined, 'Ada')).toBe("I'm Ada, a notetaker agent, transcribing this meeting")
     expect(meetingChatLine('  ', 'Ada')).toBe("I'm Ada, a notetaker agent, transcribing this meeting")
+  })
+
+  it('names the recording in the chat line when the call is recorded', () => {
+    expect(meetingChatLine('Alice', 'Ada', true)).toBe(
+      "I'm Alice's notetaker agent, recording and transcribing this meeting"
+    )
+    expect(meetingChatLine(undefined, 'Ada', true)).toBe(
+      "I'm Ada, a notetaker agent, recording and transcribing this meeting"
+    )
+  })
+
+  it('records nothing from a Computer, whose join this daemon does not record', async () => {
+    const h = await harness({ recordingServed: true })
+    await joined(h)
+    await vi.waitFor(() => expect(h.calls[0]?.name).toBe('meeting_start'))
+    expect(h.calls[0]!.args.chatLine).toBe("I'm Alice's notetaker agent, transcribing this meeting")
   })
 })
 

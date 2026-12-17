@@ -71,6 +71,8 @@ export interface JoinMeetingOptions {
   onCaptions?: (batch: CaptionBatch) => void
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
   onAudio?: (chunk: PageAudioChunk) => void
+  // Given, the page also records the whole call as one webm (Opus) and hands over its bytes in order, for appending.
+  onRecording?: (data: Buffer) => void
   // Awaited before the first browser starts, e.g. while the caller creates the sink of `env`; a rejection fails the join.
   beforeLaunch?: () => Promise<void>
   // Told the process group of each display and browser started, so a caller can stop them if it dies before they do.
@@ -442,14 +444,16 @@ class JoinRunner implements MeetingJoin {
   // In the call: watch for its end, dismiss prompts, drift now and then, read captions, and leave on request, alone or in silence (§4.3).
   private async inCall(page: MeetPage, hand: HumanInput): Promise<Outcome> {
     const joinedAt = this.clock.now()
-    const onAudio = this.options.onAudio
-    const audio = onAudio
-      ? new PageAudioWatch(page, {
-          deliver: onAudio,
-          log: (event, fields) => this.log(event, fields),
-          now: () => this.clock.now()
-        })
-      : undefined
+    const { onAudio, onRecording } = this.options
+    const audio =
+      onAudio || onRecording
+        ? new PageAudioWatch(page, {
+            deliver: onAudio ?? (() => undefined),
+            ...(onRecording ? { record: onRecording } : {}),
+            log: (event, fields) => this.log(event, fields),
+            now: () => this.clock.now()
+          })
+        : undefined
     // Recording starts before the chat notice and captions take the page.
     await audio?.tick()
     this.update({ state: 'in_call', joinedAt: this.iso(joinedAt), detail: undefined })

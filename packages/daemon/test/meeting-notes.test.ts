@@ -6,6 +6,8 @@ import { MeetingNotes, MEETING_NOTES_RETRY_MS, type MeetingNotesDeps } from '../
 import { executeTool, type OpsDeps } from '../src/mcp/ops.js'
 import { readMeetingHistory } from '../src/notes/history.js'
 import {
+  MEETING_NO_RECORDING_LINE,
+  MEETING_NO_TRANSCRIPT_LINE,
   MEETING_NOTES_MAX_SEGMENTS,
   meetingNotesPrompt,
   meetingNotesRunMessage,
@@ -253,6 +255,110 @@ describe('a meeting notes run', () => {
     })
     expect(await empty.runMeeting(job())).toEqual({})
   })
+
+  it('files only the recording’s line when nothing was transcribed but the call was recorded and the CP files it', async () => {
+    for (const recorded of [true, false]) {
+      const sent: { text: string }[] = []
+      const asked: string[] = []
+      const runs = new NotesRuns({
+        platformOf: () => undefined,
+        meetingPlatform: async () => 'slack',
+        meetingTranscript: reader([row(1, null)]),
+        meetingRecording: (j) => {
+          asked.push(j.meeting.meetingId)
+          return recorded
+        },
+        dispatch: async (_agentId, msg, onSessionReady) => {
+          sent.push(msg)
+          onSessionReady('session-r')
+          runs.notePublished('session-r', 'art-r')
+          return 'session-r'
+        },
+        newId: () => 'run-r'
+      })
+      expect(await runs.runMeeting(job())).toEqual(recorded ? { artifactId: 'art-r' } : {})
+      expect(asked).toEqual([MEETING_ID])
+      expect(sent).toHaveLength(recorded ? 1 : 0)
+      if (!recorded) continue
+      const text = sent[0]!.text
+      expect(text).toContain(`   ${MEETING_NO_TRANSCRIPT_LINE}`)
+      // The daemon swaps the line itself when the recording is left out, so the run is never asked to.
+      expect(text).not.toContain(MEETING_NO_RECORDING_LINE)
+      expect(text).toContain('exactly this one line and nothing else')
+      expect(text).toContain('titled "Meeting abc-defg-hij · 2026-12-15"')
+      expect(text).not.toContain('MEETING-TRANSCRIPT')
+      expect(text).not.toContain('readConversationHistory')
+    }
+    // A transcript wins: the recording does not change what a run over speech writes.
+    const spoken: { text: string }[] = []
+    const runs = new NotesRuns({
+      platformOf: () => undefined,
+      meetingPlatform: async () => 'slack',
+      meetingTranscript: reader([row(1, 'hello')]),
+      meetingRecording: () => true,
+      dispatch: async (_agentId, msg) => {
+        spoken.push(msg)
+        return 'session-s'
+      },
+      newId: () => 'run-s'
+    })
+    await runs.runMeeting(job({ artifactId: 'art-0' }))
+    expect(spoken[0]!.text).toContain('MEETING-TRANSCRIPT')
+    expect(spoken[0]!.text).not.toContain(MEETING_NO_TRANSCRIPT_LINE)
+  })
+
+  it('counts a publish only once its revision is ready, and retries a run whose upload never completed', async () => {
+    const outcome = async (publish: (runs: NotesRuns) => void) => {
+      const runs: NotesRuns = new NotesRuns({
+        platformOf: () => undefined,
+        meetingPlatform: async () => 'slack',
+        meetingTranscript: reader([row(1, 'hello')]),
+        dispatch: async (_agentId, _msg, onSessionReady) => {
+          onSessionReady('session-p')
+          publish(runs)
+          return 'session-p'
+        },
+        newId: () => 'run-p'
+      })
+      return await runs.runMeeting(job())
+    }
+    // Begun and never completed: the run is retried, so the recording it carried is kept.
+    expect(await outcome((runs) => runs.notePending('session-p', 'art-p', 2))).toBe(false)
+    expect(
+      await outcome((runs) => {
+        runs.notePending('session-p', 'art-p', 2)
+        runs.noteCompleted('art-p', 2)
+      })
+    ).toEqual({ artifactId: 'art-p' })
+    // A failed upload the agent published again, as a new revision that completed, is superseded.
+    expect(
+      await outcome((runs) => {
+        runs.notePending('session-p', 'art-p', 2)
+        runs.notePending('session-p', 'art-p', 3)
+        runs.noteCompleted('art-p', 3)
+      })
+    ).toEqual({ artifactId: 'art-p' })
+    // A completion of a revision no live run began changes nothing.
+    expect(await outcome((runs) => runs.noteCompleted('art-x', 1))).toEqual({})
+  })
+
+  it('fetches existing notes first when the recording-only run updates them', async () => {
+    const sent: { text: string }[] = []
+    const runs = new NotesRuns({
+      platformOf: () => undefined,
+      meetingPlatform: async () => 'slack',
+      meetingTranscript: reader([]),
+      meetingRecording: () => true,
+      dispatch: async (_agentId, msg) => {
+        sent.push(msg)
+        return 'session-u'
+      },
+      newId: () => 'run-u'
+    })
+    await runs.runMeeting(job({ artifactId: 'art-0' }))
+    expect(sent[0]!.text).toContain('Fetch the current notes with `fetchArtifact` (artifactId "art-0")')
+    expect(sent[0]!.text).toContain('with `publishArtifact` (artifactId "art-0")')
+  })
 })
 
 describe('the meeting notes sweep', () => {
@@ -265,6 +371,7 @@ describe('the meeting notes sweep', () => {
     record?: Partial<MeetingRecord>
   }) {
     store = await openTestStore()
+    const ended: string[] = []
     const s = store
     const clock = { now: T0 + 4_000_000 }
     const jobs: MeetingNotesJob[] = []
@@ -297,17 +404,18 @@ describe('the meeting notes sweep', () => {
         return opts.notify?.() ?? true
       },
       notesLink: (_agentId, artifactId) => `https://console.example.test/example-org/notes/${artifactId}`,
+      notesEnded: (meetingId) => ended.push(meetingId),
       now: () => clock.now,
       log: { info: () => undefined, warn: () => undefined }
     }
     const record = meeting(opts.record)
     await s.meetings.insert(record)
     await s.meetings.transcriptComplete(record, clock.now)
-    return { notes: new MeetingNotes(deps), jobs, told, clock, watch, s }
+    return { notes: new MeetingNotes(deps), jobs, told, clock, watch, s, ended }
   }
 
   it('runs one notes run per meeting and gives the requester’s conversation the link', async () => {
-    const { notes, jobs, told, s } = await sweeper({})
+    const { notes, jobs, told, s, ended } = await sweeper({})
     await notes.sweep()
     await vi.waitFor(() => expect(told.length).toBe(1))
     expect(jobs.map((j) => [j.meeting.meetingId, j.title, j.artifactId])).toEqual([
@@ -319,6 +427,8 @@ describe('the meeting notes sweep', () => {
     await notes.sweep()
     expect(jobs.length).toBe(1)
     expect(told.length).toBe(1)
+    // Written notes carry the recording by now, so it goes.
+    expect(ended).toEqual([MEETING_ID])
   })
 
   it('names an invite’s notes by its event and gives its attendees only to a CP that takes them (§7)', async () => {
@@ -347,16 +457,28 @@ describe('the meeting notes sweep', () => {
     await vi.waitFor(() => expect(jobs.length).toBe(1))
   })
 
-  it('retries a failed run after a while, at most three times', async () => {
-    const { notes, jobs, clock, s } = await sweeper({ run: async () => false })
+  it('retries a failed run after a while, at most three times, keeping the recording until the last', async () => {
+    const { notes, jobs, clock, s, ended } = await sweeper({ run: async () => false })
     for (let i = 0; i < 5; i++) {
       await notes.sweep()
       await vi.waitFor(() => expect(jobs.length).toBe(Math.min(i + 1, 3)))
       await notes.sweep()
       expect(jobs.length).toBe(Math.min(i + 1, 3))
+      expect(ended).toEqual(i < 2 ? [] : [MEETING_ID])
       clock.now += MEETING_NOTES_RETRY_MS
     }
     expect(await s.meetings.notes(MEETING_ID)).toMatchObject({ attempts: 3, coveredAt: null })
+  })
+
+  it('lets the recording go with notes refused for their format, and keeps it for deleted notes rerun', async () => {
+    const refused = await sweeper({ run: async () => 'refused' })
+    await refused.notes.sweep()
+    await vi.waitFor(() => expect(refused.ended).toEqual([MEETING_ID]))
+    await store?.close()
+    const gone = await sweeper({ run: async () => 'gone' })
+    await gone.notes.sweep()
+    await vi.waitFor(async () => expect((await gone.s.meetings.notes(MEETING_ID))?.attempts).toBe(1))
+    expect(gone.ended).toEqual([])
   })
 
   it('retries the link while the conversation cannot take it', async () => {
@@ -376,10 +498,13 @@ describe('the meeting notes sweep', () => {
     await off.notes.sweep()
     await vi.waitFor(async () => expect((await off.s.meetings.notes(MEETING_ID))?.attempts).toBe(3))
     expect(off.jobs).toEqual([])
+    // Notes switched off end the row without notes, and the recording with it.
+    expect(off.ended).toEqual([MEETING_ID])
     const unfiled = await sweeper({ available: false })
     await unfiled.notes.sweep()
     expect(unfiled.jobs).toEqual([])
     expect((await unfiled.s.meetings.notes(MEETING_ID))?.attempts).toBe(0)
+    expect(unfiled.ended).toEqual([])
   })
 })
 

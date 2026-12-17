@@ -23,6 +23,7 @@ import {
   type ProcessPort,
   type RunText
 } from '../src/meetings/local.js'
+import { MeetingRecordings } from '../src/meetings/recording.js'
 import { Meetings, type MeetingTranscriptionPort } from '../src/meetings/service.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { openTestStore } from './store-support.js'
@@ -136,9 +137,14 @@ function host(options: { missing?: string; max?: number; proc?: ProcessPort; aud
   const audios: FakeAudio[] = []
   const lines: string[] = []
   const dataDir = scratch()
+  const recordings = new MeetingRecordings({
+    dir: () => join(dataDir, 'meetings', 'recordings'),
+    log: { info: (m) => lines.push(m), warn: (m) => lines.push(m) }
+  })
   const local = new LocalMeetings({
     dataDir: () => dataDir,
     pool: () => false,
+    recordings,
     log: { info: (m) => lines.push(m), warn: (m) => lines.push(m), debug: () => undefined },
     ...(options.max ? { max: options.max } : {}),
     proc: options.proc ?? { startTime: async (pid) => `start-${pid}`, killGroup: async () => undefined },
@@ -157,7 +163,7 @@ function host(options: { missing?: string; max?: number; proc?: ProcessPort; aud
   ;(local as unknown as { support: unknown }).support = options.missing
     ? { missing: options.missing }
     : { chrome: '/usr/bin/google-chrome-stable' }
-  return { local, joins, audios, lines, dataDir }
+  return { local, joins, audios, lines, dataDir, recordings }
 }
 
 const startArgs = (meetingId = ID) => ({
@@ -400,10 +406,27 @@ describe('the process port of each platform', () => {
   })
 })
 
+describe('the whole-call recording of a join this daemon runs', () => {
+  it('appends what the page records to the meeting’s file only when asked to record', () => {
+    const { local, joins, recordings, dataDir } = host()
+    local.begin(startArgs(), true)
+    const recorded = joins[0]!
+    expect(recorded.options.onRecording).toEqual(expect.any(Function))
+    recorded.options.onRecording?.(Buffer.from('head'))
+    recorded.options.onRecording?.(Buffer.from('+1'))
+    expect(readFileSync(join(dataDir, 'meetings', 'recordings', `${ID}.webm`), 'utf8')).toBe('head+1')
+    expect(recordings.size(ID)).toBe(6)
+    const other = '0000bbbb-0000-4000-8000-00000000bbbb'
+    local.begin(startArgs(other))
+    expect(joins[1]!.options).not.toHaveProperty('onRecording')
+    expect(recordings.size(other)).toBeUndefined()
+  })
+})
+
 describe('the service over a local join', () => {
   const KEY = { apiKey: 'sk-test', endpoint: null, headers: {} }
 
-  async function service(options: { missing?: string } = {}) {
+  async function service(options: { missing?: string; recordingServed?: boolean; spec?: AgentMeetingsSpec } = {}) {
     store = await openTestStore()
     const s = store
     const h = host(options)
@@ -417,7 +440,8 @@ describe('the service over a local join', () => {
       records: () => s.meetings,
       ownerId: () => undefined,
       served: () => true,
-      spec: () => SPEC,
+      ...(options.recordingServed !== undefined ? { recordingServed: () => options.recordingServed! } : {}),
+      spec: () => options.spec ?? SPEC,
       agentName: () => 'Ada',
       hasCredential: async () => true,
       computer: {
@@ -453,6 +477,33 @@ describe('the service over a local join', () => {
     }
     return { ...h, meetings: m, store: s, done, notices, join }
   }
+
+  it('records the whole call and says so in the chat only when the CP files it and notes are on', async () => {
+    const cases: [boolean | undefined, AgentMeetingsSpec, boolean][] = [
+      [true, SPEC, true],
+      [false, SPEC, false],
+      [undefined, SPEC, false],
+      [true, { ...SPEC, notes: false }, false]
+    ]
+    for (const [recordingServed, spec, records] of cases) {
+      const t = await service({ ...(recordingServed !== undefined ? { recordingServed } : {}), spec })
+      const result = await t.join()
+      if (!('meetingId' in result)) throw new Error(result.message)
+      await vi.waitFor(() => expect(t.joins).toHaveLength(1))
+      const join = t.joins[0]!
+      expect(typeof join.options.onRecording).toBe(records ? 'function' : 'undefined')
+      join.emit({ state: 'in_call', joinedAt: new Date(T0).toISOString() })
+      expect(join.chats).toEqual([
+        records
+          ? "I'm Alice's notetaker agent, recording and transcribing this meeting"
+          : "I'm Alice's notetaker agent, transcribing this meeting"
+      ])
+      await meetings?.stop()
+      meetings = undefined
+      await store?.close()
+      store = undefined
+    }
+  })
 
   const transcriptOf = async (s: LocalStore, id: string) =>
     (await s.meetings.transcript(id, undefined, 100)).reverse().map((r) => [r.seq, r.speaker, r.text])

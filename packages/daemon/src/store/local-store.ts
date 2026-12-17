@@ -6238,6 +6238,7 @@ export class LocalStore {
   async deleteSession(key: string, purge?: { reason: string; at: number; ownerId?: string }): Promise<boolean> {
     const rec = await this.getSession(key)
     if (!rec) return false
+    let meetingIds: string[] = []
     await this.transaction(async (raw) => {
       const tx = accessOf(raw)
       // The CP-owed receipt is written in the SAME transaction as the delete: the
@@ -6267,6 +6268,9 @@ export class LocalStore {
       // The affinity record outlives nothing: its whole meaning is the session it names.
       await tx.prepare('DELETE FROM thread_participation WHERE sessionKey = ?').run(key)
       // A meeting goes with the session that started it, and its transcript and notes record with it (meeting-notetaker.md §5).
+      meetingIds = (
+        (await tx.prepare('SELECT meetingId FROM meeting WHERE sessionKey = ?').all(key)) as { meetingId: string }[]
+      ).map((row) => String(row.meetingId))
       await tx
         .prepare(
           'DELETE FROM meeting_transcript WHERE meetingId IN (SELECT meetingId FROM meeting WHERE sessionKey = ?)'
@@ -6343,6 +6347,7 @@ export class LocalStore {
           .run(rec.agentId, rec.acpSessionId)
       }
     })
+    this.meetings.deleted(meetingIds)
     return true
   }
 

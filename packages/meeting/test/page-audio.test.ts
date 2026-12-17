@@ -5,6 +5,7 @@ import { joinMeeting } from '../src/join.js'
 import {
   PAGE_AUDIO_FUNCTION,
   PAGE_AUDIO_PEERS_MS,
+  PAGE_AUDIO_STREAM_MS,
   PageAudioSession,
   PageAudioWatch,
   decibels,
@@ -32,7 +33,7 @@ function sandbox(
   const peers: { getReceivers(): { track: Track | null }[] }[] = []
   const connected: string[] = []
   const players: { muted: boolean; tracks: string[]; played: boolean }[] = []
-  const recorders: { started: number; stopped: boolean }[] = []
+  const recorders: { started: number; stopped: boolean; timeslice?: number; emit: (text: string) => void }[] = []
   let state = 'suspended'
   class FakeMediaStream {
     constructor(readonly tracks: Track[]) {}
@@ -82,17 +83,25 @@ function sandbox(
   class FakeMediaRecorder {
     ondataavailable: ((event: { data: Blob }) => void) | null = null
     onstop: (() => void) | null = null
+    state = 'inactive'
     private readonly n = recorders.length + 1
     constructor(
       readonly stream: unknown,
       readonly options: { mimeType: string }
     ) {
-      recorders.push({ started: 0, stopped: false })
+      recorders.push({
+        started: 0,
+        stopped: false,
+        emit: (text) => this.ondataavailable?.({ data: new Blob([text]) })
+      })
     }
-    start(): void {
+    start(timeslice?: number): void {
+      this.state = 'recording'
       recorders[this.n - 1]!.started = now
+      if (timeslice !== undefined) recorders[this.n - 1]!.timeslice = timeslice
     }
     stop(): void {
+      this.state = 'inactive'
       recorders[this.n - 1]!.stopped = true
       const end = () => {
         this.ondataavailable?.({ data: new Blob([`webm-${this.n}`]) })
@@ -114,13 +123,19 @@ function sandbox(
     String,
     Date: { now: () => now }
   })
-  const fn = runInContext(`(${PAGE_AUDIO_FUNCTION})`, context) as (peers: unknown, flush: boolean) => Promise<unknown>
+  const fn = runInContext(`(${PAGE_AUDIO_FUNCTION})`, context) as (
+    peers: unknown,
+    flush: boolean,
+    whole?: boolean
+  ) => Promise<unknown>
   // The holder DevTools keeps between calls.
   const holder = {}
   // Calls are seconds apart in a call: the page's pending callbacks settle before each one.
-  const call = async (flush = false, withPeers = true): Promise<unknown> => {
+  const call = async (flush = false, withPeers = true, whole?: boolean): Promise<unknown> => {
     await new Promise((resolve) => setImmediate(resolve))
-    return JSON.parse(JSON.stringify((await fn.call(holder, withPeers ? peers : null, flush)) ?? null))
+    const args: [unknown, boolean, ...boolean[]] = [withPeers ? peers : null, flush]
+    if (whole !== undefined) args.push(whole)
+    return JSON.parse(JSON.stringify((await fn.call(holder, ...args)) ?? null))
   }
   return {
     at: (ms: number) => (now = EPOCH + ms),
@@ -143,6 +158,7 @@ const audio = (id: string, readyState: Track['readyState'] = 'live'): Track => (
 
 interface Taken {
   chunks: { startedAt: number; durationMs: number; data: string; peak: number | null }[]
+  stream: { data: string }[]
   tracks: number
   muted: number
   state: string
@@ -214,6 +230,49 @@ describe('the in-page audio function (meeting-notetaker.md §4.3)', () => {
     const last = (await page.call(true)) as Taken
     expect(last.chunks).toEqual([{ startedAt: EPOCH + CHUNK_MS, durationMs: 4000, data: btoa('webm-2'), peak: 0 }])
     expect(page.recorders.map((r) => r.stopped)).toEqual([true, true])
+  })
+})
+
+describe('the whole-call recording', () => {
+  it('runs one more recorder from the first track that never restarts, and hands its blobs over in order', async () => {
+    const page = sandbox()
+    expect(((await page.call(false, true, true)) as Taken).stream).toEqual([])
+    expect(page.recorders).toEqual([])
+    page.connect(audio('a'))
+    await page.call(false, true, true)
+    expect(page.recorders.map((r) => r.timeslice)).toEqual([undefined, PAGE_AUDIO_STREAM_MS])
+    const whole = page.recorders[1]!
+    whole.emit('head+1')
+    page.at(CHUNK_MS)
+    const first = (await page.call(false, true, true)) as Taken
+    whole.emit('2')
+    whole.emit('3')
+    page.at(CHUNK_MS * 2)
+    const second = (await page.call(false, true, true)) as Taken
+    page.at(CHUNK_MS * 2 + 1000)
+    const quiet = (await page.call(false, true, true)) as Taken
+    expect([first.stream, second.stream, quiet.stream]).toEqual([
+      [{ data: btoa('head+1') }],
+      [{ data: btoa('23') }],
+      []
+    ])
+    // The per-chunk recorders still cut every CHUNK_MS beside it; the whole-call one is never stopped or replaced.
+    expect(page.recorders.map((r) => r.stopped)).toEqual([true, false, true, false])
+    page.at(CHUNK_MS * 2 + 3000)
+    const last = (await page.call(true, false, true)) as Taken
+    expect(last.stream).toEqual([{ data: btoa('webm-2') }])
+    expect(page.recorders.every((r) => r.stopped)).toBe(true)
+    expect(last.chunks.map((c) => c.data)).toEqual([btoa('webm-4')])
+  })
+
+  it('records no whole call unless asked', async () => {
+    const page = sandbox()
+    page.connect(audio('a'))
+    await page.call()
+    page.at(CHUNK_MS)
+    await page.call(false, true, false)
+    expect(page.recorders.map((r) => r.timeslice)).toEqual([undefined, undefined])
+    expect(((await page.call(true)) as Taken).stream).toEqual([])
   })
 })
 
@@ -303,6 +362,16 @@ describe('readAudioTaken', () => {
     expect(read?.muted).toBe(1)
   })
 
+  it('decodes the whole-call pieces in order, and drops any that are not base64', () => {
+    const read = readAudioTaken({
+      chunks: [],
+      stream: [{ data: btoa('one') }, { data: 'not base64!' }, { data: '' }, null, { data: btoa('two') }],
+      tracks: 1
+    })
+    expect(read?.stream.map((piece) => piece.toString())).toEqual(['one', 'two'])
+    expect(readAudioTaken({ chunks: [], tracks: 1 })?.stream).toEqual([])
+  })
+
   it('reads a missing recorder as null', () => {
     expect(readAudioTaken(null)).toBeNull()
     expect(readAudioTaken({ tracks: 1 })).toBeNull()
@@ -312,13 +381,15 @@ describe('readAudioTaken', () => {
 // A page whose own world answers the join's calls as the test says.
 function fakeWorld(answers: (args: readonly unknown[], peers: boolean) => unknown) {
   const calls: { flush: unknown; peers: boolean }[] = []
+  const given: unknown[][] = []
   const page = {
     callWithPeers: async (_fn: string, args: readonly unknown[], peers: boolean) => {
       calls.push({ flush: args[0], peers })
+      given.push([...args])
       return answers(args, peers)
     }
   } as unknown as MeetPage
-  return { page, calls }
+  return { page, calls, given }
 }
 
 const taken = (data: string, tracks = 1) => ({
@@ -359,6 +430,33 @@ describe('PageAudioWatch', () => {
     expect(chunks).toEqual(['x', 'x', 'x', 'x', 'last'])
     expect(events.filter((event) => event !== 'page-audio-chunk')).toEqual(['page-audio-on'])
     expect(events.filter((event) => event === 'page-audio-chunk')).toHaveLength(5)
+  })
+
+  it('asks for the whole call only when it records it, hands each piece over in order, and logs the total at the end', async () => {
+    const pieces: string[] = []
+    const logged: [string, Record<string, unknown> | undefined][] = []
+    const { page, given } = fakeWorld((args) => ({
+      chunks: [],
+      stream: [{ data: btoa(args[0] ? 'end' : 'ab') }],
+      tracks: 1,
+      state: 'running',
+      error: ''
+    }))
+    const watch = new PageAudioWatch(page, {
+      deliver: () => undefined,
+      record: (data) => pieces.push(data.toString()),
+      log: (event, fields) => logged.push([event, fields])
+    })
+    await watch.tick()
+    await watch.tick()
+    await watch.finish()
+    expect(given).toEqual([
+      [false, true],
+      [false, true],
+      [true, true]
+    ])
+    expect(pieces).toEqual(['ab', 'ab', 'end'])
+    expect(logged.at(-1)).toEqual(['page-audio-recorded', { bytes: 7 }])
   })
 
   it("logs each chunk's size and level beside the state of the recording", async () => {
@@ -486,5 +584,40 @@ describe('a join that records in the page', () => {
     expect(chunks.length).toBeGreaterThan(1)
     expect(chunks.at(-1)!.data.toString()).toBe('last')
     expect(page.peerCalls.at(-1)!.args).toEqual([true])
+  })
+
+  it('records the whole call beside the chunks when asked, and hands its last piece over as it leaves', async () => {
+    const scenes: Scenes = {
+      call: { text: 'Meeting details', controls: [{ label: 'Leave call', text: 'call_end', rect: box() }] }
+    }
+    const clock = new FakeClock()
+    const launcher = new FakeLauncher(clock, () => ({ scenes, start: 'call' }))
+    const pieces: string[] = []
+    const join = joinMeeting({
+      code: 'abc-defg-hij',
+      displayName: 'Notetaker',
+      launcher,
+      clock,
+      rng: seededRng(5),
+      onAudio: () => undefined,
+      onRecording: (data) => pieces.push(data.toString())
+    })
+    const page = await new Promise<FakePage>((resolve) => {
+      const poll = () => (launcher.pages[0] ? resolve(launcher.pages[0]) : setImmediate(poll))
+      poll()
+    })
+    let reads = 0
+    page.peerCall = (args) => ({
+      chunks: [],
+      stream: [{ data: btoa(args[0] === true ? 'tail' : `piece-${++reads}`) }],
+      tracks: 1,
+      state: 'running',
+      error: ''
+    })
+    while (clock.now() < EPOCH + 10_000) await new Promise((resolve) => setImmediate(resolve))
+    await join.leave()
+    expect(pieces.slice(0, 2)).toEqual(['piece-1', 'piece-2'])
+    expect(pieces.at(-1)).toBe('tail')
+    expect(page.peerCalls.every((call) => call.args[1] === true)).toBe(true)
   })
 })

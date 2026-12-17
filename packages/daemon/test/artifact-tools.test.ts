@@ -20,6 +20,7 @@ import {
   fetchArtifact,
   listArtifactFolders,
   listArtifacts,
+  MEETING_RECORDING_NOT_ATTACHED,
   NOTES_IMAGE_REFUSAL,
   publishArtifact,
   PUBLISH_ARTIFACT_FOLDER_TOOL,
@@ -432,6 +433,178 @@ describe('publishArtifact', () => {
   })
 })
 
+describe('publishArtifact of a meeting’s notes with its recording (meeting-notetaker.md §6)', () => {
+  // Bytes that also hold `![`, which only the agent's own files are checked for.
+  const AUDIO = Buffer.from('\x1aE\xdf\xa3 opus ![not markdown]', 'latin1')
+  const recording = { path: 'recording.webm', mediaType: 'audio/webm', bytes: AUDIO }
+
+  it('adds the recording as a `recording` file beside the agent’s notes, and uploads it with the rest', async () => {
+    const asked: string[] = []
+    const h = harness('# Notes\n\nShipped.\n', {
+      recording: async (c) => {
+        asked.push(c.thread)
+        return recording
+      }
+    })
+    const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {
+      files: number
+      bytes: number
+      entry: string
+    }
+    expect(asked).toEqual(['notes:run-1'])
+    expect(h.begins).toHaveLength(1)
+    expect(h.begins[0]!.manifest).toEqual({
+      entry: 'notes.md',
+      files: [
+        expect.objectContaining({ path: 'notes.md', mediaType: 'text/markdown' }),
+        { path: 'recording.webm', sha256: sha(AUDIO), bytes: AUDIO.length, mediaType: 'audio/webm', role: 'recording' }
+      ]
+    })
+    expect(h.puts.map((put) => put.url).sort()).toEqual([
+      'https://store.example.test/notes.md',
+      'https://store.example.test/recording.webm'
+    ])
+    expect(h.puts.find((put) => put.url.endsWith('recording.webm'))!.headers).toEqual({
+      'x-amz-checksum-sha256': sha(AUDIO)
+    })
+    expect(h.completes).toHaveLength(1)
+    // What the agent is told counts its own files only.
+    expect([result.entry, result.files]).toEqual(['notes.md', 1])
+  })
+
+  it('publishes the no-transcript line as “could not be attached” when the recording is left out', async () => {
+    const from = 'No transcript: nothing was transcribed. The recording is attached.'
+    const to = 'No transcript: nothing was transcribed. The recording could not be attached.'
+    for (const [doc, rewritten] of [
+      [`${from}\n`, true],
+      [`# Notes\n\n${from}\n`, false]
+    ] as const) {
+      const h = harness(doc)
+      const begin = h.port.begin
+      h.port.begin = async (req) => {
+        if (req.manifest.files.some((f) => f.role === 'recording'))
+          throw new WireError('CONFLICT', 'over quota', false, { reason: 'org-limit' })
+        return await begin(req)
+      }
+      h.port.recording = async () => ({ ...recording, without: { from, to } })
+      await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)
+      const sent = rewritten ? `${to}\n` : doc
+      expect(h.begins.at(-1)!.manifest.files).toEqual([
+        { path: 'notes.md', sha256: sha(sent), bytes: Buffer.byteLength(sent), mediaType: 'text/markdown' }
+      ])
+      expect(h.puts.map((put) => put.body)).toEqual([sent])
+    }
+    // With the recording attached, the line stands as the agent wrote it.
+    const kept = harness(`${from}\n`, { recording: async () => ({ ...recording, without: { from, to } }) })
+    await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, kept.deps)
+    expect(kept.puts.find((put) => put.url.endsWith('notes.md'))!.body).toBe(`${from}\n`)
+  })
+
+  it('says nothing of a recording that was attached', async () => {
+    const h = harness('# Notes\n', { recording: async () => recording })
+    const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {
+      notice?: string
+    }
+    expect(result.notice).toBeUndefined()
+  })
+
+  it('asks for no recording outside a notes run, and adds none when there is none', async () => {
+    let asked = 0
+    const port = {
+      recording: async () => {
+        asked += 1
+        return recording
+      }
+    }
+    const ordinary = harness('# Report\n', port)
+    await publishArtifact(ctx(), { path: 'report.md', title: 'Report' }, ordinary.deps)
+    expect(asked).toBe(0)
+    expect(ordinary.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['report.md'])
+    for (const answer of [undefined, { ...recording, bytes: Buffer.alloc(0) }]) {
+      const none = harness('# Notes\n', { recording: async () => answer })
+      await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, none.deps)
+      expect(none.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['notes.md'])
+      expect(none.puts).toHaveLength(1)
+    }
+    // A port without the feature has no recording member at all.
+    const old = harness('# Notes\n')
+    await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, old.deps)
+    expect(old.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['notes.md'])
+  })
+
+  it('publishes the notes without the recording when the deployment refuses it for size or format', async () => {
+    for (const reason of ['too-large', 'revision-limit', 'org-limit', 'notes-format']) {
+      const tried: string[][] = []
+      const h = harness('# Notes\n')
+      const begin = h.port.begin
+      h.port.begin = async (req) => {
+        tried.push(req.manifest.files.map((f) => f.path))
+        if (req.manifest.files.some((f) => f.role === 'recording'))
+          throw new WireError('CONFLICT', 'too big', false, { reason })
+        return await begin(req)
+      }
+      h.port.recording = async () => recording
+      const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {
+        notice?: string
+      }
+      expect(tried).toEqual([['notes.md', 'recording.webm'], ['notes.md']])
+      // The run is told, so notes that promised the recording can be corrected.
+      expect(result.notice).toContain(`${MEETING_RECORDING_NOT_ATTACHED} (${reason})`)
+      expect(h.puts.map((put) => put.url)).toEqual(['https://store.example.test/notes.md'])
+      expect(h.completes).toHaveLength(1)
+    }
+  })
+
+  it('does not retry another refusal, and reports it as before', async () => {
+    let begins = 0
+    const h = harness('# Notes\n', {
+      recording: async () => recording,
+      begin: async () => {
+        begins += 1
+        throw new WireError('CONFLICT', 'boom', false, { reason: 'not-producer' })
+      }
+    })
+    await expect(publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)).rejects.toThrow(
+      /cannot be changed from this conversation/
+    )
+    expect(begins).toBe(1)
+    // A format refusal of the notes themselves still reaches the agent once its retry without the recording meets it too.
+    let formatBegins = 0
+    const format = harness('# Notes\n', {
+      recording: async () => recording,
+      begin: async () => {
+        formatBegins += 1
+        throw new WireError('CONFLICT', 'boom', false, { reason: 'notes-format' })
+      }
+    })
+    await expect(
+      publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, format.deps)
+    ).rejects.toThrow(/notes are exactly one Markdown file/)
+    expect(formatBegins).toBe(2)
+  })
+
+  it('still refuses an image in the agent’s own notes, with the recording beside them', async () => {
+    const h = harness('# Notes\n\n![x](https://outside.example.test/p.png)\n', { recording: async () => recording })
+    await expect(publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)).rejects.toThrow(
+      NOTES_IMAGE_REFUSAL
+    )
+    expect(h.begins).toEqual([])
+  })
+
+  it('leaves out a recording that would clash with the agent’s file, and one the port fails to read', async () => {
+    const clash = harness({ 'Recording.webm': 'x', 'notes.md': '# Notes\n' }, { recording: async () => recording })
+    await publishArtifact(ctx('notes:run-1'), { path: 'site', title: 'Notes', entry: 'notes.md' }, clash.deps)
+    expect(clash.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['Recording.webm', 'notes.md'])
+    const failing = harness('# Notes\n', {
+      recording: async () => {
+        throw new Error('disk gone')
+      }
+    })
+    await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, failing.deps)
+    expect(failing.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['notes.md'])
+  })
+})
+
 describe('publishArtifact base revision', () => {
   const STALE = {
     reason: 'stale-base',
@@ -803,6 +976,44 @@ describe('fetchArtifact', () => {
       entry: 'files:outputs/Q3-report-0f8fad5b-r2/index.html',
       files: 2
     })
+  })
+
+  it('never downloads a meeting’s recording, nor hands its bytes to the agent', async () => {
+    const notes = '# Notes\n'
+    const asked: string[] = []
+    const h = harness('x', {
+      fetch: async () => ({
+        artifactId: ARTIFACT,
+        revision: 3,
+        title: 'Q3 report',
+        manifest: {
+          entry: 'notes.md',
+          files: [
+            { path: 'notes.md', sha256: sha(notes), bytes: notes.length, mediaType: 'text/markdown' },
+            {
+              path: 'recording.webm',
+              sha256: sha('audio'),
+              bytes: 5,
+              mediaType: 'audio/webm',
+              role: 'recording' as const
+            }
+          ]
+        },
+        downloads: ['notes.md', 'recording.webm'].map((path) => ({ path, url: `https://store.example.test/${path}` })),
+        expiresAt: 0
+      }),
+      download: async (url) => {
+        asked.push(url)
+        return Buffer.from(url.endsWith('notes.md') ? notes : 'audio')
+      },
+      writeOutputs: async (_ctx, dirName, fill) => {
+        await fill(async (path) => void asked.push(`put ${path}`))
+        return { ok: true, path: `/session/files/outputs/${dirName}`, name: `files:outputs/${dirName}` }
+      }
+    })
+    const result = (await fetchArtifact(ctx('notes:run-1'), { artifactId: ARTIFACT }, h.deps)) as { files: number }
+    expect(asked).toEqual(['https://store.example.test/notes.md', 'put notes.md'])
+    expect(result.files).toBe(1)
   })
 
   it('lands a newer revision beside the earlier one, never over it', async () => {

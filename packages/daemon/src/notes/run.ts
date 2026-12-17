@@ -6,6 +6,7 @@ import { notesPrompt, readForNotes } from './prompt.js'
 import type { NotesConnection, NotesJob, NotesRunResult } from './watch.js'
 import type { NotesLiveRun } from './history.js'
 import {
+  meetingNoTranscriptPrompt,
   meetingNotesPrompt,
   meetingNotesRunMessage,
   readMeetingForNotes,
@@ -20,6 +21,8 @@ export interface NotesRunDeps {
   meetingPlatform?(job: MeetingNotesJob): Promise<string>
   /** Where a meeting's transcript is read from. */
   meetingTranscript?: MeetingTranscriptReader
+  /** Whether a meeting's notes carry its recording: the Control Plane files it, and this daemon holds one. */
+  meetingRecording?(job: MeetingNotesJob): boolean
   /** Start the turn and await its end; the session's outward id arrives once it exists, null means no turn ran to its end. */
   dispatch(agentId: string, msg: NormalizedMessage, onSessionReady: (sessionId: string) => void): Promise<string | null>
   newId(): string
@@ -55,6 +58,8 @@ export function notesRunMessage(job: NotesJob, platform: string, runId: string, 
 export class NotesRuns {
   // The artifact each live run's session published, by the session's outward id.
   private readonly published = new Map<string, string | undefined>()
+  // Revisions a live run's session began and has not yet seen ready, by `artifactId:revision`, with the session.
+  private readonly pending = new Map<string, string>()
   // Live runs' sessions whose notes the Control Plane refused as not one Markdown file.
   private readonly refused = new Set<string>()
   // Live runs' sessions told their notes no longer exist, as after an owner deleted them.
@@ -75,15 +80,17 @@ export class NotesRuns {
     return await this.dispatched(job.agentId, msg, job.artifactId, { kind: 'archive', job, conn })
   }
 
-  /** A meeting's run over its stored transcript; a meeting nothing was transcribed of covers nothing and starts no run. */
+  /** A meeting's run over its stored transcript; with nothing transcribed it files only its recording's line, or covers nothing without one. */
   async runMeeting(job: MeetingNotesJob): Promise<NotesRunResult> {
     const read = this.deps.meetingTranscript
     if (!read || !this.deps.meetingPlatform) return false
     const reading = await readMeetingForNotes(read, job.meeting.meetingId)
-    if (reading.segments.length === 0) return {}
+    const recorded = reading.segments.length === 0 && this.deps.meetingRecording?.(job) === true
+    if (reading.segments.length === 0 && !recorded) return {}
     const runId = this.deps.newId()
     const platform = await this.deps.meetingPlatform(job)
-    const msg = meetingNotesRunMessage(job, platform, runId, meetingNotesPrompt(job, reading))
+    const prompt = recorded ? meetingNoTranscriptPrompt(job) : meetingNotesPrompt(job, reading)
+    const msg = meetingNotesRunMessage(job, platform, runId, prompt)
     return await this.dispatched(job.agentId, msg, job.artifactId, { kind: 'meeting', job, read })
   }
 
@@ -104,6 +111,8 @@ export class NotesRuns {
       if (sessionId && this.refused.has(sessionId)) return 'refused'
       const published = sessionId ? this.published.get(sessionId) : undefined
       if (done === null) return false
+      // A publish whose upload never completed is retried, so what it carried, such as a recording, is kept.
+      if (sessionId && [...this.pending.values()].includes(sessionId)) return false
       return published ? { artifactId: published } : sessionId && this.gone.has(sessionId) ? 'gone' : {}
     } finally {
       if (sessionId) this.published.delete(sessionId)
@@ -111,6 +120,7 @@ export class NotesRuns {
       if (sessionId) this.gone.delete(sessionId)
       if (sessionId) this.given.delete(sessionId)
       if (sessionId) this.live.delete(sessionId)
+      if (sessionId) for (const [key, owner] of this.pending) if (owner === sessionId) this.pending.delete(key)
     }
   }
 
@@ -130,8 +140,21 @@ export class NotesRuns {
     if (artifactId !== undefined && this.given.get(sessionId) === artifactId) this.gone.add(sessionId)
   }
 
-  /** An artifact a session published; kept only for a live notes run's session. */
+  /** A revision a session's publish made ready; kept only for a live notes run's session, and it settles that session's earlier pending ones. */
   notePublished(sessionId: string, artifactId: string): void {
-    if (this.published.has(sessionId)) this.published.set(sessionId, artifactId)
+    if (!this.published.has(sessionId)) return
+    this.published.set(sessionId, artifactId)
+    for (const [key, owner] of this.pending) if (owner === sessionId) this.pending.delete(key)
+  }
+
+  /** A revision a live run's session began, still uploading until its completion is noted. */
+  notePending(sessionId: string, artifactId: string, revision: number): void {
+    if (this.published.has(sessionId)) this.pending.set(`${artifactId}:${revision}`, sessionId)
+  }
+
+  /** A revision whose completion made it ready: the session that began it published it. */
+  noteCompleted(artifactId: string, revision: number): void {
+    const sessionId = this.pending.get(`${artifactId}:${revision}`)
+    if (sessionId) this.notePublished(sessionId, artifactId)
   }
 }
