@@ -107,7 +107,7 @@ describe('meeting event relay', () => {
     })
   })
 
-  it('rejects a bad ticket and a purged session, retries one not synced yet, and sends nothing for them', async () => {
+  it('rejects a bad ticket and a purged session, and sends nothing for them', async () => {
     const purged = {
       id: 'session-1',
       orgId: ORG,
@@ -120,9 +120,16 @@ describe('meeting event relay', () => {
       { id: event(1).id, status: 'rejected', code: 'bad_route' },
       { id: event(2).id, status: 'rejected', code: 'session_gone' }
     ])
-    const unsynced = build({ readTicket: (route) => (route === 'good' ? { ...claims, ses: 'not-yet' } : null) })
-    expect(await unsynced.relay.relay([event(1)])).toEqual([{ id: event(1).id, status: 'retry' }])
-    expect([...sent, ...unsynced.sent]).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('asks the agent’s holder about a session with no row yet, and retries what it cannot confirm', async () => {
+    // An invite's session id is minted for its join, so its first wake arrives before any row (§13).
+    const unsynced = build({ readTicket: (route) => (route === 'good' ? { ...claims, ses: 'minted' } : null) })
+    expect(await unsynced.relay.relay([event(1)])).toEqual([{ id: event(1).id, status: 'delivered' }])
+    expect(unsynced.sent.map((frame) => frame.sessionId)).toEqual(['minted'])
+    unsynced.answer(async (req) => ({ eventId: req.eventId, ok: false, code: 'session_gone' }))
+    expect(await unsynced.relay.relay([event(2)])).toEqual([{ id: event(2).id, status: 'retry' }])
   })
 
   it('retries while no daemon that reads the frame holds the session', async () => {

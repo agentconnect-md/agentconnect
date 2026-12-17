@@ -351,10 +351,17 @@ describe('POST /internal/meeting-service/events', () => {
       await prisma.sessionMeta.update({ where: { id: SESSION }, data: { contentPurgedAt: new Date() } })
       const gone = event(route, 2)
       expect(await post([gone])).toEqual([{ id: gone.id, status: 'rejected', code: 'session_gone' }])
-      // A row not synced yet is retried, not dropped.
+      // With no row the holder is asked, and its session_gone is retried rather than trusted.
       await prisma.sessionMeta.delete({ where: { id: SESSION } })
+      const reader = await connect(h, DAEMON, [MEETING_SERVICE_FEATURE])
+      reader.stub.respondTo('session/meeting-event', (req) => ({
+        type: 'session/meeting-event/result',
+        payload: { eventId: (req.payload as { eventId: string }).eventId, ok: false, code: 'session_gone' },
+        ...(req.orgId ? { orgId: req.orgId } : {})
+      }))
       const early = event(route, 2)
       expect(await post([early])).toEqual([{ id: early.id, status: 'retry' }])
+      expect(reader.stub.sent.some((frame) => frame.type === 'session/meeting-event')).toBe(true)
     } finally {
       await close()
     }

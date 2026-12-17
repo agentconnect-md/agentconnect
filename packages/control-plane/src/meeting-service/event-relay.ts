@@ -32,7 +32,9 @@ export interface MeetingEventRelayDeps {
   log: { debug(obj: unknown, msg?: string): void; warn(obj: unknown, msg?: string): void }
 }
 
-type Target = { daemonId: string; claims: MeetingRouteTicketClaims } | 'bad_route' | 'session_gone' | 'retry'
+// `synced` is false while the CP has no row for the session, so only the agent's holder can tell whether it exists.
+type Target =
+  { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean } | 'bad_route' | 'session_gone' | 'retry'
 
 export class MeetingEventRelay {
   constructor(private readonly deps: MeetingEventRelayDeps) {}
@@ -67,7 +69,7 @@ export class MeetingEventRelay {
         outcomes.push({ ...rest, id: event.id })
         continue
       }
-      const outcome = await this.deliver(target.daemonId, target.claims, event)
+      const outcome = await this.deliver(target, event)
       outcomes.push(outcome)
       if (outcome.status !== 'delivered') rest = outcome
     }
@@ -78,24 +80,25 @@ export class MeetingEventRelay {
     const claims = this.deps.readTicket(route)
     if (!claims) return 'bad_route'
     const session = await this.deps.sessions.getUnscoped(SessionId(claims.ses))
-    // A session's row may not have reached the CP yet, so its absence is retried; the service gives up after a day.
-    if (!session) return 'retry'
-    if (session.orgId !== claims.org || session.agentId !== claims.agt || session.contentPurgedAt) return 'session_gone'
+    if (session && (session.orgId !== claims.org || session.agentId !== claims.agt || session.contentPurgedAt))
+      return 'session_gone'
     const agent = await this.deps.agents.getUnscoped(AgentId(claims.agt))
     if (!agent || agent.orgId !== claims.org) return 'session_gone'
     const daemonId = await this.deps.placement.dispatchDaemon(agent)
     if (!daemonId) return 'retry'
-    const sharedStoreMembers = await this.deps.memberSets.sharedStoreMemberIdsOf(session)
-    if (!servesSessionContent({ recordedDaemonId: session.daemonId, sharedStoreMembers }, daemonId)) return 'retry'
+    // With no row yet (not synced, or an invite's id minted for its join) the agent's holder is asked as is.
+    if (session) {
+      const sharedStoreMembers = await this.deps.memberSets.sharedStoreMemberIdsOf(session)
+      if (!servesSessionContent({ recordedDaemonId: session.daemonId, sharedStoreMembers }, daemonId)) return 'retry'
+    }
     const daemon = this.deps.daemon(daemonId)
     if (daemon?.state !== 'READY' || !daemon.capabilities?.features?.includes(MEETING_SERVICE_FEATURE)) return 'retry'
-    return { daemonId, claims }
+    return { daemonId, claims, synced: session !== null }
   }
 
   // Ticket, session, agent and requester come from the ticket, never from the service's own fields.
   private async deliver(
-    daemonId: string,
-    claims: MeetingRouteTicketClaims,
+    { daemonId, claims, synced }: Exclude<Target, string>,
     event: ServiceEvent
   ): Promise<MeetingEventOutcome> {
     const frame: SessionMeetingEvent = {
@@ -117,7 +120,8 @@ export class MeetingEventRelay {
         return { id: event.id, status: 'retry' }
       }
       if (result.ok) return { id: event.id, status: 'delivered' }
-      if (result.code === 'session_gone') return { id: event.id, status: 'rejected', code: 'session_gone' }
+      // Without a row the holder may simply not have the session yet, so its `session_gone` is retried until the service gives up.
+      if (result.code === 'session_gone' && synced) return { id: event.id, status: 'rejected', code: 'session_gone' }
       return { id: event.id, status: 'retry' }
     } catch (err) {
       this.deps.log.debug({ ...detail, err }, 'meeting event relay: delivery failed')
