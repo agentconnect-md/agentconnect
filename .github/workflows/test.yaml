@@ -194,6 +194,7 @@ jobs:
             'k8s-client=@agentconnect.md/k8s-client' \
             'object-store=@agentconnect.md/object-store' \
             'meeting=@agentconnect.md/meeting' \
+            'meeting-service=@agentconnect.md/meeting-service' \
             'email-worker=@agentconnect.md/email-worker' \
             'computer=@agentconnect.md/computer'
       - name: Publish unit test summary
@@ -585,6 +586,11 @@ jobs:
           CAPTURED_JOB_SUMMARY: ${{ runner.temp }}/integration-test-summary.md
           VITEST_JOB_SUMMARY_DIR: ${{ runner.temp }}
         run: GITHUB_STEP_SUMMARY="$CAPTURED_JOB_SUMMARY" pnpm --filter @agentconnect.md/control-plane test:int
+      - name: Meeting service integration tests
+        env:
+          CAPTURED_JOB_SUMMARY: ${{ runner.temp }}/integration-test-summary.md
+          VITEST_JOB_SUMMARY_DIR: ${{ runner.temp }}
+        run: GITHUB_STEP_SUMMARY="$CAPTURED_JOB_SUMMARY" pnpm --filter @agentconnect.md/meeting-service test:int
       - name: Merge integration test summaries
         if: ${{ !cancelled() }}
         env:
@@ -593,7 +599,8 @@ jobs:
         run: |
           GITHUB_STEP_SUMMARY="$CAPTURED_JOB_SUMMARY" node scripts/merge-vitest-summaries.mjs \
             'Integration test report' \
-            'control-plane=@agentconnect.md/control-plane'
+            'control-plane=@agentconnect.md/control-plane' \
+            'meeting-service=@agentconnect.md/meeting-service'
       - name: Publish integration test summary
         if: ${{ !cancelled() && !inputs.defer_summaries }}
         env:
