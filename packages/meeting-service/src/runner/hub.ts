@@ -1,0 +1,408 @@
+// Runner connections (google-meeting-service.md §9.4): one WebSocket per browser slot, numbered frames acknowledged, work delivered on a kick.
+import {
+  RUNNER_CLOSE_NOT_CLAIMED,
+  RunnerToService,
+  SlotAudio,
+  meetUrl,
+  type RunnerLimits,
+  type ServiceToRunner
+} from '@agentconnect.md/protocol'
+import type { Clock } from '../clock.js'
+import type { MeetingServiceConfig } from '../config/env.js'
+import { newTicket } from '../idp/tickets.js'
+import type { RunnerIdentity } from '../k8s/token-review.js'
+import type { Meetings } from '../meetings/meetings.js'
+import type { PrismaClient } from '../persistence/prisma.js'
+import type { Notifier } from './notifier.js'
+
+/** The joining line the bot posts in the meeting chat (§6); it names the agent and nobody else. */
+export const joiningNotice = (agentName: string): string =>
+  `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting`
+
+/** An attempt still `assigned` this long after it was placed failed to reach its runner (§5.2). */
+export const ASSIGNED_TIMEOUT_MS = 15_000
+/** An IdP serving key recorded within this window is offered to the runner to pin. */
+export const SPKI_WINDOW_MS = 10 * 60_000
+
+export interface AudioChunk {
+  attemptId: string
+  meetingId: string
+  seq: number
+  startMs: number
+  durationMs: number
+  data: Buffer
+}
+
+/** Where live audio goes; transcription plugs in here (§7.2). */
+export interface AudioSink {
+  accept(chunk: AudioChunk): Promise<void>
+}
+
+/** The socket surface the hub needs, so tests can drive it without a network. */
+export interface RunnerSocket {
+  send(frame: ServiceToRunner): void
+  close(code: number, reason: string): void
+}
+
+interface Slot {
+  podId: string
+  slot: number
+  podIp: string
+  socket: RunnerSocket
+  started: Set<string>
+  left: Set<string>
+  chats: Set<string>
+  queue: Promise<unknown>
+  audio?: { header: SlotAudio; attemptId: string }
+}
+
+type SlotAudio = import('zod').infer<typeof SlotAudio>
+
+export interface RunnerHubDeps {
+  prisma: PrismaClient
+  clock: Clock
+  config: MeetingServiceConfig
+  meetings: Meetings
+  notifier: Notifier
+  audio: AudioSink
+  log?: (event: string, fields?: Record<string, unknown>) => void
+}
+
+export function runnerLimits(config: MeetingServiceConfig): RunnerLimits {
+  return {
+    joinTimeoutMs: config.MEETING_JOIN_TIMEOUT_SEC * 1000,
+    waitingTimeoutMs: config.MEETING_WAITING_TIMEOUT_SEC * 1000,
+    signInTimeoutMs: config.MEETING_SIGN_IN_TIMEOUT_SEC * 1000,
+    aloneLeaveMs: config.MEETING_ALONE_LEAVE_SEC * 1000,
+    silenceLeaveMs: config.MEETING_SILENCE_LEAVE_SEC * 1000,
+    silenceThresholdDb: config.MEETING_SILENCE_THRESHOLD_DB,
+    maxDurationMs: config.MEETING_MAX_DURATION_SEC * 1000,
+    chunkMs: config.MEETING_CHUNK_SEC * 1000,
+    display: config.MEETING_DISPLAY_SIZE
+  }
+}
+
+export class RunnerHub {
+  private readonly slots = new Map<string, Slot>()
+  private unsubscribe: (() => Promise<void>) | undefined
+
+  constructor(private readonly deps: RunnerHubDeps) {}
+
+  async start(): Promise<void> {
+    this.unsubscribe = await this.deps.notifier.subscribe((message) => {
+      const slot = this.slots.get(key(message.podId, message.slot))
+      if (slot) this.serial(slot, () => this.deliver(slot))
+    })
+  }
+
+  async stop(): Promise<void> {
+    await this.unsubscribe?.()
+    await this.deps.notifier.close()
+    for (const slot of this.slots.values()) slot.socket.close(1001, 'service stopping')
+    this.slots.clear()
+  }
+
+  /** Asks whichever replica holds the slot's socket to send what is pending for it. */
+  kick = async (podId: string, slot: number): Promise<void> => {
+    await this.deps.notifier.publish({ podId, slot })
+  }
+
+  /** A connection whose token passed review; it is bound to a slot by its hello. */
+  connect(socket: RunnerSocket, identity: RunnerIdentity): RunnerConnection {
+    let bound: Slot | undefined
+    let pending: Promise<unknown> = Promise.resolve()
+    const run = (work: () => Promise<unknown>) => {
+      pending = pending.then(work).catch((error: unknown) => this.log('runner-frame-error', { error: message(error) }))
+    }
+    return {
+      text: (raw: string) =>
+        run(async () => {
+          let parsed: RunnerToService
+          try {
+            parsed = RunnerToService.parse(JSON.parse(raw))
+          } catch {
+            this.log('runner-frame-invalid')
+            return
+          }
+          if (parsed.type === 'runner/hello') {
+            bound = await this.hello(socket, identity, parsed)
+            return
+          }
+          if (!bound) return
+          await this.frame(bound, parsed)
+        }),
+      binary: (data: Buffer) =>
+        run(async () => {
+          if (bound) await this.audioBytes(bound, data)
+        }),
+      closed: () => {
+        if (bound && this.slots.get(key(bound.podId, bound.slot)) === bound)
+          this.slots.delete(key(bound.podId, bound.slot))
+      }
+    }
+  }
+
+  private async hello(
+    socket: RunnerSocket,
+    identity: RunnerIdentity,
+    hello: Extract<RunnerToService, { type: 'runner/hello' }>
+  ): Promise<Slot | undefined> {
+    const { prisma, clock } = this.deps
+    const pod = await prisma.pod.findFirst({
+      where: { podName: identity.podName, state: { in: ['starting', 'ready', 'draining'] } }
+    })
+    // A warm pod before its claim is recorded: the runner waits and dials again (§9.4).
+    if (!pod || (pod.podUid && pod.podUid !== identity.podUid) || hello.podName !== identity.podName) {
+      socket.close(RUNNER_CLOSE_NOT_CLAIMED, 'not claimed')
+      return undefined
+    }
+    const now = clock.now()
+    await prisma.pod.update({
+      where: { id: pod.id },
+      data: {
+        podUid: identity.podUid,
+        ...(pod.podIp ? {} : { podIp: hello.podIp }),
+        ...(hello.nodeName && !pod.nodeName ? { nodeName: hello.nodeName } : {}),
+        ...(hello.slots && hello.slots !== pod.slots ? { slots: hello.slots } : {})
+      }
+    })
+    await prisma.podSlot.upsert({
+      where: { podId_slot: { podId: pod.id, slot: hello.slot } },
+      create: { podId: pod.id, slot: hello.slot, connectedAt: now, lastSeenAt: now },
+      update: { connectedAt: now, lastSeenAt: now }
+    })
+    const previous = this.slots.get(key(pod.id, hello.slot))
+    previous?.socket.close(4000, 'replaced')
+    const slot: Slot = {
+      podId: pod.id,
+      slot: hello.slot,
+      podIp: pod.podIp ?? hello.podIp,
+      socket,
+      started: new Set(),
+      left: new Set(),
+      chats: new Set(),
+      queue: Promise.resolve()
+    }
+    this.slots.set(key(pod.id, hello.slot), slot)
+    await this.markPodReady(pod.id)
+    await this.reconcile(slot, hello.attempt)
+    const ack = await prisma.podSlot.findUnique({ where: { podId_slot: { podId: pod.id, slot: hello.slot } } })
+    socket.send({ type: 'runner/ack', n: Number(ack?.runnerAck ?? 0) })
+    await this.deliver(slot)
+    this.log('runner-connected', { pod: pod.id, slot: hello.slot })
+    return slot
+  }
+
+  /** A pod is ready once every slot has connected. */
+  private async markPodReady(podId: string): Promise<void> {
+    const pod = await this.deps.prisma.pod.findUnique({ where: { id: podId }, include: { slotRows: true } })
+    if (!pod || pod.state !== 'starting' || pod.slots === 0) return
+    if (pod.slotRows.filter((row) => row.connectedAt).length >= pod.slots)
+      await this.deps.prisma.pod.updateMany({
+        where: { id: podId, state: 'starting' },
+        data: { state: 'ready', readyAt: this.deps.clock.now() }
+      })
+  }
+
+  /** After a reconnect: a live attempt the runner does not name crashed; one it names that already ended is told to leave (§5.4). */
+  private async reconcile(slot: Slot, named: { attemptId: string; state: string } | undefined): Promise<void> {
+    const live = await this.deps.meetings.pendingFor(slot.podId, slot.slot)
+    for (const attempt of live) {
+      if (attempt.id === named?.attemptId) slot.started.add(attempt.id)
+      else if (attempt.state !== 'assigned')
+        await this.deps.meetings.report(attempt.id, { state: 'failed', reason: 'browser_crashed' })
+    }
+    if (named && !live.some((attempt) => attempt.id === named.attemptId)) {
+      slot.socket.send({ type: 'slot/leave', attemptId: named.attemptId, reason: 'stale' })
+    }
+  }
+
+  private async frame(slot: Slot, frame: RunnerToService): Promise<void> {
+    const { prisma, clock } = this.deps
+    if (frame.type === 'runner/heartbeat') {
+      await prisma.podSlot.update({
+        where: { podId_slot: { podId: slot.podId, slot: slot.slot } },
+        data: { lastSeenAt: clock.now() }
+      })
+      return
+    }
+    if (frame.type === 'runner/hello') return
+    if (frame.type === 'slot/audio') {
+      slot.audio = { header: frame, attemptId: frame.attemptId }
+      return
+    }
+    if (!(await this.fresh(slot, frame.n))) return
+    switch (frame.type) {
+      case 'slot/state':
+        if (await this.stale(slot, frame.attemptId, frame.state)) break
+        await this.deps.meetings.report(frame.attemptId, {
+          state: frame.state,
+          ...(frame.reason ? { reason: frame.reason } : {}),
+          ...(frame.egressIp ? { egressIp: frame.egressIp } : {})
+        })
+        break
+      case 'slot/observation':
+        await this.observe(frame)
+        break
+      case 'slot/crashed':
+        await this.deps.meetings.report(frame.attemptId, { state: 'failed', reason: 'browser_crashed' })
+        break
+      case 'slot/chat/result':
+        await prisma.chatMessage.updateMany({
+          where: { id: frame.chatId, state: 'queued' },
+          data: frame.ok
+            ? { state: 'sent', sentAt: clock.now() }
+            : { state: 'failed', failCode: frame.code ?? 'failed' }
+        })
+        break
+    }
+    await this.acknowledge(slot, frame.n)
+  }
+
+  /** A runner still running an attempt the service has ended, such as one that reached it after its 15 seconds, is told to drop it (§5.2). */
+  private async stale(slot: Slot, attemptId: string, state: string): Promise<boolean> {
+    if (state === 'ended' || state === 'failed') return false
+    const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: attemptId } })
+    if (attempt && attempt.state !== 'ended' && attempt.state !== 'failed') return false
+    if (!slot.left.has(attemptId)) {
+      slot.left.add(attemptId)
+      slot.socket.send({ type: 'slot/leave', attemptId, reason: 'stale' })
+    }
+    return true
+  }
+
+  private async audioBytes(slot: Slot, data: Buffer): Promise<void> {
+    const pending = slot.audio
+    slot.audio = undefined
+    if (!pending || data.length !== pending.header.bytes) return
+    const header = pending.header
+    if (!(await this.fresh(slot, header.n))) return
+    const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: header.attemptId } })
+    if (attempt && attempt.podId === slot.podId && attempt.slot === slot.slot && header.seq > attempt.lastAudioSeq) {
+      await this.deps.audio.accept({
+        attemptId: attempt.id,
+        meetingId: attempt.meetingId,
+        seq: header.seq,
+        startMs: header.startMs + attempt.clockOffsetMs,
+        durationMs: header.durationMs,
+        data
+      })
+      await this.deps.prisma.meetingAttempt.update({ where: { id: attempt.id }, data: { lastAudioSeq: header.seq } })
+    }
+    await this.acknowledge(slot, header.n)
+  }
+
+  private async observe(frame: Extract<RunnerToService, { type: 'slot/observation' }>): Promise<void> {
+    const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: frame.attemptId } })
+    if (!attempt || !frame.participants) return
+    const at = new Date(frame.at)
+    for (const name of new Set(frame.participants.map((n) => n.trim()).filter(Boolean))) {
+      await this.deps.prisma.meetingParticipant.upsert({
+        where: { meetingId_name: { meetingId: attempt.meetingId, name } },
+        create: { meetingId: attempt.meetingId, name, firstSeenAt: at, lastSeenAt: at },
+        update: { lastSeenAt: at }
+      })
+    }
+  }
+
+  /** Whether a numbered frame is new; one already stored is only acknowledged again (§9.4). */
+  private async fresh(slot: Slot, n: number): Promise<boolean> {
+    const row = await this.deps.prisma.podSlot.findUnique({
+      where: { podId_slot: { podId: slot.podId, slot: slot.slot } }
+    })
+    if (row && n <= Number(row.runnerAck)) {
+      slot.socket.send({ type: 'runner/ack', n: Number(row.runnerAck) })
+      return false
+    }
+    return true
+  }
+
+  private async acknowledge(slot: Slot, n: number): Promise<void> {
+    await this.deps.prisma.podSlot.updateMany({
+      where: { podId: slot.podId, slot: slot.slot, runnerAck: { lt: n } },
+      data: { runnerAck: n }
+    })
+    slot.socket.send({ type: 'runner/ack', n })
+  }
+
+  /** Sends what is pending for a slot: a start with a fresh ticket, a leave, queued chat. */
+  private async deliver(slot: Slot): Promise<void> {
+    const { prisma, clock, config } = this.deps
+    const attempts = await prisma.meetingAttempt.findMany({
+      where: { podId: slot.podId, slot: slot.slot, state: { notIn: ['ended', 'failed'] } },
+      include: { meeting: true, account: true }
+    })
+    for (const attempt of attempts) {
+      if (attempt.leaveReason) {
+        if (!slot.left.has(attempt.id)) {
+          slot.left.add(attempt.id)
+          slot.socket.send({ type: 'slot/leave', attemptId: attempt.id, reason: attempt.leaveReason as 'left' })
+        }
+        continue
+      }
+      if (attempt.state === 'assigned' && !slot.started.has(attempt.id)) {
+        slot.started.add(attempt.id)
+        const now = clock.now()
+        const { ticket, hash } = newTicket()
+        await prisma.signInTicket.create({
+          data: {
+            tokenHash: hash,
+            attemptId: attempt.id,
+            accountId: attempt.accountId,
+            podIp: slot.podIp,
+            expiresAt: new Date(now.getTime() + config.MEETING_TICKET_TTL_SEC * 1000)
+          }
+        })
+        const keys = await prisma.idpTlsKey.findMany({
+          where: { seenAt: { gte: new Date(now.getTime() - SPKI_WINDOW_MS) } },
+          orderBy: { seenAt: 'desc' },
+          take: 16
+        })
+        slot.socket.send({
+          type: 'slot/start',
+          attemptId: attempt.id,
+          meetingUrl: meetUrl(attempt.meetingCode),
+          account: { email: attempt.account.email },
+          ticket,
+          idpUrl: config.MEETING_IDP_URL!,
+          idpSpki: keys.map((row) => row.spki),
+          notice: joiningNotice(attempt.meeting.agentName),
+          limits: runnerLimits(config),
+          part: attempt.part,
+          clockOffsetMs: attempt.clockOffsetMs
+        })
+        this.log('slot-start', { attempt: attempt.id, pod: slot.podId, slot: slot.slot })
+      }
+      if (attempt.state === 'in_call') {
+        const chats = await prisma.chatMessage.findMany({
+          where: { meetingId: attempt.meetingId, state: 'queued' },
+          orderBy: { createdAt: 'asc' }
+        })
+        for (const chat of chats) {
+          if (slot.chats.has(chat.id)) continue
+          slot.chats.add(chat.id)
+          slot.socket.send({ type: 'slot/chat', attemptId: attempt.id, chatId: chat.id, text: chat.text })
+        }
+      }
+    }
+  }
+
+  private serial(slot: Slot, work: () => Promise<void>): void {
+    slot.queue = slot.queue
+      .then(work)
+      .catch((error: unknown) => this.log('runner-deliver-error', { error: message(error) }))
+  }
+
+  private log(event: string, fields: Record<string, unknown> = {}): void {
+    this.deps.log?.(event, fields)
+  }
+}
+
+export interface RunnerConnection {
+  text(raw: string): void
+  binary(data: Buffer): void
+  closed(): void
+}
+
+const key = (podId: string, slot: number): string => `${podId}:${slot}`
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))

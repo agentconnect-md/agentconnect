@@ -8,6 +8,15 @@ import { registerIdpRoutes } from './http/idp-routes.js'
 import { Idp } from './idp/idp.js'
 import type { SamlSigner } from './idp/signer.js'
 import type { PrismaClient } from './persistence/prisma.js'
+import type { ObjectStore } from './files/object-store.js'
+import { Recordings } from './files/recordings.js'
+import { registerRunnerRoutes } from './http/runner-routes.js'
+import type { ReviewToken } from './k8s/token-review.js'
+import { Meetings } from './meetings/meetings.js'
+import { RunnerHub, type AudioSink } from './runner/hub.js'
+import { memoryNotifier, type Notifier } from './runner/notifier.js'
+import type { PoolCluster } from './scheduler/cluster.js'
+import { Scheduler } from './scheduler/scheduler.js'
 
 export interface BuildAppDeps {
   config: MeetingServiceConfig
@@ -18,13 +27,28 @@ export interface BuildAppDeps {
   signer?: SamlSigner
   /** The idp role serves HTTPS with its own certificate. */
   https?: { key: string; cert: string }
+  /** The api role's runner token check, object store, cross-replica kicks and live audio sink. */
+  review?: ReviewToken
+  objectStore?: ObjectStore
+  notifier?: Notifier
+  audio?: AudioSink
+  /** The scheduler role's claims and pods, and whether a meeting-api replica is up. */
+  cluster?: PoolCluster
+  apiUp?: () => Promise<boolean>
 }
 
 export interface MeetingServiceApp {
   http: FastifyInstance
   container: Container
+  meetings: Meetings
+  hub?: RunnerHub
+  recordings?: Recordings
+  scheduler?: Scheduler
   shutdown(): Promise<void>
 }
+
+/** Live audio is dropped until transcription is wired (milestone 3). */
+const dropAudio: AudioSink = { accept: async () => undefined }
 
 export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
   const container = buildContainer({ config: deps.config, prisma: deps.prisma, clock: deps.clock ?? systemClock })
@@ -35,7 +59,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     ? Fastify({ logger: options.logger, https: deps.https })
     : Fastify(options)) as unknown as FastifyInstance
   http.setNotFoundHandler(requestLog.notFound)
-  const log = (event: string, fields: object): void => {
+  const log = (event: string, fields: object = {}): void => {
     if (deps.logger) http.log.info({ event, ...fields })
   }
   http.get('/healthz', async () => ({ ok: true }))
@@ -55,11 +79,64 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     })
     registerIdpRoutes(http, idp, log)
   }
+  const config = deps.config
+  let hub: RunnerHub | undefined
+  const notifier = deps.notifier ?? memoryNotifier()
+  // Every role that changes an attempt tells the replica holding its runner through the notifier.
+  const kick = (podId: string, slot: number): Promise<void> => notifier.publish({ podId, slot })
+  const meetings = new Meetings(
+    deps.prisma,
+    container.clock,
+    {
+      accountMaxMeetings: config.MEETING_ACCOUNT_MAX_MEETINGS,
+      rejoinMax: config.MEETING_REJOIN_MAX,
+      unreachableSec: config.MEETING_RUNNER_UNREACHABLE_SEC,
+      retentionDays: config.MEETING_RETENTION_DAYS
+    },
+    kick
+  )
+  let recordings: Recordings | undefined
+  if (config.role === 'api') {
+    if (!deps.review || !deps.objectStore) throw new Error('the api role needs its token review and object store')
+    hub = new RunnerHub({
+      prisma: deps.prisma,
+      clock: container.clock,
+      config,
+      meetings,
+      notifier,
+      audio: deps.audio ?? dropAudio,
+      log
+    })
+    await hub.start()
+    recordings = new Recordings(deps.prisma, deps.objectStore, container.clock)
+    registerRunnerRoutes(http, { hub, recordings, review: deps.review })
+  }
+  let scheduler: Scheduler | undefined
+  if (config.role === 'scheduler') {
+    if (!deps.cluster) throw new Error('the scheduler role needs its cluster')
+    if (deps.objectStore) recordings = new Recordings(deps.prisma, deps.objectStore, container.clock)
+    scheduler = new Scheduler({
+      prisma: deps.prisma,
+      clock: container.clock,
+      config,
+      meetings,
+      cluster: deps.cluster,
+      ...(recordings ? { recordings } : {}),
+      apiUp: deps.apiUp ?? (async () => true),
+      log
+    })
+  }
   await http.ready()
   return {
     http,
     container,
+    meetings,
+    ...(hub ? { hub } : {}),
+    ...(recordings ? { recordings } : {}),
+    ...(scheduler ? { scheduler } : {}),
     async shutdown() {
+      if (hub) await hub.stop()
+      else await notifier.close()
       await http.close()
     }
   }

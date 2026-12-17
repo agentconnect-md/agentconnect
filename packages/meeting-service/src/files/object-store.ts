@@ -1,0 +1,206 @@
+// The service's own S3 client over the shared store, limited to its prefix (google-meeting-service.md §7.3).
+import { readFileSync } from 'node:fs'
+import {
+  addressFor,
+  amzDate,
+  canonicalQuery,
+  canonicalUri,
+  sha256Hex,
+  signHeaders
+} from '@agentconnect.md/object-store'
+import { z } from 'zod'
+
+const REQUEST_TIMEOUT_MS = 60_000
+const Credentials = z.object({ accessKeyId: z.string().min(1), secretAccessKey: z.string().min(1) })
+type Credentials = z.infer<typeof Credentials>
+
+export class ObjectStoreError extends Error {
+  constructor(
+    readonly status: number,
+    operation: string
+  ) {
+    super(`object store ${operation} failed: HTTP ${status}`)
+    this.name = 'ObjectStoreError'
+  }
+}
+
+export interface ObjectStore {
+  put(key: string, body: Buffer, contentType: string): Promise<void>
+  get(key: string, range?: string): Promise<Response>
+  delete(key: string): Promise<void>
+  /** Concatenates small objects into one, in order, through a multipart upload; S3 needs every part but the last at 5 MiB. */
+  concat(target: string, sources: readonly string[], contentType: string): Promise<number>
+}
+
+export interface ObjectStoreOptions {
+  endpoint: string
+  bucket: string
+  region: string
+  prefix: string
+  forcePathStyle?: boolean
+  /** A JSON file `{ accessKeyId, secretAccessKey }`, re-read every minute so a rotated Secret is picked up. */
+  credentialsFile: string
+  fetch?: typeof fetch
+  readFile?: (path: string) => string
+}
+
+const MIN_PART = 5 * 1024 * 1024
+
+export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
+  const doFetch = opts.fetch ?? fetch
+  const readFile = opts.readFile ?? ((path: string) => readFileSync(path, 'utf8'))
+  const address = addressFor(opts.endpoint, opts.bucket, opts.forcePathStyle ?? true)
+  let creds: { at: number; value: Credentials } | undefined
+  const credentials = (): Credentials => {
+    if (!creds || Date.now() - creds.at > 60_000)
+      creds = { at: Date.now(), value: Credentials.parse(JSON.parse(readFile(opts.credentialsFile))) }
+    return creds.value
+  }
+  const path = (key: string): string => {
+    if (key.includes('..') || key.startsWith('/')) throw new Error('bad object key')
+    return `${address.basePath}${opts.prefix}${key}`
+  }
+  const send = async (input: {
+    method: 'GET' | 'PUT' | 'POST' | 'DELETE'
+    key: string
+    query?: Record<string, string>
+    headers?: Record<string, string>
+    body?: Buffer | string
+  }): Promise<Response> => {
+    const payloadHash = sha256Hex(input.body ?? '')
+    const headers: Record<string, string> = {
+      ...input.headers,
+      'x-amz-date': amzDate(Date.now()),
+      'x-amz-content-sha256': payloadHash
+    }
+    const signed = signHeaders({
+      method: input.method,
+      protocol: address.protocol,
+      host: address.host,
+      path: path(input.key),
+      ...(input.query ? { query: input.query } : {}),
+      headers,
+      credentials: credentials(),
+      region: opts.region,
+      datetime: headers['x-amz-date']!,
+      payloadHash
+    })
+    const query = input.query ? `?${canonicalQuery(input.query)}` : ''
+    return doFetch(`${address.protocol}//${address.host}${canonicalUri(path(input.key))}${query}`, {
+      method: input.method,
+      headers: { ...headers, authorization: signed.authorization },
+      ...(input.body === undefined ? {} : { body: input.body }),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    })
+  }
+  const ok = async (res: Response, operation: string, accept: number[] = [200]): Promise<Response> => {
+    if (!accept.includes(res.status)) {
+      await res.body?.cancel().catch(() => undefined)
+      throw new ObjectStoreError(res.status, operation)
+    }
+    return res
+  }
+  const store: ObjectStore = {
+    async put(key, body, contentType) {
+      await (
+        await ok(await send({ method: 'PUT', key, headers: { 'content-type': contentType }, body }), 'PUT')
+      ).arrayBuffer()
+    },
+    async get(key, range) {
+      return ok(await send({ method: 'GET', key, ...(range ? { headers: { range } } : {}) }), 'GET', [200, 206])
+    },
+    async delete(key) {
+      await (await ok(await send({ method: 'DELETE', key }), 'DELETE', [200, 204, 404])).arrayBuffer()
+    },
+    async concat(target, sources, contentType) {
+      const created = await ok(
+        await send({ method: 'POST', key: target, query: { uploads: '' }, headers: { 'content-type': contentType } }),
+        'multipart start'
+      )
+      const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(await created.text())?.[1]
+      if (!uploadId) throw new ObjectStoreError(created.status, 'multipart start')
+      const etags: string[] = []
+      let pending: Buffer[] = []
+      let size = 0
+      let total = 0
+      const flush = async (): Promise<void> => {
+        if (pending.length === 0) return
+        const body = Buffer.concat(pending)
+        const part = String(etags.length + 1)
+        const res = await ok(
+          await send({ method: 'PUT', key: target, query: { partNumber: part, uploadId }, body }),
+          'upload part'
+        )
+        etags.push(res.headers.get('etag') ?? '')
+        await res.arrayBuffer()
+        total += body.length
+        pending = []
+        size = 0
+      }
+      try {
+        for (const source of sources) {
+          const piece = Buffer.from(await (await store.get(source)).arrayBuffer())
+          pending.push(piece)
+          size += piece.length
+          if (size >= MIN_PART) await flush()
+        }
+        await flush()
+        if (etags.length === 0) {
+          await store.put(target, Buffer.alloc(0), contentType)
+          return 0
+        }
+        const xml = `<CompleteMultipartUpload>${etags.map((etag, i) => `<Part><PartNumber>${i + 1}</PartNumber><ETag>${etag}</ETag></Part>`).join('')}</CompleteMultipartUpload>`
+        const done = await ok(
+          await send({
+            method: 'POST',
+            key: target,
+            query: { uploadId },
+            body: xml,
+            headers: { 'content-type': 'application/xml' }
+          }),
+          'multipart complete'
+        )
+        const text = await done.text()
+        if (/<Error>/.test(text)) throw new ObjectStoreError(done.status, 'multipart complete')
+        return total
+      } catch (error) {
+        await send({ method: 'DELETE', key: target, query: { uploadId } })
+          .then((res) => res.arrayBuffer())
+          .catch(() => undefined)
+        throw error
+      }
+    }
+  }
+  return store
+}
+
+/** One process's store, for tests. */
+export function memoryObjectStore(): ObjectStore & { objects: Map<string, Buffer> } {
+  const objects = new Map<string, Buffer>()
+  return {
+    objects,
+    async put(key, body) {
+      objects.set(key, Buffer.from(body))
+    },
+    async get(key, range) {
+      const body = objects.get(key)
+      if (!body) throw new ObjectStoreError(404, 'GET')
+      const match = range ? /^bytes=(\d+)-(\d*)$/.exec(range) : null
+      if (match) {
+        const start = Number(match[1])
+        const end = match[2] ? Number(match[2]) : body.length - 1
+        return new Response(new Uint8Array(body.subarray(start, end + 1)), { status: 206 })
+      }
+      return new Response(new Uint8Array(body), { status: 200 })
+    },
+    async delete(key) {
+      objects.delete(key)
+    },
+    async concat(target, sources) {
+      const joined = Buffer.concat(sources.map((source) => objects.get(source) ?? Buffer.alloc(0)))
+      objects.set(target, joined)
+      return joined.length
+    }
+  }
+}

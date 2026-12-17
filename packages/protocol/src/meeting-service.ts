@@ -307,6 +307,8 @@ export const RunnerHello = z.object({
   podIp: z.string().min(1).max(64),
   nodeName: z.string().max(253),
   slot: z.number().int().nonnegative(),
+  // The browser containers of the pod, as the runner's template says.
+  slots: z.number().int().positive().max(64).optional(),
   version: z.string().max(64),
   attempt: z.object({ attemptId: AttemptId, state: AttemptState }).optional()
 })

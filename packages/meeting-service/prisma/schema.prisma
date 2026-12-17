@@ -199,6 +199,8 @@ model MeetingAttempt {
   egressIp      String?      @map("egress_ip") @db.Inet
   clockOffsetMs Int          @default(0) @map("clock_offset_ms")
   lastAudioSeq  Int          @default(-1) @map("last_audio_seq")
+  // Set by leaveMeeting or the operator; sent to the runner as slot/leave until the attempt ends.
+  leaveReason   String?      @map("leave_reason")
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   signedInAt    DateTime?    @map("signed_in_at") @db.Timestamptz(3)
   inCallAt      DateTime?    @map("in_call_at") @db.Timestamptz(3)

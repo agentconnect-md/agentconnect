@@ -1,0 +1,493 @@
+// Meeting records: placement at a join (§5.2), the transitions runners report (§11), leaving, and restarts (§5.5).
+import {
+  MEETING_LIVE_STATES,
+  parseMeetCode,
+  type AttemptReason,
+  type MeetingEndReason
+} from '@agentconnect.md/protocol'
+import type { Clock } from '../clock.js'
+import { Prisma, type Db, type PrismaClient } from '../persistence/prisma.js'
+import type { Meeting, MeetingAttempt } from '../generated/prisma/client.js'
+import { step, type AttemptReport } from './state.js'
+
+export interface JoinRequest {
+  orgId: string
+  agentId: string
+  sessionId: string
+  requesterUserId: string
+  agentName: string
+  routeTicket: string
+  url: string
+  idempotencyKey?: string
+}
+
+export type JoinAnswer =
+  | { ok: true; meeting: Meeting; created: boolean }
+  | { ok: false; code: 'invalid_url' | 'already_joined' | 'busy' | 'no_account' }
+
+export interface MeetingsOptions {
+  accountMaxMeetings: number
+  rejoinMax: number
+  unreachableSec: number
+  retentionDays: number
+}
+
+/** Work for the replica that holds a slot's runner socket: it reads what is pending when kicked. */
+export type Kick = (podId: string, slot: number) => Promise<void>
+
+const LIVE_ATTEMPT = Prisma.sql`state NOT IN ('ended', 'failed')`
+const isUniqueViolation = (error: unknown): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+const rawUnique = (error: unknown): boolean => /23505|unique/i.test(error instanceof Error ? error.message : '')
+
+export class Meetings {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly clock: Clock,
+    private readonly options: MeetingsOptions,
+    private readonly kick: Kick
+  ) {}
+
+  /** Places a join in one transaction; a lost race re-reads once and answers as the steps would (§5.2). */
+  async join(request: JoinRequest): Promise<JoinAnswer> {
+    const code = parseMeetCode(request.url)
+    if (!code) return { ok: false, code: 'invalid_url' }
+    for (let round = 0; ; round++) {
+      try {
+        const answer = await this.prisma.$transaction((tx) => this.place(tx, request, code))
+        if (answer.ok && answer.created) await this.kickAttempt(answer.meeting.currentAttemptId)
+        return answer
+      } catch (error) {
+        if (round === 0 && (isUniqueViolation(error) || rawUnique(error))) continue
+        throw error
+      }
+    }
+  }
+
+  private async place(tx: Prisma.TransactionClient, request: JoinRequest, code: string): Promise<JoinAnswer> {
+    if (request.idempotencyKey) {
+      const repeat = await tx.meeting.findFirst({
+        where: { sessionId: request.sessionId, idempotencyKey: request.idempotencyKey }
+      })
+      if (repeat) return { ok: true, meeting: repeat, created: false }
+    }
+    const live = await tx.meeting.findFirst({
+      where: { orgId: request.orgId, meetingCode: code, state: { in: [...MEETING_LIVE_STATES] } }
+    })
+    if (live) {
+      return live.sessionId === request.sessionId
+        ? { ok: true, meeting: live, created: false }
+        : { ok: false, code: 'already_joined' }
+    }
+    const account = await this.pickAccount(tx, code, [])
+    if (typeof account === 'string') return { ok: false, code: account }
+    const slot = await this.pickSlot(tx)
+    if (!slot) return { ok: false, code: 'busy' }
+    const meeting = await tx.meeting.create({
+      data: {
+        orgId: request.orgId,
+        agentId: request.agentId,
+        sessionId: request.sessionId,
+        requesterUserId: request.requesterUserId,
+        agentName: request.agentName,
+        routeTicket: request.routeTicket,
+        meetingCode: code,
+        idempotencyKey: request.idempotencyKey ?? null,
+        state: 'joining',
+        createdAt: this.clock.now()
+      }
+    })
+    const attempt = await tx.meetingAttempt.create({
+      data: {
+        meetingId: meeting.id,
+        part: 1,
+        meetingCode: code,
+        podId: slot.podId,
+        slot: slot.slot,
+        accountId: account.id,
+        state: 'assigned',
+        createdAt: this.clock.now()
+      }
+    })
+    await tx.pod.update({ where: { id: slot.podId }, data: { meetingsServed: { increment: 1 } } })
+    await this.history(tx, meeting.id, null, null, 'joining', null, 'agent')
+    const placed = await tx.meeting.update({ where: { id: meeting.id }, data: { currentAttemptId: attempt.id } })
+    return { ok: true, meeting: placed, created: true }
+  }
+
+  /** The least loaded healthy account below its cap and not already in this meeting, locked (§5.2 step 3). */
+  private async pickAccount(
+    tx: Prisma.TransactionClient,
+    code: string,
+    exclude: string[]
+  ): Promise<{ id: string } | 'busy' | 'no_account'> {
+    const excluded =
+      exclude.length > 0
+        ? Prisma.sql`AND a.id NOT IN (${Prisma.join(exclude.map((id) => Prisma.sql`${id}::uuid`))})`
+        : Prisma.empty
+    const healthy = await tx.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*)::bigint AS n FROM bot_account a WHERE a.state = 'healthy' ${excluded}`
+    if (Number(healthy[0]?.n ?? 0) === 0) return 'no_account'
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT a.id FROM bot_account a
+      WHERE a.state = 'healthy' ${excluded}
+        AND NOT EXISTS (SELECT 1 FROM meeting_attempt t WHERE t.account_id = a.id AND t.meeting_code = ${code} AND t.${LIVE_ATTEMPT})
+        AND (SELECT count(*) FROM meeting_attempt t WHERE t.account_id = a.id AND t.${LIVE_ATTEMPT})
+            < coalesce(a.max_meetings, ${this.options.accountMaxMeetings})
+      ORDER BY (SELECT count(*) FROM meeting_attempt t WHERE t.account_id = a.id AND t.${LIVE_ATTEMPT}), a.created_at
+      LIMIT 1
+      FOR UPDATE OF a SKIP LOCKED`
+    return rows[0] ?? 'busy'
+  }
+
+  /** The ready pod with the fewest live attempts and a free, reachable slot, locked; its lowest free slot (§5.2 step 4). */
+  private async pickSlot(
+    tx: Prisma.TransactionClient,
+    onPod?: string
+  ): Promise<{ podId: string; slot: number } | null> {
+    const seen = new Date(this.clock.now().getTime() - this.options.unreachableSec * 1000)
+    const only = onPod ? Prisma.sql`AND p.id = ${onPod}::uuid` : Prisma.empty
+    const rows = await tx.$queryRaw<{ pod_id: string; slot: number }[]>`
+      SELECT p.id AS pod_id, s.slot
+      FROM pod p
+      JOIN pod_slot s ON s.pod_id = p.id
+      WHERE p.state = 'ready' ${only}
+        AND s.connected_at IS NOT NULL AND s.last_seen_at >= ${seen}
+        AND NOT EXISTS (SELECT 1 FROM meeting_attempt t WHERE t.pod_id = p.id AND t.slot = s.slot AND t.${LIVE_ATTEMPT})
+      ORDER BY (SELECT count(*) FROM meeting_attempt t WHERE t.pod_id = p.id AND t.${LIVE_ATTEMPT}), p.created_at, s.slot
+      LIMIT 1
+      FOR UPDATE OF p SKIP LOCKED`
+    const row = rows[0]
+    return row ? { podId: row.pod_id, slot: row.slot } : null
+  }
+
+  /** Applies what a runner reported about its attempt; a stale attempt's report changes nothing. */
+  async report(
+    attemptId: string,
+    report: AttemptReport & { egressIp?: string },
+    actor: 'runner' | 'service' = 'runner'
+  ): Promise<void> {
+    const follow = await this.prisma.$transaction(async (tx) => {
+      const attempt = await tx.meetingAttempt.findUnique({ where: { id: attemptId }, include: { meeting: true } })
+      if (!attempt || attempt.state === 'ended' || attempt.state === 'failed') return null
+      const now = this.clock.now()
+      await this.moveAttempt(tx, attempt, report, now)
+      const meeting = attempt.meeting
+      if (meeting.currentAttemptId !== attempt.id) return null
+      const next = step(
+        { state: meeting.state, admitted: meeting.admittedAt !== null, restarts: meeting.restarts },
+        report,
+        { rejoinMax: this.options.rejoinMax }
+      )
+      switch (next.kind) {
+        case 'none':
+          return null
+        case 'move':
+          await this.moveMeeting(tx, meeting, next.to, next.reason ?? null, next.event, actor, attempt.id, now)
+          return null
+        case 'retry':
+          if (next.markAccount)
+            await this.markAccountUnhealthy(tx, attempt.accountId, report.reason ?? 'sign_in_failed', now)
+          return this.retryWithNextAccount(tx, meeting, attempt, now)
+        case 'restart':
+          return this.restart(
+            tx,
+            meeting,
+            attempt,
+            report.reason === 'pod_lost' ? 'pod_lost' : 'browser_restarted',
+            now
+          )
+      }
+    })
+    if (follow) await this.kickAttempt(follow)
+  }
+
+  private async moveAttempt(
+    tx: Prisma.TransactionClient,
+    attempt: MeetingAttempt,
+    report: AttemptReport & { egressIp?: string },
+    now: Date
+  ): Promise<void> {
+    if (attempt.state === report.state && !report.egressIp) return
+    const final = report.state === 'ended' || report.state === 'failed'
+    await tx.meetingAttempt.update({
+      where: { id: attempt.id },
+      data: {
+        state: report.state,
+        ...(report.reason ? { reason: report.reason } : {}),
+        ...(report.egressIp ? { egressIp: report.egressIp } : {}),
+        ...(report.state === 'joining' && !attempt.signedInAt ? { signedInAt: now } : {}),
+        ...(report.state === 'in_call' && !attempt.inCallAt ? { inCallAt: now } : {}),
+        ...(final ? { endedAt: now } : {})
+      }
+    })
+    if (report.state === 'in_call' && !attempt.inCallAt)
+      await tx.pod.update({ where: { id: attempt.podId }, data: { consecutiveCrashes: 0 } })
+    if (report.state === 'joining' && !attempt.signedInAt)
+      await tx.botAccount.update({
+        where: { id: attempt.accountId },
+        data: { lastSignInAt: now, consecutiveFailures: 0 }
+      })
+    if (attempt.state !== report.state)
+      await this.history(
+        tx,
+        attempt.meetingId,
+        attempt.id,
+        attempt.state,
+        report.state,
+        report.reason ?? null,
+        'runner'
+      )
+    if (final && attempt.inCallAt) {
+      const seconds = Math.max(0, Math.round((now.getTime() - attempt.inCallAt.getTime()) / 1000))
+      await tx.meeting.update({ where: { id: attempt.meetingId }, data: { inCallSeconds: { increment: seconds } } })
+    }
+  }
+
+  private async moveMeeting(
+    tx: Prisma.TransactionClient,
+    meeting: Meeting,
+    to: Meeting['state'],
+    reason: string | null,
+    event: 'admitted' | 'failed' | 'ended' | 'ready' | 'mentioned' | undefined,
+    actor: 'runner' | 'service' | 'agent' | 'control_plane',
+    attemptId: string | null,
+    now: Date
+  ): Promise<void> {
+    const final = to === 'ended' || to === 'failed'
+    const seq = event ? meeting.lastEventSeq + 1 : meeting.lastEventSeq
+    const updated = await tx.meeting.update({
+      where: { id: meeting.id },
+      data: {
+        state: to,
+        reason,
+        lastEventSeq: seq,
+        ...(to === 'in_call' && !meeting.admittedAt ? { admittedAt: now } : {}),
+        ...(final ? { endedAt: now, expiresAt: new Date(now.getTime() + this.options.retentionDays * 86_400_000) } : {})
+      }
+    })
+    await this.history(tx, meeting.id, attemptId, meeting.state, to, reason, actor)
+    if (event) await tx.eventOutbox.create({ data: { meetingId: meeting.id, seq, kind: event, nextAttemptAt: now } })
+    if (final && updated.admittedAt) {
+      await tx.meetingUsage.upsert({
+        where: { meetingId: meeting.id },
+        create: {
+          meetingId: meeting.id,
+          orgId: meeting.orgId,
+          agentId: meeting.agentId,
+          admittedAt: updated.admittedAt,
+          endedAt: now,
+          inCallSeconds: updated.inCallSeconds,
+          audioSeconds: 0,
+          transcribeCalls: 0
+        },
+        update: { endedAt: now, inCallSeconds: updated.inCallSeconds }
+      })
+    }
+  }
+
+  private async markAccountUnhealthy(
+    tx: Prisma.TransactionClient,
+    accountId: string,
+    reason: string,
+    now: Date
+  ): Promise<void> {
+    await tx.botAccount.update({
+      where: { id: accountId },
+      data: { state: 'unhealthy', unhealthyReason: reason, unhealthyAt: now, consecutiveFailures: { increment: 1 } }
+    })
+  }
+
+  /** A failed sign-in tries once more with the next account in a new slot; otherwise the join fails as `no_account` (§12.8). */
+  private async retryWithNextAccount(
+    tx: Prisma.TransactionClient,
+    meeting: Meeting,
+    attempt: MeetingAttempt,
+    now: Date
+  ): Promise<string | null> {
+    const tried = await tx.meetingAttempt.findMany({ where: { meetingId: meeting.id }, select: { accountId: true } })
+    const account =
+      tried.length >= 2
+        ? 'no_account'
+        : await this.pickAccount(
+            tx,
+            meeting.meetingCode,
+            tried.map((t) => t.accountId)
+          )
+    const slot = typeof account === 'string' ? null : await this.pickSlot(tx)
+    if (typeof account === 'string' || !slot) {
+      await this.moveMeeting(tx, meeting, 'failed', 'no_account', 'failed', 'service', attempt.id, now)
+      return null
+    }
+    const next = await tx.meetingAttempt.create({
+      data: {
+        meetingId: meeting.id,
+        part: attempt.part + 1,
+        meetingCode: meeting.meetingCode,
+        podId: slot.podId,
+        slot: slot.slot,
+        accountId: account.id,
+        state: 'assigned',
+        createdAt: this.clock.now()
+      }
+    })
+    await tx.meeting.update({ where: { id: meeting.id }, data: { currentAttemptId: next.id } })
+    return next.id
+  }
+
+  /** A browser that died in the call restarts in place, or on another slot once its own is gone (§5.5). */
+  private async restart(
+    tx: Prisma.TransactionClient,
+    meeting: Meeting,
+    attempt: MeetingAttempt,
+    gap: 'browser_restarted' | 'pod_lost',
+    now: Date
+  ): Promise<string | null> {
+    const elsewhere = gap === 'pod_lost'
+    const slot = elsewhere ? await this.pickSlot(tx) : { podId: attempt.podId, slot: attempt.slot }
+    const account = await tx.botAccount.findUnique({ where: { id: attempt.accountId } })
+    if (!slot || account?.state !== 'healthy') {
+      await this.moveMeeting(
+        tx,
+        meeting,
+        'failed',
+        elsewhere ? 'pod_lost' : 'browser_crashed',
+        'failed',
+        'service',
+        attempt.id,
+        now
+      )
+      return null
+    }
+    const clockOffsetMs = meeting.admittedAt ? Math.max(0, now.getTime() - meeting.admittedAt.getTime()) : 0
+    const next = await tx.meetingAttempt.create({
+      data: {
+        meetingId: meeting.id,
+        part: attempt.part + 1,
+        meetingCode: meeting.meetingCode,
+        podId: slot.podId,
+        slot: slot.slot,
+        accountId: attempt.accountId,
+        state: 'assigned',
+        createdAt: now,
+        clockOffsetMs
+      }
+    })
+    await tx.meeting.update({
+      where: { id: meeting.id },
+      data: { currentAttemptId: next.id, restarts: { increment: 1 } }
+    })
+    if (meeting.state !== 'rejoining')
+      await this.moveMeeting(tx, meeting, 'rejoining', null, undefined, 'service', attempt.id, now)
+    await tx.pod.update({ where: { id: attempt.podId }, data: { consecutiveCrashes: { increment: 1 } } })
+    if (meeting.admittedAt) {
+      const last = await tx.transcriptSegment.findFirst({
+        where: { meetingId: meeting.id, version: 'live' },
+        orderBy: { seq: 'desc' }
+      })
+      await tx.transcriptSegment.create({
+        data: {
+          meetingId: meeting.id,
+          version: 'live',
+          seq: (last?.seq ?? 0) + 1,
+          kind: 'gap',
+          startMs: clockOffsetMs,
+          endMs: clockOffsetMs,
+          gapReason: gap
+        }
+      })
+    }
+    return next.id
+  }
+
+  /** `leaveMeeting` or the operator: marks the attempt to leave and tells its runner; a meeting not admitted yet fails as `left` (§11). */
+  async leave(
+    meetingId: string,
+    reason: Extract<MeetingEndReason, 'left' | 'operator_ended'>
+  ): Promise<Meeting | null> {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const meeting = await tx.meeting.findUnique({ where: { id: meetingId } })
+      if (!meeting || !MEETING_LIVE_STATES.includes(meeting.state as (typeof MEETING_LIVE_STATES)[number]))
+        return { meeting, kick: null }
+      if (meeting.currentAttemptId)
+        await tx.meetingAttempt.update({ where: { id: meeting.currentAttemptId }, data: { leaveReason: reason } })
+      return { meeting, kick: meeting.currentAttemptId }
+    })
+    if (result.kick) await this.kickAttempt(result.kick)
+    return result.meeting
+  }
+
+  /** Attempts still `assigned` at `cutoff` never reached their runner: each fails with its meeting as `pod_lost`, and none is placed again (§5.2). */
+  async expireAssigned(cutoff: Date): Promise<number> {
+    const stale = await this.prisma.meetingAttempt.findMany({ where: { state: 'assigned', createdAt: { lt: cutoff } } })
+    for (const attempt of stale) {
+      await this.prisma.$transaction(async (tx) => {
+        const fresh = await tx.meetingAttempt.findUnique({ where: { id: attempt.id }, include: { meeting: true } })
+        if (fresh?.state !== 'assigned') return
+        const now = this.clock.now()
+        await this.moveAttempt(tx, fresh, { state: 'failed', reason: 'pod_lost' }, now)
+        const meeting = fresh.meeting
+        if (
+          meeting.currentAttemptId !== fresh.id ||
+          !MEETING_LIVE_STATES.includes(meeting.state as (typeof MEETING_LIVE_STATES)[number])
+        )
+          return
+        if (fresh.leaveReason) {
+          const to = meeting.admittedAt ? 'ended' : 'failed'
+          await this.moveMeeting(tx, meeting, to, fresh.leaveReason, to, 'service', fresh.id, now)
+        } else await this.moveMeeting(tx, meeting, 'failed', 'pod_lost', 'failed', 'service', fresh.id, now)
+      })
+      await this.kick(attempt.podId, attempt.slot)
+    }
+    return stale.length
+  }
+
+  /** The cluster reports a slot's container, or with no slot the whole pod, gone: its attempts end, and their meetings restart elsewhere or end (§5.3). */
+  async slotLost(podId: string, slot?: number): Promise<void> {
+    const live = await this.prisma.meetingAttempt.findMany({
+      where: { podId, ...(slot === undefined ? {} : { slot }), state: { notIn: ['ended', 'failed'] } }
+    })
+    for (const attempt of live) {
+      const reason = attempt.leaveReason as Extract<MeetingEndReason, 'left' | 'operator_ended'> | null
+      await this.report(
+        attempt.id,
+        reason ? { state: 'ended', reason } : { state: 'failed', reason: 'pod_lost' },
+        'service'
+      )
+    }
+  }
+
+  /** The attempt still assigned to a slot, the one a connecting runner is sent (§5.2). */
+  async pendingFor(podId: string, slot: number): Promise<MeetingAttempt[]> {
+    return this.prisma.meetingAttempt.findMany({
+      where: { podId, slot, state: { notIn: ['ended', 'failed'] } },
+      orderBy: { createdAt: 'asc' }
+    })
+  }
+
+  get(meetingId: string): Promise<Meeting | null> {
+    return this.prisma.meeting.findUnique({ where: { id: meetingId } })
+  }
+
+  private async kickAttempt(attemptId: string | null): Promise<void> {
+    if (!attemptId) return
+    const attempt = await this.prisma.meetingAttempt.findUnique({ where: { id: attemptId } })
+    if (attempt) await this.kick(attempt.podId, attempt.slot)
+  }
+
+  private async history(
+    db: Db,
+    meetingId: string,
+    attemptId: string | null,
+    from: string | null,
+    to: string,
+    reason: string | null,
+    actor: 'service' | 'runner' | 'agent' | 'control_plane'
+  ): Promise<void> {
+    await db.meetingStateHistory.create({
+      data: { meetingId, attemptId, fromState: from, toState: to, reason, actor, at: this.clock.now() }
+    })
+  }
+}
+
+export type { AttemptReason }
