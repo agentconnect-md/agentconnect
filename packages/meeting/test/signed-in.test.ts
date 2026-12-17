@@ -275,12 +275,22 @@ describe('chat with the participant panel open', () => {
     await join.leave()
   })
 
-  it("reads the page's chat-off notice as chat_disabled without opening chat", async () => {
+  it("reads Meet's chat-off notice in a chat panel with no composer as chat_disabled", async () => {
     const scenes = signedInScenes()
     scenes.call!.text = 'Meeting details. Only hosts can send messages'
+    scenes.call!.controls = scenes.call!.controls!.filter((control) => control.label !== 'Send a message')
     const { join, p } = await inCall(scenes)
     await expect(join.sendChat('hello')).rejects.toMatchObject({ code: 'chat_disabled' })
-    expect(p.pressed).not.toContain('chat')
+    expect(p.panel).toBe('people')
+    await join.leave()
+  })
+
+  it('sends when the composer is enabled, whatever the chat history or captions say', async () => {
+    const scenes = signedInScenes()
+    scenes.call!.text = 'Ada: Only hosts can send messages, right?'
+    const { join, p } = await inCall(scenes)
+    await join.sendChat('hello')
+    expect(p.values.get('Send a message')).toBe('hello')
     await join.leave()
   })
 

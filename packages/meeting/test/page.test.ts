@@ -269,6 +269,10 @@ describe('the participant panel script', () => {
   })
   const run = (context: object): unknown => runInNewContext(PEOPLE_SCRIPT, context)
 
+  it('counts a row whose name cannot be read', () => {
+    expect(participantRead(run(page([{ label: 'Bot' }, {}])))).toEqual({ count: 2, names: ['Bot'] })
+  })
+
   it("reads each row's name, the bot's own included", () => {
     const value = run(page([{ label: 'AgentConnect Notetaker' }, { text: 'Ada  Lovelace\nMeeting host' }]))
     expect(participantRead(value)).toEqual({ count: 2, names: ['AgentConnect Notetaker', 'Ada Lovelace'] })
@@ -278,6 +282,7 @@ describe('the participant panel script', () => {
     expect(run(page(null))).toBeNull()
     expect(run(page([{ label: 'Ada' }], 0))).toBeNull()
     expect(participantRead(run(page([])))).toEqual(UNKNOWN_PARTICIPANTS)
-    expect(participantRead({ names: 'x' })).toEqual(UNKNOWN_PARTICIPANTS)
+    expect(participantRead({ rows: 1, names: 'x' })).toEqual(UNKNOWN_PARTICIPANTS)
+    expect(participantRead({ names: ['Ada'] })).toEqual(UNKNOWN_PARTICIPANTS)
   })
 })

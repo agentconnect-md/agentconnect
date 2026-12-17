@@ -20,6 +20,17 @@ describe('CdpConnection over the debugging pipe', () => {
     expect(events).toEqual([{ targetId: 't' }])
   })
 
+  it('keeps a UTF-8 character split across chunks whole', async () => {
+    const fromChrome = new PassThrough()
+    const connection = CdpConnection.overPipe(new PassThrough(), fromChrome)
+    const reply = connection.send('Runtime.evaluate')
+    const bytes = Buffer.from('{"id":1,"result":{"value":"José"}}\0')
+    const cut = bytes.indexOf(0xa9)
+    fromChrome.write(bytes.subarray(0, cut))
+    fromChrome.write(bytes.subarray(cut))
+    expect(await reply).toEqual({ value: 'José' })
+  })
+
   it('ends when Chrome closes its side, failing what is pending', async () => {
     const fromChrome = new PassThrough()
     const connection = CdpConnection.overPipe(new PassThrough(), fromChrome)

@@ -8,28 +8,30 @@ export interface ParticipantRead {
 
 export const UNKNOWN_PARTICIPANTS: ParticipantRead = { count: null, names: null }
 
-/** The panel's rows as `{ names }`, or null while no participant list is shown; an English account labels the list "Participants". */
+/** The panel's rows as `{ rows, names }`, or null while no participant list is shown; an English account labels the list "Participants". */
 export const PEOPLE_SCRIPT = String.raw`(() => {
   const list = document.querySelector('[role=list][aria-label="Participants"]');
   if (!list) return null;
   const r = list.getBoundingClientRect();
   if (r.width < 2 || r.height < 2) return null;
   const squash = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const items = list.querySelectorAll('[role=listitem]');
   const names = [];
-  for (const row of list.querySelectorAll('[role=listitem]')) {
+  for (const row of items) {
     const name = squash(row.getAttribute('aria-label') || (row.innerText || '').split('\n')[0]);
     if (name) names.push(name);
     if (names.length >= 500) break;
   }
-  return { names };
+  return { rows: items.length, names };
 })()`
 
-/** What PEOPLE_SCRIPT returned, as a read: no list, a malformed answer and zero rows are all unknown. */
+/** What PEOPLE_SCRIPT returned, as a read: the count is the rows, named or not; no list, a malformed answer and zero rows are unknown. */
 export function participantRead(value: unknown): ParticipantRead {
-  const names = (value as { names?: unknown } | null)?.names
-  if (!Array.isArray(names)) return UNKNOWN_PARTICIPANTS
+  const { rows, names } = (value ?? {}) as { rows?: unknown; names?: unknown }
+  if (!Array.isArray(names) || typeof rows !== 'number' || !Number.isInteger(rows) || rows < 1)
+    return UNKNOWN_PARTICIPANTS
   const read = names.filter((name): name is string => typeof name === 'string' && name.length > 0)
-  return read.length ? { count: read.length, names: read } : UNKNOWN_PARTICIPANTS
+  return { count: rows, names: read }
 }
 
 /** Whether PEOPLE_SCRIPT found the list at all, rows or not. */

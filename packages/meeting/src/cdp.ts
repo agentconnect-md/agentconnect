@@ -1,3 +1,5 @@
+import { StringDecoder } from 'node:string_decoder'
+
 // A minimal DevTools protocol client over Node's global WebSocket or Chrome's debugging pipe: commands, events and flat target sessions.
 
 export class CdpError extends Error {
@@ -37,8 +39,10 @@ export class CdpConnection {
   static overPipe(toChrome: NodeJS.WritableStream, fromChrome: NodeJS.ReadableStream): CdpConnection {
     return new CdpConnection((events) => {
       let buffered = ''
+      // A chunk can end inside a UTF-8 character; the decoder holds its first bytes until the rest arrive.
+      const decoder = new StringDecoder('utf8')
       fromChrome.on('data', (chunk: Buffer | string) => {
-        buffered += chunk.toString()
+        buffered += typeof chunk === 'string' ? chunk : decoder.write(chunk)
         let end: number
         while ((end = buffered.indexOf('\0')) >= 0) {
           const text = buffered.slice(0, end)

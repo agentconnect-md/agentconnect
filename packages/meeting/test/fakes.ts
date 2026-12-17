@@ -167,7 +167,8 @@ export class FakePage implements MeetPage {
   async evaluateIsolated(expression: string): Promise<unknown> {
     if (this.closed) return null
     this.isolatedScripts.push(expression)
-    if (expression === PEOPLE_SCRIPT) return this.panel === 'people' && this.people ? { names: [...this.people] } : null
+    if (expression === PEOPLE_SCRIPT)
+      return this.panel === 'people' && this.people ? { rows: this.people.length, names: [...this.people] } : null
     return this.isolated(expression)
   }
 

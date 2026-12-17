@@ -151,9 +151,8 @@ const DEVICE_TRIES = 4
 const CLICK_TRIES = 5
 const PANEL_SETTLE_MS = 500
 
-/** Chat is off: the page says so, or its chat control or field is disabled. */
-const chatOff = (snapshot: PageSnapshot): boolean =>
-  CHAT_OFF.test(snapshot.text) ||
+/** Meet shows its chat control or field disabled: the host turned chat off. */
+const chatDisabled = (snapshot: PageSnapshot): boolean =>
   snapshot.controls.some((control) => control.disabled && (matches(CHAT, control) || matches(CHAT_FIELD, control)))
 
 interface Final {
@@ -321,21 +320,25 @@ class JoinRunner implements MeetingJoin {
       try {
         let snapshot = await page.snapshot()
         if (!snapshot || !find(snapshot, CHAT_FIELD)) {
-          if (snapshot && chatOff(snapshot)) throw new MeetingChatError('chat_disabled', 'the host turned chat off')
+          if (snapshot && chatDisabled(snapshot))
+            throw new MeetingChatError('chat_disabled', 'the host turned chat off')
           if (!snapshot || !find(snapshot, CHAT))
             throw new MeetingChatError('chat_failed', 'the meeting chat is not available')
           await this.pauseBetween(500, 1200)
           if (!(await this.click(CHAT)))
             throw new MeetingChatError('chat_failed', 'the meeting chat could not be opened')
           opened = true
-          for (let i = 0; i < 5 && !(snapshot && (find(snapshot, CHAT_FIELD) || chatOff(snapshot))); i++) {
+          for (let i = 0; i < 5 && !(snapshot && (find(snapshot, CHAT_FIELD) || chatDisabled(snapshot))); i++) {
             await this.clock.sleep(TICK_MS)
             snapshot = await page.snapshot()
           }
         }
-        if (snapshot && chatOff(snapshot)) throw new MeetingChatError('chat_disabled', 'the host turned chat off')
-        if (!snapshot || !find(snapshot, CHAT_FIELD))
+        // An enabled field wins over page text, which also carries chat history and captions.
+        if (!snapshot || !find(snapshot, CHAT_FIELD)) {
+          if (snapshot && (chatDisabled(snapshot) || CHAT_OFF.test(snapshot.text)))
+            throw new MeetingChatError('chat_disabled', 'the host turned chat off')
           throw new MeetingChatError('chat_failed', 'the meeting chat does not take messages')
+        }
         if (!(await this.click(CHAT_FIELD)))
           throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')
         await hand.type(line)
