@@ -106,7 +106,7 @@ const CALL_TICK_MS = 2000
 const CALL_GONE_TICKS = 8
 /** The agent leaves once the People count has read 1, the agent alone, for this long in a row. */
 export const ALONE_LEAVE_MS = 2 * 60_000
-/** With captions on, the agent leaves once no caption has carried words for this long since it joined or last heard one. */
+/** The agent leaves once readable captions have carried no words for this long without a break. */
 export const SILENCE_LEAVE_MS = 10 * 60_000
 const DEVICE_TRIES = 4
 const CLICK_TRIES = 5
@@ -506,13 +506,9 @@ class JoinRunner implements MeetingJoin {
         if (!find(snapshot, LEAVE))
           return ++gone >= CALL_GONE_TICKS ? closing(ended('the call controls disappeared')) : undefined
         gone = 0
-        const now = this.clock.now()
         // Only a count that reads 1 keeps the alone clock running; a higher or unread one stops it.
-        aloneSince = participantCount(snapshot) === 1 ? (aloneSince ?? now) : undefined
-        if (aloneSince !== undefined && now - aloneSince >= ALONE_LEAVE_MS) return leaving('everyone else left')
-        const spokeAt = Math.max(joinedAt, captions?.heardAt ?? joinedAt)
-        if (captions?.on && now - spokeAt >= SILENCE_LEAVE_MS)
-          return leaving(`nobody has spoken for ${SILENCE_LEAVE_MS / 60_000} minutes`)
+        const seenAt = this.clock.now()
+        aloneSince = participantCount(snapshot) === 1 ? (aloneSince ?? seenAt) : undefined
         const overlay = firstShown(snapshot, CALL_OVERLAYS)
         if (overlay) {
           await this.pauseBetween(800, 2200)
@@ -523,6 +519,12 @@ class JoinRunner implements MeetingJoin {
         }
         await captions?.tick(snapshot, hands)
         await audio?.tick()
+        // Decided after this tick's caption read, so words spoken just now keep the agent in.
+        const now = this.clock.now()
+        if (aloneSince !== undefined && now - aloneSince >= ALONE_LEAVE_MS) return leaving('everyone else left')
+        const quietSince = captions?.quietSince()
+        if (quietSince !== undefined && now - quietSince >= SILENCE_LEAVE_MS)
+          return leaving(`nobody has spoken for ${SILENCE_LEAVE_MS / 60_000} minutes`)
         return undefined
       })
       if (outcome) return outcome

@@ -107,7 +107,7 @@ export const CAPTIONS_SCRIPT = String.raw`(() => {
     scan(flush);
     let pending;
     for (const b of blocks.values()) if (b.since !== undefined && (pending === undefined || b.since < pending)) pending = b.since;
-    return { region: !!region, captions: queue.splice(0), settledBefore: pending === undefined ? Date.now() : pending };
+    return { region: !!region, captions: queue.splice(0), settledBefore: pending === undefined ? Date.now() : pending, pending: pending !== undefined };
   };
   globalThis.__acCaptions = { take, step };
   let scheduled = false;
@@ -132,12 +132,13 @@ interface Taken {
   region: boolean
   captions: { at: number; speaker: string; text: string }[]
   settledBefore: number
+  pending: boolean
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
 
-/** What the page answered, checked and clipped; null when the observer is not there. */
-export function readTaken(value: unknown): { region: boolean; batch: CaptionBatch } | null {
+/** What the page answered, checked and clipped, and whether words still change on screen; null when the observer is not there. */
+export function readTaken(value: unknown): { region: boolean; batch: CaptionBatch; pending: boolean } | null {
   const taken = value as Partial<Taken> | null
   if (!taken || typeof taken !== 'object' || !Array.isArray(taken.captions)) return null
   const settled = Number.isFinite(taken.settledBefore) ? taken.settledBefore! : Date.now()
@@ -152,7 +153,11 @@ export function readTaken(value: unknown): { region: boolean; batch: CaptionBatc
         ]
       : []
   )
-  return { region: taken.region === true, batch: { captions, settledBefore: iso(settled) } }
+  return {
+    region: taken.region === true,
+    batch: { captions, settledBefore: iso(settled) },
+    pending: taken.pending === true
+  }
 }
 
 // How long after asking the captions must show before the ask counts as failed.
@@ -175,8 +180,9 @@ export class CaptionWatch {
   private nextAskAt: number
   private blocked = false
   private injected = false
-  /** When a caption last carried words, by the join's clock; undefined until one does. */
-  heardAt: number | undefined
+  // When a caption last carried or changed words, and since when captions have been readable without a break.
+  private heardAt: number | undefined
+  private readableSince: number | undefined
 
   constructor(
     private readonly page: MeetPage,
@@ -193,18 +199,36 @@ export class CaptionWatch {
 
   /** One in-call tick, inside the join's exclusive page work; a failure here is logged and never ends the call. */
   async tick(snapshot: PageSnapshot, hands: CaptionHands): Promise<void> {
+    let readable = false
     try {
-      await this.step(snapshot, hands)
+      readable = await this.step(snapshot, hands)
     } catch (error) {
       this.options.log('captions-error', { message: error instanceof Error ? error.message : String(error) })
     }
+    // A read that failed, or captions that went off, restart the quiet window, so unread time never counts as silence.
+    readable &&= this.state === 'on'
+    if (!readable) this.readableSince = undefined
+    else this.readableSince ??= this.options.clock.now()
   }
 
-  private async step(snapshot: PageSnapshot, hands: CaptionHands): Promise<void> {
+  /** Since when the captions have read no words, or undefined while they cannot be read now; silence is read only from here. */
+  quietSince(): number | undefined {
+    if (this.readableSince === undefined) return undefined
+    return Math.max(this.readableSince, this.heardAt ?? this.readableSince)
+  }
+
+  // One look; true when this tick read the captions and they show.
+  private async step(snapshot: PageSnapshot, hands: CaptionHands): Promise<boolean> {
     const now = this.options.clock.now()
     if (!this.injected) this.injected = (await this.page.evaluateIsolated(CAPTIONS_SCRIPT)) === true
     const read = this.injected ? await this.take(false) : null
     const shown = !!find(snapshot, CAPTIONS_OFF) || !!read?.region
+    const readable = !!read && shown && !find(snapshot, CAPTIONS_ON)
+    await this.ask(now, shown, snapshot, hands)
+    return readable
+  }
+
+  private async ask(now: number, shown: boolean, snapshot: PageSnapshot, hands: CaptionHands): Promise<void> {
     if (this.state === 'off' && now >= this.nextAskAt) {
       if (shown) return this.turnedOn('already-on')
       const clicked = !!find(snapshot, CAPTIONS_ON) && (await hands.click(CAPTIONS_ON))
@@ -231,11 +255,6 @@ export class CaptionWatch {
     }
   }
 
-  /** Whether captions came on in this call; until they do, silence cannot be read from them. */
-  get on(): boolean {
-    return this.state === 'on'
-  }
-
   /** The last read as the call ends: every block on screen is settled and handed over. */
   async finish(): Promise<void> {
     if (this.injected) await this.take(true)
@@ -258,7 +277,8 @@ export class CaptionWatch {
       this.injected = false
       return null
     }
-    if (read.batch.captions.some((caption) => caption.text.trim())) this.heardAt = this.options.clock.now()
+    if (read.pending || read.batch.captions.some((caption) => caption.text.trim()))
+      this.heardAt = this.options.clock.now()
     try {
       this.options.deliver(read.batch)
     } catch {

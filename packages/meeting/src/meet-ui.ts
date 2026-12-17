@@ -38,8 +38,6 @@ export const CHAT = button(/^Chat with everyone/i)
 export const CHAT_FIELD: Matcher = { role: 'textbox', name: /^Send a message/i }
 /** The People control of the call's toolbar; its badge counts who is in the call, the agent included. */
 export const PEOPLE = button(/^(People|Show everyone)/i)
-/** What Meet's stage says while the agent is the only one in the call. */
-export const ALONE = /You['’]re the only one here/i
 
 /** Dialogs before the call; the controls under them are not touched until they are gone. */
 export const OVERLAYS = [
@@ -74,10 +72,9 @@ export function deniedReason(text: string): { reason: MeetingFailureReason; deta
   return undefined
 }
 
-/** How many are in the call, the agent included: the People badge's number, else 1 on the alone message; undefined when unread. */
+/** How many are in the call, the agent included, as the People control's badge shows; undefined when it shows no number. */
 export function participantCount(snapshot: PageSnapshot): number | undefined {
   const people = find(snapshot, PEOPLE)
   const badge = people && /\d+/.exec(`${people.label} ${people.text}`)
-  if (badge) return Number(badge[0])
-  return ALONE.test(snapshot.text) ? 1 : undefined
+  return badge ? Number(badge[0]) : undefined
 }
