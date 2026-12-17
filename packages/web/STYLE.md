@@ -305,7 +305,8 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       closes with `close()`; `close(true)` also hands focus back.
     - It is not modal. It sets no focus trap, and a backdrop takes the press
       that closes it, so nothing under it fires. Moving focus elsewhere does not
-      close it.
+      close it. Tab from its last control wraps to its first, and Shift+Tab
+      back; Escape leaves it.
     - Focus on open: a `menu` takes it at its checked or first item, a `dialog`
       at its first control, and a `group` keeps what its own list focused.
     - Size it with `width`, `matchTriggerWidth` and `maxHeight`. Radix measures
