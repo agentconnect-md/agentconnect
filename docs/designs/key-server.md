@@ -147,7 +147,10 @@ closes that gap. It reads the same verdict `IssueKey` enforces (§6) and issues 
 - creating, waking or resetting a pool Computer, and opening its viewer (`POST /computers/pool`,
   `POST /computers/:id/{wake,reset,viewer}`);
 - an agent's `computer-pool/acquire`, whichever daemon the agent runs on. The desktop is Cloud compute
-  even when the agent's own daemon is self-hosted and calls models with its own key.
+  even when the agent's own daemon is self-hosted and calls models with its own key;
+- **designed, not built:** a meeting join grant (`meeting/grant` with scope `join`), whichever daemon the
+  agent runs on, since the browser it starts is Cloud compute
+  ([google-meeting-service.md](google-meeting-service.md) §9.1).
 
 An agent on a self-hosted daemon, or on an organization's own member set, is never asked about. Only the
 org-less pool and the Computers it runs are Cloud.
