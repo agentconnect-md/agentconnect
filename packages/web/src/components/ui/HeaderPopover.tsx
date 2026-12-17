@@ -1,11 +1,21 @@
 'use client'
 
 import * as Popover from '@radix-ui/react-popover'
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useOverlayRoot } from './Dialog'
 
 // The pointer crosses the gap between trigger and panel within this time.
 const GRACE_MS = 120
+
+const TABBABLE = 'a[href], button, input, select, textarea, [tabindex]'
+
+/** The controls Tab stops on inside `root`, in document order. */
+function tabbables(root: ParentNode): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE)).filter(
+    // `checkVisibility` skips the hidden half of a responsive pair; where it is missing, everything counts.
+    (el) => el.tabIndex >= 0 && !el.matches(':disabled') && (el.checkVisibility?.() ?? true)
+  )
+}
 
 /** A page header's hover-or-tap popover state: hover or focus shows it, a tap pins it, Escape dismisses it until both leave. */
 export function useHeaderPopover() {
@@ -37,6 +47,7 @@ export interface HeaderPopoverTriggerProps {
   'aria-expanded': boolean
   'aria-controls': string | undefined
   onClick: () => void
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
 }
 
 /** The panel of a `useHeaderPopover`: Radix places it, keeps it in the viewport, and closes it on Escape or a press outside. */
@@ -73,6 +84,30 @@ export function HeaderPopover({
   const within = (node: EventTarget | null) =>
     node instanceof Node && (!!wrap.current?.contains(node) || !!panel.current?.contains(node))
   const { setPresence } = state
+  const triggerElement = () => wrap.current?.querySelector<HTMLElement>('[aria-haspopup="dialog"]') ?? null
+  // The portal takes the panel out of the page's tab order, so Tab is walked by hand: trigger, panel, then what follows the trigger.
+  const tabIntoPanel = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Tab' || event.shiftKey || !state.open || !panel.current) return
+    const first = tabbables(panel.current)[0]
+    if (!first) return
+    event.preventDefault()
+    first.focus()
+  }
+  const tabWithinPanel = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Tab' || !panel.current) return
+    const inside = tabbables(panel.current)
+    const at = inside.indexOf(document.activeElement as HTMLElement)
+    if (event.shiftKey && at === 0) {
+      event.preventDefault()
+      triggerElement()?.focus()
+    } else if (!event.shiftKey && at === inside.length - 1) {
+      event.preventDefault()
+      const page = tabbables(document).filter((el) => !panel.current?.contains(el))
+      const from = triggerElement()
+      const next = from ? page.find((el) => from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) : null
+      ;(next ?? from)?.focus()
+    }
+  }
 
   return (
     // Hover is mouse only: a tap's emulated enter would otherwise hold the panel open past a second tap.
@@ -108,7 +143,8 @@ export function HeaderPopover({
             'aria-haspopup': 'dialog',
             'aria-expanded': state.open,
             'aria-controls': state.open ? id : undefined,
-            onClick: state.toggleTap
+            onClick: state.toggleTap,
+            onKeyDown: tabIntoPanel
           })}
         </Popover.Anchor>
         <Popover.Portal container={overlayRoot}>
@@ -135,6 +171,7 @@ export function HeaderPopover({
             }}
             // Focus leaving is the blur handler's to judge.
             onFocusOutside={(event) => event.preventDefault()}
+            onKeyDown={tabWithinPanel}
             className={`z-50 max-h-[min(340px,60vh)] max-w-[calc(100vw-32px)] overflow-auto rounded-[9px] border border-(--border-default) bg-(--surface-card) shadow-(--shadow-lg) outline-none max-desktop:w-[calc(100vw-32px)] ${panelClassName}`}
           >
             {children}

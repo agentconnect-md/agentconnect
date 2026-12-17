@@ -359,8 +359,11 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       panel's content in `children`.
     - Pass `onEnter` to close a sibling header popover, so only one is open at
       a time; pass `openOnFocus={false}` where only a click should pin it.
-    - The panel never takes focus. It mounts only while open, so a test opens
-      it before reading it.
+    - The panel never takes focus on its own. It is portaled, so Tab from an
+      open trigger goes to its first control, Shift+Tab from that control back
+      to the trigger, and Tab from the last control on to what follows the
+      trigger. It mounts only while open, so a test opens it before reading
+      it.
     - Session Details, Requests, the people behind the header faces and
       artifact Details use it. Do not write another `absolute top-full`
       panel with a padding bridge, a document `mousedown` listener or an
