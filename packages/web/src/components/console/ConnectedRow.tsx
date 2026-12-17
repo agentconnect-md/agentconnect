@@ -136,7 +136,6 @@ export function ConnectedRowMenu({ label, items }: { label: string; items: Conne
     <AnchoredFlyout
       ariaLabel={label}
       width={240}
-      estimatedHeight={items.length * 38 + 12}
       triggerClassName="flex flex-none"
       trigger={({ open, toggle }) => (
         <button

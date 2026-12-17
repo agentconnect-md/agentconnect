@@ -65,7 +65,7 @@ describe('shared AnchoredFlyout', () => {
     ).toMatchObject({ left: 8, width: 359 })
   })
 
-  it('portals its menu to body and distinguishes internal from external scrolling', () => {
+  it('portals its menu out of a clipping card, places it with Radix, and closes from the backdrop or Escape', () => {
     act(() =>
       root.render(
         <div className="overflow-hidden">
@@ -82,24 +82,33 @@ describe('shared AnchoredFlyout', () => {
         </div>
       )
     )
+    const trigger = host.querySelector('button')!
+    const menu = () => document.body.querySelector<HTMLElement>('[data-anchored-flyout]')
 
-    act(() => host.querySelector('button')?.click())
-    const menu = document.body.querySelector<HTMLElement>('[data-anchored-flyout]')
-    expect(menu?.getAttribute('role')).toBe('menu')
-    expect(host.contains(menu)).toBe(false)
+    act(() => trigger.click())
+    expect(menu()?.getAttribute('role')).toBe('menu')
+    expect(menu()?.getAttribute('aria-label')).toBe('Add things')
+    expect(trigger.getAttribute('aria-controls')).toBe(menu()?.id)
+    expect(host.contains(menu())).toBe(false)
+    expect(menu()?.closest<HTMLElement>('[data-radix-popper-content-wrapper]')?.style.position).toBe('fixed')
+    // A menu takes focus at its first item.
+    expect(document.activeElement?.textContent).toBe('One action')
 
-    act(() => menu?.dispatchEvent(new Event('scroll')))
-    expect(document.body.querySelector('[data-anchored-flyout]')).toBe(menu)
+    // Scrolling the page moves the flyout with its trigger rather than closing it.
+    act(() => void host.dispatchEvent(new Event('scroll')))
+    expect(menu()).not.toBeNull()
 
-    act(() => host.dispatchEvent(new Event('scroll')))
-    expect(document.body.querySelector('[data-anchored-flyout]')).toBeNull()
-
-    act(() => host.querySelector('button')?.click())
     act(() => document.body.querySelector<HTMLElement>('[data-anchored-flyout-backdrop]')?.click())
-    expect(document.body.querySelector('[data-anchored-flyout]')).toBeNull()
+    expect(menu()).toBeNull()
+
+    act(() => trigger.click())
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    act(() => void document.activeElement?.dispatchEvent(escape))
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(trigger)
   })
 
-  it('stays open and follows its trigger while a field inside it has focus', () => {
+  it('leaves Escape to an IME composing in a field inside it', () => {
     act(() =>
       root.render(
         <AnchoredFlyout
@@ -111,26 +120,17 @@ describe('shared AnchoredFlyout', () => {
         </AnchoredFlyout>
       )
     )
-    const trigger = host.querySelector('button')!
-    const anchor = trigger.parentElement!
+    act(() => host.querySelector('button')!.click())
     const opened = () => document.body.querySelector<HTMLElement>('[data-anchored-flyout]')
-    const rect = (top: number) => ({ left: 10, right: 110, top, bottom: top + 30 }) as DOMRect
-
-    anchor.getBoundingClientRect = () => rect(100)
-    act(() => trigger.click())
-    expect(opened()?.style.top).toBe('135px')
-
-    // The on-screen keyboard resizes and scrolls the page under a focused search field.
-    act(() => opened()?.querySelector('input')?.focus())
-    anchor.getBoundingClientRect = () => rect(40)
-    act(() => void window.dispatchEvent(new Event('resize')))
-    expect(opened()?.style.top).toBe('75px')
-    anchor.getBoundingClientRect = () => rect(20)
-    act(() => void document.dispatchEvent(new Event('scroll')))
-    expect(opened()?.style.top).toBe('55px')
-
-    act(() => opened()?.querySelector('input')?.blur())
-    act(() => void window.dispatchEvent(new Event('resize')))
-    expect(opened()).toBeNull()
+    // A dialog takes focus at its first control.
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Search')
+    const composing = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+      isComposing: true
+    })
+    act(() => void document.activeElement?.dispatchEvent(composing))
+    expect(opened()).not.toBeNull()
   })
 })

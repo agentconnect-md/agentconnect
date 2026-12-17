@@ -109,7 +109,6 @@ export function DefaultDispatchPicker({
         ariaLabel={t('label')}
         align="end"
         width={MENU_WIDTH}
-        estimatedHeight={MENU_HEADER_HEIGHT + options.length * MENU_ROW_HEIGHT + (routing ? 80 : 0)}
         trigger={({ open, menuId, toggle }) => (
           <button
             type="button"

@@ -3865,7 +3865,6 @@ function RowMoreMenu({
       ariaLabel={ariaLabel}
       align={align}
       width={210}
-      estimatedHeight={10 + items.length * 34}
       triggerClassName="flex"
       trigger={({ open, menuId, toggle }) => (
         <button

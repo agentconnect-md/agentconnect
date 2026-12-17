@@ -73,7 +73,6 @@ export function ChannelSettingsPopover({
       width={WIDTH}
       matchTriggerWidth
       gap={6}
-      estimatedHeight={60 + optionCount * 40 + groups.length * 60}
       triggerClassName="flex min-w-0 max-desktop:flex-1"
       trigger={({ open, menuId, toggle }) => (
         <button

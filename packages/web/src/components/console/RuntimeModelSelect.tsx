@@ -382,7 +382,6 @@ export function RuntimeModelSelect({
       role="dialog"
       ariaLabel={ariaLabel ?? t('title')}
       width={readOnly ? 320 : 480}
-      estimatedHeight={readOnly ? 48 : 430}
       align={compact ? 'start' : 'end'}
       className="p-0!"
       triggerClassName="block min-w-0"

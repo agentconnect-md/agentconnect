@@ -87,7 +87,6 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
         {canWrite && (
           <AnchoredFlyout
             ariaLabel={t('mcp.addAria')}
-            estimatedHeight={canAddConnectors ? 154 : 78}
             trigger={({ open, menuId, toggle }) => (
               <Button
                 variant="secondary"

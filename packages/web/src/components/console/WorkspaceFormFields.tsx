@@ -255,7 +255,6 @@ export function RepositoryMaterializeSelect({
       ariaLabel={ariaLabel}
       align="end"
       width={180}
-      estimatedHeight={10 + offered.length * 34}
       triggerClassName="flex flex-none"
       trigger={({ open, menuId, toggle }) => (
         <button
@@ -527,7 +526,6 @@ export function GithubConnectedBanner({
           ariaLabel={t('more')}
           align="end"
           width={230}
-          estimatedHeight={44}
           triggerClassName="flex"
           trigger={({ open, menuId, toggle }) => (
             <button

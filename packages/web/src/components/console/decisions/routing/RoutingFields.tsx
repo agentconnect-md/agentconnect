@@ -109,7 +109,6 @@ export function AgentPicker({
       ariaLabel={label}
       align="start"
       width={260}
-      estimatedHeight={10 + Math.max(1, agents.length) * 36}
       triggerClassName="inline-flex min-w-[200px] max-desktop:w-full max-desktop:min-w-0"
       trigger={({ open, menuId, toggle }) => (
         <button

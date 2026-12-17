@@ -55,7 +55,6 @@ export function FieldSelect<T extends string>({
       align="start"
       width={menuWidth}
       matchTriggerWidth={!inline}
-      estimatedHeight={12 + options.reduce((h, o) => h + (o.description ? 52 : 34), 0)}
       triggerClassName={inline ? 'inline-flex' : 'flex w-full'}
       trigger={({ open, menuId, toggle }) => (
         <button

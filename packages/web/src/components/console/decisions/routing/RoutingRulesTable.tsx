@@ -156,7 +156,6 @@ function TargetPicker({
         align="start"
         width={260}
         matchTriggerWidth
-        estimatedHeight={20 + (agents.length + 2) * 36}
         triggerClassName="block min-w-0"
         trigger={({ open, menuId, toggle }) => (
           <button
@@ -615,7 +614,6 @@ function OtherwisePicker({
       align="start"
       width={240}
       matchTriggerWidth
-      estimatedHeight={90}
       triggerClassName="block min-w-0"
       trigger={({ open, menuId, toggle }) => (
         <button

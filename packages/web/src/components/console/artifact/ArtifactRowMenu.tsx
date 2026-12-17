@@ -92,7 +92,6 @@ export function ArtifactRowMenu({
     <AnchoredFlyout
       ariaLabel={label}
       width={260}
-      estimatedHeight={items.length * 38 + 12}
       triggerClassName={triggerClassName}
       trigger={({ open, toggle }) => trigger(toggle, open)}
     >

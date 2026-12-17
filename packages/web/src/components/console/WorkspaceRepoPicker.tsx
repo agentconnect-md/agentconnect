@@ -82,7 +82,6 @@ export function WorkspaceRepoPicker({
       ariaLabel="Workspace repository"
       align="start"
       width={320}
-      estimatedHeight={64 + repos.length * 34}
       triggerClassName="flex min-w-0"
       trigger={({ open, menuId, toggle }) => (
         <button

@@ -290,8 +290,29 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
 
     Two menus are hand-written on purpose: `ThreadRootActions`, which opens on a
     long press and has no trigger, and `WorkspaceScopePicker`, a split button
-    whose two triggers share one menu. `AnchoredFlyout` menus move in a later
-    batch.
+    whose two triggers share one menu.
+
+27. **Anything else that pops out of a trigger is `AnchoredFlyout`.**
+    `components/ui/AnchoredFlyout.tsx` runs on Radix Popover. Radix places it,
+    flips it at the viewport edge and follows the trigger as the page scrolls.
+    It handles Escape for the flyout alone, closes on a press outside, and
+    portals into `useOverlayRoot()`.
+    - Use it for a flyout that holds more than a list of actions: a panel of
+      settings (`role="dialog"`), a list that owns its own keys
+      (`role="group"`, as `Select` does), or rows with controls of their own.
+      A plain list of actions is a `DropdownMenu`.
+    - The caller draws the trigger from `toggle`, `open` and `menuId`, and
+      closes with `close()`; `close(true)` also hands focus back.
+    - It is not modal. It sets no focus trap, and a backdrop takes the press
+      that closes it, so nothing under it fires. Moving focus elsewhere does not
+      close it.
+    - Focus on open: a `menu` takes it at its checked or first item, a `dialog`
+      at its first control, and a `group` keeps what its own list focused.
+    - Size it with `width`, `matchTriggerWidth` and `maxHeight`. Radix measures
+      the height, so there is no estimate to pass.
+    - A layer drawn by hand that listens for Escape before Radix does, such as
+      the decision chain sheet, steps aside while
+      `[data-radix-popper-content-wrapper]` is open inside it.
 
 ## Worked example
 

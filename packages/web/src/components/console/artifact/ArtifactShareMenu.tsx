@@ -51,7 +51,6 @@ export function ShareMenu<T extends string>({
       ariaLabel={label}
       align={align}
       width={width}
-      estimatedHeight={12 + (choices.length + actions.length) * 34 + (actions.length > 0 ? 9 : 0)}
       triggerClassName="flex min-w-0 flex-none items-center gap-2"
       trigger={({ open, menuId, toggle }) => (
         <>

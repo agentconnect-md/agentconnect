@@ -92,8 +92,8 @@ export function DecisionChainSheet({
     if (!top) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      // An open menu inside the sheet is the top layer; it closes itself.
-      if (scrim.current?.querySelector('[data-anchored-flyout-backdrop]')) return
+      // An open menu or popover inside the sheet is the top layer; it closes itself.
+      if (scrim.current?.querySelector('[data-radix-popper-content-wrapper]')) return
       event.stopImmediatePropagation()
       onCancel()
     }
@@ -175,7 +175,6 @@ export function NextDecision({
       ariaLabel={t('next')}
       align="end"
       width={260}
-      estimatedHeight={Math.min(320, decisions.length * 36 + 12)}
       triggerClassName="flex flex-none"
       trigger={({ open, menuId, toggle }) => (
         <DecisionChip
