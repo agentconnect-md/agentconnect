@@ -1,5 +1,22 @@
 # Meeting Notetaker: an Agent Joins Google Meet
 
+> **Superseded in part (2026-12-17)** by [google-meeting-service.md](google-meeting-service.md),
+> which moves joining, recording and transcription into a standalone meeting service. That
+> document decides wherever the two differ; its §10 lists every outcome. Replaced here:
+>
+> - joining from the agent's daemon or a Computer (D1, D7, §4.1, §4.2), `meeting-join-v1`,
+>   `computer-meeting-v1` and the meeting grant (§9.1);
+> - the anonymous guest join and its retries (D2, §3);
+> - in-page audio capture and speaker names from captions (D8, §4.3);
+> - the OpenAI key gate (D3, §8);
+> - the tools in the daemon's tool host and the daemon-held record (D4, §5);
+> - notes as the result: the Notes meeting source, the Meeting Notes folder, the attendee
+>   audience and the recording on a notes revision (D5, D9, §6).
+>
+> Still in force: the join findings of §2, the join module of `packages/meeting`, the
+> `meetings` switch (§8.1), the two leave rules (alone for 2 minutes, silent for 10) with new
+> readers, and the calendar invite (§7), which now calls the service.
+
 **Status:** Approved, being built behind the `meetings` feature switch (§8.1). Product decisions
 approved 2026-12-15 (§1); the open items were settled the same day (§9.1). This is the
 concrete design for phase 1 of [voice-meeting-participation.md](voice-meeting-participation.md)
