@@ -2148,6 +2148,7 @@
     "repository": "Repository",
     "messagingApps": "Messaging apps",
     "workflow": "Workflow",
+    "meetings": "Meetings",
     "workspaceUnavailable": "Workspace unavailable",
     "botPlatform": "Bot platform",
     "showInUse": "Show in use",
@@ -2947,6 +2948,24 @@
       "ahpPilot": "AHP access is limited to approved pilot keys on this deployment.",
       "ahpAccess": "Use an approved full-access API key on a trusted server. Chat-only keys and OAuth tokens aren't accepted. Never expose credentials in browser code.",
       "ahpEndpoint": "WebSocket endpoint"
+    },
+    "googleMeeting": {
+      "title": "Google Meeting",
+      "description": "Lets your agents join Google Meet calls, record the audio, and transcribe it.",
+      "offHint": "Turn it on here, then for each agent in its Tools tab.",
+      "agentsHint": "Turn it on for each agent in its Tools tab.",
+      "ownerOnly": "Only organization owners can change this.",
+      "saving": "Saving…",
+      "notice": {
+        "title": "Before agents join meetings",
+        "join": "A signed-in notetaker joins the Google Meet calls an agent is asked to join, records the audio, and transcribes it. It tells the call whose agent it is.",
+        "kept": "Recordings and transcripts are deleted after 7 days, or the period this deployment sets, unless the agent saves them as an artifact. Deleting the organization doesn't delete them sooner.",
+        "readers": "Anyone who can continue the conversation that asked for a meeting can get its recording and transcript.",
+        "off": "Turning Google Meeting off stops new joins. A meeting in progress continues until it ends.",
+        "terms": "Use must follow Google Meet's terms.",
+        "onceOrganization": "You confirm this once for your organization.",
+        "confirm": "Turn on Google Meeting"
+      }
     }
   },
   "Agents": {
@@ -4333,6 +4352,17 @@
           "invalid": "Only Google Meet links are supported, such as https://meet.google.com/abc-defg-hij.",
           "submit": "Open conversation",
           "prompt": "Join this meeting: {link}"
+        },
+        "service": {
+          "title": "Google Meeting",
+          "description": "Lets {name} join Google Meet calls, record the audio, and transcribe it.",
+          "orgOff": "Google Meeting is off for your organization.",
+          "orgOffOn": "Google Meeting is off for your organization, so {name} can't join new meetings.",
+          "integrations": "Turn it on in Integrations",
+          "askOwner": "An organization owner can turn it on in Integrations.",
+          "noticeTitle": "Before {name} joins meetings",
+          "once": "You confirm this once for this agent.",
+          "confirm": "Turn on Google Meeting"
         }
       },
       "toolPermissions": {

@@ -2148,6 +2148,7 @@
     "repository": "仓库",
     "messagingApps": "消息应用",
     "workflow": "工作流",
+    "meetings": "会议",
     "workspaceUnavailable": "工作区不可用",
     "botPlatform": "机器人平台",
     "showInUse": "仅显示使用中",
@@ -2947,6 +2948,24 @@
       "ahpPilot": "当前部署仅允许已获批准的试点密钥接入 AHP。",
       "ahpAccess": "请在可信服务端使用已获批准的完全访问 API 密钥。不支持仅对话密钥和 OAuth 令牌，请勿在浏览器代码中使用凭据。",
       "ahpEndpoint": "WebSocket 地址"
+    },
+    "googleMeeting": {
+      "title": "Google Meeting",
+      "description": "让你的 Agent 加入 Google Meet 通话，录制音频并转写。",
+      "offHint": "先在这里开启，再在每个 Agent 的“工具”标签中开启。",
+      "agentsHint": "在每个 Agent 的“工具”标签中为它开启。",
+      "ownerOnly": "只有组织所有者可以更改此设置。",
+      "saving": "正在保存…",
+      "notice": {
+        "title": "Agent 加入会议之前",
+        "join": "一个已登录的记录员会加入 Agent 被要求参加的 Google Meet 通话，录制音频并转写，并告诉通话中的人这是谁的 Agent。",
+        "kept": "录音和转写会在 7 天后（或本部署设定的期限后）删除，除非 Agent 把它们保存为工件。删除组织不会让它们更早被删除。",
+        "readers": "能继续发起会议请求的那段对话的人，都能获取该会议的录音和转写。",
+        "off": "关闭 Google Meeting 会阻止新的加入；进行中的会议会持续到结束。",
+        "terms": "使用须遵守 Google Meet 的条款。",
+        "onceOrganization": "你只需为组织确认一次。",
+        "confirm": "开启 Google Meeting"
+      }
     }
   },
   "Agents": {
@@ -4333,6 +4352,17 @@
           "invalid": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
           "submit": "打开会话",
           "prompt": "加入这个会议：{link}"
+        },
+        "service": {
+          "title": "Google Meeting",
+          "description": "让 {name} 加入 Google Meet 通话，录制音频并转写。",
+          "orgOff": "你的组织已关闭 Google Meeting。",
+          "orgOffOn": "你的组织已关闭 Google Meeting，{name} 无法加入新的会议。",
+          "integrations": "在“集成”中开启",
+          "askOwner": "组织所有者可以在“集成”中开启。",
+          "noticeTitle": "{name} 加入会议之前",
+          "once": "你只需为这个 Agent 确认一次。",
+          "confirm": "开启 Google Meeting"
         }
       },
       "toolPermissions": {

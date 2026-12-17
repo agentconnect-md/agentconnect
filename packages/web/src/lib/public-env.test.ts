@@ -171,3 +171,23 @@ it('publishes the artifact content domain only while the CP offers artifacts, ov
   const down = await import('./public-env')
   expect(await down.resolvePublicEnv()).not.toHaveProperty('ARTIFACTS_CONTENT_DOMAIN')
 })
+
+it('says the deployment has a meeting service only while the CP does, over a stale env value', async () => {
+  vi.resetModules()
+  vi.stubEnv('CP_INTERNAL_URL', 'https://example.test/api/v1')
+  vi.stubEnv('MEETING_SERVICE', 'true')
+  const body = (meetingService?: object) =>
+    JSON.stringify({ schemaVersion: '1', revision: 1, config: null, ...(meetingService ? { meetingService } : {}) })
+  const fetch = vi.fn(async () => new Response(body({ enabled: true })))
+  vi.stubGlobal('fetch', fetch)
+  const { resolvePublicEnv } = await import('./public-env')
+  expect(await resolvePublicEnv()).toMatchObject({ MEETING_SERVICE: 'true' })
+
+  // An older CP says nothing, which is no meeting service.
+  for (const answer of [{ enabled: false }, undefined]) {
+    vi.resetModules()
+    fetch.mockImplementation(async () => new Response(body(answer)))
+    const fresh = await import('./public-env')
+    expect(await fresh.resolvePublicEnv()).not.toHaveProperty('MEETING_SERVICE')
+  }
+})
