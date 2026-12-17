@@ -70,7 +70,8 @@ export interface MeetingTranscriptionPort {
 export interface MeetingLocalPort {
   /** Why this daemon cannot join meetings itself, or undefined when it can. */
   unavailable(): string | undefined
-  source(record: MeetingRecord): MeetingSource
+  /** `record` also records the whole call for its notes. */
+  source(record: MeetingRecord, options?: { record?: boolean }): MeetingSource
 }
 
 export interface MeetingsDeps {
@@ -79,6 +80,8 @@ export interface MeetingsDeps {
   ownerId(): string | undefined
   /** Whether the Control Plane advertises `meetings-v1`. */
   served(): boolean
+  /** Whether it files a meeting's recording with its notes (`notes-meeting-recording-v1`); absent, nothing is recorded. */
+  recordingServed?(): boolean
   spec(agentId: string): AgentMeetingsSpec | undefined
   agentName(agentId: string): string
   /** Whether a transcription credential resolves for the agent (D3); rejects when that cannot be answered. */
@@ -141,6 +144,8 @@ type Final = { state: 'ended'; detail?: string } | { state: 'failed'; reason: Me
 
 interface Run {
   record: MeetingRecord
+  // Whether the whole call is recorded for its notes, decided once as the meeting starts.
+  recording: boolean
   abort: AbortController
   source: MeetingSource
   // Set once a leave or settlement owns the ending, so the poll loop neither closes the connection nor records a state.
@@ -192,12 +197,17 @@ export function meetingView(record: MeetingRecord, notes?: MeetingView['notes'])
   }
 }
 
-/** The one line the notetaker posts in the meeting chat on joining (§3). */
-export function meetingChatLine(requesterName: string | null | undefined, agentName: string): string {
+/** The one line the notetaker posts in the meeting chat on joining (§3); it names the recording when the call is recorded. */
+export function meetingChatLine(
+  requesterName: string | null | undefined,
+  agentName: string,
+  recording = false
+): string {
   const name = (requesterName ?? '').trim().slice(0, 100)
+  const doing = recording ? 'recording and transcribing this meeting' : 'transcribing this meeting'
   const line = name
-    ? `I'm ${name}'s notetaker agent, transcribing this meeting`
-    : `I'm ${agentName.trim().slice(0, 100) || 'an agent'}, a notetaker agent, transcribing this meeting`
+    ? `I'm ${name}'s notetaker agent, ${doing}`
+    : `I'm ${agentName.trim().slice(0, 100) || 'an agent'}, a notetaker agent, ${doing}`
   return line.slice(0, MEETING_CHAT_LINE_MAX)
 }
 
@@ -486,10 +496,12 @@ export class Meetings {
   }
 
   private start(record: MeetingRecord): void {
+    const recording = this.records(record)
     const run: Run = {
       record,
+      recording,
       abort: new AbortController(),
-      source: this.sourceFor(record),
+      source: this.sourceFor(record, recording),
       done: Promise.resolve(),
       audioAt: 0,
       audioFinal: false
@@ -510,12 +522,21 @@ export class Meetings {
       })
   }
 
+  // Whether the whole call is recorded: joined here, its notes on, and a Control Plane that files the recording with them.
+  private records(record: MeetingRecord): boolean {
+    return (
+      record.location.kind === 'daemon' &&
+      this.deps.spec(record.agentId)?.notes === true &&
+      this.deps.recordingServed?.() === true
+    )
+  }
+
   // Where the meeting runs: a Computer (§4.1) or this daemon's own browser (§4.2).
-  private sourceFor(record: MeetingRecord): MeetingSource {
+  private sourceFor(record: MeetingRecord, recording: boolean): MeetingSource {
     const { location } = record
     if (location.kind === 'computer') return new ComputerMeetingSource(record, location.computerId, this.deps.computer)
     if (!this.deps.local) throw new Error('this daemon does not join meetings itself')
-    return this.deps.local.source(record)
+    return this.deps.local.source(record, { record: recording })
   }
 
   // Ready the place, start the join and read its state until it is final.
@@ -531,7 +552,7 @@ export class Meetings {
       meetingId: record.meetingId,
       code: record.code,
       displayName: record.displayName,
-      chatLine: meetingChatLine(record.requesterName, this.deps.agentName(record.agentId))
+      chatLine: meetingChatLine(record.requesterName, this.deps.agentName(record.agentId), run.recording)
     }
     let answeredAt = this.deps.now()
     // A start is idempotent per meeting, so one that may not have arrived is sent again until the place answers.

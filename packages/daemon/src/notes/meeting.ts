@@ -159,6 +159,29 @@ export function meetingNotesPrompt(
   ].join('\n')
 }
 
+/** The one line a meeting's notes hold when nothing was transcribed but the call was recorded. */
+export const MEETING_NO_TRANSCRIPT_LINE = 'No transcript: nothing was transcribed. The recording is attached.'
+
+/** The run's prompt when nothing was transcribed but the recording is attached: the notes are exactly one line. */
+export function meetingNoTranscriptPrompt(job: MeetingNotesJob): string {
+  return [
+    'You are filing the notes of one Google Meet meeting your notetaker attended. No person is in this turn.',
+    'Nothing of it was transcribed, but its audio was recorded, and the recording is attached to the notes for you.',
+    '',
+    'Do this:',
+    job.artifactId
+      ? `1. Fetch the current notes with \`fetchArtifact\` (artifactId ${JSON.stringify(job.artifactId)}) for their revision.`
+      : '1. There are no notes for this meeting yet.',
+    '2. Write a single Markdown file (`.md`) in your outputs holding exactly this one line and nothing else:',
+    `   ${MEETING_NO_TRANSCRIPT_LINE}`,
+    job.artifactId
+      ? `3. Publish that one \`.md\` file, not a directory, with \`publishArtifact\` (artifactId ${JSON.stringify(job.artifactId)}); the notes keep their title.`
+      : `3. Publish that one \`.md\` file, not a directory, with \`publishArtifact\`, titled ${JSON.stringify(job.title)}.`,
+    '',
+    'You cannot send messages, read other conversations or use other tools here. Do not add anything to the line.'
+  ].join('\n')
+}
+
 /** The message that starts a meeting's run: daemon-made, headless, on coordinates no conversation has, carrying its source. */
 export function meetingNotesRunMessage(
   job: MeetingNotesJob,

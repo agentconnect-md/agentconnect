@@ -1,12 +1,14 @@
 // A running daemon's meetings (meeting-notetaker.md §3, §5, §8.1): which sessions list the tools, and the failure notice it sends.
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { WireError } from '@agentconnect.md/connection'
 import {
   MEETINGS_FEATURE,
   MEETING_JOIN_FEATURE,
   MEETING_TRANSCRIPT_READS_FEATURE,
+  NOTES_MEETING_RECORDING_FEATURE,
   type AgentMeetingsSpec
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
@@ -313,6 +315,100 @@ describe("a meeting's transcript and notes in a running daemon", () => {
         })
       ).toBe('discord')
       expect(d.notesLink('art-1')).toMatch(/\/notes\/art-1$/)
+    } finally {
+      await daemon.stop()
+    }
+  })
+})
+
+describe("a meeting's recording in a running daemon", () => {
+  const ID = '77777777-7777-4777-8777-777777777777'
+  const meeting = (overrides: Partial<MeetingRecord> = {}): MeetingRecord => ({
+    meetingId: ID,
+    agentId: 'bot-a',
+    orgId: null,
+    code: 'abc-defg-hij',
+    requester: { kind: 'console', userId: 'user-1' },
+    requesterName: null,
+    sessionKey: 'webchat:c1:append:1:bot-a',
+    sessionId: 'session-1',
+    location: { kind: 'daemon' },
+    displayName: 'Notetaker',
+    instructions: null,
+    title: null,
+    attendees: null,
+    state: 'in_call',
+    reason: null,
+    detail: null,
+    attempts: 1,
+    knockedAt: null,
+    joinedAt: Date.now() - 60_000,
+    endedAt: null,
+    notifiedAt: null,
+    ownerId: null,
+    createdAt: Date.now() - 120_000,
+    updatedAt: Date.now(),
+    ...overrides
+  })
+
+  it('gives a meeting’s notes run its recording only toward a CP that files it', async () => {
+    for (const served of [true, false]) {
+      const features = served ? [MEETINGS_FEATURE, NOTES_MEETING_RECORDING_FEATURE] : [MEETINGS_FEATURE]
+      const { daemon, d } = await boot({ features, credential: true, spec: SPEC })
+      try {
+        d.meetingRecordings.append(ID, Buffer.from('webm'))
+        d.outwardSessionIdOf = async () => 'session-n'
+        d.notesRuns.runOf = (sessionId: string) =>
+          sessionId === 'session-n' ? { kind: 'meeting', job: { meeting: { meetingId: ID } } } : undefined
+        const ctx = (thread: string) => ({ agentId: 'bot-a', platform: 'slack', channel: 'notes:meeting', thread })
+        const port = d.artifactPort()
+        const found = await port.recording(ctx(notesCoordinate('run-1')))
+        expect(found).toEqual(
+          served ? { path: 'recording.webm', mediaType: 'audio/webm', bytes: Buffer.from('webm') } : undefined
+        )
+        expect(await port.recording(ctx('append:1'))).toBeUndefined()
+        // Over the deployment's file-transfer limit, the notes go without it.
+        d.fileTransfer = { maxBytes: 3 }
+        expect(await port.recording(ctx(notesCoordinate('run-1')))).toBeUndefined()
+      } finally {
+        await daemon.stop()
+      }
+    }
+  })
+
+  it('leaves a refused publish that carried the recording to its retry, so only the notes’ own refusal is final', async () => {
+    const { daemon, d } = await boot({ features: [MEETINGS_FEATURE], credential: true, spec: SPEC })
+    try {
+      d.cpClient.beginArtifactPublish = async () => {
+        throw new WireError('BAD_PAYLOAD', 'notes are one Markdown file', false, { reason: 'notes-format' })
+      }
+      const refused = vi.spyOn(d.notesRuns, 'noteRefused')
+      const file = { path: 'notes.md', sha256: 'a'.repeat(64), bytes: 1, mediaType: 'text/markdown' }
+      const recording = { ...file, path: 'recording.webm', mediaType: 'audio/webm', role: 'recording' }
+      const begin = (files: unknown[]) =>
+        d.artifactPort().begin({ agentId: 'bot-a', sessionId: 'session-n', manifest: { entry: 'notes.md', files } })
+      await expect(begin([file, recording])).rejects.toThrow('notes are one Markdown file')
+      expect(refused).not.toHaveBeenCalled()
+      await expect(begin([file])).rejects.toThrow('notes are one Markdown file')
+      expect(refused).toHaveBeenCalledWith('session-n')
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('deletes a recording with its meeting, and sweeps the ones no meeting is owed notes for', async () => {
+    const { daemon, d } = await boot({ features: [MEETINGS_FEATURE], credential: true, spec: SPEC })
+    try {
+      const dir = join(d.root, 'meetings', 'recordings')
+      const OLD = '88888888-8888-4888-8888-888888888888'
+      d.meetingRecordings.append(ID, Buffer.from('live'))
+      d.meetingRecordings.append(OLD, Buffer.from('orphan'))
+      await d.store.meetings.insert(meeting())
+      d.meetingRecordingsSweptAt = 0
+      await d.sweepMeetingRecordings()
+      expect([existsSync(join(dir, `${ID}.webm`)), existsSync(join(dir, `${OLD}.webm`))]).toEqual([true, false])
+      await d.store.meetings.deleteForAgent('bot-a')
+      expect(existsSync(join(dir, `${ID}.webm`))).toBe(false)
     } finally {
       await daemon.stop()
     }

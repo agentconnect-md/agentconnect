@@ -3,7 +3,12 @@ import type { AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { MeetingNotesJob } from '../notes/meeting.js'
 import { meetingNotesTitle } from '../notes/meeting.js'
 import type { NotesRunResult } from '../notes/watch.js'
-import type { MeetingNotesRow, MeetingRecord, MeetingRecords } from '../store/meetings.js'
+import {
+  MEETING_NOTES_MAX_ATTEMPTS,
+  type MeetingNotesRow,
+  type MeetingRecord,
+  type MeetingRecords
+} from '../store/meetings.js'
 import { MEETING_NOTES_MAX_AGE_MS, meetingNotesNotice } from './service.js'
 
 /** How long a failed run waits before the next. */
@@ -28,6 +33,8 @@ export interface MeetingNotesDeps {
   /** Give the meeting's conversation the link, as a system turn; false when it cannot take it now. */
   notify(meeting: MeetingRecord, text: string): Promise<boolean>
   notesLink(agentId: string, artifactId: string): string
+  /** The meeting's notes are written or given up, so its recording is no longer needed. */
+  notesEnded?(meetingId: string): void
   now(): number
   log: { info(message: string): void; warn(message: string): void }
 }
@@ -85,6 +92,7 @@ export class MeetingNotes {
     // Notes turned off, or Meetings with them: the transcript stays until retention and no notes are filed (§8.1).
     if (!meeting || spec?.notes !== true) {
       await records.notesRan(row.meetingId, { kind: 'failed', final: true }, this.deps.now())
+      this.deps.notesEnded?.(row.meetingId)
       return
     }
     const zone = await this.deps.zoneOf(meeting).catch(() => undefined)
@@ -100,12 +108,21 @@ export class MeetingNotes {
       return false
     })
     const now = this.deps.now()
-    if (result === false) return await records.notesRan(row.meetingId, { kind: 'failed' }, now)
+    // A failed run, or deleted notes forgotten so the next run starts new ones; the last attempt gives them up.
+    if (result === false || result === 'gone') {
+      await records.notesRan(row.meetingId, result === false ? { kind: 'failed' } : { kind: 'gone' }, now)
+      if (row.attempts + 1 >= MEETING_NOTES_MAX_ATTEMPTS) this.deps.notesEnded?.(row.meetingId)
+      return
+    }
     // A refused format is final: the same transcript would meet it again.
-    if (result === 'refused') return await records.notesRan(row.meetingId, { kind: 'failed', final: true }, now)
-    // Deleted notes are forgotten, so the next run starts new ones.
-    if (result === 'gone') return await records.notesRan(row.meetingId, { kind: 'gone' }, now)
+    if (result === 'refused') {
+      await records.notesRan(row.meetingId, { kind: 'failed', final: true }, now)
+      this.deps.notesEnded?.(row.meetingId)
+      return
+    }
     await records.notesRan(row.meetingId, { kind: 'covered', artifactId: result.artifactId ?? null }, now)
+    // The revision carrying the recording is ready by now, or none of this run could carry it.
+    this.deps.notesEnded?.(row.meetingId)
     this.deps.log.info(`meetings: ${row.meetingId} notes ${result.artifactId ? 'written' : 'not written'}`)
     const written = await records.notes(row.meetingId)
     if (written?.artifactId && written.notifiedAt === null) await this.tell(written)

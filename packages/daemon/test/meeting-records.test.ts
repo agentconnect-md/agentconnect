@@ -94,11 +94,16 @@ describe('meeting records', () => {
 
   it('is deleted with its agent and with the session that started it', async () => {
     store = await openTestStore()
+    const deleted: string[][] = []
+    store.meetings.onDeleted((ids) => deleted.push([...ids]))
     const kept = meeting({ agentId: 'agent-b', sessionKey: 'webchat:conv-2:conv-2:agent-b' })
-    await store.meetings.insert(meeting())
+    const gone = meeting()
+    await store.meetings.insert(gone)
     await store.meetings.insert(kept)
     expect(await store.meetings.deleteForAgent('agent-a')).toBe(1)
     expect(await store.meetings.get('agent-b', kept.meetingId)).toBeDefined()
+    // Listeners hear which meetings went, so a recording held off the store goes with them.
+    expect(deleted).toEqual([[gone.meetingId]])
 
     const key = 'webchat:conv-3:conv-3:agent-c'
     await store.upsertSession({
@@ -116,6 +121,34 @@ describe('meeting records', () => {
     await store.meetings.insert(started)
     expect(await store.deleteSession(key)).toBe(true)
     expect(await store.meetings.get('agent-c', started.meetingId)).toBeUndefined()
+    expect(deleted).toEqual([[gone.meetingId], [started.meetingId]])
+    // A delete that took no meeting tells no one.
+    expect(await store.meetings.deleteForAgent('agent-z')).toBe(0)
+    expect(deleted).toHaveLength(2)
+  })
+
+  it('keeps a recording while the meeting is live, its notes are not yet owed, or owed and not given up', async () => {
+    store = await openTestStore()
+    const since = 10_000
+    const live = meeting({ state: 'in_call', joinedAt: 2_000, updatedAt: 3_000 })
+    const ending = meeting({ state: 'ended', joinedAt: 2_000, updatedAt: 20_000 })
+    const stale = meeting({ state: 'ended', joinedAt: 2_000, updatedAt: 5_000 })
+    const never = meeting({ state: 'failed', reason: 'denied', joinedAt: null, updatedAt: 20_000 })
+    const owed = meeting({ state: 'ended', joinedAt: 2_000, updatedAt: 20_000 })
+    const covered = meeting({ state: 'ended', joinedAt: 2_000, updatedAt: 20_000 })
+    const givenUp = meeting({ state: 'ended', joinedAt: 2_000, updatedAt: 20_000 })
+    const tooOld = meeting({ state: 'ended', joinedAt: 2_000, updatedAt: 20_000 })
+    for (const record of [live, ending, stale, never, owed, covered, givenUp, tooOld])
+      await store.meetings.insert(record)
+    for (const record of [owed, covered, givenUp]) await store.meetings.transcriptComplete(record, 20_000)
+    await store.meetings.transcriptComplete(tooOld, 5_000)
+    await store.meetings.notesRan(covered.meetingId, { kind: 'covered', artifactId: null }, 21_000)
+    await store.meetings.notesRan(givenUp.meetingId, { kind: 'failed', final: true }, 21_000)
+    const kept = async (record: MeetingRecord) => await store!.meetings.keepsRecording(record.meetingId, since)
+    expect(
+      await Promise.all([live, ending, stale, never, owed, covered, givenUp, tooOld].map((record) => kept(record)))
+    ).toEqual([true, true, false, false, true, false, false, false])
+    expect(await store.meetings.keepsRecording('00000000-0000-4000-8000-999999999999', since)).toBe(false)
   })
 
   it('keeps a transcript with its gaps, newest first, and deletes it with the agent or the session', async () => {

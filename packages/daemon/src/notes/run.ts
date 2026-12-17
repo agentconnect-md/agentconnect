@@ -6,6 +6,7 @@ import { notesPrompt, readForNotes } from './prompt.js'
 import type { NotesConnection, NotesJob, NotesRunResult } from './watch.js'
 import type { NotesLiveRun } from './history.js'
 import {
+  meetingNoTranscriptPrompt,
   meetingNotesPrompt,
   meetingNotesRunMessage,
   readMeetingForNotes,
@@ -20,6 +21,8 @@ export interface NotesRunDeps {
   meetingPlatform?(job: MeetingNotesJob): Promise<string>
   /** Where a meeting's transcript is read from. */
   meetingTranscript?: MeetingTranscriptReader
+  /** Whether a meeting's notes carry its recording: the Control Plane files it, and this daemon holds one. */
+  meetingRecording?(job: MeetingNotesJob): boolean
   /** Start the turn and await its end; the session's outward id arrives once it exists, null means no turn ran to its end. */
   dispatch(agentId: string, msg: NormalizedMessage, onSessionReady: (sessionId: string) => void): Promise<string | null>
   newId(): string
@@ -75,15 +78,17 @@ export class NotesRuns {
     return await this.dispatched(job.agentId, msg, job.artifactId, { kind: 'archive', job, conn })
   }
 
-  /** A meeting's run over its stored transcript; a meeting nothing was transcribed of covers nothing and starts no run. */
+  /** A meeting's run over its stored transcript; with nothing transcribed it files only its recording's line, or covers nothing without one. */
   async runMeeting(job: MeetingNotesJob): Promise<NotesRunResult> {
     const read = this.deps.meetingTranscript
     if (!read || !this.deps.meetingPlatform) return false
     const reading = await readMeetingForNotes(read, job.meeting.meetingId)
-    if (reading.segments.length === 0) return {}
+    const recorded = reading.segments.length === 0 && this.deps.meetingRecording?.(job) === true
+    if (reading.segments.length === 0 && !recorded) return {}
     const runId = this.deps.newId()
     const platform = await this.deps.meetingPlatform(job)
-    const msg = meetingNotesRunMessage(job, platform, runId, meetingNotesPrompt(job, reading))
+    const prompt = recorded ? meetingNoTranscriptPrompt(job) : meetingNotesPrompt(job, reading)
+    const msg = meetingNotesRunMessage(job, platform, runId, prompt)
     return await this.dispatched(job.agentId, msg, job.artifactId, { kind: 'meeting', job, read })
   }
 
