@@ -368,3 +368,31 @@ The artifact content domain, refused unless it is a bare lower-case DNS name (th
 {{- $domain -}}
 {{- end -}}
 
+{{/* The meeting service (google-meeting-service.md §4.4): its image, the meeting pods' namespace, template and warm pool. */}}
+{{- define "agentconnect.meetingServiceImage" -}}
+{{- $repository := .Values.meetingService.repository | default (printf "%s/meeting-service" .Values.image.registry) -}}
+{{- .Values.meetingService.image | default (printf "%s:%s" $repository (.Values.meetingService.tag | default (include "agentconnect.imageTag" .))) -}}
+{{- end -}}
+
+{{/* Where meeting pods run: their own namespace when `meetingService.pool.namespace` names one, else the agents namespace. */}}
+{{- define "agentconnect.meetingNamespace" -}}
+{{- .Values.meetingService.pool.namespace | default (.Values.daemonPool.sandboxNamespace | default .Release.Namespace) -}}
+{{- end -}}
+
+{{- define "agentconnect.meetingTemplateName" -}}
+{{- printf "%s-meeting" (include "agentconnect.fullname" .) -}}
+{{- end -}}
+
+{{- define "agentconnect.meetingWarmPoolName" -}}
+{{- printf "%s-meeting-pool" (include "agentconnect.fullname" .) -}}
+{{- end -}}
+
+{{/* The HTTPS origin browsers reach the IdP at: the value, else its Service's in-cluster name. */}}
+{{- define "agentconnect.meetingIdpUrl" -}}
+{{- .Values.meetingService.idp.url | default (printf "https://%s-meeting-idp.%s.svc.%s" (include "agentconnect.fullname" .) .Release.Namespace .Values.meetingService.clusterDomain) | trimSuffix "/" -}}
+{{- end -}}
+
+{{/* The in-cluster origin of meeting-api, which runners dial. */}}
+{{- define "agentconnect.meetingApiUrl" -}}
+{{- printf "%s-meeting-api.%s.svc.%s:%v" (include "agentconnect.fullname" .) .Release.Namespace .Values.meetingService.clusterDomain .Values.meetingService.port -}}
+{{- end -}}

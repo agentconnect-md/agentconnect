@@ -53,8 +53,8 @@ name: Build & Publish Artifacts
 #
 # After pushing, mints a short-lived GitHub App token for the configured
 # workflow repository and fires an `images-pushed` repository_dispatch
-# (payload `{version, sha, components: {controlPlane, web, relay, mem0, runtimeSandbox,
-# runtimeSandboxFull, mem0Backend, daemon}}` — the per-component tags the downstream workflow should
+# (payload `{version, sha, components: {controlPlane, web, relay, meetingService, mem0, runtimeSandbox,
+# runtimeSandboxFull, mem0Backend, daemon, computer}}` — the per-component tags the downstream workflow should
 # consume; `== version` for components built by this release, whether changed or
 # recovered from a missing source image). It reports artifact facts, not an
 # instruction — what happens next is the workflow repository's concern and is
@@ -101,6 +101,7 @@ jobs:
       controlPlane: ${{ steps.build-matrix.outputs.controlPlane }}
       web: ${{ steps.build-matrix.outputs.web }}
       relay: ${{ steps.build-matrix.outputs.relay }}
+      meetingService: ${{ steps.build-matrix.outputs.meetingService }}
       mem0: ${{ steps.build-matrix.outputs.mem0 }}
       mem0Backend: ${{ steps.build-matrix.outputs.mem0Backend }}
       daemon: ${{ steps.build-matrix.outputs.daemon }}
@@ -232,6 +233,7 @@ jobs:
           CP_EFFECTIVE: ${{ steps.components.outputs.controlPlane }}
           WEB_EFFECTIVE: ${{ steps.components.outputs.web }}
           RELAY_EFFECTIVE: ${{ steps.components.outputs.relay }}
+          MEETING_SERVICE_EFFECTIVE: ${{ steps.components.outputs.meetingService }}
           MEM0_EFFECTIVE: ${{ steps.components.outputs.mem0 }}
           MEM0_BACKEND_EFFECTIVE: ${{ steps.components.outputs.mem0Backend }}
           DAEMON_EFFECTIVE: ${{ steps.components.outputs.daemon }}
@@ -267,6 +269,7 @@ jobs:
           resolve_effective controlPlane control-plane control-plane "$CP_EFFECTIVE"
           resolve_effective web web web "$WEB_EFFECTIVE"
           resolve_effective relay relay relay "$RELAY_EFFECTIVE"
+          resolve_effective meetingService meeting-service meeting-service "$MEETING_SERVICE_EFFECTIVE"
           resolve_effective mem0 memory-plugin-mem0 mem0 "$MEM0_EFFECTIVE"
           resolve_effective mem0Backend mem0-server mem0-backend "$MEM0_BACKEND_EFFECTIVE"
           # The runtime sandbox is what agent runtimes execute inside, not a service, and its legs always run:
@@ -781,6 +784,7 @@ jobs:
       controlPlane: ${{ needs.prepare.outputs.controlPlane }}
       web: ${{ needs.prepare.outputs.web }}
       relay: ${{ needs.prepare.outputs.relay }}
+      meetingService: ${{ needs.prepare.outputs.meetingService }}
       mem0: ${{ needs.prepare.outputs.mem0 }}
       mem0Backend: ${{ needs.prepare.outputs.mem0Backend }}
       runtimeSandbox: ${{ steps.runtime.outputs.runtimeSandbox }}
@@ -882,6 +886,7 @@ jobs:
           CP_EFFECTIVE: ${{ needs.prepare.outputs.controlPlane }}
           WEB_EFFECTIVE: ${{ needs.prepare.outputs.web }}
           RELAY_EFFECTIVE: ${{ needs.prepare.outputs.relay }}
+          MEETING_SERVICE_EFFECTIVE: ${{ needs.prepare.outputs.meetingService }}
           MEM0_EFFECTIVE: ${{ needs.prepare.outputs.mem0 }}
           MEM0_BACKEND_EFFECTIVE: ${{ needs.prepare.outputs.mem0Backend }}
           RUNTIME_SANDBOX_EFFECTIVE: ${{ steps.runtime.outputs.runtimeSandbox }}
@@ -910,6 +915,7 @@ jobs:
           alias_unchanged control-plane "$CP_EFFECTIVE"
           alias_unchanged web "$WEB_EFFECTIVE"
           alias_unchanged relay "$RELAY_EFFECTIVE"
+          alias_unchanged meeting-service "$MEETING_SERVICE_EFFECTIVE"
           alias_unchanged memory-plugin-mem0 "$MEM0_EFFECTIVE"
           alias_unchanged mem0-server "$MEM0_BACKEND_EFFECTIVE"
           alias_unchanged runtime-sandbox "$RUNTIME_SANDBOX_EFFECTIVE"
@@ -931,7 +937,7 @@ jobs:
             echo "${newest} is newer than ${VERSION}; leaving :rc to it"
             exit 0
           fi
-          for comp in control-plane web relay memory-plugin-mem0 mem0-server runtime-sandbox runtime-sandbox-full daemon computer; do
+          for comp in control-plane web relay meeting-service memory-plugin-mem0 mem0-server runtime-sandbox runtime-sandbox-full daemon computer; do
             docker buildx imagetools create -t "${REGISTRY}/${OWNER}/${comp}:rc" "${REGISTRY}/${OWNER}/${comp}:${VERSION}"
           done
 
@@ -1022,6 +1028,7 @@ jobs:
           CP: ${{ needs.finalize.outputs.controlPlane }}
           WEB: ${{ needs.finalize.outputs.web }}
           RELAY: ${{ needs.finalize.outputs.relay }}
+          MEETING_SERVICE: ${{ needs.finalize.outputs.meetingService }}
           MEM0: ${{ needs.finalize.outputs.mem0 }}
           MEM0_BACKEND: ${{ needs.finalize.outputs.mem0Backend }}
           RUNTIME_SANDBOX: ${{ needs.finalize.outputs.runtimeSandbox }}
@@ -1034,4 +1041,4 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/${WORKFLOW_REPOSITORY}/dispatches" \
-            -d "{\"event_type\":\"images-pushed\",\"client_payload\":{\"version\":\"${VERSION}\",\"sha\":\"${SHA}\",\"components\":{\"controlPlane\":\"${CP}\",\"web\":\"${WEB}\",\"relay\":\"${RELAY}\",\"mem0\":\"${MEM0}\",\"mem0Backend\":\"${MEM0_BACKEND}\",\"runtimeSandbox\":\"${RUNTIME_SANDBOX}\",\"runtimeSandboxFull\":\"${RUNTIME_SANDBOX_FULL}\",\"daemon\":\"${DAEMON}\",\"computer\":\"${COMPUTER}\"}}}"
+            -d "{\"event_type\":\"images-pushed\",\"client_payload\":{\"version\":\"${VERSION}\",\"sha\":\"${SHA}\",\"components\":{\"controlPlane\":\"${CP}\",\"web\":\"${WEB}\",\"relay\":\"${RELAY}\",\"meetingService\":\"${MEETING_SERVICE}\",\"mem0\":\"${MEM0}\",\"mem0Backend\":\"${MEM0_BACKEND}\",\"runtimeSandbox\":\"${RUNTIME_SANDBOX}\",\"runtimeSandboxFull\":\"${RUNTIME_SANDBOX_FULL}\",\"daemon\":\"${DAEMON}\",\"computer\":\"${COMPUTER}\"}}}"

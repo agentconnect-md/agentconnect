@@ -14,7 +14,7 @@
 #
 # Usage: component-versions.sh <release-tag vX.Y.Z | vX.Y.Z-rc.N>
 # Stdout (GITHUB_OUTPUT-ready): `<component>=<effective tag>` for controlPlane, web,
-# relay, mem0, mem0Backend, setup, daemon and computer, plus `previousTag=<tag>` — the channel's
+# relay, meetingService, mem0, mem0Backend, setup, daemon and computer, plus `previousTag=<tag>` — the channel's
 # previous release ('' on its first) that build.yaml's runtime-image legs compare their
 # content fingerprints against; the runtime images have no path closure here.
 # Requires the full tag list and history (CI: actions/checkout fetch-depth: 0);
@@ -50,6 +50,7 @@ SETUP_PATHS="$CP_PATHS"
 WEB_PATHS="packages/web packages/protocol $COMMON"
 RELAY_PATHS="packages/relay packages/activation-policy packages/message packages/protocol packages/connection packages/observability $COMMON"
 MEM0_PATHS="packages/memory-plugin-mem0 packages/protocol $COMMON"
+MEETING_SERVICE_PATHS="packages/meeting-service packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store $COMMON"
 DAEMON_PATHS="packages/daemon packages/activation-policy packages/message packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store packages/meeting $COMMON"
 # The computer image has its own Dockerfile under packages/computer; COMMON still covers the install inputs it copies.
 COMPUTER_PATHS="packages/computer packages/protocol packages/connection packages/meeting $COMMON"
@@ -100,6 +101,7 @@ effective() {
 printf 'controlPlane=%s\n' "$(effective "$CP_PATHS")"
 printf 'web=%s\n' "$(effective "$WEB_PATHS")"
 printf 'relay=%s\n' "$(effective "$RELAY_PATHS")"
+printf 'meetingService=%s\n' "$(effective "$MEETING_SERVICE_PATHS")"
 printf 'mem0=%s\n' "$(effective "$MEM0_PATHS")"
 printf 'mem0Backend=%s\n' "$(effective "$MEM0_BACKEND_PATHS")"
 printf 'setup=%s\n' "$(effective "$SETUP_PATHS")"

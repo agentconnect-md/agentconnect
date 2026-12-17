@@ -523,6 +523,131 @@ computerPool:
   nodeSelector: {}
   tolerations: []
 
+# The Google Meeting service (google-meeting-service.md §4): three processes beside the Control Plane, meeting pods in the agents namespace.
+meetingService:
+  # Needs daemonPool and features.meetings; a deployment turns it on in its own values.
+  enabled: false
+  # `<image.registry>/meeting-service:<tag>` unless `image` pins a full reference.
+  repository: ''
+  tag: ''
+  image: ''
+  # The port every process listens on; the IdP serves HTTPS on it.
+  port: 8080
+  # Public host for `/mcp` and `/v1/files` only; set ⇒ an HTTPRoute for those two paths. Needs DNS, edge TLS and a listener, like apiHost.
+  host: ''
+  # MEETING_PUBLIC_URL, the origin daemons and agents reach; empty ⇒ https://<host>. One of the two is required.
+  publicUrl: ''
+  # The cluster's DNS domain, for the in-cluster names of the IdP and meeting-api.
+  clusterDomain: cluster.local
+  # Keys of an existing Secret in the release namespace; the chart never holds a value, and the key files are mounted read-only.
+  secrets:
+    existingSecret: agentconnect-meeting-service
+    # The service's own Postgres database.
+    databaseUrlKey: DATABASE_URL
+    # The key that verifies session tokens, shared with the Control Plane (§9.1).
+    tokenKeyKey: MEETING_TOKEN_KEY
+    # The key that signs download URLs (§9.6).
+    downloadKeyKey: MEETING_DOWNLOAD_KEY
+    # JSON `{"accessKeyId", "secretAccessKey"}`: the service's own object-store key, limited to its prefix.
+    s3CredentialsKey: MEETING_S3_CREDENTIALS
+    # A static transcription key (§7.2); empty leaves MEETING_OPENAI_API_KEY_FILE unset.
+    openaiApiKeyKey: ''
+  # The deployment's existing object store; meeting pods never reach it, they upload through meeting-api.
+  s3:
+    # https:// S3 API origin; required.
+    endpoint: ''
+    # Required.
+    bucket: ''
+    prefix: meetings/
+    region: us-east-1
+  # The scheduler's credential on the Control Plane's event route (§9.1, §9.3).
+  controlPlane:
+    # Audience of the scheduler's projected ServiceAccount token.
+    tokenAudience: ac-control-plane
+    # A shared secret instead: this key of meetingService.secrets.existingSecret; empty uses the projected token.
+    tokenSecretKey: ''
+  api:
+    replicas: 2
+    # Peers besides meeting pods that may reach meeting-api (the Gateway's pods); empty renders no ingress policy, as for the Control Plane.
+    ingressFrom: []
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+  # One leader by the `meeting-scheduler` Lease; the other replica waits.
+  scheduler:
+    replicas: 2
+    resources:
+      requests:
+        cpu: 50m
+        memory: 192Mi
+      limits:
+        memory: 512Mi
+  idp:
+    replicas: 2
+    # A kubernetes.io/tls Secret holding the SAML signing key; only the IdP may `get` it, from the API, and it is mounted nowhere (§6.1).
+    keySecret: agentconnect-meeting-idp-key
+    # MEETING_IDP_URL; empty ⇒ https://<release>-meeting-idp.<namespace>.svc.<clusterDomain>, which only meeting pods can reach.
+    url: ''
+    # The issuer the IdP signs as; empty ⇒ its URL.
+    entityId: ''
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 256Mi
+  # Service settings of §4.5 as env for every process, overriding what the chart derives; never a secret.
+  config:
+    NODE_ENV: production
+  # Meeting pods (§5.1): sandboxes from the meeting template, claimed by the scheduler from its warm pool.
+  pool:
+    # Where meeting pods run; empty ⇒ daemonPool.sandboxNamespace. A name of its own renders the namespace and its default-deny policy.
+    namespace: ''
+    # The meeting image (Chrome, Xvfb, PulseAudio, the recorder and the runner); required.
+    image: ''
+    # Pull secrets in the meeting pods' namespace, only for a private meeting image.
+    imagePullSecrets: []
+    # Browser containers per pod, one meeting each; 1 is the fallback if several do not behave in a warm pool.
+    browsersPerPod: 4
+    # Unclaimed pods the SandboxWarmPool keeps prewarmed.
+    warmReplicas: 1
+    # The pods' ServiceAccount, bound to no Role; meeting-api accepts runner tokens of this account only.
+    serviceAccountName: meeting-runner
+    browser:
+      resources:
+        requests:
+          cpu: '1'
+          memory: 2Gi
+        limits:
+          cpu: '1'
+          memory: 2Gi
+      # Each container's own /dev/shm, in memory; Chrome needs more than the runtime's 64 MiB default.
+      shmSize: 1Gi
+      # Each container's own /tmp: the display, the sink, the Chrome profile and the recording before upload.
+      tmpSize: 4Gi
+    # Scheduler settings for the pool (§4.5), rendered on meeting-scheduler only.
+    minPods: 1
+    warmPods: 1
+    maxPods: 3
+    recycleAfter: 20
+    crashDrain: 3
+    idleDeleteSeconds: 600
+    readyTimeoutSeconds: 180
+    fenceSeconds: 300
+    # Where 443 and Meet's media ports may lead: public addresses only, so a browser reaches nothing in the cluster through them.
+    egressTo:
+      - ipBlock:
+          cidr: 0.0.0.0/0
+          except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      - ipBlock:
+          cidr: ::/0
+          except: ['fc00::/7', 'fe80::/10', '::1/128']
+    nodeSelector: {}
+    tolerations: []
+
 controlPlane:
   image: control-plane
   # Per-component tag override; empty ⇒ the shared image.tag. Set it to the

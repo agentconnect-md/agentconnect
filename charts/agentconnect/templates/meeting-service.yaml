@@ -1,0 +1,735 @@
+{{- /* The Google Meeting service (google-meeting-service.md §4.2–§4.5, §5.1): three processes here, meeting pods in the agents namespace. */ -}}
+{{- if .Values.meetingService.enabled }}
+{{- $ms := .Values.meetingService }}
+{{- $pool := $ms.pool }}
+{{- if not .Values.daemonPool.enabled }}{{ fail "meetingService.enabled needs daemonPool.enabled: meeting pods are sandboxes in the agents namespace" }}{{ end }}
+{{- if ne .Values.features.meetings true }}{{ fail "meetingService.enabled needs features.meetings: the service is the meetings feature's back end" }}{{ end }}
+{{- $poolImage := required "meetingService.pool.image is required when meetingService.enabled: the meeting image every browser container runs" $pool.image }}
+{{- $publicUrl := $ms.publicUrl | default (ternary (printf "https://%s" $ms.host) "" (not (empty $ms.host))) | trimSuffix "/" }}
+{{- $_ := required "meetingService.publicUrl or meetingService.host is required: MEETING_PUBLIC_URL is the origin daemons and agents reach" $publicUrl }}
+{{- $s3Endpoint := required "meetingService.s3.endpoint is required: recordings live in the deployment's object store" $ms.s3.endpoint }}
+{{- $s3Bucket := required "meetingService.s3.bucket is required: recordings live in the deployment's object store" $ms.s3.bucket }}
+{{- $keySecret := required "meetingService.idp.keySecret is required: the Secret holding the SAML signing key" $ms.idp.keySecret }}
+{{- $secret := required "meetingService.secrets.existingSecret is required" $ms.secrets.existingSecret }}
+{{- if eq $keySecret $secret }}{{ fail "meetingService.idp.keySecret must not be meetingService.secrets.existingSecret: the signing key is mounted nowhere" }}{{ end }}
+{{- $slots := int $pool.browsersPerPod }}
+{{- if or (lt $slots 1) (gt $slots 32) }}{{ fail "meetingService.pool.browsersPerPod must be between 1 and 32" }}{{ end }}
+{{- if not $pool.egressTo }}{{ fail "meetingService.pool.egressTo must name at least one peer: an empty `to` matches every destination, the cluster included" }}{{ end }}
+{{- if hasKey ($ms.config | default dict) "DATABASE_URL" }}{{ fail "meetingService.config.DATABASE_URL is refused: set meetingService.secrets.databaseUrlKey, a key of the service's Secret" }}{{ end }}
+{{- $fullname := include "agentconnect.fullname" . }}
+{{- $agentsNamespace := .Values.daemonPool.sandboxNamespace | default .Release.Namespace }}
+{{- $poolNamespace := include "agentconnect.meetingNamespace" . }}
+{{- $computerNamespace := include "agentconnect.computerNamespace" . }}
+{{- $computerOwn := and .Values.computerPool.enabled (ne $computerNamespace $agentsNamespace) (ne $computerNamespace .Release.Namespace) }}
+{{- $sharesComputers := and $computerOwn (eq $poolNamespace $computerNamespace) }}
+{{- if and $sharesComputers .Values.computerPool.rootAccess.enabled }}{{ fail "meetingService.pool.namespace must not be the root-access Computers' namespace: meeting pods run under the restricted level" }}{{ end }}
+{{- $ownNamespace := and (ne $poolNamespace $agentsNamespace) (ne $poolNamespace .Release.Namespace) (not $sharesComputers) }}
+{{- $idpUrl := include "agentconnect.meetingIdpUrl" . }}
+{{- $secretDir := "/var/run/meeting-service/secrets" }}
+{{- $s3Env := dict "MEETING_S3_ENDPOINT" $s3Endpoint "MEETING_S3_BUCKET" $s3Bucket "MEETING_S3_PREFIX" $ms.s3.prefix "MEETING_S3_REGION" $ms.s3.region "MEETING_S3_CREDENTIALS_FILE" (printf "%s/s3-credentials.json" $secretDir) }}
+{{- if $ownNamespace }}
+# Meeting pods' own namespace, with the agents namespace's restricted level and nothing-in, nothing-out floor.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $poolNamespace }}
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    # Uninstalling the release must never cascade into meetings in progress.
+    helm.sh/resource-policy: keep
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-meetings-default-deny
+  namespace: {{ $poolNamespace }}
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ['Ingress', 'Egress']
+---
+{{- end }}
+{{- range $role := list "api" "scheduler" "idp" }}
+{{- $name := printf "%s-meeting-%s" $fullname $role }}
+{{- $component := printf "meeting-%s" $role }}
+{{- $settings := index $ms $role }}
+{{- /* The secret files each role reads, as Secret key → file name. */}}
+{{- $files := dict }}
+{{- if eq $role "api" }}
+{{- $files = dict $ms.secrets.tokenKeyKey "token-key" $ms.secrets.downloadKeyKey "download-key" $ms.secrets.s3CredentialsKey "s3-credentials.json" }}
+{{- else if eq $role "scheduler" }}
+{{- $files = dict $ms.secrets.s3CredentialsKey "s3-credentials.json" }}
+{{- with $ms.controlPlane.tokenSecretKey }}{{ $_ := set $files . "cp-token" }}{{ end }}
+{{- end }}
+{{- if and $ms.secrets.openaiApiKeyKey (ne $role "idp") }}{{ $_ := set $files $ms.secrets.openaiApiKeyKey "openai-api-key" }}{{ end }}
+{{- $env := dict "HOST" "0.0.0.0" "PORT" (toString $ms.port) }}
+{{- if eq $role "api" }}
+{{- $env = merge $env $s3Env (dict "MEETING_PUBLIC_URL" $publicUrl "MEETING_TOKEN_KEY_FILE" (printf "%s/token-key" $secretDir) "MEETING_DOWNLOAD_KEY_FILE" (printf "%s/download-key" $secretDir) "MEETING_IDP_URL" $idpUrl "MEETING_SANDBOX_NAMESPACE" $poolNamespace "MEETING_RUNNER_SERVICE_ACCOUNT" $pool.serviceAccountName) }}
+{{- else if eq $role "scheduler" }}
+{{- $cpToken := ternary (printf "%s/cp-token" $secretDir) "/var/run/meeting-service/cp-token/token" (not (empty $ms.controlPlane.tokenSecretKey)) }}
+{{- $env = merge $env $s3Env (dict "CP_INTERNAL_URL" (printf "http://%s-control-plane:%v" $fullname $.Values.controlPlane.port) "MEETING_CP_TOKEN_FILE" $cpToken "MEETING_SANDBOX_NAMESPACE" $poolNamespace "MEETING_WARM_POOL" (include "agentconnect.meetingWarmPoolName" $)) }}
+{{- $env = merge $env (dict "MEETING_POOL_MIN_PODS" $pool.minPods "MEETING_POOL_WARM_PODS" $pool.warmPods "MEETING_POOL_MAX_PODS" $pool.maxPods "MEETING_POOL_RECYCLE_AFTER" $pool.recycleAfter "MEETING_POOL_CRASH_DRAIN" $pool.crashDrain "MEETING_POOL_IDLE_DELETE_SEC" $pool.idleDeleteSeconds "MEETING_POD_READY_TIMEOUT_SEC" $pool.readyTimeoutSeconds "MEETING_RUNNER_FENCE_SEC" $pool.fenceSeconds) }}
+{{- else }}
+{{- $env = merge $env (dict "MEETING_IDP_URL" $idpUrl "MEETING_IDP_KEY_SECRET" $keySecret) }}
+{{- with $ms.idp.entityId }}{{ $_ := set $env "MEETING_IDP_ENTITY_ID" . }}{{ end }}
+{{- end }}
+{{- if and $ms.secrets.openaiApiKeyKey (ne $role "idp") }}{{ $_ := set $env "MEETING_OPENAI_API_KEY_FILE" (printf "%s/openai-api-key" $secretDir) }}{{ end }}
+{{- /* meetingService.config wins over every derived value. */}}
+{{- $env = merge (deepCopy ($ms.config | default dict)) $env }}
+{{- $port := ternary "https" "http" (eq $role "idp") }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "agentconnect.labels" $ | nindent 4 }}
+    {{- include "agentconnect.componentLabels" (dict "ctx" $ "component" $component) | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "agentconnect.labels" $ | nindent 4 }}
+    {{- include "agentconnect.componentLabels" (dict "ctx" $ "component" $component) | nindent 4 }}
+spec:
+  replicas: {{ $settings.replicas }}
+  selector:
+    matchLabels:
+      {{- include "agentconnect.selectorLabels" (dict "ctx" $ "component" $component) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agentconnect.labels" $ | nindent 8 }}
+        {{- include "agentconnect.componentLabels" (dict "ctx" $ "component" $component) | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      # api reviews runner tokens, the scheduler claims pods and holds its Lease, the IdP reads its key: each through the API.
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "agentconnect.selectorLabels" (dict "ctx" $ "component" $component) | nindent 14 }}
+      containers:
+        - name: {{ $component }}
+          image: {{ include "agentconnect.meetingServiceImage" $ | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: [{{ $role | quote }}]
+          ports:
+            - name: {{ $port }}
+              containerPort: {{ $ms.port }}
+          env:
+            {{- range $key, $value := $env }}
+            - name: {{ $key }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ $ms.secrets.databaseUrlKey }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: {{ $port }}
+              {{- if eq $role "idp" }}
+              # Self-signed per replica (the runner pins its SPKI), which the kubelet does not verify.
+              scheme: HTTPS
+              {{- end }}
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ $port }}
+              {{- if eq $role "idp" }}
+              scheme: HTTPS
+              {{- end }}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          resources:
+            {{- toYaml $settings.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $files }}
+            - name: secrets
+              mountPath: {{ $secretDir }}
+              readOnly: true
+            {{- end }}
+            {{- if and (eq $role "scheduler") (not $ms.controlPlane.tokenSecretKey) }}
+            - name: cp-token
+              mountPath: /var/run/meeting-service/cp-token
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if $files }}
+        # Only the keys this process reads; never the IdP's signing key, which no pod mounts.
+        - name: secrets
+          secret:
+            secretName: {{ $secret }}
+            defaultMode: 0440
+            items:
+              {{- range $key, $file := $files }}
+              - key: {{ $key }}
+                path: {{ $file }}
+              {{- end }}
+        {{- end }}
+        {{- if and (eq $role "scheduler") (not $ms.controlPlane.tokenSecretKey) }}
+        # The scheduler's identity on the Control Plane's event route (§9.1), reviewed there by TokenReview.
+        - name: cp-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: {{ $ms.controlPlane.tokenAudience | quote }}
+                  expirationSeconds: 3600
+        {{- end }}
+{{- if gt (int $settings.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "agentconnect.labels" $ | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "agentconnect.selectorLabels" (dict "ctx" $ "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-meeting-api
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "agentconnect.selectorLabels" (dict "ctx" . "component" "meeting-api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $ms.port }}
+      targetPort: http
+---
+# The IdP serves HTTPS itself, so its in-cluster URL needs no port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-meeting-idp
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "agentconnect.selectorLabels" (dict "ctx" . "component" "meeting-idp") | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+# meeting-api reviews runners' projected tokens; creating a TokenReview is cluster-scoped.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-meeting-tokenreview
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['authentication.k8s.io']
+    resources: ['tokenreviews']
+    verbs: ['create']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-meeting-tokenreview
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-meeting-tokenreview
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}-meeting-api
+    namespace: {{ .Release.Namespace }}
+---
+# The scheduler's leader Lease; `create` cannot be narrowed by name, reading and renewing it are.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-meeting-scheduler
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['coordination.k8s.io']
+    resources: ['leases']
+    verbs: ['create']
+  - apiGroups: ['coordination.k8s.io']
+    resources: ['leases']
+    resourceNames: ['meeting-scheduler']
+    verbs: ['get', 'update']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-meeting-scheduler
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}-meeting-scheduler
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-meeting-scheduler
+---
+# Only the IdP may read the signing key, and only that one Secret by name (§4.3); nothing in the chart may list or watch Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-meeting-idp-key
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['']
+    resources: ['secrets']
+    resourceNames: [{{ $keySecret | quote }}]
+    verbs: ['get']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-meeting-idp-key
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}-meeting-idp
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-meeting-idp-key
+---
+# The scheduler claims meeting pods from the warm pool and watches them, the verbs the daemon pool holds for Computers.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-meeting-scheduler-pool
+  namespace: {{ $poolNamespace }}
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['extensions.agents.x-k8s.io']
+    resources: ['sandboxclaims']
+    verbs: ['create', 'get', 'list', 'watch', 'delete']
+  - apiGroups: ['extensions.agents.x-k8s.io']
+    resources: ['sandboxwarmpools', 'sandboxtemplates']
+    verbs: ['get']
+  - apiGroups: ['agents.x-k8s.io']
+    resources: ['sandboxes']
+    verbs: ['get', 'list', 'watch']
+  - apiGroups: ['']
+    resources: ['pods']
+    verbs: ['get', 'list', 'watch']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-meeting-scheduler-pool
+  namespace: {{ $poolNamespace }}
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}-meeting-scheduler
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-meeting-scheduler-pool
+---
+# Meeting pods' identity: bound to no Role, used only for the projected token a runner shows meeting-api.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $pool.serviceAccountName }}
+  namespace: {{ $poolNamespace }}
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+    {{- include "agentconnect.componentLabels" (dict "ctx" . "component" "meeting-runner") | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Meeting pods (§5.1): one browser container per slot, each with its own user, /tmp and /dev/shm; nothing is shared between them.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: {{ include "agentconnect.meetingTemplateName" . }}
+  namespace: {{ $poolNamespace }}
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+    {{- include "agentconnect.componentLabels" (dict "ctx" . "component" "meeting-runner") | nindent 4 }}
+spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    # Egress only (§4.3): DNS, the internet on 443 and Meet's media ports, and the IdP and meeting-api; not the object store.
+    egress:
+      - ports:
+          - protocol: UDP
+            port: 53
+          - protocol: TCP
+            port: 53
+      - to:
+          {{- toYaml $pool.egressTo | nindent 10 }}
+        ports:
+          - protocol: TCP
+            port: 443
+          # Meet's media: STUN/TURN on 3478 and the media relays on UDP 19302–19309.
+          - protocol: UDP
+            port: 3478
+          - protocol: TCP
+            port: 3478
+          - protocol: UDP
+            port: 19302
+            endPort: 19309
+      {{- range $component := list "meeting-idp" "meeting-api" }}
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: {{ $.Release.Namespace | quote }}
+            podSelector:
+              matchLabels:
+                {{- include "agentconnect.selectorLabels" (dict "ctx" $ "component" $component) | nindent 16 }}
+        ports:
+          - protocol: TCP
+            port: {{ $ms.port }}
+      {{- end }}
+  envVarsInjectionPolicy: Disallowed
+  volumeClaimTemplatesPolicy: Disallowed
+  podTemplate:
+    metadata:
+      labels:
+        # From birth, so a warm pod's runners already reach meeting-api and the IdP before a claim binds it.
+        agentconnect.md/meeting-pod: 'true'
+    spec:
+      serviceAccountName: {{ $pool.serviceAccountName }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        # Group-reads each container's own token file; the containers still run as different users.
+        fsGroup: 2000
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with $pool.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Pods use their node's egress, so spreading them spreads the join rate over addresses.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              agentconnect.md/meeting-pod: 'true'
+      # Containers share the pod's loopback, so the runner drives Chrome over a DevTools pipe; the scheduler reads restarts by name.
+      containers:
+        {{- range $n := until $slots }}
+        - name: browser-{{ $n }}
+          image: {{ $poolImage | quote }}
+          env:
+            - name: MEETING_SLOT
+              value: {{ $n | quote }}
+            - name: MEETING_SLOTS
+              value: {{ $slots | quote }}
+            - name: MEETING_RUNNER_URL
+              value: {{ printf "ws://%s/v1/runner/ws" (include "agentconnect.meetingApiUrl" $) | quote }}
+            - name: MEETING_RUNNER_TOKEN_FILE
+              value: /var/run/meeting-runner/token
+            - name: MEETING_HEALTH_PORT
+              value: {{ add 8100 $n | quote }}
+            # The container's user has no passwd entry; its only writable home is its own /tmp.
+            - name: HOME
+              value: /tmp
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: health-{{ $n }}
+              containerPort: {{ add 8100 $n }}
+          # The runner answers here while its slot works; generous, since a browser starting or in a call is busy.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ add 8100 $n }}
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 8
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ add 1000 $n }}
+            runAsGroup: {{ add 1000 $n }}
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ['ALL']
+          resources:
+            {{- toYaml $pool.browser.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp-{{ $n }}
+              mountPath: /tmp
+            - name: shm-{{ $n }}
+              mountPath: /dev/shm
+            - name: token-{{ $n }}
+              mountPath: /var/run/meeting-runner
+              readOnly: true
+        {{- end }}
+      # Per container: /tmp, /dev/shm and the runner's pod token (§9.1), audience RUNNER_TOKEN_AUDIENCE of the protocol.
+      volumes:
+        {{- range $n := until $slots }}
+        - name: tmp-{{ $n }}
+          emptyDir:
+            sizeLimit: {{ $pool.browser.tmpSize | quote }}
+        - name: shm-{{ $n }}
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ $pool.browser.shmSize | quote }}
+        - name: token-{{ $n }}
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: ac-meeting-service
+                  expirationSeconds: 3600
+        {{- end }}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: {{ include "agentconnect.meetingWarmPoolName" . }}
+  namespace: {{ $poolNamespace }}
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+    {{- include "agentconnect.componentLabels" (dict "ctx" . "component" "meeting-runner") | nindent 4 }}
+spec:
+  replicas: {{ $pool.warmReplicas }}
+  sandboxTemplateRef:
+    name: {{ include "agentconnect.meetingTemplateName" . }}
+  updateStrategy:
+    type: Recreate
+---
+# Only meeting pods reach the IdP (§6.1).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-meeting-idp
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "agentconnect.selectorLabels" (dict "ctx" . "component" "meeting-idp") | nindent 6 }}
+  policyTypes: ['Ingress']
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $poolNamespace | quote }}
+          podSelector:
+            matchLabels:
+              agentconnect.md/meeting-pod: 'true'
+      ports:
+        - protocol: TCP
+          port: {{ $ms.port }}
+{{- with $ms.api.ingressFrom }}
+---
+# meeting-api from meeting pods and meetingService.api.ingressFrom only; unset, no policy renders, as for the Control Plane.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-meeting-api
+  labels:
+    {{- include "agentconnect.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "agentconnect.selectorLabels" (dict "ctx" $ "component" "meeting-api") | nindent 6 }}
+  policyTypes: ['Ingress']
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $poolNamespace | quote }}
+          podSelector:
+            matchLabels:
+              agentconnect.md/meeting-pod: 'true'
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: {{ $ms.port }}
+{{- end }}
+{{- if and .Values.route.enabled $ms.host }}
+---
+# The public surface is `/mcp` and `/v1/files`; the runner endpoints are reachable only in-cluster.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-meeting
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ .Values.route.gateway.name }}
+      namespace: {{ .Values.route.gateway.namespace }}
+      sectionName: {{ .Values.route.gateway.sectionName }}
+  hostnames:
+    - {{ $ms.host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /mcp
+        - path:
+            type: PathPrefix
+            value: /v1/files
+      backendRefs:
+        - name: {{ $fullname }}-meeting-api
+          port: {{ $ms.port }}
+{{- end }}
+{{- if .Values.migrate.enabled }}
+---
+# The service's own database migrates before any new pod starts, as the Control Plane's does.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-meeting-service-migrate
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+    {{- include "agentconnect.componentLabels" (dict "ctx" . "component" "meeting-service-migrate") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  template:
+    metadata:
+      labels:
+        {{- include "agentconnect.labels" . | nindent 8 }}
+        {{- include "agentconnect.componentLabels" (dict "ctx" . "component" "meeting-service-migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: prisma-migration-files
+          emptyDir: {}
+      initContainers:
+        # The service image owns its schema and migration SQL; export only those files.
+        - name: export-prisma-files
+          image: {{ include "agentconnect.meetingServiceImage" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              mkdir -p /migration/prisma
+              cp /app/packages/meeting-service/prisma/schema.prisma /migration/prisma/schema.prisma
+              cp -R /app/packages/meeting-service/prisma/migrations /migration/prisma/migrations
+          volumeMounts:
+            - name: prisma-migration-files
+              mountPath: /migration
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.registry }}/{{ .Values.migrate.image }}:{{ .Values.migrate.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              until node_modules/.bin/prisma migrate deploy; do
+                echo "migrate: database not ready, retrying in 3s..."; sleep 3;
+              done
+          volumeMounts:
+            - name: prisma-migration-files
+              mountPath: /migration
+              readOnly: true
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ $ms.secrets.databaseUrlKey }}
+{{- end }}
+{{- end }}

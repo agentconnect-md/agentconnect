@@ -603,6 +603,38 @@ desktop's kept volume. `computerPlan.egress.orgProxy` lets an organization send 
 desktops' browser traffic through its own HTTP(S) proxy, and `computerPlan.egress.description`
 is the line the console shows about the deployment's own egress.
 
+### Meeting service
+
+`meetingService.enabled` (off by default; it needs `daemonPool.enabled` and `features.meetings`)
+renders the Google Meeting service ([design](../../docs/designs/google-meeting-service.md#4-service-definition)):
+`meeting-api`, `meeting-scheduler` and `meeting-idp` Deployments from the `meeting-service` image,
+a pre-install/pre-upgrade Job that migrates the service's own database, and, in the agents
+namespace, a meeting `SandboxTemplate` with `pool.browsersPerPod` browser containers and its warm
+pool. With `meetingService.host` set, an HTTPRoute publishes `/mcp` and `/v1/files` on it; the
+runner endpoints stay in-cluster.
+
+Create two Secrets in the release namespace first; the chart only names them.
+`meetingService.secrets.existingSecret` holds the service's database URL and its key files (the
+token key, the download key, the object-store key as JSON `{"accessKeyId","secretAccessKey"}`, and
+optionally a static transcription key). `meetingService.idp.keySecret` is a `kubernetes.io/tls`
+Secret with the SAML signing key: only the IdP's ServiceAccount may `get` it, by name, and no pod
+mounts it.
+
+| Value                                   | Default              | Meaning                                                |
+| --------------------------------------- | -------------------- | ------------------------------------------------------ |
+| `meetingService.pool.image`             | required             | The meeting image every browser container runs         |
+| `meetingService.pool.browsersPerPod`    | `4`                  | Browser containers per meeting pod, one meeting each   |
+| `meetingService.pool.warmReplicas`      | `1`                  | Unclaimed meeting pods kept prewarmed                  |
+| `meetingService.pool.browser.resources` | 1 CPU, 2Gi           | Requests and limits of each browser container          |
+| `meetingService.pool.namespace`         | the agents namespace | Where meeting pods run                                 |
+| `meetingService.pool.nodeSelector`      | `{}`                 | Where meeting pods may run                             |
+| `meetingService.s3.endpoint`, `bucket`  | required             | The deployment's object store, reached by the service  |
+| `meetingService.config`                 | `NODE_ENV`           | Settings of the design's §4.5, overriding chart values |
+
+A meeting pod may reach DNS, public addresses on TCP 443 and Meet's media ports (UDP and TCP 3478,
+UDP 19302–19309), and the IdP and `meeting-api` in the release namespace; nothing else in the
+cluster, the object store included. Only meeting pods may reach the IdP.
+
 ## Mobile push
 
 `push` turns on push notifications to the AgentConnect mobile apps
