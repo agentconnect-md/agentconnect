@@ -309,15 +309,17 @@ describe('Change plan: choose', () => {
     expect(tiers.map((x) => x.getAttribute('data-plan-tier'))).toEqual(['free', 'pro', 'max', 'business'])
     expect(tiers[0]!.textContent).toBe('Free$0/ moTop-ups only1K sessions7-day historyDowngrade')
     expect(tiers[1]!.textContent).toBe(
-      'ProCurrent$40/ mo$40 credits / mo5K sessionsUnlimited historyAgent emailCurrent plan'
+      'ProCurrent$40/ mo$40 credits / mo5K sessionsUnlimited historyIncludesAgent emailCurrent plan'
     )
-    // A tier names the one below it instead of repeating its features or the history it shares.
+    // Every card keeps its three limits; a tier names the one below it instead of repeating its features.
     expect(tiers[2]!.textContent).toBe(
-      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plus:Single sign-onUpgrade'
+      'Max$100/ mo$100 credits / mo20K sessionsUnlimited historyEverything in Pro, plusSingle sign-onUpgrade'
     )
     expect(tiers[3]!.textContent).toBe(
-      'BusinessCustomCustom creditsCustom sessionsEverything in Max, plus:SCIM provisioningAudit logsContact us'
+      'BusinessCustomCustom creditsCustom sessionsUnlimited historyEverything in Max, plusSCIM provisioningAudit logsContact us'
     )
+    // A tier with no feature to name draws no feature section.
+    expect(tiers.map((x) => !!x.querySelector('[data-plan-features]'))).toEqual([false, true, true, true])
     // A name the console does not know is not shown.
     const listed = tiers.map((x) =>
       [...x.querySelectorAll('[data-plan-feature]')].map((f) => f.getAttribute('data-plan-feature'))

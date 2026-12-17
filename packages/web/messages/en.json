@@ -6035,7 +6035,8 @@
         "customCredits": "Custom credits",
         "customSessions": "Custom sessions",
         "features": {
-          "includes": "Everything in {plan}, plus:",
+          "heading": "Includes",
+          "includes": "Everything in {plan}, plus",
           "email": "Agent email",
           "organizationSso": "Single sign-on",
           "scim": "SCIM provisioning",
