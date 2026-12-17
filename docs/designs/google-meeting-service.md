@@ -153,7 +153,7 @@ Control Plane and the relay.
 | ------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `meeting-api`       | Deployment, two or more replicas, stateless       | The MCP endpoint, placement at a join (§5.2), the runner WebSocket and uploads, live transcription of arriving chunks, file downloads. |
 | `meeting-scheduler` | Deployment, two replicas, one leader by Lease     | Sandbox claims, lost-pod and timeout sweeps, the final transcript, the event outbox, retention (§10.4).                                |
-| `meeting-idp`       | Deployment, two replicas, ClusterIP only          | The SAML endpoints (§9.5). The only process that mounts the signing key.                                                               |
+| `meeting-idp`       | Deployment, two replicas, ClusterIP only          | The SAML endpoints (§9.5). The only process that can read the signing key.                                                             |
 | runner              | One per browser container of a sandbox pod (§5.1) | Runs one slot: display, sink, Chrome, recorder, the join library, the readers and the leave rules (§7).                                |
 
 ### 4.3 Namespace and RBAC
@@ -232,7 +232,8 @@ The pod's shape is chart values, because it is the template that fixes it:
 ### 4.5 Configuration
 
 Every setting below is an environment variable read by `loadConfig()`. A secret is a file path,
-so a rotated Secret is read without a new image.
+so a rotated Secret is read without a new image; the one exception is the signing key, which
+the IdP reads from the API (§4.3).
 
 **Service.**
 
@@ -290,14 +291,13 @@ so a rotated Secret is read without a new image.
 
 **IdP only.**
 
-| Variable                    | Default           | Meaning                                                                                |
-| --------------------------- | ----------------- | -------------------------------------------------------------------------------------- |
-| `MEETING_IDP_URL`           | required          | The HTTPS origin browsers reach the IdP at; the SSO profile's sign-in URL is under it. |
-| `MEETING_IDP_ENTITY_ID`     | `MEETING_IDP_URL` | The issuer the IdP signs as.                                                           |
-| `MEETING_IDP_KEY_FILE`      | required          | The signing key, mounted from its Secret.                                              |
-| `MEETING_IDP_CERT_FILE`     | required          | Its certificate, the one uploaded to the SSO profile.                                  |
-| `MEETING_TICKET_TTL_SEC`    | `120`             | The lifetime of a sign-in ticket.                                                      |
-| `MEETING_ASSERTION_TTL_SEC` | `120`             | The lifetime of an assertion.                                                          |
+| Variable                    | Default           | Meaning                                                                                                                                                                                            |
+| --------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MEETING_IDP_URL`           | required          | The HTTPS origin browsers reach the IdP at; the SSO profile's sign-in URL is under it.                                                                                                             |
+| `MEETING_IDP_ENTITY_ID`     | `MEETING_IDP_URL` | The issuer the IdP signs as.                                                                                                                                                                       |
+| `MEETING_IDP_KEY_SECRET`    | required          | The name of the Secret that holds the signing key and its certificate, as `tls.key` and `tls.crt`. The IdP reads it from the API at start; the certificate is the one uploaded to the SSO profile. |
+| `MEETING_TICKET_TTL_SEC`    | `120`             | The lifetime of a sign-in ticket.                                                                                                                                                                  |
+| `MEETING_ASSERTION_TTL_SEC` | `120`             | The lifetime of an assertion.                                                                                                                                                                      |
 
 `MEETING_IDP_URL` names a host that resolves only inside the cluster, with a certificate the
 browser trusts. Google only redirects the browser there and never calls it.
@@ -1735,7 +1735,7 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 [architecture.md](architecture.md) gains the service. The new items, each answered above:
 
 - **The signing key** (§6.1): what it can do is bounded by the organizational unit, and it is
-  mounted into one process no page ever reaches.
+  read by one process no page ever reaches.
 - **Untrusted pods in the control namespace** (§4.3): an exception to the chart's split, held
   by a template checked against `restricted` and a default-deny policy on the meeting label.
 - **The key in a namespace it shares** (§4.3): one Role names the Secret for one service
