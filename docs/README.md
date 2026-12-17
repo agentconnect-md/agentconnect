@@ -64,7 +64,7 @@ the picture it draws.
 - **(draft)** [email-integration.md](designs/email-integration.md) — Proposed email integration: one address per agent on the deployment's mail domain, mail from members only, one thread per private session, and replies sent by the relay with a per-thread ticket.
 - **(draft)** [voice-meeting-participation.md](designs/voice-meeting-participation.md) — Agents in voice calls: joining and transcribing Google Meet through a meeting runner first, then speaking, Discord voice channels, the console microphone, and Zoom, Teams, and huddles on the same runner seam.
 - **(draft)** [meeting-notetaker.md](designs/meeting-notetaker.md) — Phase 1 of voice meetings, superseded in part by google-meeting-service.md: an agent joins Google Meet as an anonymous guest from a Computer or its own daemon, transcribes the audio with the organization's OpenAI key, and writes the meeting's notes in Notes.
-- **(draft)** [google-meeting-service.md](designs/google-meeting-service.md) — Under review, not built: a standalone meeting service with a pod pool of browsers, Google Workspace bot accounts signed in through its own SAML IdP, audio recording, transcripts with speakers, MCP tools and a body-free event wake, shipped as the Google Meeting integration.
+- **(draft)** [google-meeting-service.md](designs/google-meeting-service.md) — Being built behind the `meetings` flag, milestone 2 in: a standalone meeting service with a pod pool of browsers, Google Workspace bot accounts signed in through its own SAML IdP, audio recording, transcripts with speakers, MCP tools and a body-free event wake, shipped as the Google Meeting integration.
 
 ### Webchat and console
 

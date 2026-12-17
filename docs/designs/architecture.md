@@ -89,6 +89,7 @@ and search.
 | **Platform adapters** | `slack-adapter`, `telegram-adapter`, Discord, Lark / Feishu, and others; handle platform I/O and message normalization                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | **ACP adapters**      | `claude-agent-acp` and `codex-acp`; implement ACP and drive the model runtime the daemon owns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | **Agent instances**   | Claude and Codex model processes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **Meeting service**   | Optional and install-wide: joins Google Meet as signed-in bots in sandbox pods, records audio, transcribes it, signs its bots in through its own SAML IdP, and keeps meeting records and recordings in its own database and object-store prefix. Agents reach it through tools their daemon forwards. See [google-meeting-service.md](google-meeting-service.md) and §4.5                                                                                                                                                                                                                              |
 
 ### 3.1 Deployment modes
 
@@ -163,6 +164,34 @@ A daemon is a **self-contained message-processing + agent-execution unit**:
 - Implement ACP and provide the entry point to an agent.
 - Receive ACP calls **from the owning daemon**: an in-process call, local IPC, or a local socket self-hosted; one in-cluster dial to the sandbox pod in the pool (§3.1).
 - Start and drive the corresponding model process (Claude or Codex) — a child process on the daemon host self-hosted, the sandbox pod's runtime in the pool. Either way the daemon owns the ACP session and no ACP traffic crosses the Control Plane.
+
+### 4.5 Meeting service (`meeting-service`)
+
+An optional service the install runs once for every organization
+([google-meeting-service.md](google-meeting-service.md)). It has three processes from one image:
+`meeting-api` (the runner endpoint and uploads, and from milestone 3 the agents' tools),
+`meeting-scheduler` (placement, the meeting pod pool and lost-pod handling, one leader by Lease) and
+`meeting-idp` (the SAML IdP its bots sign in through). Milestone 2 built these; the agents' tools,
+the Control Plane's join check and its event relay arrive with milestone 3, and until milestone 5
+the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under the same
+`features.meetings` flag, with daemons that join meetings themselves.
+
+- **Where meeting content rests.** Recordings sit under the service's prefix in the install's
+  object store and transcripts in the service's own database, for `MEETING_RETENTION_DAYS` (7 by
+  default). This is an exception to the daemon-local residency of §3.1, decided by the owner
+  (design §3.3): an organization that runs its own daemons still has its recordings and transcripts
+  in the deployment's store, and its audio goes to the transcription provider. The Control Plane
+  keeps no meeting table: from milestone 3 it checks once at a join that the agent exists, the
+  integration is on and the organization is not suspended, and afterwards it only relays a
+  body-free event to the session that started the meeting.
+- **Where browsers run.** Each meeting runs one browser in a pod claimed from a warm pool in the
+  agents namespace, beside managed Computers, under that namespace's `restricted` level and
+  default-deny policy where the chart renders a separate namespace. A pod reaches the service, the
+  IdP and the public internet for Meet, and holds no signing key, transcription key or object-store
+  credential.
+- **Not on the message path.** No platform message or ACP stream passes through it; from milestone
+  3 an agent reaches it through tool calls its daemon forwards with a token the Control Plane
+  signed.
 
 ---
 
