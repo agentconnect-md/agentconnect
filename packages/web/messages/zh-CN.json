@@ -6890,7 +6890,8 @@
         "credentials": "请检查 Provider key 或云端额度。",
         "provider": "提供方未能完成此次评估。",
         "invalid_response": "提供方返回了无效的答案。",
-        "unsupported_input": "不支持此输入或模型，请缩短示例内容或检查模型。"
+        "unsupported_input": "不支持此输入或模型，请缩短示例内容或检查模型。",
+        "unknown_model": "提供商无法识别此模型，请检查模型名称。"
       }
     },
     "breaksChannels": "这些频道绑定将失去触发条件：{names}。保存后它们会被标记为“需要复核”，系统不会自动重新选择。",
@@ -6964,6 +6965,7 @@
         "provider": "提供方错误",
         "invalid_response": "无效答案",
         "unsupported_input": "不支持的输入",
+        "unknown_model": "未知模型",
         "stop": "已停止",
         "cancel": "被 !cancel 取消",
         "config_changed": "配置已更改",

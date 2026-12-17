@@ -241,6 +241,15 @@ describe('CpClient dispatch', () => {
           rawResponse: { truncated: true }
         }
       })
+      // An older Control Plane parses neither the provider's message nor the unknown_model reason.
+      const rejected = { status: 'unavailable', reason: 'unknown_model', detail: 'Model example-1 does not exist' }
+      decisionEvaluator.evaluate.mockResolvedValue(rejected as never)
+      t.pushInbound(frame('decision/preview', payload, { orgId: 'example-org' }))
+      await tick()
+      expect(t.lastSent().payload).toEqual({ evaluation: { status: 'unavailable', reason: 'unsupported_input' } })
+      t.pushInbound(frame('decision/preview', { ...payload, unavailableDetail: true }, { orgId: 'example-org' }))
+      await tick()
+      expect(t.lastSent().payload).toEqual({ evaluation: rejected })
       t.pushInbound(frame('decision/catalog', {}, { orgId: 'example-org' }))
       await tick()
       expect(t.lastSent()).toMatchObject({

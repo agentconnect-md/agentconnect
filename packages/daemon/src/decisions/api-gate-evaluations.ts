@@ -10,11 +10,16 @@ import {
   type ApiGateEvaluationsReply,
   type ApiGateEvaluationsRequest
 } from '@agentconnect.md/protocol'
-import type { DecisionApiGateEvaluationRow, LocalStore } from '../store/local-store.js'
+import type { DecisionApiGateEvaluationRow, LocalStore, StoredUnavailableDetail } from '../store/local-store.js'
 import { clampSessionTitle } from '../messages/hook-message.js'
 import type { ApiGateEvidence, ApiGateVerdict } from './api-gate.js'
 import { chainStepDetails, dropStepRaw } from './chain-steps.js'
-import { DecisionEvaluationScopeError, summaryOf } from './evaluations.js'
+import {
+  DecisionEvaluationScopeError,
+  storedUnavailableDetail,
+  summaryOf,
+  unavailableDetailBody
+} from './evaluations.js'
 import { modelSelectionState } from './model-selection.js'
 import type { DecisionAgentContext } from './state.js'
 
@@ -22,7 +27,8 @@ type Summary = Omit<DecisionEvaluationRecord, 'seq' | 'title' | 'detailsExpired'
 type Detail = Pick<
   DecisionEvaluationRecordDetail,
   'snapshot' | 'input' | 'fullAnswer' | 'chain' | 'steps' | 'rawRequest' | 'rawResponse'
->
+> &
+  StoredUnavailableDetail
 
 const RAW_MAX_CHARS = 16 * 1024
 const raw = (text: string | null) =>
@@ -91,7 +97,8 @@ export function apiGateEvaluationRecord(input: {
       chain: evidence.chain,
       ...stepsOf(projection, evidence),
       rawRequest: raw(evidence.rawRequest),
-      rawResponse: raw(evidence.rawResponse)
+      rawResponse: raw(evidence.rawResponse),
+      ...unavailableDetailBody(result)
     }
   }
 }
@@ -134,6 +141,7 @@ export class DecisionApiGateEvaluationReader {
         .find(Boolean)
       const summary = DecisionEvaluationRecord.safeParse({
         ...JSON.parse(row.summaryJson),
+        ...storedUnavailableDetail(detail),
         seq: Number(row.seq),
         title: line ? clampSessionTitle(line) : null,
         detailsExpired: row.detailJson === null

@@ -492,6 +492,46 @@ const frame = (type: string, payload: unknown, orgId?: string) =>
   ({ v: 1, id: 'req-1', ts: 't', type, payload, ...(orgId ? { orgId } : {}) }) as unknown as AnyFrame
 
 describe('decision/evaluations control handlers', () => {
+  it('returns an unavailable detail and unknown_model only to a Control Plane that asks', async () => {
+    const s = await openTestStore()
+    const { seq } = await reserve(s, 1)
+    const failed = { status: 'unavailable', reason: 'unknown_model', detail: 'Model example-1 does not exist' }
+    await s.beginDecisionEvaluation(seq, AGENT, FENCE, state())
+    await s.settleDecisionVerdict(seq, AGENT, FENCE, {
+      disposition: 'unavailable',
+      unavailableReason: 'unknown_model',
+      answerJson: JSON.stringify({
+        detail: failed.detail,
+        chain: [{ stepId: '', decisionId: 'd-1', evaluation: failed }]
+      }),
+      latencyMs: 42,
+      settledAt: AT + 100
+    })
+    await s.finishDecisionVerdict(seq, AGENT, FENCE, 'admitted', null, AT + 200)
+    const deps = { decisionEvaluations: readerFor(s) }
+    const read = async (flag: { unavailableDetail?: true }) => {
+      const page = wire()
+      await decisionEvaluations(frame('decision/evaluations', { ...lane, limit: 5, ...flag }, ORG), deps, page)
+      const detail = wire()
+      await decisionEvaluation(frame('decision/evaluation', { ...lane, seq, ...flag }, ORG), deps, detail)
+      return {
+        item: DecisionEvaluationsReply.parse(page.reply.mock.calls[0]![2]).items[0]!,
+        detail: DecisionEvaluationReply.parse(detail.reply.mock.calls[0]![2]).evaluation!
+      }
+    }
+    const asked = await read({ unavailableDetail: true })
+    expect(asked.item).toMatchObject({ outcome: 'unavailable', reason: 'unknown_model', detail: failed.detail })
+    expect(asked.detail).toMatchObject({ reason: 'unknown_model', detail: failed.detail })
+    expect(asked.detail.chain![0]!.evaluation).toEqual(failed)
+    const older = await read({})
+    for (const record of [older.item, older.detail]) {
+      expect(record.reason).toBe('unsupported_input')
+      expect(record).not.toHaveProperty('detail')
+    }
+    expect(older.detail.chain![0]!.evaluation).toEqual({ status: 'unavailable', reason: 'unsupported_input' })
+    await s.close()
+  })
+
   it('answers with a page and a detail, and refuses a lane or org it does not serve', async () => {
     const s = await openTestStore()
     const { seq } = await reserve(s, 1)

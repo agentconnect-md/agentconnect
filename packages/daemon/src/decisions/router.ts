@@ -209,6 +209,8 @@ interface RouterAnswer {
   matchedKeys?: string[]
   usedOtherwise?: boolean
   evaluated?: false
+  /** The provider's rejection message behind an unavailable verdict. */
+  detail?: string
   recovered?: boolean
   fallback?: string
   request?: string
@@ -680,6 +682,7 @@ export class DecisionRouter {
       if (evaluation.status === 'unavailable') {
         await this.settle(key, row, config, delivery, constraint, 'unavailable', {
           reason: evaluation.reason,
+          ...(evaluation.detail ? { detail: evaluation.detail } : {}),
           usage: decisionChainUsage(trace),
           chain: trace,
           bodies
@@ -775,6 +778,7 @@ export class DecisionRouter {
     answer: Extract<DecisionEvaluation, { status: 'answered' }>['answer'] | 'unavailable' | 'none',
     extra: {
       reason?: DecisionUnavailableReason
+      detail?: string
       model?: string
       usage?: { inputTokens: number; outputTokens: number }
       answerJson?: RouterAnswer
@@ -844,6 +848,7 @@ export class DecisionRouter {
       matchedKeys: match?.matchedKeys ?? [],
       usedOtherwise: match?.usedOtherwise ?? false,
       ...(resolved.fallback ? { fallback: resolved.fallback } : {}),
+      ...(extra.detail ? { detail: extra.detail } : {}),
       ...(extra.recovered ? { recovered: true } : {}),
       ...extra.bodies?.fields()
     }
@@ -1216,9 +1221,11 @@ export class DecisionRouter {
         matchedKeys: answer.matchedKeys ?? [],
         usedOtherwise: answer.usedOtherwise ?? false
       }
+    const reason = (head.unavailableReason ?? 'provider') as DecisionUnavailableReason
     return {
       status: 'unavailable',
-      reason: (head.unavailableReason ?? 'provider') as DecisionUnavailableReason,
+      // The route frame keeps its older reason set, so a peer that predates unknown_model still parses it.
+      reason: reason === 'unknown_model' ? 'unsupported_input' : reason,
       ...(answer?.recovered ? { recovered: true } : {})
     }
   }

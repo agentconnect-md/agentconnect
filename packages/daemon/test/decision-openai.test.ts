@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { DecisionQuestion } from '@agentconnect.md/protocol'
+import { DecisionEvaluation, type DecisionQuestion } from '@agentconnect.md/protocol'
 import { KeyServerClient } from '../src/key-server/client.js'
 import { DecisionEvaluator, decisionRequestBody, type DecisionEvaluationInput } from '../src/decisions/evaluator.js'
 import { fitDecisionState, largestDecisionRequest } from '../src/decisions/state.js'
@@ -217,6 +217,47 @@ describe('OpenAI Decisions provider', () => {
     const { evaluator, fetcher } = setup()
     fetcher.mockResolvedValueOnce(new Response('upstream error', { status }))
     expect(await evaluator.evaluate(input)).toEqual({ status: 'unavailable', reason })
+  })
+
+  it('records the rejection message as detail, one line and capped', async () => {
+    const { evaluator, fetcher } = setup()
+    fetcher.mockResolvedValueOnce(Response.json({ error: { message: ' Input is\n too long ' } }, { status: 413 }))
+    expect(await evaluator.evaluate(input)).toEqual({
+      status: 'unavailable',
+      reason: 'unsupported_input',
+      detail: 'Input is too long'
+    })
+    fetcher.mockResolvedValueOnce(Response.json({ error: { message: `${'x'.repeat(299)}😀 tail` } }, { status: 500 }))
+    const capped = await evaluator.evaluate(input)
+    expect(capped).toEqual({ status: 'unavailable', reason: 'provider', detail: 'x'.repeat(299) })
+    expect(DecisionEvaluation.parse(capped)).toEqual(capped)
+    for (const body of ['not json', '{"error":{"message":"  "}}', '{"error":{"message":7}}', '{}']) {
+      fetcher.mockResolvedValueOnce(new Response(body, { status: 422 }))
+      expect(await evaluator.evaluate(input)).toEqual({ status: 'unavailable', reason: 'unsupported_input' })
+    }
+  })
+
+  it.each([
+    [400, { error: { message: 'Model example/model-1 does not exist', code: 400 } }],
+    [400, { error: { message: 'example-1 is not a valid model ID' } }],
+    [404, { error: { message: 'No access to it.', code: 'model_not_found' } }],
+    [404, { error: { message: 'No endpoints found for model example-1.' } }],
+    [422, { error: 'Unknown model: example-1' }]
+  ])('reports a rejection that names a missing model as unknown_model (%s %j)', async (status, body) => {
+    const { evaluator, fetcher } = setup()
+    fetcher.mockResolvedValueOnce(Response.json(body, { status }))
+    expect(await evaluator.evaluate(input)).toMatchObject({ status: 'unavailable', reason: 'unknown_model' })
+  })
+
+  it.each([
+    [400, 'unsupported_input', { error: { message: 'This model does not support image input' } }],
+    [413, 'unsupported_input', { error: { message: 'Model example-1 does not exist' } }],
+    [404, 'provider', { error: { message: 'Not found' } }],
+    [401, 'credentials', { error: { message: 'Model example-1 does not exist' } }]
+  ] as const)('keeps HTTP %s as %s when the body does not settle the model', async (status, reason, body) => {
+    const { evaluator, fetcher } = setup()
+    fetcher.mockResolvedValueOnce(Response.json(body, { status }))
+    expect(await evaluator.evaluate(input)).toEqual({ status: 'unavailable', reason, detail: body.error.message })
   })
 
   it('budgets escaped input for every provider in a mixed chain', () => {

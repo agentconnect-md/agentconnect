@@ -854,6 +854,10 @@ export interface DecisionModelEvaluationRow {
 }
 
 export type DecisionApiGateEvaluationRow = DecisionModelEvaluationRow
+/** The provider's rejection message, kept in the expiring payload because it can echo the input. */
+export interface StoredUnavailableDetail {
+  unavailableDetail?: string
+}
 export type CoordinatorFilterEvaluationRow = DecisionModelEvaluationRow
 
 /** The step-1 row a delivery was recorded at (message-intake.md §3): the verdict's position. */
@@ -8802,7 +8806,8 @@ export class LocalStore {
     detail: Pick<
       DecisionModelEvaluationRecordDetail,
       'selection' | 'question' | 'input' | 'fullAnswer' | 'chain' | 'steps' | 'rawRequest' | 'rawResponse'
-    >,
+    > &
+      StoredUnavailableDetail,
     now: number
   ): Promise<void> {
     await this.db
@@ -8881,7 +8886,8 @@ export class LocalStore {
     agentId: string,
     messageId: string,
     summary: Omit<DecisionEvaluationRecord, 'seq' | 'title' | 'detailsExpired'>,
-    detail: Pick<DecisionEvaluationRecordDetail, 'snapshot' | 'input' | 'fullAnswer' | 'rawRequest' | 'rawResponse'>,
+    detail: Pick<DecisionEvaluationRecordDetail, 'snapshot' | 'input' | 'fullAnswer' | 'rawRequest' | 'rawResponse'> &
+      StoredUnavailableDetail,
     now: number
   ): Promise<void> {
     await this.db
@@ -8961,7 +8967,8 @@ export class LocalStore {
     detail: Pick<
       DecisionEvaluationRecordDetail,
       'snapshot' | 'input' | 'fullAnswer' | 'chain' | 'steps' | 'rawRequest' | 'rawResponse'
-    >,
+    > &
+      StoredUnavailableDetail,
     now: number
   ): Promise<void> {
     await this.db

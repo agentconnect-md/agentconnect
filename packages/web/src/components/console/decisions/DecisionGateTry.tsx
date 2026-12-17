@@ -19,6 +19,7 @@ import { conditionSummary } from './DecisionConditionFields'
 import { DecisionEvaluationDetail } from './DecisionEvaluationDetail'
 import { DecisionTryPanel, TryNote, TryRow, type TryResultView, type TryTone } from './try/DecisionTryPanel'
 import { ApiStateFields, ConversationStateFields } from './try/TryStateFields'
+import { ProviderDetail } from './EvaluationParts'
 
 /** The probability rows an answer shows before the condition is applied. */
 export function answerRows(
@@ -113,9 +114,12 @@ export function DecisionGateTry({
       body: (
         <>
           {consumer.outcome === 'unavailable' ? (
-            <TryNote>
-              {t(api ? 'gateTry.api.unavailableBody' : 'gateTry.unavailableBody', { reason, agent: target })}
-            </TryNote>
+            <>
+              <TryNote>
+                {t(api ? 'gateTry.api.unavailableBody' : 'gateTry.unavailableBody', { reason, agent: target })}
+              </TryNote>
+              <ProviderDetail detail={evaluation?.status === 'unavailable' ? evaluation.detail : null} />
+            </>
           ) : consumer.outcome === 'not_applied' ? (
             <TryNote>
               {api && consumer.notAppliedReason === 'unsupported'

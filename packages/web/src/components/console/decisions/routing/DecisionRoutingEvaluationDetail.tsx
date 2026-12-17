@@ -35,7 +35,8 @@ import {
   Message,
   Note,
   Row,
-  Section
+  Section,
+  ProviderDetail
 } from '../EvaluationParts'
 
 export function RoutingOutcomeBadge({
@@ -245,6 +246,7 @@ export function DecisionRoutingEvaluationDetail({
           )}
           <Row label={t('evaluations.columns.targets')} value={targetsText(record, agentNames) ?? '—'} />
           <Row label={tDecisions('evaluations.detail.outcome')} value={<RoutingOutcomeBadge record={record} />} />
+          <ProviderDetail detail={record.detail} />
           <Row
             label={tDecisions('evaluations.detail.model')}
             value={modelLine(record.requestedModel, record.actualModel)}

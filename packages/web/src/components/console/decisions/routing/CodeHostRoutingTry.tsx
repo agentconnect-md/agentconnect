@@ -15,6 +15,7 @@ import { answerRows } from '../DecisionGateTry'
 import { DecisionEvaluationDetail } from '../DecisionEvaluationDetail'
 import { DecisionTryPanel, TryNote, TryRow, type TryResultView, type TryTone } from '../try/DecisionTryPanel'
 import { CodeHostStateFields } from '../try/TryStateFields'
+import { ProviderDetail } from '../EvaluationParts'
 
 const TONE: Record<CodeHostRoutingPreviewResult['consumer']['outcome'], TryTone> = {
   activate: 'positive',
@@ -95,14 +96,17 @@ export function CodeHostRoutingTry({
         ) : (
           <>
             {consumer.outcome === 'unavailable' && (
-              <TryNote>
-                {tc('unavailableBody', {
-                  reason:
-                    evaluation?.status === 'unavailable'
-                      ? tDecisions(`try.failures.${evaluation.reason}`)
-                      : tDecisions('try.failures.provider')
-                })}
-              </TryNote>
+              <>
+                <TryNote>
+                  {tc('unavailableBody', {
+                    reason:
+                      evaluation?.status === 'unavailable'
+                        ? tDecisions(`try.failures.${evaluation.reason}`)
+                        : tDecisions('try.failures.provider')
+                  })}
+                </TryNote>
+                <ProviderDetail detail={evaluation?.status === 'unavailable' ? evaluation.detail : null} />
+              </>
             )}
             {evaluation?.status === 'answered' &&
               answerRows(evaluation.answer, words).map((row) => (

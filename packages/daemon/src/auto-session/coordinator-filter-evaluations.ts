@@ -12,16 +12,23 @@ import {
   type CoordinatorFilterEvaluationsRequest,
   type DecisionEvaluation
 } from '@agentconnect.md/protocol'
-import type { CoordinatorFilterEvaluationRow, LocalStore } from '../store/local-store.js'
+import type { CoordinatorFilterEvaluationRow, LocalStore, StoredUnavailableDetail } from '../store/local-store.js'
 import { clampSessionTitle } from '../messages/hook-message.js'
-import { DecisionEvaluationScopeError, evaluationInputOf, summaryOf } from '../decisions/evaluations.js'
+import {
+  DecisionEvaluationScopeError,
+  evaluationInputOf,
+  storedUnavailableDetail,
+  summaryOf,
+  unavailableDetailBody
+} from '../decisions/evaluations.js'
 import { modelSelectionState } from '../decisions/model-selection.js'
 import { COORDINATOR_FILTER_QUESTION } from './coordinator-filter.js'
 
 type Summary = Omit<DecisionEvaluationRecord, 'seq' | 'title' | 'detailsExpired'>
 // The title rides the summary, so a row still names its message once retention strips the body.
 type StoredSummary = Summary & { title: string | null }
-type Detail = Pick<DecisionEvaluationRecordDetail, 'snapshot' | 'input' | 'fullAnswer' | 'rawRequest' | 'rawResponse'>
+type Detail = Pick<DecisionEvaluationRecordDetail, 'snapshot' | 'input' | 'fullAnswer' | 'rawRequest' | 'rawResponse'> &
+  StoredUnavailableDetail
 
 const RAW_MAX_CHARS = 16 * 1024
 const raw = (text: string | undefined) =>
@@ -89,7 +96,8 @@ export function coordinatorFilterEvaluationRecord(input: {
       input: parsedInput.success ? parsedInput.data : null,
       fullAnswer: answer,
       rawRequest: raw(input.rawRequest),
-      rawResponse: raw(input.rawResponse)
+      rawResponse: raw(input.rawResponse),
+      ...unavailableDetailBody(evaluation)
     }
   }
 }
@@ -115,6 +123,7 @@ export class CoordinatorFilterEvaluationReader {
       const summary = DecisionEvaluationRecord.safeParse({
         title: null,
         ...stored,
+        ...storedUnavailableDetail(detail),
         seq: Number(row.seq),
         detailsExpired: row.detailJson === null
       })

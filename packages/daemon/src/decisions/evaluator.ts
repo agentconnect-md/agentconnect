@@ -169,8 +169,10 @@ export class DecisionEvaluator {
 
   async evaluate(input: DecisionEvaluationInput, cancellation?: AbortSignal): Promise<DecisionEvaluation> {
     const unavailable = (
-      reason: Extract<DecisionEvaluation, { status: 'unavailable' }>['reason']
-    ): DecisionEvaluation => ({ status: 'unavailable', reason })
+      reason: Extract<DecisionEvaluation, { status: 'unavailable' }>['reason'],
+      detail?: string
+    ): DecisionEvaluation => ({ status: 'unavailable', reason, ...(detail ? { detail } : {}) })
+    let hasImages = false
     const now = this.deps.now?.() ?? Date.now()
     // AbortSignal.timeout rejects a fractional delay, and the production clock is sub-millisecond.
     const timeoutMs = Math.floor(
@@ -236,7 +238,6 @@ export class DecisionEvaluator {
       }
       if (this.deps.orgForAgent(agentId) !== orgId) return unavailable('credentials')
       let rawRequest = body
-      let hasImages = false
       if (provider === 'openai' && input.imageInput) {
         const images = await resolveDecisionImages(agentId, input.imageInput, signal, this.deps.downloadImage)
         if (images.length) {
@@ -269,7 +270,8 @@ export class DecisionEvaluator {
       this.shutdown.signal.throwIfAborted()
       cancellation?.throwIfAborted()
       if (signal.aborted) return unavailable('timeout')
-      if (error instanceof DecisionProviderError) return unavailable(error.reason)
+      // An image request drops the provider's message with its body: either can echo image payloads.
+      if (error instanceof DecisionProviderError) return unavailable(error.reason, hasImages ? undefined : error.detail)
       if (error instanceof KeyServerError) return unavailable(error.code === 'unavailable' ? 'provider' : 'credentials')
       return unavailable('provider')
     } finally {

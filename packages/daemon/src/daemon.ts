@@ -44,6 +44,7 @@ import {
   DECISION_MODEL_SESSION_FILTER_V1_FEATURE,
   DECISION_ROUTING_EVALUATIONS_V1_FEATURE,
   DECISION_EVALUATION_RAW_V1_FEATURE,
+  DECISION_UNAVAILABLE_DETAIL_V1_FEATURE,
   DECISION_EVALUATION_STEPS_V1_FEATURE,
   DECISION_PREVIEW_V1_FEATURE,
   DECISION_PREVIEW_RAW_V1_FEATURE,
@@ -1131,7 +1132,7 @@ import {
 } from './session-admission.js'
 import { outOfCredits, turnFailureCodeWithRefusal, turnFailureNotice } from './daemon/turn-failure-notice.js'
 import { DecisionEvaluator, type DecisionEvaluationInput } from './decisions/evaluator.js'
-import { DecisionEvaluationReader } from './decisions/evaluations.js'
+import { DecisionEvaluationReader, unavailableDetailBody } from './decisions/evaluations.js'
 import { DecisionModelEvaluationReader } from './decisions/model-evaluations.js'
 import { DecisionApiGateEvaluationReader, apiGateEvaluationRecord } from './decisions/api-gate-evaluations.js'
 import { backgroundConversationText, intakeEvidenceText, routeSelectionEvidence } from './decisions/evidence.js'
@@ -11152,6 +11153,7 @@ export class Daemon {
       DECISION_ROUTING_EVALUATIONS_V1_FEATURE,
       DECISION_EVALUATION_RAW_V1_FEATURE,
       DECISION_EVALUATION_STEPS_V1_FEATURE,
+      DECISION_UNAVAILABLE_DETAIL_V1_FEATURE,
       DECISION_TRIGGER_V1_FEATURE,
       // This daemon evaluates routed conversations it hosts and admits routed forwards without evaluating.
       DECISION_ROUTING_V1_FEATURE,
@@ -25944,7 +25946,8 @@ export class Daemon {
           chain: evidence?.chain,
           ...(evidence?.steps ? { steps: evidence.steps } : {}),
           rawRequest: raw(evidence?.rawRequest ?? null),
-          rawResponse: raw(evidence?.rawResponse ?? null)
+          rawResponse: raw(evidence?.rawResponse ?? null),
+          ...unavailableDetailBody(result)
         },
         record.at
       )

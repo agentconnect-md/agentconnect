@@ -79,6 +79,24 @@ describe('Decision image inputs', () => {
     expect(rawResponse.mock.calls[0]![0]).not.toContain(png.toString('base64'))
   })
 
+  it('drops a rejection message with its body, since either can echo image payloads', async () => {
+    const { evaluator, fetcher } = setup()
+    const rejection = () => Response.json({ error: { message: 'Model example-1 does not exist' } }, { status: 400 })
+    fetcher.mockResolvedValueOnce(rejection())
+    const rawResponse = vi.fn()
+    expect(await evaluator.evaluate({ ...input([image()]), onRawResponse: rawResponse })).toEqual({
+      status: 'unavailable',
+      reason: 'unknown_model'
+    })
+    expect(rawResponse).not.toHaveBeenCalled()
+    fetcher.mockResolvedValueOnce(rejection())
+    expect(await evaluator.evaluate(input([]))).toEqual({
+      status: 'unavailable',
+      reason: 'unknown_model',
+      detail: 'Model example-1 does not exist'
+    })
+  })
+
   it('uses the owning integration for private downloads and reuses bytes for later chain steps', async () => {
     const { evaluator, download, fetcher } = setup()
     const attachment = image({ inlineData: undefined, sourceUrl: 'https://private.example.test/image' })

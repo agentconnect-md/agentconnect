@@ -10,7 +10,7 @@ import {
 } from '@agentconnect.md/protocol'
 import { displayNamesPerScope, type LocalStore, type DecisionModelEvaluationRow } from '../store/local-store.js'
 import { dropStepRaw } from './chain-steps.js'
-import { DecisionEvaluationScopeError } from './evaluations.js'
+import { DecisionEvaluationScopeError, storedUnavailableDetail } from './evaluations.js'
 import { mentionedUserIds, substituteUserMentions } from '../slack/mentions.js'
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
@@ -32,6 +32,7 @@ export class DecisionModelEvaluationReader {
       const value = DecisionModelEvaluationRecord.safeParse({
         title: null,
         ...JSON.parse(row.summaryJson),
+        ...storedUnavailableDetail(row.detailJson === null ? null : JSON.parse(row.detailJson)),
         seq: Number(row.seq),
         detailsExpired: row.detailJson === null
       })

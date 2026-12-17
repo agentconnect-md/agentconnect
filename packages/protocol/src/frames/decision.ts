@@ -35,6 +35,8 @@ export const DECISION_ROUTING_EVALUATIONS_V1_FEATURE = 'decision-routing-evaluat
 export const DECISION_EVALUATION_RAW_V1_FEATURE = 'decision-evaluation-raw-v1'
 // The peer returns each reached chain step's frozen question and provider bodies when a detail request sets includeSteps.
 export const DECISION_EVALUATION_STEPS_V1_FEATURE = 'decision-evaluation-steps-v1'
+// The peer returns an unavailable evaluation's `detail` and the `unknown_model` reason when a request sets unavailableDetail.
+export const DECISION_UNAVAILABLE_DETAIL_V1_FEATURE = 'decision-unavailable-detail-v1'
 // The peer hosts code-host hook routing (rd/msg hook `routing`, AgentSpec.hookRoutings) and reads its lanes, or the relay forwards to one.
 export const HOOK_DECISION_ROUTING_V1_FEATURE = 'hook-decision-routing-v1'
 // The peer also routes GitLab and Gitea hooks: their routed rules and hookRoutings projections go only to such a peer.
@@ -110,7 +112,9 @@ export const DecisionPreviewRequest = z
     state: z.record(z.string(), z.unknown()),
     budgetMs: z.number().int().min(1).max(5000).optional(),
     // Sent only to a decision-preview-raw-v1 peer; an older strict one would reject it.
-    raw: z.literal(true).optional()
+    raw: z.literal(true).optional(),
+    // Sent only to a decision-unavailable-detail-v1 peer; without it the reply stays in the older shape.
+    unavailableDetail: z.literal(true).optional()
   })
   .refine((input) => new TextEncoder().encode(JSON.stringify(input)).byteLength <= 32 * 1024, {
     message: 'The preview must fit within 32 KiB.'
@@ -136,7 +140,8 @@ export const DecisionEvaluationsRequest = z.strictObject({
   ...EvaluationLane,
   decisionId: z.string().uuid().optional(),
   cursor: z.number().int().positive().optional(),
-  limit: z.number().int().min(1).max(50).default(20)
+  limit: z.number().int().min(1).max(50).default(20),
+  unavailableDetail: z.literal(true).optional()
 })
 export type DecisionEvaluationsRequest = z.infer<typeof DecisionEvaluationsRequest>
 export type DecisionEvaluationsRequestInput = z.input<typeof DecisionEvaluationsRequest>
@@ -159,7 +164,8 @@ export const DecisionEvaluationRequest = z.strictObject({
   ...EvaluationLane,
   seq: z.number().int().nonnegative(),
   includeRaw: z.literal(true).optional(),
-  includeSteps: z.literal(true).optional()
+  includeSteps: z.literal(true).optional(),
+  unavailableDetail: z.literal(true).optional()
 })
 export type DecisionEvaluationRequest = z.infer<typeof DecisionEvaluationRequest>
 export const DecisionEvaluationReply = z
@@ -177,7 +183,8 @@ export const DecisionModelEvaluationsRequest = z.strictObject({
   sessionId: z.string().min(1).max(128).optional(),
   decisionId: z.string().uuid().optional(),
   cursor: z.number().int().positive().optional(),
-  limit: z.number().int().min(1).max(50).default(20)
+  limit: z.number().int().min(1).max(50).default(20),
+  unavailableDetail: z.literal(true).optional()
 })
 export type DecisionModelEvaluationsRequest = z.infer<typeof DecisionModelEvaluationsRequest>
 export type DecisionModelEvaluationsRequestInput = z.input<typeof DecisionModelEvaluationsRequest>
@@ -189,7 +196,8 @@ export type DecisionModelEvaluationsReply = z.infer<typeof DecisionModelEvaluati
 export const DecisionModelEvaluationRequest = z.strictObject({
   agentId: z.string().uuid(),
   seq: z.number().int().positive(),
-  includeSteps: z.literal(true).optional()
+  includeSteps: z.literal(true).optional(),
+  unavailableDetail: z.literal(true).optional()
 })
 export type DecisionModelEvaluationRequest = z.infer<typeof DecisionModelEvaluationRequest>
 export const DecisionModelEvaluationReply = z
@@ -209,7 +217,8 @@ export const COORDINATOR_FILTER_DECISION_ID = 'coordinator-filter'
 export const CoordinatorFilterEvaluationsRequest = z.strictObject({
   agentId: z.string().uuid(),
   cursor: z.number().int().positive().optional(),
-  limit: z.number().int().min(1).max(50).default(20)
+  limit: z.number().int().min(1).max(50).default(20),
+  unavailableDetail: z.literal(true).optional()
 })
 export type CoordinatorFilterEvaluationsRequest = z.infer<typeof CoordinatorFilterEvaluationsRequest>
 export type CoordinatorFilterEvaluationsRequestInput = z.input<typeof CoordinatorFilterEvaluationsRequest>
@@ -220,7 +229,8 @@ export const CoordinatorFilterEvaluationsReply = DecisionEvaluationRecordPage.re
 export type CoordinatorFilterEvaluationsReply = z.infer<typeof CoordinatorFilterEvaluationsReply>
 export const CoordinatorFilterEvaluationRequest = z.strictObject({
   agentId: z.string().uuid(),
-  seq: z.number().int().positive()
+  seq: z.number().int().positive(),
+  unavailableDetail: z.literal(true).optional()
 })
 export type CoordinatorFilterEvaluationRequest = z.infer<typeof CoordinatorFilterEvaluationRequest>
 export const CoordinatorFilterEvaluationReply = z
@@ -241,7 +251,8 @@ export const DecisionRoutingEvaluationsRequest = z.strictObject({
   channels: z.array(z.string().min(1).max(512)).min(1).max(100),
   decisionId: z.string().uuid().optional(),
   cursor: z.number().int().positive().optional(),
-  limit: z.number().int().min(1).max(50).default(20)
+  limit: z.number().int().min(1).max(50).default(20),
+  unavailableDetail: z.literal(true).optional()
 })
 export type DecisionRoutingEvaluationsRequest = z.infer<typeof DecisionRoutingEvaluationsRequest>
 export type DecisionRoutingEvaluationsRequestInput = z.input<typeof DecisionRoutingEvaluationsRequest>
@@ -257,7 +268,8 @@ export const DecisionRoutingEvaluationRequest = z.strictObject({
   channel: z.string().min(1).max(512),
   seq: z.number().int().nonnegative(),
   includeRaw: z.literal(true).optional(),
-  includeSteps: z.literal(true).optional()
+  includeSteps: z.literal(true).optional(),
+  unavailableDetail: z.literal(true).optional()
 })
 export type DecisionRoutingEvaluationRequest = z.infer<typeof DecisionRoutingEvaluationRequest>
 export const DecisionRoutingEvaluationReply = z

@@ -503,7 +503,11 @@ export class DecisionGate {
         await settle('unavailable', {
           reason: evaluation.reason,
           usage: decisionChainUsage(trace),
-          answerJson: JSON.stringify({ ...chain, ...bodies.fields() })
+          answerJson: JSON.stringify({
+            ...chain,
+            ...(evaluation.detail ? { detail: evaluation.detail } : {}),
+            ...bodies.fields()
+          })
         })
         return
       }

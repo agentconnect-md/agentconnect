@@ -23,6 +23,7 @@ describe('Recent evaluations projections', () => {
   it('maps stored reasons to message keys', () => {
     expect(cancelReasonKey('stop')).toBe('stop')
     expect(cancelReasonKey('timeout')).toBe('timeout')
+    expect(cancelReasonKey('unknown_model')).toBe('unknown_model')
     expect(cancelReasonKey('admission:queue_full')).toBe('admission')
     expect(cancelReasonKey('something_new')).toBe('other')
     expect(cancelReasonKey(null)).toBeNull()

@@ -504,6 +504,9 @@ export const DecisionAnswer = z.discriminatedUnion('type', [
 ])
 export type DecisionAnswer = z.infer<typeof DecisionAnswer>
 
+export const DECISION_UNAVAILABLE_DETAIL_MAX_CHARS = 300
+export const DecisionUnavailableDetail = z.string().min(1).max(DECISION_UNAVAILABLE_DETAIL_MAX_CHARS)
+
 export const DecisionEvaluation = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('answered'),
@@ -513,10 +516,43 @@ export const DecisionEvaluation = z.discriminatedUnion('status', [
   }),
   z.strictObject({
     status: z.literal('unavailable'),
-    reason: z.enum(['timeout', 'capacity', 'credentials', 'provider', 'invalid_response', 'unsupported_input'])
+    reason: z.enum([
+      'timeout',
+      'capacity',
+      'credentials',
+      'provider',
+      'invalid_response',
+      'unsupported_input',
+      'unknown_model'
+    ]),
+    // The provider's own rejection message; sent only to a decision-unavailable-detail-v1 peer.
+    detail: DecisionUnavailableDetail.optional()
   })
 ])
 export type DecisionEvaluation = z.infer<typeof DecisionEvaluation>
+
+const legacyReason = <T extends string | null>(reason: T): T | 'unsupported_input' =>
+  reason === 'unknown_model' ? 'unsupported_input' : reason
+
+/** An evaluation as a peer without decision-unavailable-detail-v1 parses it: no detail, an unknown model as unsupported input. */
+export function legacyDecisionEvaluation(evaluation: DecisionEvaluation): DecisionEvaluation {
+  if (evaluation.status !== 'unavailable') return evaluation
+  return { status: 'unavailable', reason: legacyReason(evaluation.reason) }
+}
+
+/** A Recent evaluations record, and its chain, as a peer without decision-unavailable-detail-v1 parses it. */
+export function legacyEvaluationRecord<
+  T extends { reason: string | null; detail?: string | null; chain?: Array<{ evaluation: DecisionEvaluation }> }
+>(record: T): T {
+  const { detail: _detail, ...rest } = record
+  return {
+    ...rest,
+    reason: legacyReason(record.reason),
+    ...(record.chain
+      ? { chain: record.chain.map((step) => ({ ...step, evaluation: legacyDecisionEvaluation(step.evaluation) })) }
+      : {})
+  } as T
+}
 
 export const DecisionChainTrace = z
   .array(
@@ -776,6 +812,8 @@ export const DecisionEvaluationRecord = z.strictObject({
   decisionId: Id,
   outcome: DecisionEvaluationOutcome,
   reason: z.string().max(128).nullable(),
+  // The provider's rejection message behind an unavailable reason; only a decision-unavailable-detail-v1 peer sends it.
+  detail: DecisionUnavailableDetail.optional(),
   answer: DecisionAnswerSummary.nullable(),
   matchedKeys: z.array(Key).max(32),
   latencyMs: z.number().int().nonnegative().nullable(),
@@ -832,6 +870,8 @@ export const DecisionModelEvaluationRecord = z.strictObject({
   decisionId: Id,
   outcome: z.enum(['selected', 'fallback']),
   reason: z.string().max(128).nullable(),
+  // The provider's rejection message behind an unavailable reason; only a decision-unavailable-detail-v1 peer sends it.
+  detail: DecisionUnavailableDetail.optional(),
   target: DecisionRuntimeTarget,
   answer: DecisionAnswerSummary.nullable(),
   requestedModel: z.string().max(128).nullable(),
@@ -911,6 +951,8 @@ export const DecisionRoutingEvaluationRecord = z.strictObject({
   decisionId: Id,
   outcome: DecisionRoutingEvaluationOutcome,
   reason: z.string().max(128).nullable(),
+  // The provider's rejection message behind an unavailable reason; only a decision-unavailable-detail-v1 peer sends it.
+  detail: DecisionUnavailableDetail.optional(),
   evaluated: z.boolean(),
   answer: DecisionAnswerSummary.nullable(),
   matchedKeys: z.array(Key).max(32),

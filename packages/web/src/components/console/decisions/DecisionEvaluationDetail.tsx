@@ -27,7 +27,8 @@ import {
   Message,
   Note,
   Row,
-  Section
+  Section,
+  ProviderDetail
 } from './EvaluationParts'
 
 export function OutcomeBadge({ record }: { record: Pick<DecisionEvaluationRecord, 'outcome' | 'reason'> }) {
@@ -119,6 +120,7 @@ export function DecisionEvaluationDetail({
             value={record.matchedKeys.length ? record.matchedKeys.join(', ') : '—'}
           />
           <Row label={t('evaluations.detail.outcome')} value={<OutcomeBadge record={record} />} />
+          <ProviderDetail detail={record.detail} />
           <Row
             label={t('evaluations.detail.triggerWhen')}
             value={

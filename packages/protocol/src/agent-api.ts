@@ -68,7 +68,8 @@ export const ApiGateEvaluationsRequest = z.strictObject({
   ...ApiGateLane,
   decisionId: z.string().uuid().optional(),
   cursor: z.number().int().positive().optional(),
-  limit: z.number().int().min(1).max(50).default(20)
+  limit: z.number().int().min(1).max(50).default(20),
+  unavailableDetail: z.literal(true).optional()
 })
 export type ApiGateEvaluationsRequest = z.infer<typeof ApiGateEvaluationsRequest>
 export type ApiGateEvaluationsRequestInput = z.input<typeof ApiGateEvaluationsRequest>
@@ -80,7 +81,8 @@ export type ApiGateEvaluationsReply = z.infer<typeof ApiGateEvaluationsReply>
 export const ApiGateEvaluationRequest = z.strictObject({
   ...ApiGateLane,
   seq: z.number().int().positive(),
-  includeSteps: z.literal(true).optional()
+  includeSteps: z.literal(true).optional(),
+  unavailableDetail: z.literal(true).optional()
 })
 export type ApiGateEvaluationRequest = z.infer<typeof ApiGateEvaluationRequest>
 export const ApiGateEvaluationReply = z

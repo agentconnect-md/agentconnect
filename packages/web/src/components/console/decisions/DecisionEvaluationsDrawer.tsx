@@ -159,6 +159,7 @@ export function DecisionEvaluationsDrawer({
                   answer={answer && record.matchedKeys.length ? `${answer} → ${record.matchedKeys.join(', ')}` : answer}
                   outcome={t(`evaluations.outcomes.${record.outcome}`)}
                   badge={<OutcomeBadge record={record} />}
+                  detail={record.detail}
                   meta={
                     <span className="truncate">
                       {decisionName(record.decisionId)} · {record.actualModel ?? record.requestedModel}

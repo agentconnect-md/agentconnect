@@ -3,6 +3,7 @@ import {
   DECISION_EVALUATION_DETAIL_MAX_BYTES,
   DECISION_RAW_JSON_MAX_CHARS,
   DECISION_LIST_MAX_BYTES,
+  DecisionUnavailableDetail,
   DecisionAnswer,
   decisionAnswerSummary,
   DecisionChainTrace,
@@ -15,6 +16,7 @@ import {
   SharedBotDecisionRouting,
   routingEvaluationOutcome,
   type DecisionChainDetail,
+  type DecisionEvaluation,
   type DecisionRawJson,
   type DecisionRoutingEvaluationRecordDetail,
   type DecisionRoutingEvaluationReply,
@@ -29,7 +31,12 @@ import {
   type DecisionEvaluationsReply,
   type DecisionEvaluationsRequest
 } from '@agentconnect.md/protocol'
-import { transcriptChannelKey, type DecisionVerdictRow, type LocalStore } from '../store/local-store.js'
+import {
+  transcriptChannelKey,
+  type DecisionVerdictRow,
+  type LocalStore,
+  type StoredUnavailableDetail
+} from '../store/local-store.js'
 import { chainStepDetails, dropStepRaw } from './chain-steps.js'
 import { routerSubject } from './router.js'
 import { hookRouterSubject } from '../codehost/hook-routing.js'
@@ -132,6 +139,24 @@ function titleOf(input: Record<string, unknown> | undefined, names: Names): stri
   return line ? clampSessionTitle(substituteUserMentions(line, names)) : null
 }
 
+// The provider's rejection message an unavailable verdict kept with its answer; gone once retention strips the bodies.
+function unavailableDetailOf(row: DecisionVerdictRow): { detail?: string } {
+  if (row.disposition !== 'unavailable') return {}
+  const detail = DecisionUnavailableDetail.safeParse(record(parseJson(row.answerJson))?.detail)
+  return detail.success ? { detail: detail.data } : {}
+}
+
+/** What an evaluation's expiring payload keeps of the provider's rejection message. */
+export function unavailableDetailBody(evaluation: DecisionEvaluation | null | undefined): StoredUnavailableDetail {
+  return evaluation?.status === 'unavailable' && evaluation.detail ? { unavailableDetail: evaluation.detail } : {}
+}
+
+/** The list and detail rows' `detail`, read from the expiring payload while it is still there. */
+export function storedUnavailableDetail(payload: unknown): { detail?: string } {
+  const detail = DecisionUnavailableDetail.safeParse(record(payload)?.unavailableDetail)
+  return detail.success ? { detail: detail.data } : {}
+}
+
 function summaryRow(row: VerdictRow, names: Names = new Map()): DecisionEvaluationRecord {
   const { answer, matchedKeys } = answerOf(row)
   const input = record(parseJson(row.inputJson))
@@ -146,6 +171,7 @@ function summaryRow(row: VerdictRow, names: Names = new Map()): DecisionEvaluati
     decisionId: row.decisionId,
     outcome: outcomeOf(row),
     reason: clip(row.unavailableReason ?? row.cancelReason ?? hookRouteReasonOf(row), 128),
+    ...unavailableDetailOf(row),
     answer: answer ? summaryOf(answer) : null,
     matchedKeys,
     latencyMs: count(row.latencyMs),
@@ -254,6 +280,7 @@ function routerSummaryRow(row: VerdictRow, names: Names = new Map()): DecisionRo
       cancelReason: row.cancelReason
     }),
     reason: base.reason,
+    ...(base.detail ? { detail: base.detail } : {}),
     evaluated: stored?.evaluated !== false,
     answer: base.answer,
     matchedKeys: base.matchedKeys,
