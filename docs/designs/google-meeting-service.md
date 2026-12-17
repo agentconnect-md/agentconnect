@@ -674,7 +674,8 @@ call is the gateway's rule, and the bot records and transcribes to the end.
   artifact an agent publishes. The Control Plane keeps no meeting record, so it cannot check
   that the file came from a meeting. What it checks is that the organization has the
   integration on, that the file's type is audio (video too in phase 2), and that the revision
-  also holds a document. As there, the file still counts as one of the
+  also holds a document. A revision may hold several such files, one per audio part of a
+  meeting whose browser was restarted (§5.5), where the notes' rule allowed one. As there, the file still counts as one of the
   revision's files and toward the organization's total, and the deployment's transfer cap still
   bounds it.
 - **In the artifact's document a recording is only a link.** The document names the stored
@@ -1692,9 +1693,9 @@ without the email integration has no such entry.
 - **One limit.** A full pool answers `busy`.
 - **Turning it off.** Turning the integration off for an organization or an agent refuses new
   joins: `joinMeeting` is no longer offered. A meeting already in progress is not ended; it runs
-  to its end by its own leave rules. The session that started it keeps `leaveMeeting` and the
-  read tools, `getMeeting`, `readTranscript`, `getRecording` and `sendChat`, for meetings that
-  already exist, so it can still stop the bot, read what was recorded and post in the call's chat (§8.1). Turning
+  to its end by its own leave rules. The session that started it keeps `leaveMeeting`,
+  `sendChat` and the read tools, `getMeeting`, `readTranscript` and `getRecording`, for meetings
+  that already exist, so it can still stop the bot, read what was recorded and post in the call's chat (§8.1). Turning
   `MEETINGS_ENABLED` off for the deployment removes every tool; there, and as a backstop
   anywhere, an operator ends a meeting with `agentconnect-meeting-service meetings end`.
 - **Deleting an organization or an agent.** Nothing is propagated to the service. No new join
