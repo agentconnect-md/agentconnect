@@ -367,6 +367,21 @@ describe('a rejoin and the joining line (§5.5, §6)', () => {
     expect(h.states().at(-1)).toBe('ended:max_duration')
   })
 
+  it('never leaves alone on a stale count while a fresh panel read is pending', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    join.people = { count: 1, names: ['AgentConnect Notetaker'] }
+    await h.advance(115_000, 5000)
+    let answer: (read: typeof join.people) => void = () => undefined
+    join.participants = () => new Promise((resolve) => (answer = resolve))
+    await h.advance(30_000, 5000)
+    expect(join.leaves).toBe(0)
+    answer({ count: 3, names: ['Ada', 'Grace', 'AgentConnect Notetaker'] })
+    await flush()
+    expect(join.leaves).toBe(0)
+    expect(h.states().at(-1)).toBe('in_call')
+  })
+
   it('leaves for silence even while the page read never returns', async () => {
     const h = slotHarness()
     const join = await inCall(h)

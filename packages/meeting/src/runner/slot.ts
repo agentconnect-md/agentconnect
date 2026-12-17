@@ -334,14 +334,14 @@ export class SlotRunner {
     attempt.rulesTimer = this.clock.setTimeout(() => {
       attempt.rulesTimer = undefined
       if (this.current !== attempt || attempt.leave || attempt.crash || attempt.done) return
-      if (this.applyRules(attempt)) return
+      if (this.applyRules(attempt, false)) return
       this.checkLater(attempt)
     }, RULES_MS)
   }
 
-  // Leaves when a rule says so; true when it did.
-  private applyRules(attempt: Attempt): boolean {
-    const why = attempt.rules?.check(this.clock.now())
+  // Leaves when a rule says so; true when it did. `alone` waits for a fresh panel read, so a stale count never ends a call.
+  private applyRules(attempt: Attempt, alone: boolean): boolean {
+    const why = attempt.rules?.check(this.clock.now(), alone)
     if (why) this.leave(attempt, why)
     return !!why
   }
@@ -383,7 +383,7 @@ export class SlotRunner {
       participants: read.names,
       levelDb
     })
-    if (this.applyRules(attempt)) return
+    if (this.applyRules(attempt, true)) return
     this.observeLater(attempt)
   }
 
