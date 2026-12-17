@@ -393,6 +393,12 @@ The artifact content domain, refused unless it is a bare lower-case DNS name (th
 {{- printf "%s-meeting-pool" (include "agentconnect.fullname" .) -}}
 {{- end -}}
 
+{{/* MEETING_PUBLIC_URL, the origin daemons and agents reach: `publicUrl`, else https://<host>; empty when neither is set. */}}
+{{- define "agentconnect.meetingPublicUrl" -}}
+{{- $ms := .Values.meetingService -}}
+{{- $ms.publicUrl | default (ternary (printf "https://%s" $ms.host) "" (not (empty $ms.host))) | trimSuffix "/" -}}
+{{- end -}}
+
 {{/* The HTTPS origin browsers reach the IdP at: the value, else its Service's in-cluster name. */}}
 {{- define "agentconnect.meetingIdpUrl" -}}
 {{- .Values.meetingService.idp.url | default (printf "https://%s-meeting-idp.%s.svc.%s" (include "agentconnect.fullname" .) .Release.Namespace .Values.meetingService.clusterDomain) | trimSuffix "/" -}}

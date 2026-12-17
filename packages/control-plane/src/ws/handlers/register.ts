@@ -87,7 +87,8 @@ import {
   ORG_HISTORY_RECLAIM_FEATURE,
   SESSION_PURGE_FEATURE,
   SESSION_VISIBILITY_FEATURE,
-  DAEMON_LIFECYCLE_BEGIN_FEATURE
+  DAEMON_LIFECYCLE_BEGIN_FEATURE,
+  MEETING_SERVICE_FEATURE
 } from '@agentconnect.md/protocol'
 import { COMPUTER_BROWSER_FEATURE } from '@agentconnect.md/protocol/computer-browser'
 import {
@@ -304,6 +305,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       ...(deps.followUpWatch ? [FOLLOW_UP_WATCH_FEATURE] : []),
       // meeting-notetaker.md §8.1: this CP ships agents' Meetings and grants meeting tokens; a daemon offers no meeting tool without it.
       ...(deps.meetingsEnabled === true ? [MEETINGS_FEATURE] : []),
+      // google-meeting-service.md §9.1: this CP signs meeting service tokens and relays the service's events.
+      ...(deps.meetingGrants ? [MEETING_SERVICE_FEATURE] : []),
       // …and files meeting notes in Notes (§6), with the call's recording, which need the artifact store.
       ...(deps.meetingsEnabled === true && deps.artifacts
         ? [NOTES_MEETING_FEATURE, NOTES_MEETING_ATTENDEES_FEATURE, NOTES_MEETING_RECORDING_FEATURE]

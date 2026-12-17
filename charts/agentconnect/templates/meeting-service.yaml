@@ -4,7 +4,7 @@
 {{- $pool := $ms.pool }}
 {{- if not .Values.daemonPool.enabled }}{{ fail "meetingService.enabled needs daemonPool.enabled: meeting pods are sandboxes in the agents namespace" }}{{ end }}
 {{- if ne .Values.features.meetings true }}{{ fail "meetingService.enabled needs features.meetings: the service is the meetings feature's back end" }}{{ end }}
-{{- $publicUrl := $ms.publicUrl | default (ternary (printf "https://%s" $ms.host) "" (not (empty $ms.host))) | trimSuffix "/" }}
+{{- $publicUrl := include "agentconnect.meetingPublicUrl" . }}
 {{- $_ := required "meetingService.publicUrl or meetingService.host is required: MEETING_PUBLIC_URL is the origin daemons and agents reach" $publicUrl }}
 {{- $s3Endpoint := required "meetingService.s3.endpoint is required: recordings live in the deployment's object store" $ms.s3.endpoint }}
 {{- $s3Bucket := required "meetingService.s3.bucket is required: recordings live in the deployment's object store" $ms.s3.bucket }}

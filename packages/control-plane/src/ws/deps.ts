@@ -82,6 +82,7 @@ import type { DutyLeaseService } from '../orchestrator/dutyLease.js'
 import type { ComputerLeaseService } from '../registry/computerLeaseService.js'
 import type { ComputerPool } from '../registry/computerPool.js'
 import type { ComputerChannelGrants } from '../registry/computerChannelGrants.js'
+import type { MeetingGrants } from '../meeting-service/grants.js'
 import type { AgentId, BotId, DaemonId } from '../domain/ids.js'
 import type { WebchatRemoteMcpService } from '../registry/webchatRemoteMcpService.js'
 import type { SlackSessionAccessService } from '../http/slack-session-access.js'
@@ -248,6 +249,8 @@ export interface DaemonWsDeps {
   computerLeases?: Pick<ComputerLeaseService, 'acquire' | 'release' | 'sessionEnded' | 'daemonHeartbeat'>
   /** Per-session data-plane tokens for a desktop daemon's `/mcp` (computer-use.md §3.7); absent in tests that do not exercise them. */
   computerChannelGrants?: Pick<ComputerChannelGrants, 'grant'>
+  /** Meeting service tokens (google-meeting-service.md §9.1); present only when the service is configured and MEETINGS_ENABLED is on. */
+  meetingGrants?: Pick<MeetingGrants, 'grant'>
   /** Managed computers in the Kubernetes pool (computer-use.md §15.1); absent when the deployment runs no pool. */
   computerPool?: Pick<ComputerPool, 'acquire'>
   /** The set a connection may claim duties within (daemon-groups.md §3), re-read once registered; the executor requests also read the set's switch and members. */

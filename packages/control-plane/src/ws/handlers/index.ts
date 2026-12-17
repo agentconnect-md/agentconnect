@@ -53,6 +53,7 @@ import { handleAgentExists } from './agent-exists.js'
 import { handleComputerLeaseAcquire, handleComputerLeaseRelease } from './computer-lease.js'
 import { handleComputerPoolAcquire } from './computer-pool.js'
 import { handleComputerChannelGrant } from './computer-channel.js'
+import { handleMeetingGrant } from './meeting-grant.js'
 import { handleHookReport } from './hook-report.js'
 import { handleChannelAgents } from './channel-agents.js'
 import { handleChildSessionStatus } from './child-session-status.js'
@@ -155,6 +156,7 @@ export class FrameRouter {
       'computer-lease/acquire': handleComputerLeaseAcquire,
       'computer-lease/release': handleComputerLeaseRelease,
       'computer-channel/grant': handleComputerChannelGrant,
+      'meeting/grant': handleMeetingGrant,
       'computer-pool/acquire': handleComputerPoolAcquire,
       'hook/report': handleHookReport,
       'hook/preparing': handleHookPreparing,

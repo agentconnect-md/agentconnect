@@ -3,6 +3,7 @@
 {{- $transferSecret := and $sourceCache.enabled (eq $sourceCacheCredentials.source "secret") }}
 {{- $transferIdentity := and $sourceCache.enabled (eq $sourceCacheCredentials.source "serviceAccount") (($sourceCacheCredentials.serviceAccount | default dict).roleArn) }}
 {{- $keyServer := and .Values.daemonPool.enabled .Values.daemonPool.keyServer.url }}
+{{- $meetingService := .Values.meetingService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -265,6 +266,30 @@ spec:
             # The meeting notetaker (meeting-notetaker.md §8.1); off unless features.meetings turns it on with the console flag.
             - name: MEETINGS_ENABLED
               value: {{ ternary "true" "false" (eq .Values.features.meetings true) | quote }}
+            {{- if $meetingService }}
+            {{- range list "MEETING_SERVICE_URL" "MEETING_SERVICE_TOKEN_KEY_FILE" "MEETING_SERVICE_TOKEN_FILE" "MEETING_SERVICE_SERVICE_ACCOUNT" }}
+            {{- if hasKey $.Values.controlPlane.extraEnv . }}
+            {{- fail (printf "controlPlane.extraEnv.%s collides with the chart-owned meetingService values" .) }}
+            {{- end }}
+            {{- end }}
+            # The meeting service (google-meeting-service.md §9.1, §9.3): the origin handed to daemons and the key that signs their tokens.
+            - name: MEETING_SERVICE_URL
+              value: {{ include "agentconnect.meetingPublicUrl" . | quote }}
+            - name: MEETING_SERVICE_TOKEN_KEY_FILE
+              value: /var/run/ac-meeting-service/token-key
+            {{- if .Values.meetingService.controlPlane.tokenSecretKey }}
+            # The scheduler presents the shared secret on the event relay route.
+            - name: MEETING_SERVICE_TOKEN_FILE
+              value: /var/run/ac-meeting-service/service-token
+            {{- else }}
+            {{- if ne .Values.meetingService.controlPlane.tokenAudience "ac-control-plane" }}
+            {{- fail "meetingService.controlPlane.tokenAudience must be ac-control-plane: the Control Plane's TokenReview accepts no other audience" }}
+            {{- end }}
+            # The scheduler presents its projected token on the event relay route, reviewed here by TokenReview.
+            - name: MEETING_SERVICE_SERVICE_ACCOUNT
+              value: {{ printf "%s-meeting-scheduler" (include "agentconnect.fullname" .) | quote }}
+            {{- end }}
+            {{- end }}
             {{- if hasKey $.Values.controlPlane.extraEnv "AC_COMPUTER_PLAN" }}
             {{- fail "controlPlane.extraEnv.AC_COMPUTER_PLAN collides with the chart-owned computerPlan values" }}
             {{- end }}
@@ -442,7 +467,7 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 5"]
           resources:
             {{- toYaml .Values.controlPlane.resources | nindent 12 }}
-          {{- if or $transferSecret $transferIdentity $keyServer }}
+          {{- if or $transferSecret $transferIdentity $keyServer $meetingService }}
           volumeMounts:
             {{- if $transferSecret }}
             - name: source-cache-credentials
@@ -464,8 +489,13 @@ spec:
               readOnly: true
             {{- end }}
             {{- end }}
+            {{- if $meetingService }}
+            - name: meeting-service
+              mountPath: /var/run/ac-meeting-service
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if or $transferSecret $transferIdentity $keyServer }}
+      {{- if or $transferSecret $transferIdentity $keyServer $meetingService }}
       volumes:
         {{- if $transferSecret }}
         # No items: an optional session-token key need not exist in the Secret.
@@ -500,6 +530,20 @@ spec:
           secret:
             secretName: {{ .Values.daemonPool.keyServer.caSecret }}
         {{- end }}
+        {{- end }}
+        {{- if $meetingService }}
+        # From the meeting service's own Secret: the session token key it verifies with, and the shared secret when one is used.
+        - name: meeting-service
+          secret:
+            secretName: {{ .Values.meetingService.secrets.existingSecret }}
+            defaultMode: 0400
+            items:
+              - key: {{ .Values.meetingService.secrets.tokenKeyKey }}
+                path: token-key
+              {{- with .Values.meetingService.controlPlane.tokenSecretKey }}
+              - key: {{ . }}
+                path: service-token
+              {{- end }}
         {{- end }}
       {{- end }}
 ---

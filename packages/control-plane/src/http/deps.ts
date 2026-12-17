@@ -166,6 +166,7 @@ import type { ConnectorsClient } from '../connectors/client.js'
 import type { SessionAccessPlugin } from './session-access-plugin.js'
 import type { RuntimeConfigRouteDeps } from './routes/runtime-config.js'
 import type { ProviderKeyProvider } from '@agentconnect.md/protocol'
+import type { MeetingEventRelay } from '../meeting-service/event-relay.js'
 
 export interface HttpServerConfig extends HumanAuthConfig {
   AHP_MODE?: 'off' | 'shadow' | 'on'
@@ -226,6 +227,8 @@ export interface HttpServerConfig extends HumanAuthConfig {
   SESSION_POLICY_TOKEN?: string
   /** ServiceAccount the session-policy writer presents on that route; unset ⇒ the protocol default. */
   SESSION_POLICY_WRITER_SERVICE_ACCOUNT?: string
+  /** The meeting service scheduler's ServiceAccount, whose projected token the event relay route accepts; unset ⇒ only the shared secret. */
+  MEETING_SERVICE_SERVICE_ACCOUNT?: string
 }
 
 export interface HttpDeps {
@@ -574,6 +577,10 @@ export interface HttpDeps {
   /** Reviews a projected ServiceAccount token for an in-cluster workload. Absent ⇒ this
    *  deployment has no cluster to review against and only shared secrets authenticate. */
   clusterWorkloadIdentity?: ClusterWorkloadIdentity
+  /** Relays the meeting service's events to owner sessions (google-meeting-service.md §9.3); absent ⇒ the route is not registered. */
+  meetingEventRelay?: Pick<MeetingEventRelay, 'relay'>
+  /** The meeting service's shared secret on that route, read from its file; absent ⇒ only a projected token. */
+  meetingServiceSecret?: () => Promise<string>
   events: SessionEventSink
   /** Per-credential sliding-window limits for MCP tool calls (agent-assistant.md
    *  §6.5). ONE instance per composition root — the MCP plugin is mounted twice

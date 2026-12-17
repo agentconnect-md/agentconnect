@@ -293,6 +293,9 @@ import { ComputerService } from './registry/computerService.js'
 import { ComputerLeaseService } from './registry/computerLeaseService.js'
 import { ComputerAuditLog } from './registry/computerAuditLog.js'
 import { ComputerChannelGrants } from './registry/computerChannelGrants.js'
+import { MeetingGrants } from './meeting-service/grants.js'
+import { MeetingServiceKeys, rereadFile } from './meeting-service/keys.js'
+import { MEETING_EVENT_WAIT_MS, MeetingEventRelay } from './meeting-service/event-relay.js'
 import { ComputerPool, COMPUTER_POOL_SWEEP_MS } from './registry/computerPool.js'
 import { KeyServerOrgStanding, type OrgStanding } from './key-server/org-standing.js'
 import { ConnectedPoolMembers } from './orchestrator/computerPoolMembers.js'
@@ -1583,6 +1586,34 @@ export function buildContainer(
           ...(config.KEY_SERVER_TOKEN_PATH ? { tokenPath: config.KEY_SERVER_TOKEN_PATH } : {})
         })
       : undefined)
+  // The meeting service (google-meeting-service.md §9.1, §9.3): tokens and the event relay, only when configured and the switch is on.
+  const meetingGrants =
+    config.MEETINGS_ENABLED && config.MEETING_SERVICE_URL && config.MEETING_SERVICE_TOKEN_KEY_FILE
+      ? new MeetingGrants({
+          serviceUrl: config.MEETING_SERVICE_URL,
+          keys: new MeetingServiceKeys({ tokenKeyFile: config.MEETING_SERVICE_TOKEN_KEY_FILE, signingRoot, clock }),
+          clock,
+          ...(orgStanding ? { standing: orgStanding } : {}),
+          log: { warn: (o, m) => http.log.warn(o, m) }
+        })
+      : undefined
+  const meetingEventRelay = meetingGrants
+    ? new MeetingEventRelay({
+        readTicket: (route) => meetingGrants.readTicket(route),
+        sessions: repos.session,
+        agents: repos.agent,
+        placement: placementResolver,
+        memberSets: repos.memberSet,
+        daemon: (daemonId) => connReg.get(daemonId),
+        send: (daemonId, orgId, event) => sender.sessionMeetingEvent(daemonId, orgId, event, MEETING_EVENT_WAIT_MS),
+        clock,
+        log: { debug: (o, m) => http.log.debug(o, m), warn: (o, m) => http.log.warn(o, m) }
+      })
+    : undefined
+  const meetingServiceSecret =
+    meetingEventRelay && config.MEETING_SERVICE_TOKEN_FILE
+      ? rereadFile(config.MEETING_SERVICE_TOKEN_FILE, clock)
+      : undefined
   // Pauses a hook whose runs keep failing for one cause, and resumes it when that cause clears.
   const hookPause = new HookPauseService({
     hooks: repos.hook,
@@ -3210,6 +3241,8 @@ export function buildContainer(
     waitlist,
     usageWriter,
     ...(clusterWorkloadIdentity ? { clusterWorkloadIdentity } : {}),
+    ...(meetingEventRelay ? { meetingEventRelay } : {}),
+    ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
     events,
     mcpRateLimit: new McpRateLimiter(clock),
     remoteGrantAuth,
@@ -4207,6 +4240,7 @@ export function buildContainer(
     dutyLease,
     computerLeases,
     computerChannelGrants,
+    ...(meetingGrants ? { meetingGrants } : {}),
     ...(computerPool ? { computerPool } : {}),
     memberSets: repos.memberSet,
     agentBundle: (agent, features) => stagedAgentMoves.bundleFor(agent, features),
@@ -4978,6 +5012,9 @@ export function httpServerConfigFrom(
     USAGE_COLLECTOR_SERVICE_ACCOUNT: config.USAGE_COLLECTOR_SERVICE_ACCOUNT,
     ...(config.SESSION_POLICY_TOKEN ? { SESSION_POLICY_TOKEN: config.SESSION_POLICY_TOKEN } : {}),
     SESSION_POLICY_WRITER_SERVICE_ACCOUNT: config.SESSION_POLICY_WRITER_SERVICE_ACCOUNT,
+    ...(config.MEETING_SERVICE_SERVICE_ACCOUNT
+      ? { MEETING_SERVICE_SERVICE_ACCOUNT: config.MEETING_SERVICE_SERVICE_ACCOUNT }
+      : {}),
     ...(config.S3_PUBLIC_BASE_URL ? { S3_PUBLIC_BASE_URL: config.S3_PUBLIC_BASE_URL } : {}),
     RELAY_STALE_MS: relayStaleMs
   }
