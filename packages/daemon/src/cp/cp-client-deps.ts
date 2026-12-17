@@ -22,6 +22,8 @@ import type {
   RegisterReq,
   ChildSessionStatus,
   ChildSessionStatusProbe,
+  SessionMeetingEvent,
+  SessionMeetingEventResult,
   SessionPullRequestFeedback,
   SessionPullRequestFeedbackResult,
   SharedImageResolveOk,
@@ -215,6 +217,7 @@ export interface CpClientSeamHost {
   sessionThreadUrl(session: SessionRecord): string | undefined
   childSessionStatusProbe(probe: ChildSessionStatusProbe): Promise<ChildSessionStatus>
   dispatchPullRequestFeedback(req: SessionPullRequestFeedback): Promise<SessionPullRequestFeedbackResult>
+  dispatchMeetingEvent(req: SessionMeetingEvent): Promise<SessionMeetingEventResult>
   resolveSharedImage(req: SharedImageResolveReq, orgId?: string): Promise<SharedImageResolveOk>
   connectionForIntegration(integrationId: string): PlatformConnection | undefined
   meetingTranscriptSource(agentId: string, meetingId: string): Promise<MeetingTranscriptSource | undefined>
@@ -480,6 +483,13 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
         if (!claimed.granted) return { deliveryKey: req.deliveryKey, accepted: false, reason: 'not_ready' }
       }
       return host.dispatchPullRequestFeedback(req)
+    },
+    meetingEvent: async (req) => {
+      if (host.dutyCoordinator().dutyEnforced() && !host.duties().holdsAgent(req.agentId)) {
+        const claimed = await host.dutyCoordinator().claimDutyForTrigger(req.agentId)
+        if (!claimed.granted) return { eventId: req.eventId, ok: false, code: 'unavailable' }
+      }
+      return host.dispatchMeetingEvent(req)
     },
     workspaceRead,
     transferNetwork: host.transferNetwork(),

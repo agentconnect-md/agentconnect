@@ -190,6 +190,7 @@ import {
   CAPABILITY_REQUESTS_FEATURE,
   MEETINGS_FEATURE,
   MEETING_JOIN_FEATURE,
+  MEETING_SERVICE_FEATURE,
   MEETING_TRANSCRIPT_READS_FEATURE,
   NOTES_MEETING_FEATURE,
   NOTES_MEETING_ATTENDEES_FEATURE,
@@ -275,6 +276,7 @@ import {
   type ChannelAgentsOk,
   type SessionPullRequestFeedback,
   type SessionPullRequestFeedbackResult,
+  type SessionMeetingEvent,
   type SessionCapabilitySettled,
   type SessionCapabilitySettledResult,
   type CapabilityAskers,
@@ -1512,6 +1514,16 @@ import { MeetingNotes } from './meetings/notes.js'
 import { MEETING_NO_RECORDING_LINE, MEETING_NO_TRANSCRIPT_LINE, meetingNotesTitle } from './notes/meeting.js'
 import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcription.js'
 import { MeetingSessionTools } from './meetings/tools.js'
+import { MeetingServiceClient } from './meetings/service-client.js'
+import {
+  inviteJoinOf,
+  MEETING_REMEMBERED_MS,
+  meetingRequesterAsker,
+  meetingRequesterId,
+  MeetingServiceTools,
+  MeetingSessionMemory
+} from './meetings/service-tools.js'
+import { MeetingEventWakes } from './meetings/service-events.js'
 import { connectComputerMcp } from './computer/data-plane.js'
 import type { MeetingRecord } from './store/meetings.js'
 import type { MeetingInviteConversation, MeetingInviteRow } from './store/meeting-invites.js'
@@ -2858,6 +2870,7 @@ export class Daemon {
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
   private meetingRecordingsSweptAt = 0
+  private meetingServiceSweptAt = 0
   /** Meetings joined from this daemon itself (meeting-notetaker.md §4.2): Chrome and any Xvfb as children that end with it. */
   private readonly localMeetings = new LocalMeetings({
     dataDir: () => this.root,
@@ -2957,11 +2970,56 @@ export class Daemon {
     },
     orgFor: (agentId) => this.orgForAgent(agentId)
   })
+  /** The meeting service's tools (google-meeting-service.md §8.1): the daemon is its MCP client, with a granted token per session. */
+  private readonly meetingServiceClient = new MeetingServiceClient({
+    grants: () =>
+      this.cpClient ? { meetingGrant: (req, orgId) => this.cpClient!.meetingGrant(req, orgId) } : undefined,
+    now: () => this.clock.now()
+  })
+  /** The meetings each session started through the service, which it keeps reading after the integration is off. */
+  private readonly meetingSessions = new MeetingSessionMemory({
+    state: () => this.store.meetingService,
+    now: () => this.clock.now()
+  })
+  private readonly meetingServiceTools = new MeetingServiceTools({
+    client: this.meetingServiceClient,
+    memory: this.meetingSessions,
+    served: () => this.meetingServiceServed(),
+    joinable: (agentId) => this.agents.get(agentId)?.meetings !== undefined,
+    session: async (ctx) => {
+      const key = this.sessionKeyOf(ctx)
+      return { key, id: await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now()) }
+    },
+    requester: async (ctx) => {
+      // The turn's trusted person, read as the first build reads it (meeting-notetaker.md §5).
+      const asker = (await this.readAskersFor(ctx).catch(() => NOBODY)).people[0]
+      return asker ? await this.meetingRequesterIdOf(ctx.agentId, asker) : undefined
+    },
+    orgFor: (agentId) => this.orgForAgent(agentId)
+  })
+  /** The service's events, each a bounded body-free wake of the session that started the meeting (§8.3). */
+  private readonly meetingEventWakes = new MeetingEventWakes({
+    state: () => this.store.meetingService,
+    deliver: (event, text) => this.deliverMeetingEvent(event, text),
+    now: () => this.clock.now(),
+    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
+  })
   /** Calendar invites to the agent's address (meeting-notetaker.md §7): kept durably and joined a minute before their start. */
   private readonly meetingInvites = new MeetingInviteScheduler({
     invites: () => this.store.meetingInvites,
     join: (req) => this.meetings.join(req),
     served: () => this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true,
+    // google-meeting-service.md §13: once the service is advertised, the start calls its joinMeeting.
+    service: {
+      served: () => this.meetingServiceServed(),
+      join: async ({ requester, ...req }) =>
+        inviteJoinOf(
+          await this.meetingServiceTools.join({
+            ...req,
+            requesterUserId: await this.meetingRequesterIdOf(req.agentId, requester)
+          })
+        )
+    },
     spec: (agentId) => this.agents.get(agentId)?.meetings,
     agents: () => this.agents.values(),
     mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
@@ -5968,6 +6026,8 @@ export class Daemon {
       // namespace the host minted, so nothing here can shadow a product tool.
       appTool: (ctx, name, args) => this.runAppTool(ctx, name, args),
       computerTool: (ctx, name, args) => this.computerTools.call(ctx, name, args),
+      // The meeting service's tools, forwarded toward a CP that advertises it (google-meeting-service.md §8.1).
+      meetingServiceTool: (ctx, name, args) => this.meetingServiceTools.call(ctx, name, args),
       // Peer discovery goes to the CP (the only authority for the cross-daemon
       // roster). Resolve the client lazily; fail closed when it isn't connected.
       channelAgents: async ({ currentChannel, currentThread, currentTransportScope, ...req }) => {
@@ -6634,6 +6694,10 @@ export class Daemon {
       }),
       sessionSdkQuiescent: (agentId, key, id) => this.sessionSdkQuiescent(this.sessionOwnerKey(agentId, key), id),
       keepsSessionToolDefinitions: (runtimeId) => keepsSessionToolDefinitions(runtimeId, this.runtimes[runtimeId]),
+      // The meetings a session started through the service, which its listing reads (google-meeting-service.md §8.1).
+      prepareToolContext: async (agentId, key) => {
+        if (this.meetingServiceServed()) await this.meetingSessions.refresh(agentId, key)
+      },
       // Compare pure tool snapshots each turn; register tokens and resolve executables only on attachment.
       toolContextFor: ({
         agent,
@@ -6652,7 +6716,15 @@ export class Daemon {
           const instructions = isResearchCoordinate(thread) ? this.organizationResearchPrompt(agent, []) : undefined
           return { fingerprint: toolContextFingerprint([], [], instructions), instructions, mcpServers: () => [] }
         }
-        let tools = this.sessionBridgeTools(agent, { platform, channel, thread, integrationId, isDm, threadedTask })
+        let tools = this.sessionBridgeTools(agent, {
+          platform,
+          channel,
+          thread,
+          integrationId,
+          isDm,
+          threadedTask,
+          sessionKey
+        })
         // assistant-mode.md §5.12: a follow-up's check gets the reads, recordCheck and propose, nothing that writes or posts.
         const check = isCheckCoordinate(thread)
         // §5.15: organization research gets memory, knowledge, the channel listing and the code-host reads, nothing that posts.
@@ -11222,6 +11294,8 @@ export class Daemon {
       NOTES_SOURCE_MEDIA_FEATURE,
       // Reads a meeting's stored transcript for its notes page (meeting-notetaker.md §6); static.
       MEETING_TRANSCRIPT_READS_FEATURE,
+      // google-meeting-service.md §8.1, §8.3: forwards the meeting tools to the service and answers `session/meeting-event`. Static.
+      MEETING_SERVICE_FEATURE,
       // Joins a meeting itself (§4.2); probed only once the CP serves meetings (§8.1), which register/ok's recheck picks up.
       ...(this.meetingJoinCapable() ? [MEETING_JOIN_FEATURE] : []),
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
@@ -13463,6 +13537,8 @@ export class Daemon {
       integrationId?: string | undefined
       isDm: boolean
       threadedTask?: boolean | undefined
+      /** The session's key, whose own meetings keep their tools after the integration is off. */
+      sessionKey?: string | undefined
     }
   ): ToolDescriptor[] {
     const { platform, thread, integrationId } = at
@@ -13509,8 +13585,10 @@ export class Daemon {
         thread
       })
     ]
-    // Meetings (meeting-notetaker.md §5): toward a CP that serves them, for an agent with the setting and a credential; execution re-checks.
-    tools = [...tools, ...meetingToolsFor(this.meetings.offered(agent.id), { thread })]
+    // Meetings: the service's tools toward a CP that advertises it (google-meeting-service.md §8.1), else the first build's (meeting-notetaker.md §5); execution re-checks.
+    tools = this.meetingServiceServed()
+      ? [...tools, ...this.meetingServiceTools.listed({ agentId: agent.id, thread }, at.sessionKey ?? '')]
+      : [...tools, ...meetingToolsFor(this.meetings.offered(agent.id), { thread })]
     // The agent's own crons toward a CP that serves them, changed only at the settings level (§4.13); execution re-checks.
     tools = [
       ...tools,
@@ -13922,6 +14000,9 @@ export class Daemon {
       await this.sweepMeetingRecordings().catch((err) =>
         this.log.warn(`meetings: recording sweep failed: ${formatErr(err)}`)
       )
+      await this.sweepMeetingServiceState().catch((err) =>
+        this.log.warn(`meetings: service state sweep failed: ${formatErr(err)}`)
+      )
       await this.sweepWorkCanvases().catch((err) => this.log.warn(`work canvas sweep failed: ${formatErr(err)}`))
       // A sub-session failure report whose admission was refused is retried here (assistant-mode.md §5.7).
       await this.collab
@@ -13987,6 +14068,14 @@ export class Daemon {
       bytes: read.bytes,
       without: { from: MEETING_NO_TRANSCRIPT_LINE, to: MEETING_NO_RECORDING_LINE }
     }
+  }
+
+  /** Forget the meeting service's tickets and remembered meetings past their lifetime, at most hourly. */
+  private async sweepMeetingServiceState(): Promise<void> {
+    const now = this.clock.now()
+    if (now - this.meetingServiceSweptAt < 60 * 60_000) return
+    this.meetingServiceSweptAt = now
+    await this.meetingEventWakes.prune(now - MEETING_REMEMBERED_MS)
   }
 
   /** Delete recordings no live or owed meeting needs: at startup, then at most hourly on the check sweep. */
@@ -15117,6 +15206,47 @@ export class Daemon {
     const id = createHash('sha256').update(`${invite.agentId}\u0000${invite.uid}`).digest('hex').slice(0, 32)
     const deliveryId = `meeting-invite:${id}:${invite.sequence}:refused`
     return await this.dispatchMeetingTurn(invite, deliveryId, text, async () => invite.conversation)
+  }
+
+  /** Whether the CP advertises the meeting service (google-meeting-service.md §8.1); the first build's tools stand in otherwise. */
+  private meetingServiceServed(): boolean {
+    return this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_FEATURE) === true
+  }
+
+  /** The requester a join grant names: a member's linked console account, else their platform identity (§9.1). */
+  private async meetingRequesterIdOf(agentId: string, asker: ReadAsker): Promise<string> {
+    const linked =
+      asker.kind === 'member'
+        ? await this.linkedConsoleUser(agentId, asker.integrationId, asker.userId).catch(() => undefined)
+        : undefined
+    return meetingRequesterId(asker, linked)
+  }
+
+  /** A service event's wake in the session that started the meeting, asking its requester first (§8.3). */
+  private async deliverMeetingEvent(
+    event: SessionMeetingEvent,
+    text: string
+  ): Promise<'ok' | 'session_gone' | 'unavailable'> {
+    if (!this.agents.has(event.agentId)) return 'unavailable'
+    const session = await this.store.getSessionByOutwardId(event.sessionId, event.agentId)
+    let target: { key: string; conversation?: MeetingInviteConversation } | undefined =
+      session?.agentId === event.agentId ? { key: session.key } : undefined
+    if (!target) {
+      // An invite's mail conversation may have no session yet: its id was minted for the join (§13).
+      const minted = await this.store.mintedSessionKey(event.sessionId, event.agentId)
+      if (!minted) return 'session_gone'
+      const invite = await this.store.meetingInvites.byMeeting(event.agentId, event.meetingId)
+      if (invite?.sessionKey !== minted) return 'unavailable'
+      target = { key: minted, conversation: invite.conversation }
+    }
+    const conversation = target.conversation
+    const delivered = await this.dispatchMeetingTurn(
+      { agentId: event.agentId, sessionKey: target.key, requester: meetingRequesterAsker(event.requesterUserId) },
+      `meeting-event:${event.ticketId}:${event.seq}`,
+      text,
+      async () => conversation
+    )
+    return delivered ? 'ok' : 'unavailable'
   }
 
   /** A meeting's system turn in the conversation that started it; an invite's conversation may have no session yet. */
@@ -36132,6 +36262,7 @@ export class Daemon {
       connectionForIntegration: (integrationId) => this.anyConnForIntegration(integrationId),
       meetingTranscriptSource: (agentId, meetingId) => this.meetingTranscriptSource(agentId, meetingId),
       dispatchPullRequestFeedback: (req) => this.dispatchPullRequestFeedback(req),
+      dispatchMeetingEvent: (req) => this.meetingEventWakes.handle(req),
       listBackgroundTasks: (req) => this.listBackgroundTasks(req),
       decideAssistantDraft: (input) => this.drafts.decideFromConsole(input),
       pendingSubsessionApprovals: (agentId) => this.permissions.pendingSubsessionApprovals(agentId),

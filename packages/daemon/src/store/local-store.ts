@@ -27,6 +27,7 @@ import { PLACE_TIME_ZONE_SCHEMA, PlaceTimeZones } from './place-time-zones.js'
 import { NOTES_RECORD_SCHEMA, NotesRecords } from './notes-records.js'
 import { MEETING_INVITE_SCHEMA, MeetingInvites } from './meeting-invites.js'
 import { MEETING_SCHEMA, MeetingRecords } from './meetings.js'
+import { MEETING_SERVICE_SCHEMA, MeetingServiceState } from './meeting-service.js'
 import { KNOWLEDGE_SUGGESTION_SCHEMA, KnowledgeSuggestions } from './knowledge-suggestions.js'
 import { SLACK_CHANNEL_INFO_SCHEMA, SlackChannelInfos } from './slack-channel-infos.js'
 import { WORK_CANVAS_SCHEMA, WorkCanvases } from './work-canvases.js'
@@ -3177,6 +3178,8 @@ export class LocalStore {
   readonly meetings: MeetingRecords
   /** Calendar invites to join from (meeting-notetaker.md §7). */
   readonly meetingInvites: MeetingInvites
+  /** The meeting service's meetings per session and its event wakes (google-meeting-service.md §8.1, §8.3). */
+  readonly meetingService: MeetingServiceState
   readonly knowledgeSuggestions: KnowledgeSuggestions
   readonly slackChannelInfos: SlackChannelInfos
   /** Each channel's Work page and each targeted cron's latest anchor (assistant-mode.md §5.19). */
@@ -3233,6 +3236,7 @@ export class LocalStore {
     this.notesRecords = new NotesRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.meetings = new MeetingRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingInvites = new MeetingInvites({ query: (sql, params) => this.db.query(sql, params) })
+    this.meetingService = new MeetingServiceState({ query: (sql, params) => this.db.query(sql, params) })
     this.knowledgeSuggestions = new KnowledgeSuggestions({ query: (sql, params) => this.db.query(sql, params) })
     this.slackChannelInfos = new SlackChannelInfos({ query: (sql, params) => this.db.query(sql, params) })
     this.workCanvases = new WorkCanvases({ query: (sql, params) => this.db.query(sql, params) })
@@ -3334,6 +3338,7 @@ export class LocalStore {
       ${NOTES_RECORD_SCHEMA}
       ${MEETING_SCHEMA}
       ${MEETING_INVITE_SCHEMA}
+      ${MEETING_SERVICE_SCHEMA}
       ${KNOWLEDGE_SUGGESTION_SCHEMA}
       ${SLACK_CHANNEL_INFO_SCHEMA}
       ${WORK_CANVAS_SCHEMA}
@@ -4541,6 +4546,14 @@ export class LocalStore {
       .get(sessionId, agentId)) as { key: string } | undefined
     const rec = minted ? await this.getSession(minted.key) : undefined
     return rec?.agentId === agentId ? rec : undefined
+  }
+
+  /** The key an outward id was minted for before its session existed; undefined once none was. */
+  async mintedSessionKey(sessionId: string, agentId: string): Promise<string | undefined> {
+    const row = (await this.db
+      .prepare('SELECT key FROM session_outward_ids WHERE sessionId = ? AND agentId = ?')
+      .get(sessionId, agentId)) as { key: string } | undefined
+    return row?.key
   }
 
   async getSessionByOutwardId(sessionId: string, agentId?: string): Promise<SessionRecord | undefined> {
@@ -6284,6 +6297,8 @@ export class LocalStore {
         .prepare('DELETE FROM meeting_notes WHERE meetingId IN (SELECT meetingId FROM meeting WHERE sessionKey = ?)')
         .run(key)
       await tx.prepare('DELETE FROM meeting WHERE sessionKey = ?').run(key)
+      // The meeting service's meetings this session started are no longer its to read (google-meeting-service.md §3.2).
+      await tx.prepare('DELETE FROM meeting_service_session WHERE sessionKey = ?').run(key)
       // §8 rule 1: the session's admissions go, and with them the internal rows only this session
       // produced; conversational rows stay as observations for rule 2's floor to reclaim.
       await tx

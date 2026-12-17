@@ -1,0 +1,223 @@
+// A running daemon toward the meeting service (google-meeting-service.md §8.1, §8.3): the feature, the listing and the event wake.
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  MEETINGS_FEATURE,
+  MEETING_SERVICE_FEATURE,
+  MEETING_TOOL_NAMES,
+  type AgentMeetingsSpec,
+  type SessionMeetingEvent
+} from '@agentconnect.md/protocol'
+import { Daemon } from '../src/daemon.js'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
+import { sessionKey, type SessionRecord } from '../src/store/local-store.js'
+import type { MeetingInviteRow } from '../src/store/meeting-invites.js'
+
+const SPEC: AgentMeetingsSpec = {
+  location: { kind: 'computer', computerId: '00000000-0000-4000-8000-000000000001' },
+  displayName: 'Notetaker',
+  notes: true
+}
+const SIX: readonly string[] = MEETING_TOOL_NAMES
+const MEETING = '00000000-0000-4000-8000-0000000000b1'
+
+function scaffold(): string {
+  const root = mkdtempSync(join(tmpdir(), 'ac-meeting-svc-'))
+  writeFileSync(
+    join(root, 'config.json'),
+    JSON.stringify({
+      version: 1,
+      controlPlane: { enabled: false },
+      runtimes: { 'claude-acp': { command: 'node', args: ['unused'] } }
+    })
+  )
+  const adir = join(root, 'agents', 'bot-a')
+  mkdirSync(adir, { recursive: true })
+  writeFileSync(
+    join(adir, 'agent.json'),
+    JSON.stringify({
+      id: 'bot-a',
+      name: 'bot-a',
+      status: 'active',
+      runtime: 'claude-acp',
+      workspace: { mode: 'from-scratch', path: join(adir, 'workspace') },
+      integrations: [],
+      output: { mode: 'low' }
+    })
+  )
+  return root
+}
+
+async function boot(opts: { features: readonly string[]; spec?: AgentMeetingsSpec }) {
+  const hostFactory = () =>
+    ({
+      __started: true,
+      start: vi.fn(async () => {}),
+      newSession: vi.fn(async () => 'acp-1'),
+      prompt: vi.fn(async () => 'end_turn'),
+      cancel: vi.fn(),
+      stop: vi.fn()
+    }) as never
+  const daemon = new Daemon({ root: scaffold(), hostFactory })
+  await daemon.start()
+  const d = daemon as any
+  const answers: Record<string | symbol, unknown> = {
+    supportsServerFeature: (feature: string) => opts.features.includes(feature),
+    requestProviderCredentials: async () => ({ credentials: { apiKey: 'sk-example', endpoint: null, headers: {} } })
+  }
+  d.cpClient = new Proxy(answers, { get: (target, name) => (name in target ? target[name] : () => undefined) })
+  const agent = d.agents.get('bot-a')
+  agent.meetings = opts.spec
+  const key = 'webchat:c1:append:1:bot-a'
+  const names = async () => {
+    await d.sessions.deps.prepareToolContext('bot-a', key)
+    const result = d.sessions.deps.toolContextFor({
+      agent,
+      platform: 'webchat',
+      channel: 'c1',
+      thread: 'append:1',
+      deliveryThread: 'append:1',
+      integrationId: undefined,
+      isDm: true,
+      sessionKey: key
+    }) as { tools?: Array<{ name: string }> }
+    return (result.tools ?? []).map((tool) => tool.name).filter((name) => SIX.includes(name))
+  }
+  return { daemon, d, agent, key, names }
+}
+
+describe('the meeting service in a running daemon', () => {
+  it('advertises the feature, and lists the six tools toward a CP that advertises it', async () => {
+    const { daemon, d, names } = await boot({ features: [MEETING_SERVICE_FEATURE, MEETINGS_FEATURE], spec: SPEC })
+    try {
+      expect(d.registrationFeatures()).toContain(MEETING_SERVICE_FEATURE)
+      expect(await names()).toEqual([...SIX])
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('keeps the first build’s tools toward a CP without the service', async () => {
+    const { daemon, d, names } = await boot({ features: [MEETINGS_FEATURE], spec: SPEC })
+    try {
+      await d.meetings.credential('bot-a')
+      expect(await names()).toEqual(['joinMeeting', 'getMeeting', 'leaveMeeting'])
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('after the switch is off, lists the five to a session that started a meeting and none to another', async () => {
+    const { daemon, d, key, names } = await boot({ features: [MEETING_SERVICE_FEATURE] })
+    try {
+      expect(await names()).toEqual([])
+      await d.store.meetingService.remember('bot-a', key, MEETING, Date.now())
+      expect(await names()).toEqual(SIX.filter((name) => name !== 'joinMeeting'))
+    } finally {
+      await daemon.stop()
+    }
+  })
+})
+
+describe('a meeting event wakes the session that started the meeting', () => {
+  const AGENT_ID = '11111111-1111-4111-8111-111111111111'
+  const key = sessionKey('slack', 'C-GENERAL', '1700000000.000100', AGENT_ID)
+  const event: SessionMeetingEvent = {
+    eventId: '00000000-0000-4000-8000-0000000000e1',
+    ticketId: '00000000-0000-4000-8000-0000000000c1',
+    sessionId: 'session-1',
+    agentId: AGENT_ID,
+    meetingId: MEETING,
+    seq: 4,
+    kind: 'ready',
+    requesterUserId: 'member:slack:int-s:U1',
+    at: '2026-12-17T10:00:00.000Z'
+  }
+  const invite = {
+    agentId: AGENT_ID,
+    meetingId: MEETING,
+    sessionKey: 'email:group:m1@corp.example.test:m1@corp.example.test:' + AGENT_ID,
+    conversation: {
+      integrationId: 'int-email',
+      platform: 'email',
+      channel: 'group:m1@corp.example.test',
+      thread: 'm1@corp.example.test',
+      isDm: false,
+      isGroupDm: true
+    }
+  } as MeetingInviteRow
+
+  function harness(opts: { session?: boolean; minted?: string; invite?: MeetingInviteRow } = {}) {
+    const daemon = new Daemon({ sandboxMechanism: null } as never)
+    const inner = daemon as any
+    const session = {
+      key,
+      agentId: AGENT_ID,
+      acpSessionId: 'acp-1',
+      sessionId: 'session-1',
+      platform: 'slack',
+      channel: 'C-GENERAL',
+      thread: '1700000000.000100',
+      transportScope: null,
+      conversationKind: 'channel'
+    } as unknown as SessionRecord
+    inner.agents.set(AGENT_ID, { id: AGENT_ID, integrations: [{ id: 'int-s', platform: 'slack' }] })
+    inner.connByIntegration.set('int-s', { postMessage: vi.fn() })
+    inner.connByIntegration.set('int-email', { send: vi.fn() })
+    inner.store = {
+      getSession: vi.fn(async (k: string) => (opts.session !== false && k === key ? session : undefined)),
+      getSessionByOutwardId: vi.fn(async (id: string) =>
+        opts.session !== false && id === 'session-1' ? session : undefined
+      ),
+      mintedSessionKey: vi.fn(async () => opts.minted),
+      meetingInvites: { byMeeting: vi.fn(async () => opts.invite) }
+    }
+    inner.dispatch = vi.fn(async (...args: unknown[]) => {
+      ;(args[5] as { onAdmission: (result: unknown) => void }).onAdmission({ accepted: true })
+    })
+    return inner
+  }
+
+  it('as a durable system turn with the fixed sentence, asking the requester first', async () => {
+    const inner = harness()
+    await expect(inner.deliverMeetingEvent(event, 'the sentence')).resolves.toBe('ok')
+    const [, message, integrationId, , callMeta, options] = inner.dispatch.mock.calls[0] as [
+      string,
+      NormalizedMessage,
+      string,
+      unknown,
+      Record<string, unknown>,
+      Record<string, unknown>
+    ]
+    expect(integrationId).toBe('int-s')
+    expect(message).toMatchObject({ source: 'system', trigger: 'auto', text: 'the sentence', channel: 'C-GENERAL' })
+    expect(callMeta).toMatchObject({ conversationContinuation: true })
+    expect(options).toMatchObject({ requireDurable: true, deliveryId: `meeting-event:${event.ticketId}:4` })
+    inner.activeGateEntries.set(key, { msg: { msgId: message.msgId } })
+    await expect(inner.openerOf(AGENT_ID, '1700000000.000100', key)).resolves.toEqual({
+      people: [{ kind: 'member', platform: 'slack', integrationId: 'int-s', userId: 'U1' }],
+      nobody: false
+    })
+  })
+
+  it('answers session_gone for a session that no longer exists, and unavailable for an agent not here', async () => {
+    await expect(harness({ session: false }).deliverMeetingEvent(event, 's')).resolves.toBe('session_gone')
+    await expect(
+      harness().deliverMeetingEvent({ ...event, agentId: '22222222-2222-4222-8222-222222222222' }, 's')
+    ).resolves.toBe('unavailable')
+  })
+
+  it('wakes an invite’s mail conversation before any session exists there', async () => {
+    const inner = harness({ session: false, minted: invite.sessionKey, invite })
+    await expect(inner.deliverMeetingEvent(event, 's')).resolves.toBe('ok')
+    const [, message, integrationId] = inner.dispatch.mock.calls[0] as [string, NormalizedMessage, string]
+    expect(integrationId).toBe('int-email')
+    expect(message).toMatchObject({ platform: 'email', channel: 'group:m1@corp.example.test', source: 'system' })
+    // Until the invite records its meeting, the event is asked again rather than dropped.
+    await expect(harness({ session: false, minted: invite.sessionKey }).deliverMeetingEvent(event, 's')).resolves.toBe(
+      'unavailable'
+    )
+  })
+})

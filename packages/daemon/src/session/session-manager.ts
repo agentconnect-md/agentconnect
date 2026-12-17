@@ -350,6 +350,8 @@ export class SessionManager {
       sessionSdkQuiescent?: (agentId: string, sessionKey: string, acpSessionId: string) => boolean
       /** Whether the runtime keeps a session's earlier tool definitions across a load, so changed ones are restated. */
       keepsSessionToolDefinitions?: (runtimeId: string) => boolean
+      /** Load the store state the synchronous tool snapshot reads for this session; a failure leaves what was cached. */
+      prepareToolContext?: (agentId: string, sessionKey: string) => Promise<void>
       /** Snapshot effective tools and task rules in memory; materialize connections only on new/load. */
       toolContextFor?: (ctx: {
         agent: Agent
@@ -776,6 +778,7 @@ export class SessionManager {
         includeOverview
       ))
     }
+    await this.deps.prepareToolContext?.(agentId, key).catch(() => undefined)
     const toolContext = this.deps.toolContextFor?.({
       agent,
       platform: msg.platform,

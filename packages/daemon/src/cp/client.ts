@@ -150,6 +150,9 @@ import {
   COMPUTER_POOL_FEATURE,
   ComputerChannelGrantResult,
   type ComputerChannelGrantRequest,
+  MEETING_SERVICE_FEATURE,
+  MeetingGrantResult,
+  type MeetingGrantRequest,
   ComputerLeaseAcquireResult,
   type ComputerPoolAcquire,
   ComputerPoolAcquireResult,
@@ -2042,6 +2045,19 @@ export class CpClient {
       throw new WireError('INTERNAL', `expected computer-channel/grant/result, got ${rep.type}`, false)
     }
     return ComputerChannelGrantResult.parse(rep.payload)
+  }
+
+  /** `meeting/grant` (google-meeting-service.md §9.1): a session token for the meeting service's `/mcp`; NEVER log the reply, it is a bearer credential. */
+  async meetingGrant(payload: MeetingGrantRequest, orgId?: string): Promise<MeetingGrantResult> {
+    this.requireReady('meeting/grant')
+    if (!this.supportsServerFeature(MEETING_SERVICE_FEATURE)) {
+      throw new WireError('UNKNOWN_FRAME', 'this control plane does not answer meeting/grant', false)
+    }
+    const rep = await this.request('meeting/grant', payload, orgId)
+    if (rep.type !== 'meeting/grant/result') {
+      throw new WireError('INTERNAL', `expected meeting/grant/result, got ${rep.type}`, false)
+    }
+    return MeetingGrantResult.parse(rep.payload)
   }
 
   /** `computer-lease/acquire` (computer-use.md §4.4): take or renew one session's control lease; `waitMs` queues for it. */
