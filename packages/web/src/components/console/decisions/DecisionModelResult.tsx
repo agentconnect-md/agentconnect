@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { CopyButton } from '@/components/ui/CopyButton'
 import { answerParts, latencyText } from '@/lib/decisions/evaluations'
+import { decisionProviderErrorMessage } from '@agentconnect.md/protocol/decision'
 import { distributionRows, modelLine, prettyJson, type DistributionRow } from '@/lib/decisions/model-result'
 import type {
   DecisionAnswer,
@@ -167,6 +168,8 @@ export function DecisionModelResult({
     usage ? t('tokens', { input: usage.inputTokens, output: usage.outputTokens }) : null
   ].filter(Boolean)
   const showRaw = rawRequest !== undefined || rawResponse !== undefined
+  // An unavailable evaluation shows the provider's own error message when its body kept one.
+  const providerError = status === 'unavailable' ? decisionProviderErrorMessage(rawResponse?.text) : undefined
 
   return (
     <Section
@@ -191,6 +194,14 @@ export function DecisionModelResult({
         {rows.length === 0 && (
           <span className="font-sans text-[12px] font-normal leading-[1.55] text-(--text-tertiary)">
             {expired ? t('expired') : t(`status.${status}`)}
+          </span>
+        )}
+        {providerError && (
+          <span
+            className="font-sans text-[12px] font-normal leading-[1.55] text-(--text-secondary)"
+            data-testid="provider-error"
+          >
+            {t('providerError')} <span className="mono text-(--text-primary)">{providerError}</span>
           </span>
         )}
         {(answered || facts.length > 0) && (

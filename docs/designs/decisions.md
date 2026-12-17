@@ -998,9 +998,16 @@ type DecisionEvaluation =
     }
   | {
       status: 'unavailable'
-      reason: 'timeout' | 'capacity' | 'credentials' | 'provider' | 'invalid_response' | 'unsupported_input'
+      reason:
+        'timeout' | 'capacity' | 'credentials' | 'provider' | 'invalid_response' | 'unsupported_input' | 'unknown_model'
     }
 ```
+
+A provider rejection (400, 404 or 422) whose error message says the requested model
+doesn't exist is `unknown_model`; other 400, 413 and 422 responses stay
+`unsupported_input`. The evaluation record keeps the provider's error body as its raw
+response, and the console shows the body's own message (`error.message`, `message` or
+`detail`, at most 300 characters) under an unavailable result.
 
 Normalize the provider's answer into `value`, retaining its distribution for
 Choice threshold matching and evaluation evidence. Validate the expected key/type,

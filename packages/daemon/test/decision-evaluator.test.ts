@@ -212,6 +212,22 @@ describe('daemon Decision evaluator', () => {
     expect(Object.keys(await evaluator.evaluate(capture))).toEqual(['status', 'answer', 'model', 'usage'])
   })
 
+  it('reports a model the provider names as missing as unknown_model, keeping its body', async () => {
+    const { evaluator, providerFetch } = setup()
+    const seen: string[] = []
+    const capture = { ...input, onRawResponse: (text: string) => seen.push(text) }
+    const missing = '{"error":{"message":"Model typesafe/jev-1.13.0 does not exist","code":400}}'
+    providerFetch.mockResolvedValueOnce(new Response(missing, { status: 400 }))
+    expect(await evaluator.evaluate(capture)).toEqual({ status: 'unavailable', reason: 'unknown_model' })
+    providerFetch.mockResolvedValueOnce(new Response('{"error":{"message":"model not found"}}', { status: 404 }))
+    expect(await evaluator.evaluate(capture)).toEqual({ status: 'unavailable', reason: 'unknown_model' })
+    providerFetch.mockResolvedValueOnce(new Response('{"error":{"message":"state is too long"}}', { status: 400 }))
+    expect(await evaluator.evaluate(capture)).toEqual({ status: 'unavailable', reason: 'unsupported_input' })
+    providerFetch.mockResolvedValueOnce(new Response('not found', { status: 404 }))
+    expect(await evaluator.evaluate(capture)).toEqual({ status: 'unavailable', reason: 'provider' })
+    expect(seen[0]).toBe(missing)
+  })
+
   it('hands onRawRequest the exact body sent, and nothing when no request goes out', async () => {
     const { evaluator, credentials, providerFetch } = setup()
     const sent: string[] = []

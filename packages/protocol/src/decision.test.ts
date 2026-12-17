@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  decisionProviderErrorMessage,
+  isUnknownModelMessage,
   DECISION_AGENT_DESCRIPTION_MAX_BYTES,
   decisionAgentContext,
   ChannelDecisionGate,
@@ -995,5 +997,27 @@ describe('usage rules', () => {
       rules: [{ when: yes, then: { type: 'model', runtime: 'claude', model: 'opus' } }],
       otherwise: { type: 'model', runtime: 'claude', model: 'sonnet' }
     })
+  })
+})
+
+describe('provider error messages', () => {
+  it('reads the message from common error bodies and trims it', () => {
+    expect(decisionProviderErrorMessage('{"error":{"message":"Model x does not exist","code":400}}')).toBe(
+      'Model x does not exist'
+    )
+    expect(decisionProviderErrorMessage('{"message":"  bad\\n state "}')).toBe('bad state')
+    expect(decisionProviderErrorMessage('{"detail":"Too long"}')).toBe('Too long')
+    expect(decisionProviderErrorMessage('{"error":"bad state"}')).toBe('bad state')
+    expect(decisionProviderErrorMessage('not json')).toBeUndefined()
+    expect(decisionProviderErrorMessage(null)).toBeUndefined()
+    expect(decisionProviderErrorMessage(JSON.stringify({ message: 'x'.repeat(400) }))).toHaveLength(300)
+  })
+
+  it('recognizes a missing model only when the message names a model', () => {
+    expect(isUnknownModelMessage('Model typesafe/jev-preview does not exist')).toBe(true)
+    expect(isUnknownModelMessage('The model `jev-9` was not found')).toBe(true)
+    expect(isUnknownModelMessage('state is too long')).toBe(false)
+    expect(isUnknownModelMessage('Resource not found')).toBe(false)
+    expect(isUnknownModelMessage(undefined)).toBe(false)
   })
 })

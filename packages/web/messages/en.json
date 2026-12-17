@@ -6886,7 +6886,8 @@
         "credentials": "Check your provider key or Cloud credits.",
         "provider": "The provider couldn't complete the evaluation.",
         "invalid_response": "The provider returned an invalid answer.",
-        "unsupported_input": "This input or model isn't supported. Shorten the sample or check the model."
+        "unsupported_input": "This input or model isn't supported. Shorten the sample or check the model.",
+        "unknown_model": "The provider doesn't recognize this model. Check the model id."
       }
     },
     "breaksChannels": "These channel bindings will lose their trigger condition: {names}. They'll be marked Needs review after saving, and nothing will be reselected automatically.",
@@ -6960,6 +6961,7 @@
         "provider": "Provider error",
         "invalid_response": "Invalid answer",
         "unsupported_input": "Unsupported input",
+        "unknown_model": "Unknown model",
         "stop": "Stopped",
         "cancel": "Canceled by !cancel",
         "config_changed": "Configuration changed",
@@ -7038,6 +7040,7 @@
           "pending": "The model hasn't answered yet.",
           "not_evaluated": "Not evaluated: no model call was made for this message."
         },
+        "providerError": "Provider says:",
         "rawRequest": "Raw request",
         "rawResponse": "Raw response",
         "rawSize": "{count, plural, one {# char} other {# chars}}",

@@ -513,10 +513,49 @@ export const DecisionEvaluation = z.discriminatedUnion('status', [
   }),
   z.strictObject({
     status: z.literal('unavailable'),
-    reason: z.enum(['timeout', 'capacity', 'credentials', 'provider', 'invalid_response', 'unsupported_input'])
+    reason: z.enum([
+      'timeout',
+      'capacity',
+      'credentials',
+      'provider',
+      'invalid_response',
+      'unsupported_input',
+      'unknown_model'
+    ])
   })
 ])
 export type DecisionEvaluation = z.infer<typeof DecisionEvaluation>
+
+/** The longest provider error message the console shows. */
+export const DECISION_PROVIDER_ERROR_MAX_CHARS = 300
+
+/** A provider error body's own message (`error.message`, `message` or `detail`), trimmed for display. */
+export function decisionProviderErrorMessage(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined
+  let body: unknown
+  try {
+    body = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!body || typeof body !== 'object') return undefined
+  const record = body as Record<string, unknown>
+  const nested = record.error && typeof record.error === 'object' ? (record.error as Record<string, unknown>) : null
+  const message = [nested?.message, record.message, record.detail, record.error].find(
+    (value): value is string => typeof value === 'string' && value.trim().length > 0
+  )
+  if (!message) return undefined
+  const text = message.trim().replace(/\s+/g, ' ')
+  return text.length > DECISION_PROVIDER_ERROR_MAX_CHARS
+    ? `${text.slice(0, DECISION_PROVIDER_ERROR_MAX_CHARS - 1)}…`
+    : text
+}
+
+/** Whether a provider error message says the requested model doesn't exist. */
+export function isUnknownModelMessage(message: string | undefined): boolean {
+  if (!message || !/\bmodel\b/i.test(message)) return false
+  return /does not exist|doesn't exist|not found|no such|unknown model|invalid model|not a valid model/i.test(message)
+}
 
 export const DecisionChainTrace = z
   .array(

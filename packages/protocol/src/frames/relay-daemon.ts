@@ -509,7 +509,15 @@ export const RdRouteResult = z.discriminatedUnion('status', [
   }),
   z.object({
     status: z.literal('unavailable'),
-    reason: z.enum(['timeout', 'capacity', 'credentials', 'provider', 'invalid_response', 'unsupported_input']),
+    reason: z.enum([
+      'timeout',
+      'capacity',
+      'credentials',
+      'provider',
+      'invalid_response',
+      'unsupported_input',
+      'unknown_model'
+    ]),
     recovered: z.boolean().optional()
   }),
   z.object({ status: z.literal('not_evaluated'), reason: z.literal('all_participants') })
