@@ -1,8 +1,5 @@
 <h1 align="center">
-  <a href="https://www.agentconnect.md"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-wordmark-dark.svg" />
-    <img src="docs/assets/logo-wordmark.svg" width="300" alt="AgentConnect" />
-  </picture></a>
+  <a href="https://www.agentconnect.md#gh-light-mode-only"><img src="docs/assets/logo-wordmark.svg" width="300" alt="AgentConnect" /></a><a href="https://www.agentconnect.md#gh-dark-mode-only"><img src="docs/assets/logo-wordmark-dark.svg" width="300" alt="AgentConnect" /></a>
 </h1>
 
 <p align="center">
@@ -38,20 +35,14 @@
   <a href="https://antigravity.google"><img src="https://api.iconify.design/logos/antigravity.svg" width="16" height="16" alt="Google Antigravity" title="Google Antigravity" /></a>&nbsp;&nbsp;
   <a href="https://github.com/features/copilot/cli/"><img src="https://cdn.simpleicons.org/githubcopilot/000000/e6edf3" width="16" height="16" alt="GitHub Copilot" title="GitHub Copilot" /></a>&nbsp;&nbsp;
   <a href="https://docs.devin.ai/cli"><img src="https://raw.githubusercontent.com/agentclientprotocol/registry/main/devin/icon.svg" width="16" height="16" alt="Devin" title="Devin" /></a>&nbsp;&nbsp;
-  <a href="https://x.ai/build"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.iconify.design/thesvg/grok-xai.svg?color=%23e6edf3" />
-    <img src="https://api.iconify.design/thesvg/grok-xai.svg?color=%23000000" width="16" height="16" alt="Grok Build" title="Grok Build" />
-  </picture></a>&nbsp;&nbsp;
+  <a href="https://x.ai/build#gh-light-mode-only"><img src="https://api.iconify.design/thesvg/grok-xai.svg?color=%23000000" width="16" height="16" alt="Grok Build" title="Grok Build" /></a><a href="https://x.ai/build#gh-dark-mode-only"><img src="https://api.iconify.design/thesvg/grok-xai.svg?color=%23e6edf3" width="16" height="16" alt="Grok Build" title="Grok Build" /></a>&nbsp;&nbsp;
   <a href="https://www.deepseek.com"><img src="https://cdn.simpleicons.org/deepseek" width="16" height="16" alt="DeepSeek" title="DeepSeek" /></a>&nbsp;&nbsp;
   <a href="https://github.com/QwenLM/qwen-code"><img src="https://api.iconify.design/logos/qwen-icon.svg" width="16" height="16" alt="Qwen Code" title="Qwen Code" /></a>&nbsp;&nbsp;
   <a href="https://opencode.ai"><img src="https://cdn.simpleicons.org/opencode/000000/e6edf3" width="16" height="16" alt="OpenCode" title="OpenCode" /></a>&nbsp;&nbsp;
   <a href="https://pi.dev"><img src="https://cdn.simpleicons.org/pi/000000/e6edf3" width="16" height="16" alt="Pi" title="Pi" /></a>&nbsp;&nbsp;
   <span title="Any ACP-compatible agent">…</span>&nbsp;&nbsp;
   <strong>AND</strong>&nbsp;&nbsp;
-  <a href="https://docs.typesafe.ai/introduction"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/typesafe-dark.svg" />
-    <img src="packages/web/public/brands/typesafe.svg" width="16" height="16" alt="Jev" title="Jev (TypeSafe)" />
-  </picture></a></sub>
+  <a href="https://docs.typesafe.ai/introduction#gh-light-mode-only"><img src="packages/web/public/brands/typesafe.svg" width="16" height="16" alt="Jev" title="Jev (TypeSafe)" /></a><a href="https://docs.typesafe.ai/introduction#gh-dark-mode-only"><img src="docs/assets/typesafe-dark.svg" width="16" height="16" alt="Jev" title="Jev (TypeSafe)" /></a></sub>
 </p>
 
 <p align="center">
