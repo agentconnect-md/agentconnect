@@ -81,7 +81,7 @@ importers:
         version: 0.20.2(prettier@3.10.2)
       promptfoo:
         specifier: 0.127.0
-        version: 0.127.0(f61619c458e9546603eceab52c0b5040)
+        version: 0.127.0(b4546a800979e73a5098427854c21a47)
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -891,6 +891,9 @@ importers:
       '@radix-ui/react-radio-group':
         specifier: ^1.5.4
         version: 1.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-switch':
+        specifier: ^1.4.5
+        version: 1.4.5(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@radix-ui/react-tabs':
         specifier: ^1.2.4
         version: 1.2.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3402,6 +3405,19 @@ packages:
       '@types/react':
         optional: true
 
+  '@radix-ui/react-switch@1.4.5':
+    resolution: {integrity: sha512-f9Jr2SWjS6Q68iZn2aLXbTySllz18Y3q7xg5NLpqEA58eGrkAlqQ6Utku2h2mzYEJnIylCq5A4sgAOxqCG4Pzw==}
+    peerDependencies:
+      '@types/react': '*'
+      '@types/react-dom': '*'
+      react: ^16.8 || ^17.0 || ^18.0 || ^19.0 || ^19.0.0-rc
+      react-dom: ^16.8 || ^17.0 || ^18.0 || ^19.0 || ^19.0.0-rc
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+      '@types/react-dom':
+        optional: true
+
   '@radix-ui/react-tabs@1.2.4':
     resolution: {integrity: sha512-1L51LJC48PLr4B31EUrdAIW0DeR1zsCujrpLzgJFai2OePAd+kflwiHgLB+2f71By87Y7B67BxK6ImFv3C/VkA==}
     peerDependencies:
@@ -3502,6 +3518,15 @@ packages:
 
   '@radix-ui/react-use-size@1.1.7':
     resolution: {integrity: sha512-SVU8lpdEaNRFgItlPb+/jP5EJ9+bFGGlntsHEPipVa2eDWX2am1SFBBJz0gC6ICEApimGOwdgQAPNngPae9/KA==}
+    peerDependencies:
+      '@types/react': '*'
+      react: ^16.8 || ^17.0 || ^18.0 || ^19.0 || ^19.0.0-rc
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+
+  '@radix-ui/react-use-size@1.1.8':
+    resolution: {integrity: sha512-m2AI3hhM5egcAyoMFwkOGpgeUGzpdqbrNPo+dSIaY7sB2XL2UzVkkdGCiYMNmFduc1q2sotfZLxvz+b1QHLj0Q==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.8 || ^17.0 || ^18.0 || ^19.0 || ^19.0.0-rc
@@ -12604,6 +12629,21 @@ snapshots:
       - '@types/react-dom'
       - react-dom
 
+  '@radix-ui/react-switch@1.4.5(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@radix-ui/react-compose-refs': 1.1.7(@types/react@19.3.3)(react@19.3.1)
+      '@radix-ui/react-context': 1.3.2(@types/react@19.3.3)(react@19.3.1)
+      '@radix-ui/react-primitive': 2.2.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-use-controllable-state': 1.3.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-use-is-hydrated': 0.1.5(@types/react@19.3.3)(react@19.3.1)
+      '@radix-ui/react-use-size': 1.1.8(@types/react@19.3.3)(react@19.3.1)
+      '@radix-ui/utils': 0.0.5(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    optionalDependencies:
+      '@types/react': 19.3.3
+      '@types/react-dom': 19.3.0(@types/react@19.3.3)
+
   '@radix-ui/react-tabs@1.2.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@radix-ui/react-context': 1.3.2(@types/react@19.3.3)(react@19.3.1)
@@ -12691,6 +12731,13 @@ snapshots:
       '@types/react': 19.3.3
 
   '@radix-ui/react-use-size@1.1.7(@types/react@19.3.3)(react@19.3.1)':
+    dependencies:
+      '@radix-ui/react-use-layout-effect': 1.1.6(@types/react@19.3.3)(react@19.3.1)
+      react: 19.3.1
+    optionalDependencies:
+      '@types/react': 19.3.3
+
+  '@radix-ui/react-use-size@1.1.8(@types/react@19.3.3)(react@19.3.1)':
     dependencies:
       '@radix-ui/react-use-layout-effect': 1.1.6(@types/react@19.3.3)(react@19.3.1)
       react: 19.3.1
@@ -17696,7 +17743,7 @@ snapshots:
 
   promise-limit@2.7.0: {}
 
-  promptfoo@0.127.0(f61619c458e9546603eceab52c0b5040):
+  promptfoo@0.127.0(b4546a800979e73a5098427854c21a47):
     dependencies:
       '@anthropic-ai/sdk': 1.12.0(zod@4.6.7)
       '@apidevtools/json-schema-ref-parser': 16.1.1(@types/json-schema@7.0.15)

@@ -74,7 +74,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   startGitlabOauth: mocks.startGitlab,
   saveAgentLiveSecret: mocks.saveLiveSecret
 }))
-vi.mock('@/components/console/Scrim', () => ({ Scrim: ({ children }: { children: ReactNode }) => <>{children}</> }))
+vi.mock('@/components/ui/Scrim', () => ({ Scrim: ({ children }: { children: ReactNode }) => <>{children}</> }))
 vi.mock('@/components/console/modals/EditAgentModal', () => ({
   default: (props: Record<string, unknown>) => {
     mocks.editProps = props

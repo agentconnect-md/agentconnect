@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
-import { EscapeLayer } from '@/components/console/Scrim'
+import { EscapeLayer } from '@/components/ui/Scrim'
 import { useIsMobile } from '@/lib/use-is-mobile'
 
 export interface RowMenuItem {

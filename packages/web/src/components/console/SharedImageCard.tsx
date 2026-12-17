@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
-import { Scrim } from './Scrim'
+import { Scrim } from '@/components/ui/Scrim'
 import { openDownloadUrl, saveBlob, type SharedFile } from '@/lib/shared-file'
 import {
   base64Bytes,

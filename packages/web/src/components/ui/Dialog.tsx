@@ -3,8 +3,8 @@
 import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { FocusScope } from '@radix-ui/react-focus-scope'
 import { useTranslations } from 'next-intl'
-import { Icon } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Icon } from './Icon'
+import { Scrim } from './Scrim'
 
 type DialogState = {
   node: HTMLElement | null
