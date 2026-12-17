@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { joinMeeting, UnsupportedError, type JoinMeetingOptions } from '../src/join.js'
+import { CAPTIONS_SCRIPT } from '../src/captions.js'
+import {
+  ALONE_LEAVE_MS,
+  joinMeeting,
+  SILENCE_LEAVE_MS,
+  UnsupportedError,
+  type JoinMeetingOptions
+} from '../src/join.js'
+import { participantCount } from '../src/meet-ui.js'
 import type { JoinStatus } from '../src/status.js'
-import { box, FakeClock, FakeLauncher, seededRng, type Scenes } from './fakes.js'
+import { box, FakeClock, FakeLauncher, seededRng, type FakeControl, type FakePage, type Scenes } from './fakes.js'
 
 const NAME = 'Ada Notetaker'
 
@@ -286,5 +294,121 @@ describe('joinMeeting', () => {
       detail: "the meeting's audio sink could not be made"
     })
     expect(broken.launcher.pages).toHaveLength(0)
+  })
+})
+
+// A call from its start whose toolbar shows `people`, moving through the given scenes; Meet's own end comes last.
+function callScenes(stages: { people?: FakeControl; text?: string; ms: number }[]): Scenes {
+  const scenes: Scenes = {}
+  stages.forEach((stage, i) => {
+    scenes[`call${i}`] = {
+      text: stage.text ?? 'Meeting details',
+      controls: [
+        { label: 'Leave call', text: 'call_end', rect: box() },
+        ...(stage.people ? [stage.people] : []),
+        { label: 'Turn off captions (c)', text: 'closed_caption', rect: box() }
+      ],
+      after: { ms: stage.ms, next: i + 1 < stages.length ? `call${i + 1}` : 'removed' }
+    }
+  })
+  scenes.removed = { text: "You've been removed from the meeting", controls: [] }
+  return scenes
+}
+
+const people = (count?: number): FakeControl => ({
+  label: 'People',
+  text: count === undefined ? 'people' : `people${count}`,
+  rect: box()
+})
+
+const minutes = (final: JoinStatus): number => (Date.parse(final.endedAt!) - Date.parse(final.joinedAt!)) / 60_000
+
+describe('leaving a call no one needs it in', () => {
+  it('leaves through Leave call once the People count has read 1 for two minutes', async () => {
+    const scenes = callScenes([
+      { people: people(3), ms: 60_000 },
+      { people: people(1), text: "You're the only one here", ms: 60 * 60_000 }
+    ])
+    const { join, launcher } = setup(() => ({ scenes, start: 'call0' }))
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'ended', detail: 'everyone else left' })
+    expect(final.reason).toBeUndefined()
+    expect(minutes(final)).toBeGreaterThanOrEqual(1 + ALONE_LEAVE_MS / 60_000)
+    expect(minutes(final)).toBeLessThan(1 + ALONE_LEAVE_MS / 60_000 + 0.5)
+    expect(launcher.pages[0]!.pressed).toContain('call_end')
+  })
+
+  it('stays when someone comes back before two minutes alone', async () => {
+    const scenes = callScenes([
+      { people: people(1), ms: 90_000 },
+      { people: people(2), ms: 10_000 },
+      { people: people(1), ms: 90_000 }
+    ])
+    const final = await setup(() => ({ scenes, start: 'call0' })).join.ended
+    expect(final).toMatchObject({ state: 'ended', detail: "You've been removed" })
+  })
+
+  it('stays while the count cannot be read', async () => {
+    const scenes = callScenes([{ people: people(), ms: 5 * 60_000 }, { ms: 5 * 60_000 }])
+    const final = await setup(() => ({ scenes, start: 'call0' })).join.ended
+    expect(final).toMatchObject({ state: 'ended', detail: "You've been removed" })
+  })
+
+  it('reads the count from the People badge, else from the alone message', () => {
+    const snapshot = (controls: FakeControl[], text = '') => ({
+      text,
+      controls: controls.map((c) => ({
+        role: 'button' as const,
+        text: c.text ?? '',
+        label: c.label ?? '',
+        rect: c.rect,
+        disabled: false
+      })),
+      viewport: { width: 1920, height: 960 }
+    })
+    expect(participantCount(snapshot([people(4)]))).toBe(4)
+    expect(participantCount(snapshot([{ label: 'Show everyone', text: 'people 2', rect: box() }]))).toBe(2)
+    expect(participantCount(snapshot([people()], 'You’re the only one here'))).toBe(1)
+    expect(participantCount(snapshot([people()]))).toBeUndefined()
+    expect(participantCount(snapshot([]))).toBeUndefined()
+  })
+
+  // A call with captions on from the start, whose caption reads return `heard` at those minutes into the call.
+  function captionedCall(options: { captionsOn: boolean; heard?: number[]; callMs: number }) {
+    const scenes = callScenes([{ people: people(3), ms: options.callMs }])
+    if (!options.captionsOn) scenes.call0!.controls = scenes.call0!.controls!.slice(0, 2)
+    const ready = setup(() => ({ scenes, start: 'call0' }), { onCaptions: () => undefined })
+    const heard = [...(options.heard ?? [])]
+    const start = ready.clock.now()
+    const watch = (page: FakePage) => {
+      page.isolated = (expression) => {
+        if (expression === CAPTIONS_SCRIPT) return true
+        const due = heard.length > 0 && ready.clock.now() - start >= heard[0]! * 60_000
+        if (due) heard.shift()
+        const captions = due ? [{ at: ready.clock.now(), speaker: 'Ada', text: 'Still here' }] : []
+        return { region: options.captionsOn, captions, settledBefore: ready.clock.now() }
+      }
+    }
+    const poll = (): void => void (ready.launcher.pages[0] ? watch(ready.launcher.pages[0]) : setImmediate(poll))
+    poll()
+    return ready
+  }
+
+  it('leaves once no caption has carried words for ten minutes', async () => {
+    const final = await captionedCall({ captionsOn: true, callMs: 60 * 60_000 }).join.ended
+    expect(final).toMatchObject({ state: 'ended', detail: 'nobody has spoken for 10 minutes' })
+    expect(minutes(final)).toBeGreaterThanOrEqual(SILENCE_LEAVE_MS / 60_000)
+    expect(minutes(final)).toBeLessThan(SILENCE_LEAVE_MS / 60_000 + 0.5)
+  })
+
+  it('restarts the silence clock at each caption', async () => {
+    const final = await captionedCall({ captionsOn: true, heard: [9], callMs: 60 * 60_000 }).join.ended
+    expect(final).toMatchObject({ state: 'ended', detail: 'nobody has spoken for 10 minutes' })
+    expect(minutes(final)).toBeGreaterThanOrEqual(9 + SILENCE_LEAVE_MS / 60_000)
+  })
+
+  it('never leaves for silence when captions never came on', async () => {
+    const final = await captionedCall({ captionsOn: false, callMs: 15 * 60_000 }).join.ended
+    expect(final).toMatchObject({ state: 'ended', detail: "You've been removed" })
   })
 })

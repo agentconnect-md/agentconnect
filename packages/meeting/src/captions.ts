@@ -175,6 +175,8 @@ export class CaptionWatch {
   private nextAskAt: number
   private blocked = false
   private injected = false
+  /** When a caption last carried words, by the join's clock; undefined until one does. */
+  heardAt: number | undefined
 
   constructor(
     private readonly page: MeetPage,
@@ -229,6 +231,11 @@ export class CaptionWatch {
     }
   }
 
+  /** Whether captions came on in this call; until they do, silence cannot be read from them. */
+  get on(): boolean {
+    return this.state === 'on'
+  }
+
   /** The last read as the call ends: every block on screen is settled and handed over. */
   async finish(): Promise<void> {
     if (this.injected) await this.take(true)
@@ -251,6 +258,7 @@ export class CaptionWatch {
       this.injected = false
       return null
     }
+    if (read.batch.captions.some((caption) => caption.text.trim())) this.heardAt = this.options.clock.now()
     try {
       this.options.deliver(read.batch)
     } catch {

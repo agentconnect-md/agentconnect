@@ -23,6 +23,7 @@ import {
   find,
   firstShown,
   matches,
+  participantCount,
   type Matcher
 } from './meet-ui.js'
 import { CdpMeetPage, type MeetPage } from './page.js'
@@ -103,6 +104,10 @@ const TICK_MS = 1000
 const CALL_TICK_MS = 2000
 // The Leave button gone this many in-call ticks in a row means the call is over.
 const CALL_GONE_TICKS = 8
+/** The agent leaves once the People count has read 1, the agent alone, for this long in a row. */
+export const ALONE_LEAVE_MS = 2 * 60_000
+/** With captions on, the agent leaves once no caption has carried words for this long since it joined or last heard one. */
+export const SILENCE_LEAVE_MS = 10 * 60_000
 const DEVICE_TRIES = 4
 const CLICK_TRIES = 5
 
@@ -434,7 +439,7 @@ class JoinRunner implements MeetingJoin {
     }
   }
 
-  // In the call: watch for its end, dismiss prompts, drift now and then, read captions, and leave on request (§4.3).
+  // In the call: watch for its end, dismiss prompts, drift now and then, read captions, and leave on request, alone or in silence (§4.3).
   private async inCall(page: MeetPage, hand: HumanInput): Promise<Outcome> {
     const joinedAt = this.clock.now()
     const onAudio = this.options.onAudio
@@ -474,15 +479,22 @@ class JoinRunner implements MeetingJoin {
       await finishing()
       return outcome
     }
+    const hangUp = async (): Promise<void> => {
+      await finishing()
+      if (!page.closed && (await this.click(LEAVE))) await this.clock.sleep(2500)
+    }
+    const leaving = async (detail: string): Promise<Outcome> => {
+      this.log('leaving', { why: detail })
+      await hangUp()
+      return ended(detail)
+    }
     let gone = 0
+    let aloneSince: number | undefined
     let nextIdle = this.clock.now() + uniform(this.rng, 8000, 20_000)
     for (;;) {
       await this.clock.sleep(CALL_TICK_MS, this.stopping.signal)
       if (this.leaving) {
-        await this.exclusive(async () => {
-          await finishing()
-          if (!page.closed && (await this.click(LEAVE))) await this.clock.sleep(2500)
-        }).catch(() => undefined)
+        await this.exclusive(hangUp).catch(() => undefined)
         return ended('left the call')
       }
       if (page.closed) return failed('browser_lost', 'the browser closed during the call')
@@ -494,6 +506,13 @@ class JoinRunner implements MeetingJoin {
         if (!find(snapshot, LEAVE))
           return ++gone >= CALL_GONE_TICKS ? closing(ended('the call controls disappeared')) : undefined
         gone = 0
+        const now = this.clock.now()
+        // Only a count that reads 1 keeps the alone clock running; a higher or unread one stops it.
+        aloneSince = participantCount(snapshot) === 1 ? (aloneSince ?? now) : undefined
+        if (aloneSince !== undefined && now - aloneSince >= ALONE_LEAVE_MS) return leaving('everyone else left')
+        const spokeAt = Math.max(joinedAt, captions?.heardAt ?? joinedAt)
+        if (captions?.on && now - spokeAt >= SILENCE_LEAVE_MS)
+          return leaving(`nobody has spoken for ${SILENCE_LEAVE_MS / 60_000} minutes`)
         const overlay = firstShown(snapshot, CALL_OVERLAYS)
         if (overlay) {
           await this.pauseBetween(800, 2200)
