@@ -228,6 +228,34 @@ describe('retention (§10.4)', () => {
     expect([...store.objects.keys()].filter((key) => key.startsWith(prefix))).toEqual([])
   })
 
+  it('keeps expired meetings that could not be purged from taking the finalizer from newer ones', async () => {
+    for (let i = 0; i < 6; i++)
+      await prisma.meeting.create({
+        data: {
+          orgId: 'org-1',
+          agentId: AGENT,
+          sessionId: `session-old-${i}`,
+          requesterUserId: 'user-1',
+          agentName: 'Helper',
+          routeTicket: 'amrt1.x.y',
+          meetingCode: `old-code-${i}`,
+          state: 'ended',
+          createdAt: clock.now(),
+          admittedAt: clock.now(),
+          endedAt: clock.now(),
+          expiresAt: clock.now()
+        }
+      })
+    store.list = async () => {
+      throw new Error('access denied')
+    }
+    const { meeting } = await endedMeeting()
+    advance(DAY)
+    await scheduler.housekeep()
+    expect(await scheduler.finalize()).toBe(1)
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).readyAt).not.toBeNull()
+  })
+
   it('deletes tickets an hour after they expired and audit rows past their retention', async () => {
     const meeting = await join()
     const attempt = await current(meeting.id)

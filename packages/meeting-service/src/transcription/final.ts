@@ -133,7 +133,9 @@ export class Finalizer {
         admittedAt: { not: null },
         readyAt: null,
         purgedAt: null,
-        endedAt: { lte: new Date(now - SETTLE_MS) }
+        endedAt: { lte: new Date(now - SETTLE_MS) },
+        // An expired meeting is retention's, and must not take a turn from one that can still go ready.
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date(now) } }]
       },
       orderBy: { endedAt: 'asc' },
       take: MEETINGS_PER_RUN * 4
