@@ -620,6 +620,11 @@ optionally a static transcription key). `meetingService.idp.keySecret` is a `kub
 Secret with the SAML signing key: only the IdP's ServiceAccount may `get` it, by name, and no pod
 mounts it.
 
+The Control Plane mounts the token key from `meetingService.secrets.existingSecret` too, signs
+daemons' session tokens with it and hands them the service's public origin. The scheduler reaches
+the Control Plane's event route with its projected token, or with the shared secret under
+`meetingService.controlPlane.tokenSecretKey` of the same Secret when that is set.
+
 | Value                                   | Default              | Meaning                                                |
 | --------------------------------------- | -------------------- | ------------------------------------------------------ |
 | `meetingService.pool.image` / `tag`     | `<registry>/meeting` | The meeting image, tagged like the release by default  |

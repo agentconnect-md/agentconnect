@@ -306,12 +306,13 @@ browser trusts. Google only redirects the browser there and never calls it.
 
 **Control Plane.**
 
-| Variable                         | Default | Meaning                                                                                    |
-| -------------------------------- | ------- | ------------------------------------------------------------------------------------------ |
-| `MEETINGS_ENABLED`               | `false` | The existing switch (§19).                                                                 |
-| `MEETING_SERVICE_URL`            | unset   | The service's public origin, handed to daemons. Without it the integration does not exist. |
-| `MEETING_SERVICE_TOKEN_KEY_FILE` | unset   | The key that signs session tokens.                                                         |
-| `MEETING_SERVICE_TOKEN_FILE`     | unset   | The shared secret the relay route accepts, where no projected token is used.               |
+| Variable                          | Default | Meaning                                                                                    |
+| --------------------------------- | ------- | ------------------------------------------------------------------------------------------ |
+| `MEETINGS_ENABLED`                | `false` | The existing switch (§19).                                                                 |
+| `MEETING_SERVICE_URL`             | unset   | The service's public origin, handed to daemons. Without it the integration does not exist. |
+| `MEETING_SERVICE_TOKEN_KEY_FILE`  | unset   | The key that signs session tokens.                                                         |
+| `MEETING_SERVICE_TOKEN_FILE`      | unset   | The shared secret the relay route accepts, where no projected token is used.               |
+| `MEETING_SERVICE_SERVICE_ACCOUNT` | unset   | The scheduler's ServiceAccount, whose projected token the relay route accepts.             |
 
 Bot accounts are rows the operator manages with the service's command line
 (`agentconnect-meeting-service accounts add|disable|list|check`), not configuration. The same

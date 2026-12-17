@@ -162,6 +162,28 @@ describe('daemon pool switch (DAEMON_POOL_ENABLED)', () => {
   })
 })
 
+describe('meeting service (google-meeting-service.md §4.5)', () => {
+  const base = {
+    DATABASE_URL: 'postgresql://agentconnect:agentconnect@localhost:5432/agentconnect',
+    API_KEY_PEPPER: 'a'.repeat(32)
+  }
+  const service = {
+    MEETING_SERVICE_URL: 'https://meetings.example.test/',
+    MEETING_SERVICE_TOKEN_KEY_FILE: '/var/run/meeting-service/token-key'
+  }
+
+  it('takes the service origin and its token key together, an HTTPS origin unless loopback', () => {
+    expect(loadConfig({ ...base, ...service }).MEETING_SERVICE_URL).toBe('https://meetings.example.test')
+    expect(loadConfig(base).MEETING_SERVICE_URL).toBeUndefined()
+    expect(() => loadConfig({ ...base, MEETING_SERVICE_URL: service.MEETING_SERVICE_URL })).toThrow(/set together/)
+    expect(() => loadConfig({ ...base, MEETING_SERVICE_TOKEN_KEY_FILE: '/k' })).toThrow(/set together/)
+    expect(() => loadConfig({ ...base, ...service, MEETING_SERVICE_URL: 'http://meetings.example.test' })).toThrow()
+    expect(() =>
+      loadConfig({ ...base, ...service, MEETING_SERVICE_URL: 'https://meetings.example.test/mcp' })
+    ).toThrow()
+  })
+})
+
 describe('AHP rollout switches', () => {
   const base = { DATABASE_URL: 'postgresql://localhost/agentconnect', API_KEY_PEPPER: 'a'.repeat(32) }
   it('keeps legacy as the default and scopes the experimental audience separately', () => {

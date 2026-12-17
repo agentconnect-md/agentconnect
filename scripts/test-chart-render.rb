@@ -568,6 +568,7 @@ abort('control plane must carry the daemon-pool switch') unless cp_env['DAEMON_P
 # CLUSTER_EXECUTION_ENABLED / POOL_NAMESPACE keys nor the envelope seed envs may come back.
 abort('control plane must not render the retired POOL_NAMESPACE') if cp_env.key?('POOL_NAMESPACE')
 abort('control plane must not render retired CLUSTER_* envs') if cp_env.keys.any? { |k| k.start_with?('CLUSTER_') }
+abort('control plane must not render meeting service settings while the service is off') if cp_env.keys.any? { |k| k.start_with?('MEETING_SERVICE_') }
 # A replacement CP must take traffic seconds after it listens, and a single replica stay listed through a DB blip.
 abort('control-plane readiness probe timings changed') unless cp_container['readinessProbe'].reject { |key, _| key == 'httpGet' } == {
   'initialDelaySeconds' => 1, 'periodSeconds' => 2, 'failureThreshold' => 10
@@ -1495,6 +1496,35 @@ abort('the IdP must mount no secret') unless idp_pod.fetch('volumes').none? { |i
 abort('the IdP Service must expose 443') unless
   meeting_find.call('Service', 'example-agentconnect-meeting-idp').dig('spec', 'ports') == [{ 'name' => 'https', 'port' => 443, 'targetPort' => 'https' }]
 meeting_find.call('Service', 'example-agentconnect-meeting-api')
+# The Control Plane signs with the service's token key from the service's Secret and admits the scheduler's projected token (§9.1, §9.3).
+meeting_cp = lambda do |docs|
+  pod = docs.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-control-plane' }.dig('spec', 'template', 'spec')
+  container = pod.fetch('containers').find { |item| item['name'] == 'control-plane' }
+  [meeting_env.call(container), container.fetch('volumeMounts'), pod.fetch('volumes').find { |item| item['name'] == 'meeting-service' }]
+end
+cp_meeting_env, cp_meeting_mounts, cp_meeting_volume = meeting_cp.call(meeting_docs)
+abort("the Control Plane must hand daemons the service origin and sign with its key: #{cp_meeting_env}") unless
+  cp_meeting_env.slice('MEETING_SERVICE_URL', 'MEETING_SERVICE_TOKEN_KEY_FILE', 'MEETING_SERVICE_SERVICE_ACCOUNT') == {
+    'MEETING_SERVICE_URL' => 'https://meetings.example.test',
+    'MEETING_SERVICE_TOKEN_KEY_FILE' => '/var/run/ac-meeting-service/token-key',
+    'MEETING_SERVICE_SERVICE_ACCOUNT' => 'example-agentconnect-meeting-scheduler'
+  } && !cp_meeting_env.key?('MEETING_SERVICE_TOKEN_FILE')
+abort('the Control Plane must mount only the token key from the service Secret') unless
+  cp_meeting_mounts.include?('name' => 'meeting-service', 'mountPath' => '/var/run/ac-meeting-service', 'readOnly' => true) &&
+  cp_meeting_volume.dig('secret', 'secretName') == 'agentconnect-meeting-service' &&
+  cp_meeting_volume.dig('secret', 'items') == [{ 'key' => 'MEETING_TOKEN_KEY', 'path' => 'token-key' }]
+shared_rendered, shared_error, shared_status = Open3.capture3(*meeting_command, '--set', 'meetingService.controlPlane.tokenSecretKey=MEETING_CP_TOKEN')
+abort("helm template (meeting shared secret) failed:\n#{shared_error}") unless shared_status.success?
+shared_env, _, shared_volume = meeting_cp.call(YAML.load_stream(shared_rendered).compact)
+abort('with a shared secret the Control Plane must read it from the service Secret instead of reviewing a token') unless
+  shared_env['MEETING_SERVICE_TOKEN_FILE'] == '/var/run/ac-meeting-service/service-token' && !shared_env.key?('MEETING_SERVICE_SERVICE_ACCOUNT') &&
+  shared_volume.dig('secret', 'items').include?('key' => 'MEETING_CP_TOKEN', 'path' => 'service-token')
+_, refused_cp_meeting, refused_cp_meeting_status = Open3.capture3(*meeting_command, '--set', 'controlPlane.extraEnv.MEETING_SERVICE_URL=https://other.example.test')
+abort('controlPlane.extraEnv.MEETING_SERVICE_URL must be refused beside the meeting service') if
+  refused_cp_meeting_status.success? || !refused_cp_meeting.include?('chart-owned meetingService values')
+_, refused_audience, refused_audience_status = Open3.capture3(*meeting_command, '--set', 'meetingService.controlPlane.tokenAudience=other')
+abort('a scheduler token audience the Control Plane cannot review must be refused') if
+  refused_audience_status.success? || !refused_audience.include?('must be ac-control-plane')
 # meetingService.config overrides a derived value, and a static transcription key reaches api and scheduler as a file.
 override_rendered, override_error, override_status = Open3.capture3(
   *meeting_command, '--set', 'meetingService.config.MEETING_POOL_MAX_PODS=7', '--set', 'meetingService.secrets.openaiApiKeyKey=OPENAI_KEY'

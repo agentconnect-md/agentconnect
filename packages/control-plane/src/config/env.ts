@@ -137,6 +137,14 @@ const CoreConfigShape = {
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  // The meeting service's public origin (google-meeting-service.md §4.5); with the key below and MEETINGS_ENABLED it serves meeting-service-v1.
+  MEETING_SERVICE_URL: SecureOriginSchema.transform((value) => value.replace(/\/+$/, '')).optional(),
+  // The file holding the key that signs meeting session tokens, the same value the service reads as MEETING_TOKEN_KEY_FILE.
+  MEETING_SERVICE_TOKEN_KEY_FILE: z.string().min(1).optional(),
+  // The file holding a shared secret of at least 32 bytes the event relay route accepts from the service.
+  MEETING_SERVICE_TOKEN_FILE: z.string().min(1).optional(),
+  // The service scheduler's ServiceAccount, whose projected token the event relay route accepts by TokenReview.
+  MEETING_SERVICE_SERVICE_ACCOUNT: z.string().min(1).optional(),
   // How long an ephemeral managed computer may sit idle before it is reclaimed, pod and volume.
   COMPUTER_POOL_EPHEMERAL_IDLE_SEC: z.coerce.number().int().min(60).max(86_400).default(600),
   // How long a per-agent or manual managed computer may sit idle before it sleeps, its volume kept.
@@ -563,6 +571,13 @@ const AppConfigChecked = AppConfigSchema.superRefine(validateSecretCipher)
     }
     if (config.WEBCHAT_PROTOCOL === 'ahp' && config.AHP_MODE !== 'on') {
       ctx.addIssue({ code: 'custom', path: ['WEBCHAT_PROTOCOL'], message: 'AHP Webchat requires AHP_MODE=on' })
+    }
+    if (!config.MEETING_SERVICE_URL !== !config.MEETING_SERVICE_TOKEN_KEY_FILE) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MEETING_SERVICE_TOKEN_KEY_FILE'],
+        message: 'MEETING_SERVICE_URL and MEETING_SERVICE_TOKEN_KEY_FILE are set together'
+      })
     }
   })
 

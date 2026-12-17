@@ -186,6 +186,8 @@ import {
   SessionVisibilityOk,
   SessionPullRequestFeedback,
   SessionPullRequestFeedbackResult,
+  SessionMeetingEvent,
+  SessionMeetingEventResult,
   AssistantFollowUpWake,
   AgentMcpRebound,
   CapabilityForward,
@@ -808,6 +810,23 @@ export class ControlSender {
       req,
       { epoch: c.sessionEpoch, agentId: req.agentId },
       undefined,
+      orgId
+    )
+  }
+
+  /** A body-free meeting service event for the session that started the meeting (google-meeting-service.md §9.3); asked once, never resent. */
+  async sessionMeetingEvent(
+    daemonId: string,
+    orgId: string,
+    req: SessionMeetingEvent,
+    waitMs: number
+  ): Promise<SessionMeetingEventResult> {
+    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
+    return c.conn.request<SessionMeetingEventResult>(
+      'session/meeting-event',
+      req,
+      { epoch: c.sessionEpoch, agentId: req.agentId },
+      { maxTries: 1, ackTimeoutMs: waitMs },
       orgId
     )
   }

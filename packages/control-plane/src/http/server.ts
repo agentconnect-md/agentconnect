@@ -99,6 +99,7 @@ import { usageRoutes } from './routes/usage.js'
 import { usageServiceAuth, unlessUsageService } from './usage-service-auth.js'
 import { internalUsageRoutes } from './routes/internal-usage.js'
 import { internalSessionPolicyRoutes } from './routes/internal-session-policy.js'
+import { internalMeetingServiceRoutes } from './routes/internal-meeting-service.js'
 import { streamRoutes } from './routes/stream.js'
 import { mcpRoutes } from './mcp/routes.js'
 import { oauthConsentRoutes } from './oauth/consent.js'
@@ -361,6 +362,8 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
       await api.register(internalUsageRoutes(deps))
       // Service-authenticated session-policy delivery — same root and same reason; its own credential (org-session-policy.md).
       await api.register(internalSessionPolicyRoutes(deps))
+      // The meeting service's event relay — same root and same reason; its own credential (google-meeting-service.md §9.3).
+      await api.register(internalMeetingServiceRoutes(deps))
       await api.register(orgInviteAcceptRoutes(deps))
       // Artifact share links: a `public` link admits non-members, whom the org subtree answers 404 (artifacts.md §8.3).
       await api.register(artifactShareReadRoutes(deps))
