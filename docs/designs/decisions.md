@@ -998,9 +998,33 @@ type DecisionEvaluation =
     }
   | {
       status: 'unavailable'
-      reason: 'timeout' | 'capacity' | 'credentials' | 'provider' | 'invalid_response' | 'unsupported_input'
+      reason:
+        'timeout' | 'capacity' | 'credentials' | 'provider' | 'invalid_response' | 'unsupported_input' | 'unknown_model'
+      detail?: string
     }
 ```
+
+A non-2xx response maps to a reason by status: 401 and 403 are `credentials`, 429
+and 529 are `capacity`, 400, 413 and 422 are `unsupported_input`, and anything else
+is `provider`. One reading of the body sits on top of that: a 400, 404 or 422 whose
+error says the requested model does not exist (its `error.code` is
+`model_not_found`, or its message names the model as missing or invalid) is
+`unknown_model`, so `unsupported_input` is about the input. The body's
+`error.message`, collapsed to one line and cut to 300 characters, is kept as
+`detail` on the unavailable evaluation. Try results and Recent evaluations show it
+under the reason, whose own copy stands alone when there is none, and an agent's
+`evaluateDecision` result carries it. A request that carried images keeps the reason
+but drops `detail` with the rest of the body, because either can echo image
+payloads. A verdict keeps `detail` inside its answer record, so it goes with the
+other bodies at retention.
+
+`detail` and `unknown_model` are newer than the strict evaluation schema. A daemon
+advertises `decision-unavailable-detail-v1`, and the CP sets `unavailableDetail` on
+a preview or an evaluations read only for such a daemon; without the flag the daemon
+answers in the older shape, with no `detail` and `unknown_model` reported as
+`unsupported_input`, in records and chain traces alike. The routed-forward selection
+(`rd/route`) keeps its older reason set and always reports an unknown model as
+`unsupported_input`.
 
 Normalize the provider's answer into `value`, retaining its distribution for
 Choice threshold matching and evaluation evidence. Validate the expected key/type,

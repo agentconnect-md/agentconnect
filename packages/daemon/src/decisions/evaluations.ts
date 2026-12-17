@@ -3,6 +3,7 @@ import {
   DECISION_EVALUATION_DETAIL_MAX_BYTES,
   DECISION_RAW_JSON_MAX_CHARS,
   DECISION_LIST_MAX_BYTES,
+  DecisionUnavailableDetail,
   DecisionAnswer,
   decisionAnswerSummary,
   DecisionChainTrace,
@@ -132,6 +133,13 @@ function titleOf(input: Record<string, unknown> | undefined, names: Names): stri
   return line ? clampSessionTitle(substituteUserMentions(line, names)) : null
 }
 
+// The provider's rejection message an unavailable verdict kept with its answer; gone once retention strips the bodies.
+function unavailableDetailOf(row: DecisionVerdictRow): { detail?: string } {
+  if (row.disposition !== 'unavailable') return {}
+  const detail = DecisionUnavailableDetail.safeParse(record(parseJson(row.answerJson))?.detail)
+  return detail.success ? { detail: detail.data } : {}
+}
+
 function summaryRow(row: VerdictRow, names: Names = new Map()): DecisionEvaluationRecord {
   const { answer, matchedKeys } = answerOf(row)
   const input = record(parseJson(row.inputJson))
@@ -146,6 +154,7 @@ function summaryRow(row: VerdictRow, names: Names = new Map()): DecisionEvaluati
     decisionId: row.decisionId,
     outcome: outcomeOf(row),
     reason: clip(row.unavailableReason ?? row.cancelReason ?? hookRouteReasonOf(row), 128),
+    ...unavailableDetailOf(row),
     answer: answer ? summaryOf(answer) : null,
     matchedKeys,
     latencyMs: count(row.latencyMs),
@@ -254,6 +263,7 @@ function routerSummaryRow(row: VerdictRow, names: Names = new Map()): DecisionRo
       cancelReason: row.cancelReason
     }),
     reason: base.reason,
+    ...(base.detail ? { detail: base.detail } : {}),
     evaluated: stored?.evaluated !== false,
     answer: base.answer,
     matchedKeys: base.matchedKeys,

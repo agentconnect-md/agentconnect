@@ -194,7 +194,7 @@ export class HookRouter {
     let config = frozen
     let trace: DecisionChainTrace = []
     const timing: HookRouteTiming = { startedAt: this.host.now() }
-    const unavailable = (reason: string, raw?: { bodies: ChainRawBodies }) =>
+    const unavailable = (reason: string, raw?: { bodies: ChainRawBodies; detail?: string }) =>
       this.finish(row, config, config.candidates, 'unavailable', {
         evaluated: true,
         unavailableReason: reason,
@@ -280,7 +280,8 @@ export class HookRouter {
       return await unavailable('provider', { bodies })
     }
     timing.evaluateMs = this.host.now() - evaluationStartedAt
-    if (evaluation.status === 'unavailable') return await unavailable(evaluation.reason, { bodies })
+    if (evaluation.status === 'unavailable')
+      return await unavailable(evaluation.reason, { bodies, detail: evaluation.detail })
     const current = this.host.currentProjection(row.agentId, config.routingId)
     const decisionChanged =
       !current ||
@@ -335,6 +336,7 @@ export class HookRouter {
     extra: {
       evaluated: boolean
       unavailableReason?: string
+      detail?: string
       answer?: DecisionAnswer
       chain?: DecisionChainTrace
       matchedKeys?: string[]
@@ -358,6 +360,7 @@ export class HookRouter {
       usedOtherwise: extra.usedOtherwise ?? false,
       evaluated: extra.evaluated,
       routeReason: reason,
+      ...(extra.detail ? { detail: extra.detail } : {}),
       ...extra.bodies?.fields()
     }
     const settledAt = this.host.now()

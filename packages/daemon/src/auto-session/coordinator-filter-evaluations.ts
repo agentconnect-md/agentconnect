@@ -70,6 +70,7 @@ export function coordinatorFilterEvaluationRecord(input: {
       decisionId: COORDINATOR_FILTER_DECISION_ID,
       outcome: evaluation?.status === 'answered' ? (input.admits ? 'triggered' : 'skipped') : 'unavailable',
       reason: evaluation?.status === 'unavailable' ? evaluation.reason.slice(0, 128) : null,
+      ...(evaluation?.status === 'unavailable' && evaluation.detail ? { detail: evaluation.detail } : {}),
       answer: answer ? summaryOf(answer) : null,
       matchedKeys: [],
       latencyMs: input.latencyMs,

@@ -37,6 +37,7 @@ import type {
   DecisionProviderOption,
   DecisionUsage
 } from '@agentconnect.md/protocol/decision-api'
+import { ProviderDetail } from '@/components/console/decisions/EvaluationParts'
 
 type QuestionType = DecisionQuestion['type']
 /** One editable criterion. Choice keys are free text; boolean keys and score levels are positional. */
@@ -189,6 +190,8 @@ function DecisionEditor() {
     context: number
     unavailable: boolean
     error?: string
+    /** The provider's own rejection message, shown under the failure copy. */
+    detail?: string
     sample?: string
   } | null>(null)
 
@@ -428,7 +431,8 @@ function DecisionEditor() {
           context: history.length,
           unavailable: true,
           sample: current,
-          error: evaluation?.status === 'unavailable' ? t(`try.failures.${evaluation.reason}`) : undefined
+          error: evaluation?.status === 'unavailable' ? t(`try.failures.${evaluation.reason}`) : undefined,
+          ...(evaluation?.status === 'unavailable' && evaluation.detail ? { detail: evaluation.detail } : {})
         })
         return
       }
@@ -1062,9 +1066,12 @@ function DecisionEditor() {
                   </div>
                   <div className="flex flex-col gap-[7px] border-t border-(--border-subtle) bg-(--surface-app) px-[12px] py-[11px]">
                     {result.unavailable ? (
-                      <span className="font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)">
-                        {result.error ?? t('try.unavailableBody')}
-                      </span>
+                      <>
+                        <span className="font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)">
+                          {result.error ?? t('try.unavailableBody')}
+                        </span>
+                        <ProviderDetail detail={result.detail} />
+                      </>
                     ) : (
                       result.rows.map((row) => (
                         <div

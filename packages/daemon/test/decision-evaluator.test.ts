@@ -205,7 +205,11 @@ describe('daemon Decision evaluator', () => {
     providerFetch.mockResolvedValueOnce(new Response('{"model": "jev-example", "answers": '))
     expect(await evaluator.evaluate(capture)).toEqual({ status: 'unavailable', reason: 'invalid_response' })
     providerFetch.mockResolvedValueOnce(new Response('{"error":"bad state"}', { status: 422 }))
-    expect(await evaluator.evaluate(capture)).toEqual({ status: 'unavailable', reason: 'unsupported_input' })
+    expect(await evaluator.evaluate(capture)).toEqual({
+      status: 'unavailable',
+      reason: 'unsupported_input',
+      detail: 'bad state'
+    })
     expect(seen).toEqual([body, '{"model": "jev-example", "answers": ', '{"error":"bad state"}'])
     // The protocol result never carries the raw body, so preview frames stay strict-parseable.
     providerFetch.mockResolvedValueOnce(new Response(body))

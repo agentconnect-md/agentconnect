@@ -463,16 +463,27 @@ describe('DecisionGate', () => {
   })
 
   it('(g) every unavailable reason continues to the same target with failure evidence; skip never does', async () => {
-    const reasons = ['timeout', 'capacity', 'credentials', 'provider', 'invalid_response', 'unsupported_input'] as const
+    const reasons = [
+      'timeout',
+      'capacity',
+      'credentials',
+      'provider',
+      'invalid_response',
+      'unsupported_input',
+      'unknown_model'
+    ] as const
     const h = await harness()
     for (const reason of reasons) {
       const posted = await h.post()
       await h.candidate(posted)
       await vi.waitFor(() => expect(h.calls.length).toBeGreaterThan(0), WAIT)
-      h.calls.shift()!.resolve({ status: 'unavailable', reason })
+      h.calls.shift()!.resolve({ status: 'unavailable', reason, detail: `rejected: ${reason}` })
       await vi.waitFor(() => expect(h.releases).toHaveLength(1), WAIT)
       const release = h.releases.shift()!
       expect(release.request.evidence.result).toEqual({ status: 'unavailable', reason })
+      // The provider's message stays with the verdict's answer record, for Recent evaluations.
+      const verdict = await h.store.getDecisionVerdict(posted.record.seq, AGENT)
+      expect(JSON.parse(verdict!.answerJson!)).toMatchObject({ detail: `rejected: ${reason}` })
       expect(release.request.delivery.msg.msgId).toBe(posted.msg.msgId)
       release.resolve({ kind: 'admitted' })
       await h.gate.idle()

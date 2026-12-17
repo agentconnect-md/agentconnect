@@ -166,6 +166,7 @@ export function DecisionRoutingEvaluationsDrawer({
                   answer={answerText(record.answer, words)}
                   outcome={tDecisions(`routing.evaluations.outcomes.${record.outcome}`)}
                   badge={<RoutingOutcomeBadge record={record} />}
+                  detail={record.detail}
                   meta={
                     <span className="truncate">
                       {[channelName(record.channel), matched, targetsText(record, agentNames)]

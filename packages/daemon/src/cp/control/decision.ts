@@ -10,7 +10,9 @@ import {
   ApiGateEvaluationsRequest,
   ApiGateEvaluationRequest,
   CoordinatorFilterEvaluationsRequest,
-  CoordinatorFilterEvaluationRequest
+  CoordinatorFilterEvaluationRequest,
+  legacyDecisionEvaluation,
+  legacyEvaluationRecord
 } from '@agentconnect.md/protocol'
 import { DecisionEvaluationScopeError, type DecisionEvaluationReader } from '../../decisions/evaluations.js'
 import type { DecisionModelEvaluationReader } from '../../decisions/model-evaluations.js'
@@ -46,10 +48,10 @@ export const decisionPreview: ControlHandler<DecisionControlDeps> = async (frame
     return
   }
   try {
-    const { raw, ...input } = DecisionPreviewRequest.parse(frame.payload)
+    const { raw, unavailableDetail, ...input } = DecisionPreviewRequest.parse(frame.payload)
     // Only a Try that asked for them gets the provider bodies back, for its detail; nothing keeps them.
     const bodies: { rawRequest: string | null; rawResponse: string | null } = { rawRequest: null, rawResponse: null }
-    const evaluation = await deps.decisionEvaluator.evaluate({
+    const result = await deps.decisionEvaluator.evaluate({
       ...input,
       ...(input.budgetMs ? { deadlineAt: performance.timeOrigin + performance.now() + input.budgetMs } : {}),
       ...(raw
@@ -59,6 +61,7 @@ export const decisionPreview: ControlHandler<DecisionControlDeps> = async (frame
           }
         : {})
     })
+    const evaluation = unavailableDetail ? result : legacyDecisionEvaluation(result)
     wire.reply(
       frame,
       'decision/preview/result',
@@ -71,8 +74,22 @@ export const decisionPreview: ControlHandler<DecisionControlDeps> = async (frame
   }
 }
 
+type EvaluationReply = {
+  items?: Parameters<typeof legacyEvaluationRecord>[0][]
+  evaluation?: Parameters<typeof legacyEvaluationRecord>[0] | null
+}
+// A Control Plane that did not ask for unavailable detail gets each record in the shape it already parses.
+function legacyReply<R>(reply: R): R {
+  const { items, evaluation } = reply as EvaluationReply
+  return {
+    ...reply,
+    ...(items ? { items: items.map(legacyEvaluationRecord) } : {}),
+    ...(evaluation ? { evaluation: legacyEvaluationRecord(evaluation) } : {})
+  }
+}
+
 // Recent evaluations: the org and the served lane are checked here; failures never echo verdict content.
-async function readEvaluations<T>(
+async function readEvaluations<T extends { unavailableDetail?: true }>(
   frame: Parameters<ControlHandler<DecisionControlDeps>>[0],
   wire: Parameters<ControlHandler<DecisionControlDeps>>[2],
   parse: () => T,
@@ -91,7 +108,8 @@ async function readEvaluations<T>(
     return
   }
   try {
-    wire.reply(frame, replyType, await read(frame.orgId, req))
+    const reply = await read(frame.orgId, req)
+    wire.reply(frame, replyType, req.unavailableDetail ? reply : legacyReply(reply))
   } catch (err) {
     if (err instanceof DecisionEvaluationScopeError) {
       wire.sendError(frame.id, 'SCOPE_DENIED', err.message, false)

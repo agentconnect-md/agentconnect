@@ -26,6 +26,7 @@ export function EvaluationRow({
   meta,
   at,
   latencyMs,
+  detail,
   padX = 'px-4',
   onClick,
   ...data
@@ -40,6 +41,8 @@ export function EvaluationRow({
   meta: ReactNode
   at: string
   latencyMs: number | null
+  /** The provider's rejection message under an unavailable row's reason. */
+  detail?: string
   padX?: string
   onClick: () => void
 } & { [attribute: `data-${string}`]: string | number }) {
@@ -77,7 +80,22 @@ export function EvaluationRow({
           {[answer ? outcome : null, latencyText(latencyMs)].filter(Boolean).join(' · ')}
         </span>
       </span>
+      {detail && <ProviderDetail detail={detail} clamp />}
     </button>
+  )
+}
+
+/** The provider's own rejection message, shown under an unavailable reason when the daemon kept one. */
+export function ProviderDetail({ detail, clamp }: { detail?: string | null; clamp?: boolean }) {
+  if (!detail) return null
+  return (
+    <span
+      data-testid="unavailable-detail"
+      title={clamp ? detail : undefined}
+      className={`w-full min-w-0 font-mono text-[11.5px] font-normal leading-normal text-(--text-tertiary) ${clamp ? 'truncate' : 'break-words'}`}
+    >
+      {detail}
+    </span>
   )
 }
 

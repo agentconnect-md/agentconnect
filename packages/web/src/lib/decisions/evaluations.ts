@@ -57,6 +57,7 @@ export const REASON_KEYS = [
   'provider',
   'invalid_response',
   'unsupported_input',
+  'unknown_model',
   'stop',
   'cancel',
   'config_changed',

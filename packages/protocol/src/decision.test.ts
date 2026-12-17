@@ -11,6 +11,9 @@ import {
   modelSelectionTargets,
   selectDecisionTarget,
   DecisionDraft,
+  DecisionEvaluation,
+  legacyDecisionEvaluation,
+  legacyEvaluationRecord,
   DecisionEvaluationRecord,
   DecisionEvaluationRecordDetail,
   DecisionPreviewSample,
@@ -430,6 +433,34 @@ describe('shared-bot routing projection (decisions.md §7.1)', () => {
     const twice = { ...config, rules: [...config.rules, { ...config.rules[0]!, id: 'r3' }] }
     expect(decisionRoutingAgentIds(twice)).toEqual([agent])
     expect(decisionRoutingAgentIds({ rules: [] })).toEqual([])
+  })
+})
+
+describe('unavailable detail (decision-unavailable-detail-v1)', () => {
+  const rejected = { status: 'unavailable', reason: 'unknown_model', detail: 'Model example-1 does not exist' } as const
+
+  it('carries a bounded provider message on an unavailable evaluation only', () => {
+    expect(DecisionEvaluation.parse(rejected)).toEqual(rejected)
+    expect(DecisionEvaluation.safeParse({ ...rejected, detail: 'x'.repeat(301) }).success).toBe(false)
+    expect(DecisionEvaluation.safeParse({ ...rejected, detail: '' }).success).toBe(false)
+  })
+
+  it('downgrades an evaluation and a record for a peer that predates the feature', () => {
+    expect(legacyDecisionEvaluation(rejected)).toEqual({ status: 'unavailable', reason: 'unsupported_input' })
+    const timeout = { status: 'unavailable', reason: 'timeout' } as const
+    expect(legacyDecisionEvaluation(timeout)).toEqual(timeout)
+    const record = {
+      seq: 1,
+      reason: 'unknown_model',
+      detail: rejected.detail,
+      chain: [{ stepId: '', decisionId: 'd1', evaluation: rejected }]
+    }
+    expect(legacyEvaluationRecord(record)).toEqual({
+      seq: 1,
+      reason: 'unsupported_input',
+      chain: [{ stepId: '', decisionId: 'd1', evaluation: { status: 'unavailable', reason: 'unsupported_input' } }]
+    })
+    expect(legacyEvaluationRecord({ seq: 2, reason: 'stop' })).toEqual({ seq: 2, reason: 'stop' })
   })
 })
 

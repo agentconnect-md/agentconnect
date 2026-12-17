@@ -25,6 +25,7 @@ import {
   DecisionEvaluationsReply,
   DecisionPreviewReply,
   DECISION_ROUTING_EVALUATIONS_V1_FEATURE,
+  DECISION_UNAVAILABLE_DETAIL_V1_FEATURE,
   DecisionRoutingEvaluationReply,
   DecisionRoutingEvaluationsReply,
   type DecisionRoutingEvaluationRequest,
@@ -238,6 +239,10 @@ const REGISTERING_READY_WAIT_MS = 5_000
 // A detail asks for its reached chain steps only from a daemon that parses includeSteps.
 const chainSteps = (features: readonly string[]) =>
   features.includes(DECISION_EVALUATION_STEPS_V1_FEATURE) ? { includeSteps: true as const } : {}
+
+// An unavailable evaluation's provider message and `unknown_model` come only from a daemon that parses the flag.
+const unavailableDetail = (features: readonly string[]) =>
+  features.includes(DECISION_UNAVAILABLE_DETAIL_V1_FEATURE) ? { unavailableDetail: true as const } : {}
 
 /** Raised when no live/READY connection exists for a daemon. */
 export class NoConnection extends Error {
@@ -1129,7 +1134,7 @@ export class ControlSender {
     return DecisionPreviewReply.parse(
       await c.conn.request(
         'decision/preview',
-        req,
+        { ...req, ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 7000, maxTries: 1 },
         orgId
@@ -1153,7 +1158,7 @@ export class ControlSender {
     return DecisionEvaluationsReply.parse(
       await c.conn.request(
         'decision/evaluations',
-        req,
+        { ...req, ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
         orgId
@@ -1179,7 +1184,8 @@ export class ControlSender {
           ...(c.capabilities.features.includes(DECISION_EVALUATION_RAW_V1_FEATURE)
             ? { includeRaw: true as const }
             : {}),
-          ...chainSteps(c.capabilities.features)
+          ...chainSteps(c.capabilities.features),
+          ...unavailableDetail(c.capabilities.features)
         },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
@@ -1204,7 +1210,7 @@ export class ControlSender {
     return DecisionModelEvaluationsReply.parse(
       await c.conn.request(
         'decision/model-evaluations',
-        req,
+        { ...req, ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
         orgId
@@ -1223,7 +1229,7 @@ export class ControlSender {
     return DecisionModelEvaluationReply.parse(
       await c.conn.request(
         'decision/model-evaluation',
-        { ...req, ...chainSteps(c.capabilities.features) },
+        { ...req, ...chainSteps(c.capabilities.features), ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
         orgId
@@ -1243,7 +1249,7 @@ export class ControlSender {
     return ApiGateEvaluationsReply.parse(
       await c.conn.request(
         'decision/api-gate-evaluations',
-        req,
+        { ...req, ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
         orgId
@@ -1262,7 +1268,7 @@ export class ControlSender {
     return ApiGateEvaluationReply.parse(
       await c.conn.request(
         'decision/api-gate-evaluation',
-        { ...req, ...chainSteps(c.capabilities.features) },
+        { ...req, ...chainSteps(c.capabilities.features), ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
         orgId
@@ -1282,7 +1288,7 @@ export class ControlSender {
     return CoordinatorFilterEvaluationsReply.parse(
       await c.conn.request(
         'decision/coordinator-filter-evaluations',
-        req,
+        { ...req, ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
         orgId
@@ -1301,7 +1307,7 @@ export class ControlSender {
     return CoordinatorFilterEvaluationReply.parse(
       await c.conn.request(
         'decision/coordinator-filter-evaluation',
-        req,
+        { ...req, ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
         orgId
@@ -1325,7 +1331,7 @@ export class ControlSender {
     return DecisionRoutingEvaluationsReply.parse(
       await c.conn.request(
         'decision/routing-evaluations',
-        req,
+        { ...req, ...unavailableDetail(c.capabilities.features) },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },
         orgId
@@ -1351,7 +1357,8 @@ export class ControlSender {
           ...(c.capabilities.features.includes(DECISION_EVALUATION_RAW_V1_FEATURE)
             ? { includeRaw: true as const }
             : {}),
-          ...chainSteps(c.capabilities.features)
+          ...chainSteps(c.capabilities.features),
+          ...unavailableDetail(c.capabilities.features)
         },
         { epoch: c.sessionEpoch, agentId: req.agentId },
         { ackTimeoutMs: 5000, maxTries: 1 },

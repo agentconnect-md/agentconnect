@@ -21,7 +21,8 @@ import {
   Facts,
   formatEvaluationTime,
   Row,
-  Section
+  Section,
+  ProviderDetail
 } from './EvaluationParts'
 
 const PAGE = 20
@@ -154,6 +155,7 @@ function ModelEvaluationsBody({ state, padX }: { state: ModelEvaluations; padX: 
                   padX={padX}
                   title={item.title}
                   expired={item.detailsExpired}
+                  detail={item.detail}
                   answer={answerText(item.answer, { yes: decisions('condition.yes'), no: decisions('condition.no') })}
                   outcome={t(`outcome.${item.outcome}`)}
                   badge={
@@ -209,6 +211,7 @@ function ModelEvaluationsBody({ state, padX }: { state: ModelEvaluations; padX: 
             <Row label={t('outcomeLabel')} value={t(`outcome.${shown.outcome}`)} />
             <Row label={t('target')} value={`${shown.target.runtime} · ${shown.target.model}`} />
             {reasonLabel && <Row label={t('reason')} value={reasonLabel} />}
+            <ProviderDetail detail={shown.detail} />
           </Facts>
           {shown.detailsExpired && <ExpiredBanner title={t('expired')} body={t('expiredBody')} />}
           {detail.data && (

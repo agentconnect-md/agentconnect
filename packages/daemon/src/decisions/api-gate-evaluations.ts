@@ -58,6 +58,7 @@ export function apiGateEvaluationRecord(input: {
       decisionId: projection.gate.decisionId,
       outcome: verdict.reason === 'matched' ? 'triggered' : verdict.reason === 'declined' ? 'skipped' : 'unavailable',
       reason: verdict.reason === 'unavailable' ? ((verdict.detail ?? null)?.slice(0, 128) ?? null) : null,
+      ...(result?.status === 'unavailable' && result.detail ? { detail: result.detail } : {}),
       answer: answer ? summaryOf(answer) : null,
       matchedKeys: [],
       latencyMs: evidence.latencyMs,

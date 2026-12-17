@@ -44,6 +44,7 @@ import {
   DECISION_MODEL_SESSION_FILTER_V1_FEATURE,
   DECISION_ROUTING_EVALUATIONS_V1_FEATURE,
   DECISION_EVALUATION_RAW_V1_FEATURE,
+  DECISION_UNAVAILABLE_DETAIL_V1_FEATURE,
   DECISION_EVALUATION_STEPS_V1_FEATURE,
   DECISION_PREVIEW_V1_FEATURE,
   DECISION_PREVIEW_RAW_V1_FEATURE,
@@ -11152,6 +11153,7 @@ export class Daemon {
       DECISION_ROUTING_EVALUATIONS_V1_FEATURE,
       DECISION_EVALUATION_RAW_V1_FEATURE,
       DECISION_EVALUATION_STEPS_V1_FEATURE,
+      DECISION_UNAVAILABLE_DETAIL_V1_FEATURE,
       DECISION_TRIGGER_V1_FEATURE,
       // This daemon evaluates routed conversations it hosts and admits routed forwards without evaluating.
       DECISION_ROUTING_V1_FEATURE,
@@ -25923,6 +25925,7 @@ export class Daemon {
           decisionId: record.decisionId,
           outcome: record.selected ? 'selected' : 'fallback',
           reason: record.reason,
+          ...(result?.status === 'unavailable' && result.detail ? { detail: result.detail } : {}),
           target,
           answer: answer
             ? answer.type === 'boolean'

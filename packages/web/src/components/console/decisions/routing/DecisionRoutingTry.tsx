@@ -14,6 +14,7 @@ import { answerRows } from '../DecisionGateTry'
 import { DecisionRoutingEvaluationDetail } from './DecisionRoutingEvaluationDetail'
 import { DecisionTryPanel, TryNote, TryRow, type TryResultView, type TryTone } from '../try/DecisionTryPanel'
 import { RoutingStateFields } from '../try/TryStateFields'
+import { ProviderDetail } from '../EvaluationParts'
 
 const TONE: Record<DecisionRoutingPreviewResult['consumer']['outcome'], TryTone> = {
   activate: 'positive',
@@ -153,6 +154,7 @@ export function DecisionRoutingTry({
                         : tDecisions('try.failures.provider')
                   })}
                 </TryNote>
+                <ProviderDetail detail={evaluation?.status === 'unavailable' ? evaluation.detail : null} />
                 <TryNote>{t(`try.continuation.${consumer.fallback ?? 'none'}`)}</TryNote>
               </span>
             )}
