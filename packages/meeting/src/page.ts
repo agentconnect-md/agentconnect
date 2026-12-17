@@ -35,7 +35,7 @@ export interface MeetPage {
   controlAt(x: number, y: number): Promise<ControlHit | null>
   // Runs a script in a world of the join's own, which the page's scripts cannot see; null when it fails.
   evaluateIsolated(expression: string): Promise<unknown>
-  // Calls a function in the page's own world on a holder kept across calls, with its RTCPeerConnections when `peers`; null when it fails.
+  // Calls a function in the page's own world on a holder kept across calls, with its RTCPeerConnections when `peers`; null when the call cannot be made, a throw when the function threw.
   callWithPeers(functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown>
 }
 
@@ -81,6 +81,13 @@ export const controlAtScript = (x: number, y: number): string => `(() => {${HELP
 interface EvaluateResult {
   result?: { value?: unknown; objectId?: string }
   exceptionDetails?: unknown
+}
+
+/** The first line of a DevTools exception, for a log. */
+function exceptionText(details: unknown): string {
+  const d = details as { text?: unknown; exception?: { description?: unknown } }
+  const text = typeof d.exception?.description === 'string' ? d.exception.description : d.text
+  return (typeof text === 'string' ? text : 'an exception').split('\n')[0]!.slice(0, 200)
 }
 
 // DevTools object groups: the holder lives as long as the page; each lookup's peers are released after the call.
@@ -169,6 +176,7 @@ export class CdpMeetPage implements MeetPage {
   async callWithPeers(functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown> {
     const send = <T>(method: string, params: Record<string, unknown>) =>
       this.connection.send<T>(method, params, this.sessionId)
+    let reply: EvaluateResult
     try {
       // A plain object only DevTools holds a reference to: the page's scripts cannot reach it.
       this.holder ??= (
@@ -177,14 +185,13 @@ export class CdpMeetPage implements MeetPage {
       if (!this.holder) return null
       // A failed lookup only skips this call's new tracks; the recorder on the holder carries on.
       const list = peers ? await this.peersOf(send).catch(() => ({ value: null })) : { value: null }
-      const reply = await send<EvaluateResult>('Runtime.callFunctionOn', {
+      reply = await send<EvaluateResult>('Runtime.callFunctionOn', {
         objectId: this.holder,
         functionDeclaration,
         arguments: [list, ...args.map((value) => ({ value }))],
         returnByValue: true,
         awaitPromise: true
       })
-      return reply.exceptionDetails ? null : (reply.result?.value ?? null)
     } catch {
       // The holder went with a navigation; the next call starts afresh.
       this.holder = undefined
@@ -192,6 +199,9 @@ export class CdpMeetPage implements MeetPage {
     } finally {
       if (peers) await send('Runtime.releaseObjectGroup', { objectGroup: PEERS_GROUP }).catch(() => undefined)
     }
+    // The function threw: the holder and what it holds stay, and the caller hears why.
+    if (reply.exceptionDetails) throw new Error(`the page threw: ${exceptionText(reply.exceptionDetails)}`)
+    return reply.result?.value ?? null
   }
 
   // The page's RTCPeerConnections, found on its heap rather than by patching the page: Meet keeps them to itself.

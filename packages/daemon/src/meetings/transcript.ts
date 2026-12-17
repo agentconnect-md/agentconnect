@@ -34,7 +34,7 @@ export interface TranscriberDeps {
   fatal(detail: string): void
   now(): number
   sleep(ms: number, signal: AbortSignal): Promise<void>
-  log: { warn(message: string): void }
+  log: { info(message: string): void; warn(message: string): void }
 }
 
 /** One chunk's file and its type, as the desktop sent it. */
@@ -189,6 +189,9 @@ export class MeetingTranscriber {
       const chunk = this.queue[0]!
       const text = await this.transcribe(chunk)
       if (this.queue[0] === chunk) this.queue.shift()
+      // Each outcome's size only, never its words, so an empty transcript can be explained from the log.
+      if (text !== undefined)
+        this.deps.log.info(`meetings: ${this.deps.meetingId} chunk ${chunk.seq} transcribed: ${text.length} chars`)
       if (text === undefined) {
         if (!this.stopped) this.gap(chunk.seq, chunk.startedAt, chunk.endedAt)
       } else if (text && !this.abandoned) {

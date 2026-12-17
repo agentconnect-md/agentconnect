@@ -92,6 +92,7 @@ describe('a call into the page with its peer connections', () => {
     let holders = 0
     let gone = false
     let lookupFails = false
+    let throws = false
     const { sent, fake } = transport(({ method, params }) => {
       if (method === 'Target.getTargets') return { targetInfos: [{ targetId: 'p1', type: 'page' }] }
       if (method === 'Target.attachToTarget') return { sessionId: 's1' }
@@ -105,6 +106,13 @@ describe('a call into the page with its peer connections', () => {
       }
       if (method === 'Runtime.callFunctionOn') {
         if (gone) throw new Error('Could not find object with given id')
+        if (throws)
+          return {
+            exceptionDetails: {
+              text: 'Uncaught',
+              exception: { description: 'TypeError: boom\n    at <anonymous>:1:1' }
+            }
+          }
         return { result: { value: { on: params.objectId, args: params.arguments } } }
       }
       return {}
@@ -114,7 +122,8 @@ describe('a call into the page with its peer connections', () => {
       fake,
       navigate: () => (gone = true),
       settle: () => (gone = false),
-      failLookup: (fail: boolean) => (lookupFails = fail)
+      failLookup: (fail: boolean) => (lookupFails = fail),
+      throwInPage: (fail: boolean) => (throws = fail)
     }
   }
 
@@ -160,5 +169,17 @@ describe('a call into the page with its peer connections', () => {
     expect(await page.callWithPeers('function () {}', [false], false)).toBeNull()
     t.settle()
     expect(await page.callWithPeers('function () {}', [false], false)).toMatchObject({ on: 'holder-2' })
+  })
+
+  it('throws what the function threw, and keeps the holder for the next call', async () => {
+    const t = attached()
+    const page = await CdpMeetPage.attach(t.fake)
+    t.throwInPage(true)
+    await expect(page.callWithPeers('function () {}', [false], true)).rejects.toThrow(
+      /^the page threw: TypeError: boom$/
+    )
+    t.throwInPage(false)
+    expect(await page.callWithPeers('function () {}', [false], false)).toMatchObject({ on: 'holder-1' })
+    expect(t.sent.filter((entry) => entry.method === 'Runtime.releaseObjectGroup')).toHaveLength(1)
   })
 })
