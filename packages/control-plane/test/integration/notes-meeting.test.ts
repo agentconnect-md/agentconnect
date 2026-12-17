@@ -220,6 +220,16 @@ describe('the call recording in meeting notes', () => {
     expect(
       (await publish(h, agent, await meetingRun(agentId, meetingId), { manifest: notesDoc('# Two') })).revision
     ).toBe(2)
+
+    // Not even an owner forks the notes, so the recording never leaves them for an ordinary artifact.
+    const before = await prisma.artifact.count()
+    const forked = await appAs(DEFAULT_OWNER_ID, h).inject({
+      method: 'POST',
+      url: `${ORG}/artifacts/${notes.artifactId}/forks`,
+      payload: { revision: 1, idempotencyKey: `fork-${randomUUID()}` }
+    })
+    expect(forked.statusCode).toBe(404)
+    expect(await prisma.artifact.count()).toBe(before)
   })
 
   it('is refused outside a meeting’s notes, twice, as the entry, without its role, and at any other path or type', async () => {

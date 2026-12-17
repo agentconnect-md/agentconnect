@@ -1582,6 +1582,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
 
     async fork({ orgId, source, revision: number, agent, userId, idempotencyKey }) {
       const bucket = requireTransfer()
+      // Notes are never forked: a copy would be a second record no run keeps current, and could carry a meeting's recording out (notes.md §5).
+      if (source.notesSource) throw notFound()
       const from = await artifacts.getRevision(orgId, source.id, number)
       if (from?.state !== 'ready') throw notFound()
       const key: ArtifactRevisionKey = { orgId, artifactId: source.id, number }
