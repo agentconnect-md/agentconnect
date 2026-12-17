@@ -9778,6 +9778,27 @@ export function deleteAgentMemoryEntry(
   )
 }
 
+/** The organization's Google Meeting integration (google-meeting-service.md §14). */
+export interface MeetingIntegrationDto {
+  enabled: boolean
+  enabledAt: string | null
+  enabledByUserId: string | null
+  noticeAcceptedAt: string | null
+  canEdit: boolean
+}
+
+export function fetchMeetingIntegration(orgId: string): Promise<MeetingIntegrationDto> {
+  return apiGet<MeetingIntegrationDto>(`${orgBase(orgId)}/meeting-integration`)
+}
+
+/** Owners only; the first turn-on needs `acceptNotice: true` or answers 409 `MEETING_NOTICE_REQUIRED`. */
+export function setMeetingIntegration(
+  orgId: string,
+  input: { enabled: boolean; acceptNotice?: boolean }
+): Promise<MeetingIntegrationDto> {
+  return apiPut<MeetingIntegrationDto>(`${orgBase(orgId)}/meeting-integration`, input)
+}
+
 // Provider key requests capture the organization explicitly, including mutations.
 export function fetchProviderKeys(orgId: string): Promise<ProviderKeyStatus[]> {
   return apiGet<ProviderKeyStatus[]>(`${orgBase(orgId)}/provider-keys`)

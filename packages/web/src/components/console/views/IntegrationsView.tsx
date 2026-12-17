@@ -60,6 +60,8 @@ import { useOwnerChangeGuard } from '@/components/console/OwnerChangeGuard'
 import DeleteBotModal from '@/components/console/modals/DeleteBotModal'
 import GithubCard from '@/components/console/GithubCard'
 import GiteaCard from '@/components/console/GiteaCard'
+import { GoogleMeetingCard } from '@/components/console/GoogleMeetingCard'
+import { meetingServiceEnabled } from '@/lib/meeting-integration'
 import AzureDevOpsCard from '@/components/console/AzureDevOpsCard'
 import GitlabCard from '@/components/console/GitlabCard'
 import { Dialog } from '@/components/ui/Dialog'
@@ -281,6 +283,12 @@ export default function IntegrationsView() {
           <GiteaCard canWrite={canWrite} />
         </div>
       </Section>
+
+      {meetingServiceEnabled() && (
+        <Section label={t('meetings')}>
+          <GoogleMeetingCard />
+        </Section>
+      )}
 
       {deletingBot && (
         <Dialog onClose={() => setDeletingBot(null)} dismissOnBackdrop>

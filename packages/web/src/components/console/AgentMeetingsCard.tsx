@@ -1,6 +1,6 @@
 'use client'
 
-// The agent's Meetings tool (meeting-notetaker.md §1 D1, §8): its switch, the one-time notice, where it joins from, its name there and its notes.
+// The agent's Meetings tool: Google Meeting's switch where a meeting service is configured (google-meeting-service.md §14), else the first build's (meeting-notetaker.md §8).
 import { useId, useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -12,10 +12,12 @@ import { computerStatusTone, useComputers } from '@/lib/computers'
 import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { featureFlagEnabled } from '@/lib/feature-flags'
+import { meetingServiceEnabled, useMeetingIntegration } from '@/lib/meeting-integration'
 import { meetingDisplayName, meetingExposure, meetingPlaceKey, meetingPlaces, type MeetingPlace } from '@/lib/meetings'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
+import { MeetingNotice } from '@/components/console/GoogleMeetingCard'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Button, Icon, Toggle } from '@/components/ui'
 
@@ -31,8 +33,9 @@ type Props = {
   pool: boolean
 }
 
-/** Nothing renders, and nothing is read, unless the deployment's `meetings` flag is on (§8.1). */
+/** The service's switch where the deployment has one; otherwise nothing renders, and nothing is read, unless the `meetings` flag is on. */
 export function AgentMeetingsCard(props: Props) {
+  if (meetingServiceEnabled()) return <GoogleMeetingAgentCard agentId={props.agentId} canEdit={props.canEdit} />
   if (!featureFlagEnabled('meetings')) return null
   return <MeetingsCard {...props} />
 }
@@ -184,6 +187,128 @@ function MeetingsCard({ agentId, canEdit, daemonFeatures, pool }: Props) {
             <li>{t('notice.terms')}</li>
           </ul>
           <p className="m-0 mt-[10px]">{t('notice.once')}</p>
+        </ConfirmationDialog>
+      )}
+    </div>
+  )
+}
+
+/** The agent's Google Meeting switch: no place to pick and no key to add, only the organization's integration and the notice. */
+function GoogleMeetingAgentCard({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
+  const t = useTranslations('Agents.detail.meetings')
+  const { getAgent, updateAgent } = useConsoleData()
+  const { orgPath, myRole } = useOrgs()
+  const { data: integration } = useMeetingIntegration()
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const agent = getAgent(agentId)
+  const stored = agent?.meetings
+  const on = stored?.enabled === true
+  const name = agent ? agentLabel(agent) : ''
+  const notServed = agent !== undefined && stored === undefined
+  const orgOff = integration !== undefined && !integration.enabled
+  // Turning it off stays possible whatever blocks turning it on.
+  const canTurnOn = canEdit && !saving && integration?.enabled === true && !notServed
+
+  const save = async (enabled: boolean, acknowledge = false): Promise<boolean> => {
+    setSaving(true)
+    setError(null)
+    try {
+      // The service needs no location, and a stale one (a revoked Computer) would refuse the save.
+      const next: Setting = {
+        enabled,
+        location: null,
+        notes: stored?.notes ?? true,
+        ...(stored?.displayName ? { displayName: stored.displayName } : {})
+      }
+      await updateAgent(agentId, { meetings: next, ...(acknowledge ? { acknowledge: true } : {}) })
+      return true
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === MEETINGS_NOTICE_REQUIRED) setNotice(true)
+      else if (cause instanceof ApiError && cause.code === MEETINGS_NOT_ENABLED) setError(t('blocked.notServed'))
+      else setError(cause instanceof Error ? cause.message : String(cause))
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggle = (next: boolean) => {
+    if (!next) return void save(false)
+    // The first person to turn it on for this agent confirms the notice once.
+    if (!stored?.acknowledged) return setNotice(true)
+    void save(true)
+  }
+
+  return (
+    <div className="card overflow-hidden max-desktop:rounded-lg desktop:max-w-[760px]" data-google-meeting-agent>
+      <div className="cardhead flex-wrap gap-2">
+        <span className="cardtitle">{t('service.title')}</span>
+        <div className="ml-auto flex items-center gap-2">
+          <Toggle
+            checked={on}
+            disabled={on ? !canEdit || saving : !canTurnOn}
+            ariaLabel={t('service.title')}
+            onChange={toggle}
+          />
+        </div>
+      </div>
+      <p className="m-0 px-4 pt-3 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)">
+        {t('service.description', { name })}
+      </p>
+      {(notServed || orgOff) && (
+        <p
+          className="m-0 flex items-start gap-[7px] px-4 pt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)"
+          data-meetings-blocked={notServed ? 'not-served' : 'org-off'}
+        >
+          <Icon name="triangle-exclamation-point" size={13} className="mt-[2px] flex-none" />
+          {notServed ? (
+            <span>{t('blocked.notServed')}</span>
+          ) : (
+            <span>
+              {on ? t('service.orgOffOn', { name }) : t('service.orgOff')}{' '}
+              {myRole === 'owner' ? (
+                <Link className="lnk text-[12px]" href={orgPath('/integrations')}>
+                  {t('service.integrations')}
+                </Link>
+              ) : (
+                t('service.askOwner')
+              )}
+            </span>
+          )}
+        </p>
+      )}
+      {!canEdit && (
+        <p className="m-0 px-4 pt-2 font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+          {t('readOnly')}
+        </p>
+      )}
+      {error && !notice && (
+        <div role="alert" className="px-4 pt-2 font-sans text-[12.5px] leading-[1.5] text-(--status-error)">
+          {error}
+        </div>
+      )}
+      <div className="h-4" />
+      {notice && (
+        <ConfirmationDialog
+          title={t('service.noticeTitle', { name })}
+          confirmLabel={t('service.confirm')}
+          busy={saving}
+          busyLabel={t('saving')}
+          error={error}
+          onConfirm={() => {
+            void save(true, true).then((saved) => {
+              if (saved) setNotice(false)
+            })
+          }}
+          onClose={() => {
+            if (saving) return
+            setNotice(false)
+            setError(null)
+          }}
+        >
+          <MeetingNotice once={t('service.once')} />
         </ConfirmationDialog>
       )}
     </div>

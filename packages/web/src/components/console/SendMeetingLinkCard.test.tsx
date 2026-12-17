@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   openPlayground: vi.fn(() => 'pg_a1_x'),
   setPgInput: vi.fn(),
-  writeComposerDraft: vi.fn()
+  writeComposerDraft: vi.fn(),
+  integration: undefined as unknown
 }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }))
@@ -19,6 +20,10 @@ vi.mock('@/components/console/PlaygroundProvider', () => ({
   usePlayground: () => ({ openPlayground: mocks.openPlayground, setPgInput: mocks.setPgInput })
 }))
 vi.mock('@/lib/composer-draft', () => ({ writeComposerDraft: mocks.writeComposerDraft }))
+vi.mock('@/lib/meeting-integration', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/meeting-integration')>()),
+  useMeetingIntegration: () => ({ data: mocks.integration })
+}))
 
 const { SendMeetingLinkCard } = await import('./SendMeetingLinkCard')
 
@@ -52,7 +57,8 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  for (const mock of Object.values(mocks)) mock.mockClear()
+  for (const mock of [mocks.push, mocks.openPlayground, mocks.setPgInput, mocks.writeComposerDraft]) mock.mockClear()
+  mocks.integration = undefined
 })
 
 afterEach(async () => {
@@ -62,6 +68,19 @@ afterEach(async () => {
 })
 
 describe('SendMeetingLinkCard', () => {
+  it('with a meeting service, shows while the agent and its organization have Google Meeting on, with no place needed', async () => {
+    setEnv({ MEETING_SERVICE: 'true' })
+    const on = { enabled: true, location: null, notes: true }
+    mocks.integration = { enabled: false }
+    await render(agent(on))
+    expect(host.innerHTML).toBe('')
+    mocks.integration = { enabled: true }
+    await render(agent({ ...on, enabled: false }))
+    expect(host.innerHTML).toBe('')
+    await render(agent(on))
+    expect(host.querySelector('[data-send-meeting-link]')).not.toBeNull()
+  })
+
   it('shows only with the flag on and Meetings on with a place to join from', async () => {
     setEnv({})
     await render(agent(READY))
