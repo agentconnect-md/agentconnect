@@ -257,7 +257,7 @@ it('shows everything read-only to someone who may not change sharing', () => {
   )
 })
 
-it('opens the In chat tooltip from keyboard focus, outside the dialog and inside the viewport', () => {
+it('opens the In chat tooltip from keyboard focus, in a fixed layer the dialog cannot clip', () => {
   vi.useFakeTimers()
   draw()
   const info = dialog().querySelector<HTMLButtonElement>('[data-agent-share-info]')!
@@ -267,18 +267,13 @@ it('opens the In chat tooltip from keyboard focus, outside the dialog and inside
     'Who this agent answers in a channel or chat it’s added to. ' +
     'For example, in #support: everyone in #support, guests included, or only the people who have access.'
   expect(document.getElementById(info.getAttribute('aria-describedby')!)?.textContent).toBe(lines)
-  // The icon sits near the dialog's left edge, where a tip centered on it would overflow.
-  vi.spyOn(info, 'getBoundingClientRect').mockReturnValue(new DOMRect(70, 120, 16, 16))
   act(() => info.focus())
   expect(document.activeElement).toBe(info)
   act(() => vi.advanceTimersByTime(300))
   const tip = document.querySelector<HTMLElement>('[role="tooltip"]')!
   expect(tip.querySelector('[data-agent-share-tip]')?.textContent).toBe(lines.replace('. For', '.For'))
-  expect(dialog().contains(tip)).toBe(false)
-  expect(tip.parentElement).toBe(document.body)
-  expect(tip.className).toContain('fixed')
-  expect(parseFloat(tip.style.left)).toBeGreaterThanOrEqual(8)
-  expect(parseFloat(tip.style.left) + parseFloat(tip.style.width)).toBeLessThanOrEqual(window.innerWidth - 8)
+  // Radix places it from a fixed wrapper, so the dialog's `overflow: hidden` cannot cut it off at the edge.
+  expect(tip.closest<HTMLElement>('[data-radix-popper-content-wrapper]')?.style.position).toBe('fixed')
   // Escape closes the tip and leaves the dialog open; blur closes it too.
   act(() => info.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   expect(document.querySelector('[role="tooltip"]')).toBeNull()

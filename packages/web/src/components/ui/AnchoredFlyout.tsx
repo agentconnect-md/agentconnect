@@ -1,12 +1,10 @@
 'use client'
 
 import * as Popover from '@radix-ui/react-popover'
-import { useCallback, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useId, useRef, useState, type ReactNode } from 'react'
 import { isImeKey } from '@/lib/ime'
 import { enterMenu, roveMenuFocus } from '@/lib/menu-keys'
 import { useOverlayRoot } from './Dialog'
-
-export type AnchoredFlyoutStyle = Pick<CSSProperties, 'top' | 'bottom' | 'left' | 'width' | 'maxHeight'>
 
 export interface AnchoredFlyoutControls {
   open: boolean
@@ -32,35 +30,6 @@ interface AnchoredFlyoutProps {
   viewportMargin?: number
   className?: string
   triggerClassName?: string
-}
-
-/** Place a fixed flyout inside the viewport, below its trigger unless above has meaningfully more room. */
-export function placeAnchoredFlyout(
-  trigger: { left: number; right: number; top: number; bottom: number },
-  viewport: { width: number; height: number },
-  options: {
-    width: number
-    matchTriggerWidth?: boolean
-    estimatedHeight: number
-    maxHeight?: number
-    align: 'start' | 'end'
-    gap: number
-    margin: number
-  }
-): AnchoredFlyoutStyle {
-  const wanted = options.matchTriggerWidth ? Math.max(options.width, trigger.right - trigger.left) : options.width
-  const width = Math.min(wanted, Math.max(0, viewport.width - options.margin * 2))
-  const maxLeft = Math.max(options.margin, viewport.width - width - options.margin)
-  const alignedLeft = options.align === 'end' ? trigger.right - width : trigger.left
-  const left = Math.min(Math.max(options.margin, alignedLeft), maxLeft)
-  const roomBelow = Math.max(0, viewport.height - trigger.bottom - options.gap - options.margin)
-  const roomAbove = Math.max(0, trigger.top - options.gap - options.margin)
-  const cap = options.maxHeight ?? Infinity
-
-  if (roomBelow >= options.estimatedHeight || roomBelow >= roomAbove) {
-    return { left, top: trigger.bottom + options.gap, width, maxHeight: Math.min(roomBelow, cap) }
-  }
-  return { left, bottom: viewport.height - trigger.top + options.gap, width, maxHeight: Math.min(roomAbove, cap) }
 }
 
 /** A popover anchored to a caller-drawn trigger, on Radix Popover: it owns placement, collisions, layering, Escape, outside dismissal and focus. */
