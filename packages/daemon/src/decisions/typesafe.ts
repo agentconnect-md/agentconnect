@@ -5,7 +5,8 @@ import {
   type DecisionQuestion,
   type ProviderCredential
 } from '@agentconnect.md/protocol'
-import { DecisionProviderError, requestDecision } from './provider.js'
+import { choiceConfidence, scoreConfidence } from './confidence.js'
+import { DecisionProviderError, requestDecision, type DecisionProviderEvaluator } from './provider.js'
 
 const Probability = z.number().min(0).max(1)
 const Distribution = z.record(z.string(), Probability)
@@ -15,20 +16,17 @@ const ResponseBody = z.object({
     .object({
       decision: z.discriminatedUnion('type', [
         z.object({ type: z.literal('noul'), noul: Probability }),
-        z.object({
-          type: z.literal('choice'),
-          choice: z.string(),
-          probabilities: Distribution,
-          confidence: Probability
-        }),
-        z.object({ type: z.literal('score'), score: z.number(), probabilities: Distribution, confidence: Probability })
+        z.object({ type: z.literal('choice'), choice: z.string(), probabilities: Distribution }),
+        z.object({ type: z.literal('score'), score: z.number(), probabilities: Distribution })
       ])
     })
     .strict(),
   usage: z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative() })
 })
 
-export async function evaluateTypesafe(
+// TypeSafe and OpenRouter share this body and answer shape; only the route under the endpoint differs.
+async function evaluateAt(
+  path: string,
   question: DecisionQuestion,
   body: string,
   credentials: ProviderCredential,
@@ -36,7 +34,7 @@ export async function evaluateTypesafe(
   fetcher: typeof fetch = fetch,
   onRawResponse?: (text: string) => void
 ): Promise<DecisionEvaluation> {
-  const text = await requestDecision('v1/systemone', body, credentials, signal, fetcher, onRawResponse)
+  const text = await requestDecision(path, body, credentials, signal, fetcher, onRawResponse)
   try {
     const result = ResponseBody.parse(JSON.parse(text) as unknown)
     const answer = result.answers.decision
@@ -48,7 +46,7 @@ export async function evaluateTypesafe(
         type: 'choice',
         value: answer.choice,
         probabilities: answer.probabilities,
-        confidence: answer.confidence
+        confidence: choiceConfidence(Object.values(answer.probabilities))
       }
     } else {
       if (
@@ -57,12 +55,8 @@ export async function evaluateTypesafe(
         question.criteria.some((_, index) => !Object.hasOwn(answer.probabilities, String(index)))
       )
         throw new DecisionProviderError('invalid_response')
-      normalized = {
-        type: 'score',
-        value: answer.score,
-        confidence: answer.confidence,
-        probabilities: question.criteria.map((_, index) => answer.probabilities[String(index)])
-      }
+      const probabilities = question.criteria.map((_, index) => answer.probabilities[String(index)]!)
+      normalized = { type: 'score', value: answer.score, confidence: scoreConfidence(probabilities), probabilities }
     }
     return {
       status: 'answered',
@@ -75,3 +69,10 @@ export async function evaluateTypesafe(
     throw new DecisionProviderError('invalid_response')
   }
 }
+
+export const evaluateTypesafe: DecisionProviderEvaluator = (question, ...rest) =>
+  evaluateAt('v1/systemone', question, ...rest)
+
+// The configured endpoint is OpenRouter's API base, so the default reaches `/api/v1/decisions`.
+export const evaluateOpenrouter: DecisionProviderEvaluator = (question, ...rest) =>
+  evaluateAt('decisions', question, ...rest)

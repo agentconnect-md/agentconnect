@@ -259,6 +259,22 @@ describe('DecisionEditorView', () => {
     expect(push).toHaveBeenCalledWith('/decisions')
   })
 
+  it('offers OpenRouter and saves one of its model slugs', async () => {
+    await render()
+    await fillValidChoice()
+    const create = vi.spyOn(store.api, 'createDecision')
+    const picker = document.body.querySelector('button[aria-label="Provider · model"]')!
+    await click(picker)
+    await click(byText('OpenRouter'))
+    await click(byText('Gemini Decision 2'))
+    expect(picker.textContent).toContain('OpenRouter · Gemini Decision 2')
+    await click(byText('Create'))
+    await act(async () => {})
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ providerId: 'openrouter', model: 'google/gemini-decision-2' })
+    )
+  })
+
   it('prefills a new decision from an example and saves it unchanged', async () => {
     searchParams = new URLSearchParams('example=prAuthor')
     const example = decisionExample('prAuthor')!

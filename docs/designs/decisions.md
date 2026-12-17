@@ -2,7 +2,7 @@
 
 > Status: Implemented — Decision persistence, Console CRUD, daemon provider readiness, standalone live previews, Provider keys, the Jev evaluator, and live message admission and routing. Cloud evaluation on AC credits (C1, §10.4) remains.
 > Storage, ordering, and the evaluation-host rule are superseded by [message-intake.md](message-intake.md); the sections it replaces say so inline.
-> Scope: reusable typed judgments using TypeSafe Jev and OpenAI Decisions.
+> Scope: reusable typed judgments using TypeSafe Jev, OpenAI Decisions, and the Decision models OpenRouter serves.
 > Delivery: Stage 1 adds the Decision resource and fixed-target activation; Stage 2 adds shared-bot routing.
 > Primary implementation areas: protocol, control-plane, daemon, relay, and web.
 
@@ -450,11 +450,11 @@ admission replay reuse a settled decision rather than creating another turn.
 Users configure organization-wide credentials under **Infra → Provider keys**.
 The shared configuration catalog includes **TypeSafe (Jev)**, **OpenAI**, **OpenRouter**,
 and **Cloudflare AI Gateway**, with one default connection per provider per organization.
-The Console offers TypeSafe (Jev) and OpenAI; OpenRouter and Cloudflare have no
-consumer yet, but the API still accepts them. This infrastructure resource can serve consumers beyond
+The Console offers TypeSafe (Jev), OpenAI, and OpenRouter; Cloudflare has no
+consumer yet, but the API still accepts it. This infrastructure resource can serve consumers beyond
 Decisions. Owners can edit or remove connections; members can read non-secret
 metadata. Credentials are not per Decision or per daemon. A Decision keeps its
-logical `providerId` (`typesafe` or `openai`) and selected `model`; BYOK and AC credits
+logical `providerId` (`typesafe`, `openai`, or `openrouter`) and selected `model`; BYOK and AC credits
 are resolved credential sources, not separate choices in the Decision editor.
 
 **Implemented configuration surface:**
@@ -480,7 +480,7 @@ are resolved credential sources, not separate choices in the Decision editor.
   and OpenRouter work with their provider defaults; Cloudflare needs the user's
   account/gateway-specific address. The configuration service makes no requests
   to these addresses. Future adapters own authentication-header placement and
-  request shape; saving an OpenRouter or Cloudflare connection does not claim
+  request shape; saving a Cloudflare connection does not claim
   that a live Decision adapter for it already exists.
 - Owner-only `DELETE /api/v1/orgs/:orgId/provider-keys/:provider` is idempotent. It
   removes this organization's key, endpoint, and headers, not upstream credentials.
@@ -565,7 +565,8 @@ appends `decisions`). Kubernetes placement alone is insufficient.
 The evaluator reuses the same `KeyServerClient`, `IssueKey`, `RevokeKey`, and caller
 authentication as Claude and other model clients. It requests
 `{ orgId, agentId, sessionId: "decision:<evaluationId>", provider, ttlSeconds: 60 }`, where
-`provider` is `typesafe` or `openai`.
+`provider` is `typesafe` or `openai`. OpenRouter has no managed gateway: it always
+uses the organization's own key, on a Cloud daemon too.
 The caller supplies a stable evaluation identity; the real agent and organization
 provide attribution. This creates no ACP runtime or session row. The existing
 `sessionId` field also serves as an operation attribution key; no second token
@@ -975,6 +976,26 @@ inputs remain text-only. Historical visual context and a Console image-upload pr
 need a separate bounded data-plane upload/read contract; they must not send image bytes
 through the existing control-plane preview frames.
 
+### OpenRouter Decisions adapter
+
+The `openrouter` provider reaches the Decision models OpenRouter serves through
+`POST /api/v1/decisions`. Configure its organization key in **Infra → Provider keys**,
+then select OpenRouter when creating a Decision. Its endpoint defaults to
+`https://openrouter.ai/api/v1`; a custom endpoint is an API base, to which the adapter
+appends `/decisions`. It is BYOK only, with no managed gateway or AC-credits source.
+
+The request and response are the Jev ones in §7.3: the same
+`{ model, state, questions: { decision } }` body, with Boolean sent as `noul`, and the
+same answer schema, so the two providers share one adapter that differs only in its
+route. Model IDs are OpenRouter slugs. The catalog starts with `typesafe/jev-1.16`,
+`typesafe/jev-1.14`, `google/gemini-decision-2`, and `google/gemini-decision-1`, each
+for Boolean, Choice, and Score. A slug outside the catalog is `unsupported_input`
+without a request. Images are not sent; the provider keeps text/caption behavior.
+
+The models behind this route do not agree on `confidence` (for one three-option
+Choice, one returned its top probability where Jev's formula gives a lower figure),
+which is why §7.3 computes it in the daemon for every provider.
+
 ### 7.3 Jev request and normalized result
 
 The adapter sends one question under a fixed `decision` key to
@@ -1004,10 +1025,25 @@ type DecisionEvaluation =
 
 Normalize the provider's answer into `value`, retaining its distribution for
 Choice threshold matching and evaluation evidence. Validate the expected key/type,
-finite values, exact choice/level domain, probabilities in `[0,1]` summing to 1
-within `1e-5`, and confidence in `[0,1]` when
-the type carries it. Preserve returned values; do not repair an invalid distribution
-or round a score into a different trigger. Model identity and usage are metadata,
+finite values, exact choice/level domain, and probabilities in `[0,1]` summing to 1
+within `1e-5`. Preserve returned values; do not repair an invalid distribution
+or round a score into a different trigger.
+
+Choice and Score `confidence` is computed by the daemon from the returned
+distribution, with one formula for every provider; a provider's own `confidence`
+field is ignored, and an answer without `probabilities` is `invalid_response`.
+The formulas are the ones TypeSafe documents for Jev, so its answers keep their meaning:
+
+- **Choice**, with `n` options and top probability `p_max`:
+  `(p_max - 1/n) / (1 - 1/n)`. An even split is 0 and certainty is 1; only the top
+  probability counts.
+- **Score**, with `n` levels and `m` the most likely level (the lowest on a tie):
+  `max(0, 1 - Σ p_i·|i - m| / even)`, where `even = (1/n) Σ |i - (n-1)/2|` is the
+  mean distance from the midpoint under an even spread. Mass next to the peak costs
+  less than mass far from it.
+
+Both are clamped to `[0,1]` and rounded to six decimals. Boolean carries its
+probability and no confidence. Model identity and usage are metadata,
 not part of the trigger expression. A legitimate low-confidence answer is still
 passed to the consumer matcher without a hidden confidence override.
 

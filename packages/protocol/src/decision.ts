@@ -80,6 +80,17 @@ export const DECISION_PROVIDER_PROFILES = [
     name: 'OpenAI',
     kind: 'openai',
     models: [{ id: 'gpt-6-luna', label: 'GPT-6 Luna', questionTypes: ['boolean', 'choice', 'score'] }]
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    kind: 'openrouter',
+    models: [
+      { id: 'typesafe/jev-1.16', label: 'Jev 1.16', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'typesafe/jev-1.14', label: 'Jev 1.14', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'google/gemini-decision-2', label: 'Gemini Decision 2', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'google/gemini-decision-1', label: 'Gemini Decision 1', questionTypes: ['boolean', 'choice', 'score'] }
+    ]
   }
 ] satisfies Array<{
   id: string

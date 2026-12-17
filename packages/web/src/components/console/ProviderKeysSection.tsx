@@ -20,8 +20,8 @@ export default function ProviderKeysSection() {
   ) : null
 }
 
-// Only providers something consumes are offered; OpenRouter and Cloudflare AI Gateway have no consumer yet.
-const OFFERED_PROVIDERS: ReadonlySet<ProviderKeyProvider> = new Set(['typesafe', 'openai', 'anthropic'])
+// Only providers something consumes are offered; Cloudflare AI Gateway has no consumer yet.
+const OFFERED_PROVIDERS: ReadonlySet<ProviderKeyProvider> = new Set(['typesafe', 'openai', 'openrouter', 'anthropic'])
 
 type HeaderDraft = { name: string; value: string; saved: boolean; removed: boolean }
 
