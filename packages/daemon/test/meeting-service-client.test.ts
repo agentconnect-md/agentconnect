@@ -194,7 +194,7 @@ describe('MeetingServiceClient against a fake service', () => {
     expect(service.calls).toHaveLength(4)
   })
 
-  it('never sends a chat message twice after a failure that may have reached the service', async () => {
+  it('never sends a chat message twice after the service or the transport failed', async () => {
     const service = await fakeService()
     const g = grants(service, () => T0)
     const client = new MeetingServiceClient({ grants: () => g.source, now: () => T0 })
@@ -207,13 +207,28 @@ describe('MeetingServiceClient against a fake service', () => {
     // A read after the same failure is asked again.
     service.status.push(502)
     expect((await client.call(use(), 'getMeeting', { meetingId: MEETING })).ok).toBe(true)
-    // The service's own `unavailable` means nothing was sent, so a chat message is retried once.
+    // The service's own `unavailable` may follow a post whose confirmation was lost, so it is not sent again.
     service.answers.push(
-      () => ({ isError: true, structuredContent: { code: 'unavailable', message: 'busy' } }),
+      () => ({ isError: true, structuredContent: { code: 'unavailable', message: 'not confirmed' } }),
       () => ({ structuredContent: { sent: true, at: new Date(T0).toISOString() } })
     )
+    expect(await client.call(use(), 'sendChat', { meetingId: MEETING, text: 'hello' })).toEqual({
+      ok: false,
+      code: 'unavailable',
+      message: 'not confirmed',
+      grant: false
+    })
+    expect(service.calls.filter((call) => call.tool === 'sendChat')).toHaveLength(1)
+  })
+
+  it('retries a chat message once after a refused grant, when nothing reached the service', async () => {
+    const service = await fakeService()
+    const g = grants(service, () => T0, [{ ok: false, code: 'unavailable', message: 'later' }])
+    const client = new MeetingServiceClient({ grants: () => g.source, now: () => T0 })
+    service.answers.push(() => ({ structuredContent: { sent: true, at: new Date(T0).toISOString() } }))
     expect((await client.call(use(), 'sendChat', { meetingId: MEETING, text: 'hello' })).ok).toBe(true)
-    expect(service.calls.filter((call) => call.tool === 'sendChat')).toHaveLength(2)
+    expect(g.asked).toHaveLength(2)
+    expect(service.calls.filter((call) => call.tool === 'sendChat')).toHaveLength(1)
   })
 
   it("passes the service's tool error through without a retry", async () => {

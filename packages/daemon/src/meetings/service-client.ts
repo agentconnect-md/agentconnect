@@ -36,7 +36,7 @@ export type MeetingCallOutcome =
 
 /** Renew a token this long before it expires, so a call never leaves with one about to lapse. */
 export const MEETING_TOKEN_RENEW_BEFORE_MS = 30_000
-/** Tools a second send could repeat in the call: retried only when the service answered `unavailable` itself. */
+/** Tools a second send could repeat in the call: retried only after a refused grant, when nothing reached the service. */
 const REPLAY_UNSAFE: ReadonlySet<MeetingToolName> = new Set<MeetingToolName>(['sendChat'])
 /** The longest one tool call waits for the service. */
 export const MEETING_CALL_TIMEOUT_MS = 60_000
@@ -98,35 +98,31 @@ export class MeetingServiceClient {
       args = { ...args, idempotencyKey: key }
     }
     const first = await this.attempt(target, name, args)
-    if (first.outcome.ok || first.outcome.code !== 'unavailable') return first.outcome
-    // A chat message that may have reached the service is not sent again, so the call never reads it twice.
-    if (first.mayHaveSent && REPLAY_UNSAFE.has(name)) return first.outcome
-    return (await this.attempt(target, name, args)).outcome
+    if (first.ok || first.code !== 'unavailable') return first
+    // The service answers `unavailable` when a posted message's confirmation is lost, so a chat message is never sent again.
+    if (!first.grant && REPLAY_UNSAFE.has(name)) return first
+    return await this.attempt(target, name, args)
   }
 
   private async attempt(
     target: MeetingCallTarget,
     name: MeetingToolName,
     args: Record<string, unknown>
-  ): Promise<{ outcome: MeetingCallOutcome; mayHaveSent: boolean }> {
+  ): Promise<MeetingCallOutcome> {
     for (let renewed = false; ; renewed = true) {
       const granted = await this.token(target, renewed)
-      if (!granted.ok)
-        return {
-          outcome: { ok: false, code: granted.code, message: granted.message, grant: true },
-          mayHaveSent: false
-        }
+      if (!granted.ok) return { ok: false, code: granted.code, message: granted.message, grant: true }
       try {
-        return { outcome: await this.send(granted.held, name, args), mayHaveSent: false }
+        return await this.send(granted.held, name, args)
       } catch (error) {
         if (error instanceof Unauthorized) {
           this.tokens.delete(meetingTokenKey(target))
           if (!renewed) continue
           const message = 'The meeting service did not accept the token.'
-          return { outcome: { ok: false, code: 'unavailable', message, grant: false }, mayHaveSent: false }
+          return { ok: false, code: 'unavailable', message, grant: false }
         }
         const message = `The meeting service could not be reached: ${messageOf(error)}`
-        return { outcome: { ok: false, code: 'unavailable', message, grant: false }, mayHaveSent: true }
+        return { ok: false, code: 'unavailable', message, grant: false }
       }
     }
   }
