@@ -1,12 +1,14 @@
 // Test fakes for the meeting manager: a join the test drives instead of a browser, and audio without PulseAudio.
 import {
   ChunkStore,
+  UNKNOWN_PARTICIPANTS,
   type AudioRead,
   type CaptionBatch,
   type JoinMeetingOptions,
   type JoinStatus,
   type MeetingAudioSession,
-  type MeetingJoin
+  type MeetingJoin,
+  type ParticipantRead
 } from '@agentconnect.md/meeting'
 import type { AuditRecord } from '../audit.js'
 import { MeetingManager, type MeetingLaunch } from './manager.js'
@@ -46,6 +48,10 @@ export class FakeJoin implements MeetingJoin {
   async sendChat(text: string): Promise<void> {
     if (this.chatFails) throw new Error('the meeting chat is not available')
     this.chats.push(text)
+  }
+
+  async participants(): Promise<ParticipantRead> {
+    return UNKNOWN_PARTICIPANTS
   }
 
   async leave(): Promise<JoinStatus> {

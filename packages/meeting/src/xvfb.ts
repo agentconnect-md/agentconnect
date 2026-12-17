@@ -9,7 +9,7 @@ export interface ScreenSize {
 
 export const DEFAULT_SCREEN: ScreenSize = { width: 1920, height: 1080 }
 
-/** Xvfb's arguments: it picks a free display itself and writes the number to fd 3 once it accepts clients. */
+/** Xvfb's arguments: a free display it picks and writes to fd 3, reachable only through its socket file, never TCP or an abstract socket. */
 export function xvfbArgs(size: ScreenSize = DEFAULT_SCREEN): string[] {
   return [
     '-displayfd',
@@ -17,8 +17,11 @@ export function xvfbArgs(size: ScreenSize = DEFAULT_SCREEN): string[] {
     '-screen',
     '0',
     `${size.width}x${size.height}x24`,
+    // Containers of one pod share a network namespace, which is also where abstract sockets live.
     '-nolisten',
     'tcp',
+    '-nolisten',
+    'local',
     '-noreset',
     '-dpi',
     '96'

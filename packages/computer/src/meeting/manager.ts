@@ -1,5 +1,6 @@
 // The Computer's meetings (meeting-notetaker.md §4.1): each runs the join module on a browser and display of its own.
 import {
+  contractStatus,
   joinMeeting,
   meetingAudioReply,
   type JoinMeetingOptions,
@@ -253,7 +254,7 @@ export class MeetingManager {
       `meeting ${entry.meetingId}: ${entry.final.state}${entry.final.reason ? ` (${entry.final.reason})` : ''}`
     )
     if (entry.join) {
-      const { state, reason, detail, attempts } = entry.final
+      const { state, reason, detail, attempts } = contractStatus(entry.final)
       this.record(
         entry,
         'meeting_leave',
@@ -285,7 +286,7 @@ export class MeetingManager {
 
   private statusOf(entry: Entry): MeetingStatus {
     const status = entry.final ?? entry.join?.status() ?? { state: 'joining' as const, attempts: 0 }
-    return { meetingId: entry.meetingId, ...status }
+    return { meetingId: entry.meetingId, ...contractStatus(status) }
   }
 
   private prune(): void {

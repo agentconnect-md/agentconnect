@@ -11,6 +11,7 @@ import {
   readDevtoolsUrl,
   snapNameOf,
   snapProfileRoot,
+  spkiList,
   type SnapProbe
 } from '../src/chrome.js'
 import { chromeLauncher, desktopSession, meetingDisplay } from '../src/join.js'
@@ -78,12 +79,37 @@ describe('chromeArgs', () => {
       '--enable-automation',
       '-remote-debugging-port=9222',
       '--user-data-dir=/home/x',
-      '--disable-blink-features=Foo'
+      '--disable-blink-features=Foo',
+      '--ignore-certificate-errors',
+      '--ignore-certificate-errors-spki-list=AAAA',
+      '--remote-debugging-pipe'
     ]
     expect(callerArgs(extra)).toEqual(['--no-sandbox', '--proxy-server=http://127.0.0.1:3128'])
     const args = chromeArgs({ profileDir: '/tmp/p', extraArgs: extra })
     expect(args).toContain('--no-sandbox')
     expect(args.filter((arg) => arg.startsWith('--user-data-dir'))).toEqual(['--user-data-dir=/tmp/p'])
+  })
+})
+
+describe('chromeArgs for a runner', () => {
+  const pin = (fill: string) => `${fill.repeat(43)}=`
+
+  it('talks DevTools over the pipe instead of a port', () => {
+    const args = chromeArgs({ profileDir: '/tmp/p', platform: 'linux', devtools: 'pipe' })
+    expect(args).toContain('--remote-debugging-pipe')
+    expect(args.some((arg) => arg.startsWith('--remote-debugging-port'))).toBe(false)
+  })
+
+  it('trusts only the pinned IdP certificates, joined by commas', () => {
+    const args = chromeArgs({ profileDir: '/tmp/p', platform: 'linux', trustedSpki: [pin('A'), pin('b')] })
+    expect(args).toContain(`--ignore-certificate-errors-spki-list=${pin('A')},${pin('b')}`)
+    expect(chromeArgs({ profileDir: '/tmp/p', trustedSpki: [] }).some((arg) => arg.includes('spki'))).toBe(false)
+  })
+
+  it('refuses a pin that is not a base64 SHA-256 digest', () => {
+    expect(spkiList([pin('Z')])).toBe(pin('Z'))
+    for (const bad of ['', 'abc=', `${pin('A')},${pin('B')}`, `${'A'.repeat(43)} `])
+      expect(() => spkiList([bad])).toThrow(/SPKI/)
   })
 })
 
@@ -293,6 +319,58 @@ setInterval(() => {}, 1000)
     for (const child of children) expect(alive(child.pid)).toBe(false)
   })
 
+  // The same stand-in on the pipe: answers each NUL-ended command on fd 4 and exits when fd 3 closes.
+  const piped = join(scratch, 'fake-chrome-pipe')
+  writeFileSync(
+    piped,
+    `#!${process.execPath}
+const fs = require('node:fs')
+fs.writeFileSync(process.env.FAKE_CHROME_LOG, JSON.stringify({ args: process.argv.slice(2), tmp: process.env.TMPDIR, tmpExists: fs.existsSync(process.env.TMPDIR || '/nonexistent') }))
+if (process.env.FAKE_CHROME_EXIT) { console.error('cannot open display'); process.exit(1) }
+const out = fs.createWriteStream(null, { fd: 4 })
+let buffered = ''
+fs.createReadStream(null, { fd: 3 }).on('data', (chunk) => {
+  buffered += chunk.toString()
+  let end
+  while ((end = buffered.indexOf('\\0')) >= 0) {
+    const { id, method } = JSON.parse(buffered.slice(0, end))
+    buffered = buffered.slice(end + 1)
+    out.write(JSON.stringify({ id, result: method === 'Browser.getVersion' ? { product: 'Fake/1' } : {} }) + '\\0')
+  }
+}).on('end', () => process.exit(0))
+setInterval(() => {}, 1000)
+`
+  )
+  chmodSync(piped, 0o755)
+
+  it('talks DevTools over fds 3 and 4, with a short TMPDIR of its own that close removes', async () => {
+    const log = join(scratch, 'pipe.json')
+    const chrome = await launchChrome({ path: piped, display: ':77', devtools: 'pipe', env: { FAKE_CHROME_LOG: log } })
+    const record = JSON.parse(readFileSync(log, 'utf8'))
+    expect(record.args).toContain('--remote-debugging-pipe')
+    expect(chrome.devtoolsUrl).toBeUndefined()
+    const connection = await chrome.connect()
+    expect(await connection.send('Browser.getVersion')).toEqual({ product: 'Fake/1' })
+    await expect(chrome.connect()).rejects.toThrow(/one connection/)
+    if (process.platform === 'linux') {
+      expect(record.tmp).toMatch(/^\/tmp\/acm-[A-Za-z0-9]{6}$/)
+      expect(record.tmpExists).toBe(true)
+    }
+    await chrome.close()
+    expect(connection.closed).toBe(true)
+    if (process.platform === 'linux') expect(existsSync(record.tmp)).toBe(false)
+  })
+
+  it('reports a piped browser that exits at start', async () => {
+    await expect(
+      launchChrome({
+        path: piped,
+        devtools: 'pipe',
+        env: { FAKE_CHROME_LOG: join(scratch, 'pipe-exit.json'), FAKE_CHROME_EXIT: '1' }
+      })
+    ).rejects.toThrow(/Chrome exited at start: cannot open display/)
+  })
+
   it('reports a browser that exits at start', async () => {
     await expect(
       launchChrome({ path: fake, env: { FAKE_CHROME_LOG: join(scratch, 'exit.json'), FAKE_CHROME_EXIT: '1' } })
@@ -310,6 +388,8 @@ describe('Xvfb', () => {
       '1280x720x24',
       '-nolisten',
       'tcp',
+      '-nolisten',
+      'local',
       '-noreset',
       '-dpi',
       '96'

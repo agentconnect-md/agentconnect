@@ -1,7 +1,8 @@
-// The Google Meet join module (meeting-notetaker.md §3, §4): run in process by the daemon or a Computer's desktop daemon.
+// The Google Meet join module (meeting-notetaker.md §3, §4), and the meeting service runner's library (google-meeting-service.md §19).
 export {
   ALONE_LEAVE_MS,
   JOIN_DEFAULTS,
+  MeetingChatError,
   SILENCE_LEAVE_MS,
   UnsupportedError,
   chromeLauncher,
@@ -10,10 +11,30 @@ export {
   meetingDisplay,
   type BrowserLauncher,
   type BrowserSession,
+  type ChatErrorCode,
   type JoinMeetingOptions,
   type MeetingJoin
 } from './join.js'
-export { DETAIL_MAX, isFinal, type JoinStatus, type MeetingFailureReason, type MeetingState } from './status.js'
+export {
+  DETAIL_MAX,
+  contractStatus,
+  isFinal,
+  type JoinFailureReason,
+  type JoinStatus,
+  type MeetingFailureReason,
+  type MeetingState,
+  type SignInFailureReason
+} from './status.js'
+export {
+  GOOGLE_SIGN_IN_URL,
+  SIGN_IN_TICKET_COOKIE,
+  SIGN_IN_TIMEOUT_MS,
+  checkSignIn,
+  hasGoogleSession,
+  type SignInOptions
+} from './sign-in.js'
+export { PEOPLE_SCRIPT, UNKNOWN_PARTICIPANTS, participantRead, type ParticipantRead } from './people.js'
+export { LEAVE_DEFAULTS, LeaveRules, type LeaveLimits, type LeaveReason } from './leave.js'
 export { meetJoinUrl, meetUrl, parseMeetCode } from './meet-code.js'
 export {
   chromeArgs,
@@ -23,11 +44,21 @@ export {
   launchChrome,
   snapNameOf,
   snapProfileRoot,
+  spkiList,
+  type DevtoolsChannel,
   type SnapProbe,
   type ChromeProcess,
   type LaunchChromeOptions
 } from './chrome.js'
-export { DEFAULT_SCREEN, findXvfb, startXvfb, xvfbArgs, type ScreenSize, type XvfbHandle } from './xvfb.js'
+export {
+  DEFAULT_SCREEN,
+  findXvfb,
+  startXvfb,
+  xvfbArgs,
+  type ScreenSize,
+  type XvfbHandle,
+  type XvfbOptions
+} from './xvfb.js'
 export {
   HumanInput,
   aimPoint,
@@ -54,7 +85,16 @@ export {
   type Caption,
   type CaptionBatch
 } from './captions.js'
-export { CdpMeetPage, type Control, type ControlHit, type MeetPage, type PageSnapshot } from './page.js'
+export {
+  CdpMeetPage,
+  type Control,
+  type ControlHit,
+  type CookieSeen,
+  type CookieToSet,
+  type MeetPage,
+  type PageLocation,
+  type PageSnapshot
+} from './page.js'
 export {
   AUDIO_COMMANDS,
   CHUNK_MS,

@@ -1,0 +1,302 @@
+import { describe, expect, it } from 'vitest'
+import { joinMeeting, MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../src/join.js'
+import { UNKNOWN_PARTICIPANTS } from '../src/people.js'
+import { GOOGLE_SIGN_IN_URL, hasGoogleSession, SIGN_IN_TICKET_COOKIE, SIGN_IN_TIMEOUT_MS } from '../src/sign-in.js'
+import type { JoinStatus } from '../src/status.js'
+import { box, EPOCH, FakeClock, FakeLauncher, seededRng, type FakePage, type Scenes } from './fakes.js'
+
+const EMAIL = 'notetaker@bots.example.test'
+const IDP = 'https://idp.example.test'
+const TICKET = 'tkt_0123456789abcdefABCDEF-_'
+const SIGN_IN = { email: EMAIL, idpUrl: IDP, ticket: TICKET }
+const SESSION = [
+  { name: 'NID', domain: '.google.com' },
+  { name: 'SID', domain: '.google.com' }
+]
+
+const togglePanel = (which: 'people' | 'chat') => (page: FakePage) => {
+  page.panel = page.panel === which ? undefined : which
+}
+
+// Google's sign-in page, the IdP's self-posting page, then a signed-in pre-join page with no name field and the call.
+function signedInScenes(overrides: Scenes = {}): Scenes {
+  return {
+    signin: {
+      url: 'https://accounts.google.com/v3/signin/identifier?hl=en',
+      text: 'Sign in to continue to Google Meet',
+      controls: [
+        { role: 'textbox', label: 'Email or phone', rect: box() },
+        { text: 'Next', rect: box(), press: 'idp' }
+      ]
+    },
+    idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'google' } },
+    google: { url: 'https://meet.google.com/?hl=en', text: 'Video calls and meetings for everyone', cookies: SESSION },
+    form: {
+      url: 'https://meet.google.com/abc-defg-hij?hl=en',
+      text: 'Ready to join?',
+      controls: [
+        { id: 'mic', label: 'Turn off microphone', text: 'mic', rect: box(), press: (page) => page.hidden.add('mic') },
+        { id: 'cam', label: 'Turn off camera', text: 'videocam', rect: box(), press: (page) => page.hidden.add('cam') },
+        { text: 'Ask to join', rect: box(), press: 'waiting' }
+      ]
+    },
+    waiting: {
+      text: 'Asking to be let in...',
+      controls: [{ text: 'Cancel', rect: box() }],
+      after: { ms: 20_000, next: 'call' }
+    },
+    call: {
+      text: 'Meeting details',
+      controls: [
+        { label: 'Leave call', text: 'call_end', rect: box() },
+        { id: 'people', label: 'People', text: 'people', rect: box(), press: togglePanel('people') },
+        { label: 'Chat with everyone', text: 'chat', rect: box(), press: togglePanel('chat') },
+        { role: 'textbox', label: 'Send a message', rect: box(), shown: (page) => page.panel === 'chat' }
+      ]
+    },
+    ...overrides
+  }
+}
+
+const route = (url: string): string => (url.startsWith('https://accounts.google.com/') ? 'signin' : 'form')
+
+function setup(scenes: Scenes, options: Partial<JoinMeetingOptions> = {}) {
+  const clock = new FakeClock()
+  const launcher = new FakeLauncher(clock, () => ({ scenes, start: 'signin', route }))
+  const statuses: JoinStatus[] = []
+  let inCall!: () => void
+  const admitted = new Promise<void>((resolve) => (inCall = resolve))
+  const join = joinMeeting({
+    code: 'abc-defg-hij',
+    displayName: 'ignored when signed in',
+    signIn: SIGN_IN,
+    launcher,
+    clock,
+    rng: seededRng(11),
+    onStatus: (status) => {
+      statuses.push(status)
+      if (status.state === 'in_call') inCall()
+    },
+    ...options
+  })
+  return { clock, launcher, statuses, join, admitted, page: () => launcher.pages[0]! }
+}
+
+const settle = async (until: () => boolean): Promise<void> => {
+  for (let i = 0; i < 10_000 && !until(); i++) await new Promise((resolve) => setImmediate(resolve))
+  expect(until()).toBe(true)
+}
+
+describe('a signed-in join', () => {
+  it('sets the ticket cookie, signs in email first, then opens only the rebuilt Meet URL and joins without a name', async () => {
+    const { join, admitted, page } = setup(signedInScenes())
+    await admitted
+    const p = page()
+    await settle(() => p.panel === 'people')
+    expect(p.cookiesSet).toEqual([
+      {
+        name: SIGN_IN_TICKET_COOKIE,
+        value: TICKET,
+        url: `${IDP}/`,
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax'
+      }
+    ])
+    expect(p.navigated).toEqual([GOOGLE_SIGN_IN_URL, 'https://meet.google.com/abc-defg-hij?hl=en'])
+    expect(new URL(GOOGLE_SIGN_IN_URL).searchParams.get('hl')).toBe('en')
+    expect(p.values.get('Email or phone')).toBe(EMAIL)
+    expect(p.pressed).toEqual(['Email or phone', 'Next', 'mic', 'videocam', 'Ask to join', 'people'])
+    const final = await join.leave()
+    expect(final).toMatchObject({ state: 'ended', attempts: 1 })
+  })
+
+  it('fails as sign_in_failed when no Google session appears in time', async () => {
+    const scenes = signedInScenes({ google: { url: 'https://accounts.google.com/challenge', text: 'Verify it’s you' } })
+    const { join, launcher } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 20_000 } })
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'failed', reason: 'sign_in_failed', detail: 'no Google session after 20 s' })
+    expect(launcher.pages[0]!.navigated).toEqual([GOOGLE_SIGN_IN_URL])
+    expect(launcher.pages).toHaveLength(1)
+  })
+
+  it('tells an IdP the browser cannot reach apart from a failed sign-in', async () => {
+    const scenes = signedInScenes({
+      idp: { url: 'chrome-error://chromewebdata/', unreachableUrl: `${IDP}/saml/sso?SAMLRequest=x`, text: '' }
+    })
+    const final = await setup(scenes).join.ended
+    expect(final).toMatchObject({ state: 'failed', reason: 'idp_unreachable' })
+  })
+
+  it('fails at once when the IdP refuses the ticket', async () => {
+    const scenes = signedInScenes({ idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: 'Could not sign in' } })
+    const final = await setup(scenes).join.ended
+    expect(final).toMatchObject({ state: 'failed', reason: 'sign_in_failed', detail: 'the IdP refused the sign-in' })
+    expect(Date.parse(final.endedAt!) - EPOCH).toBeLessThan(SIGN_IN_TIMEOUT_MS)
+  })
+
+  it('never takes the guest path: a name field means the session did not hold', async () => {
+    const scenes = signedInScenes({
+      form: {
+        text: "What's your name?",
+        controls: [
+          { text: 'Continue as guest', rect: box() },
+          { role: 'textbox', label: 'Your name', rect: box() }
+        ]
+      }
+    })
+    const { join, page } = setup(scenes)
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'failed', reason: 'sign_in_failed' })
+    expect(page().pressed).not.toContain('Continue as guest')
+  })
+
+  it('does not retry a refusal with a fresh browser', async () => {
+    const scenes = signedInScenes({ form: { text: "You can't join this video call", controls: [] } })
+    const { join, launcher } = setup(scenes, { attempts: 3 })
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'failed', reason: 'refused', attempts: 1 })
+    expect(final.detail).toBe("You can't join this video call")
+    expect(launcher.pages).toHaveLength(1)
+  })
+
+  it('refuses options that cannot sign in before any browser starts', async () => {
+    for (const signIn of [
+      { ...SIGN_IN, idpUrl: 'http://idp.example.test' },
+      { ...SIGN_IN, email: 'not an address' },
+      { ...SIGN_IN, ticket: 'a;b' }
+    ]) {
+      const { join, launcher } = setup(signedInScenes(), { signIn })
+      expect(await join.ended).toMatchObject({ state: 'failed', reason: 'internal' })
+      expect(launcher.pages).toHaveLength(0)
+    }
+  })
+})
+
+describe('hasGoogleSession', () => {
+  it('takes only a session cookie of google.com or a subdomain', () => {
+    expect(hasGoogleSession([{ name: 'SID', domain: '.google.com' }])).toBe(true)
+    expect(hasGoogleSession([{ name: '__Secure-1PSID', domain: 'accounts.google.com' }])).toBe(true)
+    expect(hasGoogleSession([{ name: 'NID', domain: '.google.com' }])).toBe(false)
+    expect(hasGoogleSession([{ name: 'SID', domain: '.notgoogle.com' }])).toBe(false)
+    expect(hasGoogleSession([{ name: 'SID', domain: 'google.com.example.test' }])).toBe(false)
+  })
+})
+
+describe('the participant panel', () => {
+  async function inCall(scenes = signedInScenes()) {
+    const t = setup(scenes)
+    await t.admitted
+    await settle(() => t.page().panel === 'people')
+    return { ...t, p: t.page() }
+  }
+
+  const leave = async (join: MeetingJoin) => {
+    await join.leave()
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+  }
+
+  it('counts the rows, the bot included, and names them', async () => {
+    const { join, p } = await inCall()
+    p.people = ['AgentConnect Notetaker', 'Ada Lovelace', 'Grace Hopper']
+    expect(await join.participants()).toEqual({ count: 3, names: p.people })
+    p.people = ['AgentConnect Notetaker']
+    expect(await join.participants()).toEqual({ count: 1, names: ['AgentConnect Notetaker'] })
+    await leave(join)
+  })
+
+  it('reopens a panel someone closed and keeps it open', async () => {
+    const { join, p } = await inCall()
+    p.panel = undefined
+    expect(await join.participants()).toMatchObject({ count: 2 })
+    expect(p.panel).toBe('people')
+    await leave(join)
+  })
+
+  it('reads a panel that does not open, an unreadable list and zero rows as unknown', async () => {
+    const { join, p } = await inCall()
+    p.people = []
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    p.people = null
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    p.people = ['AgentConnect Notetaker']
+    p.panel = undefined
+    p.hidden.add('people')
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    await leave(join)
+  })
+
+  it('is unknown before the call', async () => {
+    const { join } = setup(signedInScenes())
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    await join.leave()
+  })
+})
+
+describe('chat with the participant panel open', () => {
+  async function inCall(scenes = signedInScenes()) {
+    const t = setup(scenes)
+    await t.admitted
+    await settle(() => t.page().panel === 'people')
+    return { ...t, p: t.page() }
+  }
+
+  it('switches to chat, types and sends, then switches back to People', async () => {
+    const { join, p } = await inCall()
+    await join.sendChat('  hello   from the notetaker ')
+    expect(p.values.get('Send a message')).toBe('hello from the notetaker')
+    expect(p.keyEvents().some((event) => event.key === 'Enter')).toBe(true)
+    expect(p.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'people'])
+    expect(p.panel).toBe('people')
+    expect(await join.participants()).toMatchObject({ count: 2 })
+    await join.leave()
+  })
+
+  it('reads the head count as unknown while chat has the side panel', async () => {
+    const { join, p } = await inCall()
+    const sending = join.sendChat('hello')
+    await settle(() => p.panel === 'chat')
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    await sending
+    expect(await join.participants()).toMatchObject({ count: 2 })
+    await join.leave()
+  })
+
+  it('answers chat_disabled when the host turned chat off, and goes back to People', async () => {
+    const scenes = signedInScenes()
+    scenes.call!.controls = scenes.call!.controls!.map((control) =>
+      control.label === 'Send a message' ? { ...control, disabled: true } : control
+    )
+    const { join, p } = await inCall(scenes)
+    const error = await join.sendChat('hello').catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(MeetingChatError)
+    expect((error as MeetingChatError).code).toBe('chat_disabled')
+    expect(p.panel).toBe('people')
+    await join.leave()
+  })
+
+  it("reads Meet's chat-off notice in a chat panel with no composer as chat_disabled", async () => {
+    const scenes = signedInScenes()
+    scenes.call!.text = 'Meeting details. Only hosts can send messages'
+    scenes.call!.controls = scenes.call!.controls!.filter((control) => control.label !== 'Send a message')
+    const { join, p } = await inCall(scenes)
+    await expect(join.sendChat('hello')).rejects.toMatchObject({ code: 'chat_disabled' })
+    expect(p.panel).toBe('people')
+    await join.leave()
+  })
+
+  it('sends when the composer is enabled, whatever the chat history or captions say', async () => {
+    const scenes = signedInScenes()
+    scenes.call!.text = 'Ada: Only hosts can send messages, right?'
+    const { join, p } = await inCall(scenes)
+    await join.sendChat('hello')
+    expect(p.values.get('Send a message')).toBe('hello')
+    await join.leave()
+  })
+
+  it('answers not_in_call outside the call', async () => {
+    const { join } = setup(signedInScenes())
+    await expect(join.sendChat('hello')).rejects.toMatchObject({ code: 'not_in_call' })
+    await join.leave()
+  })
+})

@@ -6,12 +6,14 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ChunkStore,
+  UNKNOWN_PARTICIPANTS,
   type AudioRead,
   type CaptionBatch,
   type JoinMeetingOptions,
   type JoinStatus,
   type MeetingJoin,
-  type PageAudioChunk
+  type PageAudioChunk,
+  type ParticipantRead
 } from '@agentconnect.md/meeting'
 import type { AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../src/assistant/place-access.js'
@@ -68,6 +70,10 @@ class FakeJoin implements MeetingJoin {
 
   async sendChat(text: string): Promise<void> {
     this.chats.push(text)
+  }
+
+  async participants(): Promise<ParticipantRead> {
+    return UNKNOWN_PARTICIPANTS
   }
 
   async leave(): Promise<JoinStatus> {
