@@ -16,6 +16,8 @@ export interface MeetingFacts {
 export interface AttemptReport {
   state: AttemptState
   reason?: AttemptReason
+  /** When the runner saw it, epoch ms; a replayed frame arrives later than it happened. */
+  at?: number
 }
 
 /** What a report does to the meeting; `retry` asks for another account, `restart` for a new attempt of the same meeting. */

@@ -40,6 +40,10 @@ const isUniqueViolation = (error: unknown): boolean =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
 const rawUnique = (error: unknown): boolean => /23505|unique/i.test(error instanceof Error ? error.message : '')
 
+/** When the runner says a move happened, kept between the attempt's placement and now against clock skew. */
+const reportedAt = (at: number | undefined, from: Date, now: Date): Date =>
+  at === undefined ? now : new Date(Math.min(now.getTime(), Math.max(from.getTime(), at)))
+
 export class Meetings {
   constructor(
     private readonly prisma: PrismaClient,
@@ -181,7 +185,7 @@ export class Meetings {
       const now = this.clock.now()
       await this.moveAttempt(tx, attempt, report, now)
       if (report.state === 'in_call' && !attempt.inCallAt && attempt.meeting.admittedAt)
-        await this.placeRejoin(tx, attempt, attempt.meeting.admittedAt, now)
+        await this.placeRejoin(tx, attempt, attempt.meeting.admittedAt, reportedAt(report.at, attempt.createdAt, now))
       const meeting = attempt.meeting
       if (meeting.currentAttemptId !== attempt.id) return null
       const next = step(

@@ -333,6 +333,27 @@ describe('lost pods and slots (§5.3, §5.5)', () => {
     })
   })
 
+  it("takes a replayed rejoin's time from the runner, within the attempt's life", async () => {
+    await readyPod()
+    const meeting = await join()
+    const first = await inCall(meeting.id)
+    advance(60_000)
+    await app.meetings.report(first.id, { state: 'failed', reason: 'browser_crashed' })
+    const second = await attemptOf(meeting.id)
+    advance(10_000)
+    const backIn = t
+    advance(20_000)
+    await app.meetings.report(second.id, { state: 'in_call', at: backIn })
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: second.id } })).clockOffsetMs).toBe(70_000)
+    const third = await attemptOf(meeting.id)
+    expect(third.id).toBe(second.id)
+    advance(1_000)
+    await app.meetings.report(second.id, { state: 'failed', reason: 'browser_crashed' })
+    const fourth = await attemptOf(meeting.id)
+    await app.meetings.report(fourth.id, { state: 'in_call', at: 0 })
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: fourth.id } })).clockOffsetMs).toBe(91_000)
+  })
+
   it('ends a meeting told to leave when its browser crashes before confirming, without a replacement', async () => {
     await readyPod()
     const meeting = await join()

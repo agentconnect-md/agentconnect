@@ -250,6 +250,7 @@ export class RunnerHub {
         await this.deps.meetings.report(frame.attemptId, {
           state: frame.state,
           ...(frame.reason ? { reason: frame.reason } : {}),
+          at: frame.at,
           ...(frame.egressIp ? { egressIp: frame.egressIp } : {})
         })
         break
