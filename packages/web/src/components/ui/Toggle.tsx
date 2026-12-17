@@ -2,7 +2,7 @@
 
 import * as Primitive from '@radix-ui/react-switch'
 
-/** An on/off switch: Radix owns `role="switch"`, `aria-checked` and the form value; `.dstoggle` draws it. */
+/** An on/off switch: Radix owns `role="switch"` and `aria-checked`; `.dstoggle` draws it. */
 export function Toggle({
   checked,
   disabled,
