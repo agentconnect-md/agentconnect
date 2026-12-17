@@ -14,6 +14,7 @@
 {{- if eq $keySecret $secret }}{{ fail "meetingService.idp.keySecret must not be meetingService.secrets.existingSecret: the signing key is mounted nowhere" }}{{ end }}
 {{- $slots := int $pool.browsersPerPod }}
 {{- if or (lt $slots 1) (gt $slots 32) }}{{ fail "meetingService.pool.browsersPerPod must be between 1 and 32" }}{{ end }}
+{{- if not $pool.egressTo }}{{ fail "meetingService.pool.egressTo must name at least one peer: an empty `to` matches every destination, the cluster included" }}{{ end }}
 {{- if hasKey ($ms.config | default dict) "DATABASE_URL" }}{{ fail "meetingService.config.DATABASE_URL is refused: set meetingService.secrets.databaseUrlKey, a key of the service's Secret" }}{{ end }}
 {{- $fullname := include "agentconnect.fullname" . }}
 {{- $agentsNamespace := .Values.daemonPool.sandboxNamespace | default .Release.Namespace }}

@@ -1430,7 +1430,8 @@ meeting_command = command + [
   [['--set', 'meetingService.host='], 'meetingService.publicUrl or meetingService.host is required'],
   [['--set', 'meetingService.s3.bucket='], 'meetingService.s3.bucket is required'],
   [['--set', 'meetingService.idp.keySecret=agentconnect-meeting-service'], 'mounted nowhere'],
-  [['--set', 'meetingService.config.DATABASE_URL=postgres://example'], 'meetingService.config.DATABASE_URL is refused']
+  [['--set', 'meetingService.config.DATABASE_URL=postgres://example'], 'meetingService.config.DATABASE_URL is refused'],
+  [['--set-json', 'meetingService.pool.egressTo=[]'], 'meetingService.pool.egressTo must name at least one peer']
 ].each do |extra, reason|
   refused, refused_status = Open3.capture2e(*meeting_command, *extra)
   abort("meeting render must refuse #{extra.join(' ')}: #{reason}\n#{refused}") if refused_status.success? || !refused.include?(reason)
