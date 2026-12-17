@@ -33,9 +33,10 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
   publishes as an artifact follows the artifact instead (§7.3).
 - The service and the meeting pods run in the AgentConnect namespace. The signing-key Secret is
   protected by a Role that names it in `resourceNames` (§4.3, §6.1).
-- The service does nothing about billing: no credit check and no handling of a refusal for
-  credit reasons. The key server work is an external dependency, and until it is done the
-  service uses a static key (§7.2).
+- Transcription goes through the AI gateway, attributed to the organization, agent and owner
+  session, so that it is billed; §7.2 spells out the link and what the key server side must
+  provide. The service itself makes no credit check. Until the link exists only the test
+  deployment runs, on a static key.
 - The joining line names the agent only (§6). A browser is restarted at most 3 times (§5.5).
 
 **Still in force from earlier revisions:** the Control Plane keeps no row per meeting and
@@ -574,34 +575,50 @@ most the last part. The null sink is the audio path proven in a live meeting
 
 ### 7.2 Transcription, and who pays for it
 
-**Billing is not this service's business.** What an organization pays for is the transcription
-itself, and the deployment's AI gateway bills OpenAI use per organization. The meeting service
-makes no credit check, at a join or later, and has no handling for a refusal made for credit
-reasons: a call the gateway refuses is a failed call like any other, retried and then skipped.
-Whether an organization's credits may go negative during a call is the gateway's rule, and the
-bot records and transcribes to the end.
+**Transcription goes through the AI gateway, so that it is billed.** What an organization pays
+for is the transcription itself, and the deployment's AI gateway is what bills OpenAI use per
+organization. The meeting service's part is to make every transcription call one the gateway
+can attribute. It does nothing else about billing: no credit check, at a join or later, and no
+handling for a refusal made for credit reasons. A call the gateway refuses is a failed call like
+any other, retried and then skipped. Whether an organization's credits may go negative during a
+call is the gateway's rule, and the bot records and transcribes to the end.
 
-- **With a key server** ([key-server.md](key-server.md)), each process asks for its own
-  credential. The key server returns a key once and has no way to fetch it again by its id, and
-  three kinds of process transcribe: whichever replica receives a runner's audio, and the
-  scheduler for the final pass. So each calls `IssueKey` itself, with the meeting's
-  organization, agent and owner session and provider `openai`, the first time it has audio of
-  that meeting, asking for `MEETING_KEY_TTL_SEC`. It keeps the key in memory only, renews it as
-  the key server says, and calls `RevokeKey` when the meeting is ready or the process stops.
-  Nothing about a key is stored, and no key passes between processes; one a crash leaves behind
-  expires by itself. Every transcription call then goes to `MEETING_OPENAI_BASE_URL`, the
-  gateway, which attributes it to that organization, agent and session and prices it, as it does
-  a runtime's calls.
-- **An external dependency.** Two changes on the key server side are needed first, and they are
-  not part of this project: its implementation must admit the meeting service as a caller
-  beside daemons, and the gateway must route, meter and price the transcription endpoint
-  (`/v1/audio/transcriptions`). No gateway serves transcription today
-  ([meeting-notetaker.md](meeting-notetaker.md) §9.1).
-- **Until then**, and in a self-hosted deployment, the service uses the static key of
-  `MEETING_OPENAI_API_KEY_FILE`, and nothing is attributed or billed. The test deployment runs
-  this way, and it is the only Cloud deployment with `MEETINGS_ENABLED` on: on a static key
-  there is no attribution and no limit but the pool's size, so the switch stays off elsewhere
-  until the external work lands.
+**What links a meeting to a bill.**
+
+| Link              | How                                                                                                                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who pays          | The service asks the key server ([key-server.md](key-server.md)) for a credential with `IssueKey { orgId, agentId, sessionId, provider: "openai" }`: the meeting's organization and agent, and its owner session. |
+| Which calls       | Every transcription call, live and final, carries that credential to `MEETING_OPENAI_BASE_URL`, the gateway. The service calls the provider no other way where a key server is configured.                        |
+| What is counted   | The gateway records each call with its model, its endpoint (`/v1/audio/transcriptions`) and the token counts the provider returns, and prices it from its price book, as it does a runtime's call.                |
+| Where it shows    | Under the owner session: the conversation that started the join carries the transcription's cost beside its model cost, in the same usage reports and the same bill.                                              |
+| How it is checked | The service counts, per meeting, the calls it made and the audio seconds it sent (`meeting_usage`), so an operator can set a meeting beside what the gateway billed for that session.                             |
+
+- **Each process asks for its own credential.** The key server returns a key once and has no
+  way to fetch it again by its id, and more than one process transcribes: whichever replica
+  receives a runner's audio, and the scheduler for the final pass. So each calls `IssueKey`
+  itself the first time it has audio of a meeting, asking for `MEETING_KEY_TTL_SEC`. It keeps
+  the key in memory only, renews it as the key server says, and calls `RevokeKey` when the
+  meeting is ready or the process stops. Nothing about a key is stored, and no key passes
+  between processes; one a crash leaves behind expires by itself.
+- **What the service does for the link.** It asks for a response that carries the provider's
+  usage, uses only models whose usage is counted in tokens, which is what the gateway meters,
+  and names the owner session exactly as the Control Plane knows it, so the usage lands on a
+  session that exists.
+- **What the key server side must provide**, which others build and this project depends on:
+  1. admit the meeting service as a caller of `IssueKey` and `RevokeKey`, beside daemons, by
+     its own service account;
+  2. route `/v1/audio/transcriptions` to the provider for a credential it issued;
+  3. read the usage out of a transcription response and record it with the organization,
+     agent and session of the credential, as for any other call;
+  4. price `MEETING_TRANSCRIBE_MODEL` and `MEETING_DIARIZE_MODEL` on that endpoint.
+- **The link is the condition for turning the feature on.** `MEETINGS_ENABLED` is on for a
+  Cloud deployment only where the service is configured with the key server and the four
+  points above are in place. Until then only the test deployment runs it, on the static key of
+  `MEETING_OPENAI_API_KEY_FILE`, where nothing is attributed or billed; that is a bridge for
+  building, not a way to ship. A self-hosted deployment with no key server uses a static key and
+  bills nothing.
+- **Accepted when** a meeting on the test deployment shows its transcription as usage and cost
+  on the session that started it, and the service's own count for that meeting agrees with it.
 
 **Two passes.**
 
@@ -1320,15 +1337,16 @@ Indexes: unique (`meeting_id`, `seq`); (`next_attempt_at`) where `delivered_at` 
 
 **`meeting_usage`**: the meter. One row per meeting that was admitted, written when it ends.
 
-| Column            | Type        | Notes                        |
-| ----------------- | ----------- | ---------------------------- |
-| `meeting_id`      | uuid PK     |                              |
-| `org_id`          | text        |                              |
-| `agent_id`        | uuid        |                              |
-| `admitted_at`     | timestamptz |                              |
-| `ended_at`        | timestamptz |                              |
-| `in_call_seconds` | int         |                              |
-| `audio_seconds`   | int         | Audio sent to transcription. |
+| Column             | Type        | Notes                                                                 |
+| ------------------ | ----------- | --------------------------------------------------------------------- |
+| `meeting_id`       | uuid PK     |                                                                       |
+| `org_id`           | text        |                                                                       |
+| `agent_id`         | uuid        |                                                                       |
+| `admitted_at`      | timestamptz |                                                                       |
+| `ended_at`         | timestamptz |                                                                       |
+| `in_call_seconds`  | int         |                                                                       |
+| `audio_seconds`    | int         | Audio sent to transcription.                                          |
+| `transcribe_calls` | int         | Transcription calls made, to set beside the gateway's records (§7.2). |
 
 Index: (`org_id`, `ended_at`).
 
@@ -1787,7 +1805,9 @@ Plane's suite does):
   return; a warm runner that dials before its pod is claimed and waits;
 - the outbox: `retry`, `rejected`, a duplicate, a reorder, a Control Plane that is down and
   comes back;
-- a transcription call the gateway refuses, handled as any failed call;
+- transcription through a fake key server and gateway: every call carries a credential issued
+  for the meeting's organization, agent and owner session, none goes to the provider directly,
+  and a call the gateway refuses is handled as any failed call;
 - retention at 7 days, and that neither a switch-off nor a deleted agent ends a live meeting;
 - the chart: no Role grants `get` on Secrets without `resourceNames`, and none grants `list` or
   `watch`; the meeting template passes the `restricted` level; a default-deny policy selects
@@ -1856,15 +1876,16 @@ audience and recording file in [notes.md](notes.md), and the status of
    database, claims, the runner connection, the IdP and accounts; the threat-model,
    architecture and availability entries, and a note in [k8s-daemon-pool.md](k8s-daemon-pool.md)
    that the service is a second client of sandbox claims.
-3. The grant and tokens, the MCP tools through the daemon, the event relay, transcription with
-   a static key, the final transcript with speakers, restarts, and the calendar invite
+3. The grant and tokens, the MCP tools through the daemon, the event relay, transcription
+   through the key server with a static key as the bridge, the final transcript with speakers, restarts, and the calendar invite
    calling the service.
 4. Integration UX, retention and the meter.
 5. Removing the old code and updating the sibling documents (§19).
 
-**An external dependency, not a milestone of this project:** the key server admitting the
-meeting service, and the gateway routing, metering and pricing `/v1/audio/transcriptions`
-(§7.2). Until it lands, transcription runs on a static key and Cloud billing of it waits.
+**An external dependency, and the gate for Cloud:** the key server admitting the meeting
+service, and the gateway routing, metering and pricing `/v1/audio/transcriptions` (§7.2).
+Others build it. This project builds its own side in milestone 3 and verifies the link on the
+test deployment when both exist; the feature is not turned on elsewhere before that.
 
 ## 21. Decisions (2026-12-17)
 
@@ -1917,9 +1938,9 @@ All made by the owner.
     the same record, at most 3 times (§5.5).
 20. **A wake that needs a person asks the meeting's requester**, in the session that started
     the join (§8.3).
-21. **The key server and gateway changes for transcription are an external dependency**, done
-    by others. Until then the test deployment uses a static key, and the feature is on only there
-    (§7.2).
+21. **Transcription is linked to the AI gateway so that it is billed.** The key server and
+    gateway changes for it are an external dependency, done by others. Until they land the test
+    deployment uses a static key, and the feature is on only there (§7.2).
 22. **Kept as proposed:** the email-first sign-in, `busy` while the pool scales up, a
     five-minute token, signature audit kept a year, and an undelivered event dropped after a
     day.
