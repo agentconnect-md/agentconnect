@@ -48,13 +48,14 @@ export function judgeMeetingEvent(
     updatedAt: now
   }
   if (event.seq <= base.highestSeq) return { verdict: 'duplicate', next: base }
+  // Only a delivered wake moves the highest seq on, so an event dropped by the bound never hides an earlier one.
   const advanced = { ...base, highestSeq: event.seq, updatedAt: now }
   if (event.kind === 'mentioned') {
     if (base.mentionedAt !== null && now - base.mentionedAt < MENTION_WAKE_INTERVAL_MS)
-      return { verdict: 'bounded', next: advanced }
+      return { verdict: 'bounded', next: base }
     return { verdict: 'wake', next: { ...advanced, mentionedAt: now } }
   }
-  if (base.woken.includes(event.kind)) return { verdict: 'bounded', next: advanced }
+  if (base.woken.includes(event.kind)) return { verdict: 'bounded', next: base }
   return { verdict: 'wake', next: { ...advanced, woken: [...base.woken, event.kind] } }
 }
 
@@ -95,7 +96,6 @@ export class MeetingEventWakes {
     const { verdict, next } = judgeMeetingEvent(row, event, now)
     if (verdict === 'duplicate') return { eventId: event.eventId, ok: true }
     if (verdict === 'bounded') {
-      await state.putTicket(next)
       this.deps.log.info(
         `meetings: ${event.kind} event ${event.seq} of meeting ${event.meetingId} dropped by its bound`
       )

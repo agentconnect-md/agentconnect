@@ -63,7 +63,7 @@ describe('judging an event against its ticket', () => {
     expect(judgeMeetingEvent(first.next, event(1, 'admitted'), T0).verdict).toBe('duplicate')
     expect(judgeMeetingEvent(first.next, event(1, 'ended'), T0).verdict).toBe('duplicate')
     const again = judgeMeetingEvent(first.next, event(2, 'admitted'), T0)
-    expect(again).toMatchObject({ verdict: 'bounded', next: { highestSeq: 2, woken: ['admitted'] } })
+    expect(again).toMatchObject({ verdict: 'bounded', next: { highestSeq: 1, woken: ['admitted'] } })
   })
 
   it('wakes a mention at most once a minute, from an allowance of its own', () => {
@@ -114,6 +114,14 @@ describe('answering session/meeting-event', () => {
     expect(h.kinds()).toEqual(['1:mentioned', '13:mentioned', '21:ended', '22:ready'])
   })
 
+  it('never lets an event dropped by its bound hide an earlier one still to come', async () => {
+    const h = await harness()
+    await h.wakes.handle(event(1, 'mentioned'))
+    await h.wakes.handle(event(3, 'mentioned'))
+    await h.wakes.handle(event(2, 'ended'))
+    expect(h.kinds()).toEqual(['1:mentioned', '2:ended'])
+  })
+
   it('records nothing for an event it could not deliver, so the retry wakes; and passes session_gone on', async () => {
     const h = await harness(['unavailable', 'ok', 'session_gone'])
     const ready = event(1, 'ready')
@@ -140,7 +148,7 @@ describe('answering session/meeting-event', () => {
       log: { info: () => undefined, warn: () => undefined }
     })
     expect(await restarted.handle(event(2, 'ready'))).toMatchObject({ ok: true })
-    expect(await store!.meetingService.ticket(TICKET)).toMatchObject({ highestSeq: 2, woken: ['ready'] })
+    expect(await store!.meetingService.ticket(TICKET)).toMatchObject({ highestSeq: 1, woken: ['ready'] })
     h.clock.now += MEETING_TICKET_RETENTION_MS + 1
     await h.wakes.prune(0)
     expect(await store!.meetingService.ticket(TICKET)).toBeUndefined()

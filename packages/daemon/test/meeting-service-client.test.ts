@@ -174,6 +174,28 @@ describe('MeetingServiceClient against a fake service', () => {
     expect(service.calls).toHaveLength(4)
   })
 
+  it('never sends a chat message twice after a failure that may have reached the service', async () => {
+    const service = await fakeService()
+    const g = grants(service, () => T0)
+    const client = new MeetingServiceClient({ grants: () => g.source, now: () => T0 })
+    service.status.push(502)
+    expect(await client.call(use(), 'sendChat', { meetingId: MEETING, text: 'hello' })).toMatchObject({
+      ok: false,
+      code: 'unavailable'
+    })
+    expect(service.status).toEqual([])
+    // A read after the same failure is asked again.
+    service.status.push(502)
+    expect((await client.call(use(), 'getMeeting', { meetingId: MEETING })).ok).toBe(true)
+    // The service's own `unavailable` means nothing was sent, so a chat message is retried once.
+    service.answers.push(
+      () => ({ isError: true, structuredContent: { code: 'unavailable', message: 'busy' } }),
+      () => ({ structuredContent: { sent: true, at: new Date(T0).toISOString() } })
+    )
+    expect((await client.call(use(), 'sendChat', { meetingId: MEETING, text: 'hello' })).ok).toBe(true)
+    expect(service.calls.filter((call) => call.tool === 'sendChat')).toHaveLength(2)
+  })
+
   it("passes the service's tool error through without a retry", async () => {
     const service = await fakeService()
     const g = grants(service, () => T0)
