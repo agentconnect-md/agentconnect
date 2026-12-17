@@ -32,6 +32,7 @@ import { useProfile } from '@/lib/profile'
 import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
 import { DialogHeader } from '@/components/ui/Dialog'
 
 // Must match the CP's CreateConnectorConnectionBody rule (≤32, alphanumeric-led).
@@ -136,25 +137,23 @@ function ProviderBrowser({
             <span className="mb-1 px-[10px] font-sans text-[11px] font-semibold leading-normal text-(--text-tertiary)">
               {t('categoriesHeading')}
             </span>
-            <button
-              type="button"
-              className={categoryButtonClass(category === '')}
-              onClick={() => setCategory('')}
-              aria-pressed={category === ''}
+            <ToggleGroup
+              type="single"
+              orientation="vertical"
+              aria-label={t('categoriesHeading')}
+              value={category || ALL_CATEGORIES}
+              onValueChange={(next) => setCategory(next === ALL_CATEGORIES ? '' : next)}
+              className="flex flex-col gap-1"
             >
-              {t('allCategories')}
-            </button>
-            {categories.map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={categoryButtonClass(category === c)}
-                onClick={() => setCategory(c)}
-                aria-pressed={category === c}
-              >
-                {c}
-              </button>
-            ))}
+              <ToggleItem value={ALL_CATEGORIES} className={categoryButtonClass(category === '')}>
+                {t('allCategories')}
+              </ToggleItem>
+              {categories.map((c) => (
+                <ToggleItem key={c} value={c} className={categoryButtonClass(category === c)}>
+                  {c}
+                </ToggleItem>
+              ))}
+            </ToggleGroup>
           </nav>
         </aside>
       )}
@@ -215,6 +214,9 @@ function ProviderBrowser({
     </div>
   )
 }
+
+// "All" in the category list; a ToggleGroup value cannot be empty.
+const ALL_CATEGORIES = '__all__'
 
 function categoryButtonClass(active: boolean): string {
   return active

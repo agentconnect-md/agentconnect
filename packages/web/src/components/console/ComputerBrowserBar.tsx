@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { BrowserBarAction, BrowserViewerStatus } from '@agentconnect.md/protocol/computer-viewer'
 import { Button, Icon } from '@/components/ui'
+import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
 
 interface BrowserBarProps {
   browser: BrowserViewerStatus
@@ -44,29 +45,29 @@ export function ComputerBrowserBar({ browser, canControl, act }: BrowserBarProps
     <div className="flex min-w-0 flex-col gap-1.5 border-b border-(--border-subtle) bg-(--surface-card) px-2 py-1.5">
       {front && (
         <div className="flex min-w-0 items-center gap-1.5">
-          <div
-            className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto desktop:flex"
-            role="group"
+          <ToggleGroup
+            type="single"
             aria-label={t('tabs')}
+            value={browser.frontPageId ?? ''}
+            onValueChange={select}
+            disabled={blocked}
+            className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto desktop:flex"
           >
             {browser.pages.map((page) => (
-              <button
+              <ToggleItem
                 key={page.id}
-                type="button"
+                value={page.id}
                 className={
                   page.id === browser.frontPageId
                     ? 'max-w-40 shrink-0 truncate rounded-md bg-(--brand-soft) px-2 py-1 text-xs font-medium text-(--text-primary)'
                     : 'max-w-40 shrink-0 truncate rounded-md px-2 py-1 text-xs text-(--text-secondary) hover:bg-(--surface-hover)'
                 }
                 title={page.title || page.url}
-                aria-pressed={page.id === browser.frontPageId}
-                disabled={blocked}
-                onClick={() => select(page.id)}
               >
                 {page.title || page.url || t('untitled')}
-              </button>
+              </ToggleItem>
             ))}
-          </div>
+          </ToggleGroup>
           <select
             aria-label={t('tabs')}
             className="inp min-w-0 flex-1 desktop:hidden"

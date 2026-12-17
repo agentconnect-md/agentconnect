@@ -327,6 +327,26 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     - A plain `title` stays a `title`: the console's `TooltipLayer` draws
       every one of them.
 
+29. **A row of buttons that stay pressed is a `ToggleGroup`.**
+    `components/ui/ToggleGroup.tsx` wraps the Radix ToggleGroup. It is one tab
+    stop, and the arrow keys move between its items.
+    - `type="multiple"` is for chips that turn on and off on their own, such as
+      chart series, platforms or answers; each item gets `aria-pressed`.
+    - `type="single"` is for one choice among buttons that act at once, such as
+      a view, a browser tab or a category. Its items become `role="radio"` with
+      `aria-checked`, and pressing the chosen item again keeps it chosen. Use a
+      value other than `''` for an "All" item.
+    - Name the group with `aria-label` or `aria-labelledby`, and style each
+      `ToggleItem` with `className`.
+    - Choice cards stay a `RadioGroup` (rule 19), and a pill bar stays
+      `Segmented` (rule 18). A lone on/off button keeps `aria-pressed` on its
+      own `<button>`.
+    - Not converted, on purpose: rows inside a picker or flyout list that
+      handles its own keys, the reachability canvas's nodes, buttons mixed with
+      other controls in one row (the composer's recipients, the header's agent
+      focus), and the chips on an elicitation card, which pick at once or hold
+      a pick until Submit.
+
 ## Worked example
 
 ```tsx

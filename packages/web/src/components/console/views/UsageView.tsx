@@ -2,6 +2,7 @@
 
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Segmented } from '@/components/ui/Segmented'
+import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
 import { useState } from 'react'
 import useSWR from 'swr'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -475,31 +476,25 @@ export default function UsageView() {
             return row
           })
 
-          // Legend-driven filter. A hidden key stays in `stackKeys` (its hue never
-          // shifts onto another series) — the Bar is just `hide`den, so the stack and
-          // the y-scale recompute from the visible series only.
-          // Intersected with the current stackKeys — a key hidden under a prior
-          // range/group-by can otherwise survive in `hiddenKeys` after that key
-          // disappears from view, permanently flipping the tooltip into the
-          // filtered-total branch with nothing left for the legend to un-hide.
+          // A hidden key keeps its hue; intersecting with stackKeys drops one a past range hid, which nothing could un-hide.
           const hidden = new Set(hiddenKeys.filter((k) => stackKeys.includes(k)))
-          const toggleKey = (k: string) =>
-            setHiddenKeys((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]))
           const visibleKeys = stackKeys.filter((k) => !hidden.has(k))
 
-          // Legend content is our own markup (recharts' default swatches can't take a
-          // `var()` color) rendered inside recharts' <Legend> slot, so the plot area
-          // reserves room for it instead of the card doing its own layout.
+          // Our own legend in recharts' <Legend> slot: its swatches cannot take a `var()` color, and the slot reserves the room.
           const LegendKeys = () => (
-            <div className="flex flex-wrap gap-x-3 gap-y-1 px-[8px]">
+            <ToggleGroup
+              type="multiple"
+              aria-label={t('chartSeries')}
+              value={visibleKeys}
+              onValueChange={(shown) => setHiddenKeys(stackKeys.filter((k) => !shown.includes(k)))}
+              className="flex flex-wrap gap-x-3 gap-y-1 px-[8px]"
+            >
               {stackKeys.map((k) => {
                 const off = hidden.has(k)
                 return (
-                  <button
+                  <ToggleItem
                     key={k}
-                    type="button"
-                    onClick={() => toggleKey(k)}
-                    aria-pressed={!off}
+                    value={k}
                     title={off ? t('showSeries', { name: keyName(k) }) : t('hideSeries', { name: keyName(k) })}
                     className={`flex cursor-pointer items-center gap-[5px] border-0 bg-transparent p-0 font-sans text-[11px] leading-normal ${
                       off ? 'text-(--text-disabled)' : 'text-(--text-secondary)'
@@ -510,10 +505,10 @@ export default function UsageView() {
                       style={{ backgroundColor: off ? 'var(--surface-active)' : keyColor(k) }}
                     />
                     {keyName(k)}
-                  </button>
+                  </ToggleItem>
                 )
               })}
-            </div>
+            </ToggleGroup>
           )
 
           type TipSeg = { dataKey: string; name: string; value: number; payload: Record<string, number> }

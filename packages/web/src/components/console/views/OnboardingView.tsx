@@ -7,6 +7,7 @@ import useSWR from 'swr'
 import { KubernetesMark, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { CopyButton } from '@/components/ui/CopyButton'
+import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import { isAuthConfigured } from '@/lib/auth'
@@ -410,8 +411,8 @@ function WhereCard({
   icon,
   mark,
   badge,
-  selected,
-  onSelect
+  value,
+  selected
 }: {
   name: string
   desc: string
@@ -420,14 +421,12 @@ function WhereCard({
   mark?: ReactNode
   /** One short promise under the description, e.g. free credit. */
   badge?: string
+  value: 'pool' | 'daemon'
   selected: boolean
-  onSelect: () => void
 }) {
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={selected}
+    <RadioItem
+      value={value}
       className={`flex cursor-pointer flex-col gap-[11px] rounded-[10px] border-[1.5px] p-4 text-left ${
         selected ? 'border-(--border-strong) bg-(--surface-hover)' : 'border-(--border-default) bg-(--surface-card)'
       }`}
@@ -458,7 +457,7 @@ function WhereCard({
           {badge}
         </span>
       )}
-    </button>
+    </RadioItem>
   )
 }
 
@@ -509,7 +508,12 @@ function WhereStep({
         </>
       }
     >
-      <div className="mt-[26px] grid grid-cols-1 gap-3 desktop:grid-cols-2">
+      <RadioGroup
+        aria-label={t('title')}
+        value={choice}
+        onValueChange={(next) => onChoice(next as 'pool' | 'daemon')}
+        className="mt-[26px] grid grid-cols-1 gap-3 desktop:grid-cols-2"
+      >
         <WhereCard
           name={managed ? t('cloud') : t('cluster')}
           desc={
@@ -520,17 +524,17 @@ function WhereStep({
           // operator actually runs rather than by a generic box glyph.
           mark={managed ? undefined : <KubernetesMark />}
           badge={freeCredit ? t('freeCreditBadge') : undefined}
+          value="pool"
           selected={choice === 'pool'}
-          onSelect={() => onChoice('pool')}
         />
         <WhereCard
           name={t('daemon')}
           desc={t('daemonDescription')}
           icon="server"
+          value="daemon"
           selected={choice === 'daemon'}
-          onSelect={() => onChoice('daemon')}
         />
-      </div>
+      </RadioGroup>
       <SaveError err={err} />
     </StepFrame>
   )

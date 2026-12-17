@@ -272,11 +272,11 @@ describe('DecisionEvaluationsDrawer', () => {
     expect(steps).toHaveLength(2)
     // Each step's answer carries its confidence, as the Result row does.
     expect(steps[1]!.textContent).toContain('other · 80%')
-    expect(steps[0]!.getAttribute('aria-pressed')).toBe('true')
+    expect(steps[0]!.getAttribute('aria-checked')).toBe('true')
     expect(view.querySelector('[data-testid="model-result"]')!.textContent).toContain('86%')
 
     await click(steps[1])
-    expect(steps[1]!.getAttribute('aria-pressed')).toBe('true')
+    expect(steps[1]!.getAttribute('aria-checked')).toBe('true')
     const result = view.querySelector('[data-testid="model-result"]')!
     const bars = [...result.querySelectorAll('li')]
     expect(bars.map((bar) => bar.querySelector('div > span')?.textContent)).toEqual(['support', 'other'])

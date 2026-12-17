@@ -82,7 +82,7 @@ describe('ComputerViewerCard', () => {
     fake.start.mockImplementation(async () => fake.deps!.onState({ ...live, browser: absent }))
     const el = render(<ComputerViewerCard computer={computer({ isolation: 'container' })} createSession={create} />)
     await act(async () => button(el, 'Watch')!.click())
-    expect(button(el, 'Desktop')!.getAttribute('aria-pressed')).toBe('true')
+    expect(button(el, 'Desktop')!.getAttribute('aria-checked')).toBe('true')
     expect(fake.deps!.probeBrowser).toBe(true)
     await act(async () => button(el, 'Browser')!.click())
     expect(fake.deps!.browser?.maxWidth).toBe(1280)
@@ -110,7 +110,7 @@ describe('ComputerViewerCard', () => {
         createSession={create}
       />
     )
-    expect(button(el, 'Browser')!.getAttribute('aria-pressed')).toBe('true')
+    expect(button(el, 'Browser')!.getAttribute('aria-checked')).toBe('true')
     expect(fake.deps).toMatchObject({ desktop: 'agent-desktop', browser: { maxWidth: 640 } })
     const picker = el.querySelector<HTMLSelectElement>('select[aria-label="Tabs"]')!
     expect(picker.options[0]!.textContent).toBe('2 tabs')
@@ -129,7 +129,7 @@ describe('ComputerViewerCard', () => {
     await act(async () => button(el, 'OK')!.click())
     expect(fake.browserAction).toHaveBeenCalledWith({ action: 'dialog', accept: true, text: 'Example' })
     await act(async () => button(el, 'Desktop')!.click())
-    expect(button(el, 'Desktop')!.getAttribute('aria-pressed')).toBe('true')
+    expect(button(el, 'Desktop')!.getAttribute('aria-checked')).toBe('true')
   })
 
   it('opens only for a live computer', () => {
