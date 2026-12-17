@@ -2,14 +2,16 @@
 
 > **Superseded in part (2026-12-17)** by [google-meeting-service.md](google-meeting-service.md),
 > which moves joining, recording and transcription into a standalone meeting service. That
-> document decides wherever the two differ; its §10 lists every outcome. Replaced here:
+> document decides wherever the two differ; its §19 lists every outcome. Replaced here:
 >
 > - joining from the agent's daemon or a Computer (D1, D7, §4.1, §4.2), `meeting-join-v1`,
 >   `computer-meeting-v1` and the meeting grant (§9.1);
 > - the anonymous guest join and its retries (D2, §3);
 > - in-page audio capture and speaker names from captions (D8, §4.3);
 > - the OpenAI key gate (D3, §8);
-> - the tools in the daemon's tool host and the daemon-held record (D4, §5);
+> - the daemon-held meeting record (D4, §5); the tools stay in the daemon's tool host and forward to
+>   the service;
+> - meeting content staying on the data plane (D6): it now rests in the meeting service;
 > - notes as the result: the Notes meeting source, the Meeting Notes folder, the attendee
 >   audience and the recording on a notes revision (D5, D9, §6).
 >
