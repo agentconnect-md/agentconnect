@@ -712,19 +712,15 @@ export function ChangePlanDialog({
                     data-plan-size={custom ? undefined : o.optionId}
                     data-plan-target={aimed ? '' : undefined}
                     ref={aimed ? selectedTierCard : undefined}
-                    className={`${CARD} ${current ? 'border-(--border-strong) bg-(--surface-hover)' : aimed ? 'border-(--brand) bg-(--surface-card)' : 'border-(--border-default) bg-(--surface-card)'}`}
+                    className={`${CARD} ${current ? 'border-(--brand-soft-border) bg-(--brand-soft)/40' : aimed ? 'border-(--brand) bg-(--surface-card)' : 'border-(--border-default) bg-(--surface-card)'}`}
                   >
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="text-[14px] leading-4 font-semibold [overflow-wrap:anywhere]">{x.tierName}</span>
-                      {current && trialEndsAt ? (
+                      {current && (
                         <span className={`${TIER_BADGE} bg-(--brand-soft) text-(--brand-soft-text)`}>
-                          {t('trial.badge')}
+                          {trialEndsAt ? t('trial.badge') : t('current')}
                         </span>
-                      ) : current ? (
-                        <span className={`${TIER_BADGE} bg-(--surface-active) text-(--text-secondary)`}>
-                          {t('current')}
-                        </span>
-                      ) : null}
+                      )}
                       {offer && (
                         <span
                           data-plan-trial-offer={offer}
@@ -780,16 +776,18 @@ export function ChangePlanDialog({
                         {historyText(o.retentionDays)}
                       </span>
                       {line && line.added.length > 0 && (
-                        <div
-                          data-plan-features={x.tierId}
-                          className="mt-2 grid gap-1 border-t border-(--border-subtle) pt-3"
-                        >
+                        <div data-plan-features={x.tierId} className="mt-2.5 grid gap-1">
                           <span className="text-(--text-tertiary)">
-                            {line.includes ? t('features.includes', { plan: line.includes }) : t('features.heading')}
+                            {line.includes
+                              ? t.rich('features.includes', {
+                                  plan: line.includes,
+                                  b: (value) => <b className="font-semibold text-(--text-secondary)">{value}</b>
+                                })
+                              : t('features.heading')}
                           </span>
                           {line.added.map((f) => (
                             <span key={f} data-plan-feature={f} className={`${CARD_ROW} text-(--text-primary)`}>
-                              <Icon name="check" size={12} color="var(--status-online)" className="flex-none" />
+                              <Icon name="circle-check" size={12} color="var(--status-online)" className="flex-none" />
                               {t(`features.${f}`)}
                             </span>
                           ))}

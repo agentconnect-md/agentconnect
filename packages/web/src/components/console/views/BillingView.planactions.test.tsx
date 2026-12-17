@@ -320,6 +320,13 @@ describe('Change plan: choose', () => {
     )
     // A tier with no feature to name draws no feature section.
     expect(tiers.map((x) => !!x.querySelector('[data-plan-features]'))).toEqual([false, true, true, true])
+    // The tier a card builds on is the emphasized word of its heading.
+    expect(tiers.map((x) => x.querySelector('[data-plan-features] b')?.textContent)).toEqual([
+      undefined,
+      undefined,
+      'Pro',
+      'Max'
+    ])
     // A name the console does not know is not shown.
     const listed = tiers.map((x) =>
       [...x.querySelectorAll('[data-plan-feature]')].map((f) => f.getAttribute('data-plan-feature'))

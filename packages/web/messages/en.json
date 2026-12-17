@@ -6036,7 +6036,7 @@
         "customSessions": "Custom sessions",
         "features": {
           "heading": "Includes",
-          "includes": "Everything in {plan}, plus",
+          "includes": "Everything in <b>{plan}</b>, plus",
           "email": "Agent email",
           "organizationSso": "Single sign-on",
           "scim": "SCIM provisioning",
