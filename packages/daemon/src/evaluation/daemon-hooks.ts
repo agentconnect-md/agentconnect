@@ -131,6 +131,11 @@ export class DaemonEvaluationHooks {
     this.emitter.emit(input)
   }
 
+  /** Names of the installed game-owned tools, which this daemon's own MCP server serves beside the product's. */
+  get toolNames(): ReadonlySet<string> {
+    return new Set((this.opts?.environment?.tools ?? []).map((tool) => tool.descriptor.name))
+  }
+
   /** Whether an installed evaluation world leaves an agent's ask with no one to answer it. */
   get asksGoUnanswered(): boolean {
     const environment = this.opts?.environment

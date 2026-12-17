@@ -196,6 +196,18 @@ describe('isBuiltinSystemTool — auto-approve the daemon’s own MCP tools', ()
     expect(isBuiltinSystemTool(req({ title: 'mcp__othersrv__sendMessage' }))).toBe(false)
   })
 
+  it('treats an installed evaluation tool as its own only when the evaluation daemon names it', () => {
+    const game = new Set(['createTicket'])
+    const call = { sessionUpdate: 'tool_call', toolCallId: 'tc-9', name: 'mcp__agentconnect__createTicket' }
+    expect(isBuiltinSystemTool(req({ name: 'mcp__agentconnect__createTicket' }), undefined, game)).toBe(true)
+    expect(isBuiltinSystemTool(req({ title: 'createTicket (agentconnect MCP Server)' }), undefined, game)).toBe(true)
+    expect(isBuiltinSystemToolCall(call, game)).toBe(true)
+    // A production daemon installs none, and another server's same-named tool never qualifies.
+    expect(isBuiltinSystemTool(req({ name: 'mcp__agentconnect__createTicket' }))).toBe(false)
+    expect(isBuiltinSystemToolCall(call)).toBe(false)
+    expect(isBuiltinSystemTool(req({ name: 'mcp__othersrv__createTicket' }), undefined, game)).toBe(false)
+  })
+
   it('fail-safe: an unknown/friendly title or missing toolCall falls through to the card', () => {
     expect(isBuiltinSystemTool(req({ title: 'Message another agent' }))).toBe(false)
     expect(isBuiltinSystemTool(req({}))).toBe(false)
