@@ -6,6 +6,7 @@ import { MeetingNotes, MEETING_NOTES_RETRY_MS, type MeetingNotesDeps } from '../
 import { executeTool, type OpsDeps } from '../src/mcp/ops.js'
 import { readMeetingHistory } from '../src/notes/history.js'
 import {
+  MEETING_NO_RECORDING_LINE,
   MEETING_NO_TRANSCRIPT_LINE,
   MEETING_NOTES_MAX_SEGMENTS,
   meetingNotesPrompt,
@@ -281,6 +282,9 @@ describe('a meeting notes run', () => {
       if (!recorded) continue
       const text = sent[0]!.text
       expect(text).toContain(`   ${MEETING_NO_TRANSCRIPT_LINE}`)
+      // If the publish went out without the recording, the line is replaced so it never promises audio that is not there.
+      expect(text).toContain('the recording could not be attached')
+      expect(text).toContain(`   ${MEETING_NO_RECORDING_LINE}`)
       expect(text).toContain('exactly this one line and nothing else')
       expect(text).toContain('titled "Meeting abc-defg-hij · 2026-12-15"')
       expect(text).not.toContain('MEETING-TRANSCRIPT')
@@ -302,6 +306,41 @@ describe('a meeting notes run', () => {
     await runs.runMeeting(job({ artifactId: 'art-0' }))
     expect(spoken[0]!.text).toContain('MEETING-TRANSCRIPT')
     expect(spoken[0]!.text).not.toContain(MEETING_NO_TRANSCRIPT_LINE)
+  })
+
+  it('counts a publish only once its revision is ready, and retries a run whose upload never completed', async () => {
+    const outcome = async (publish: (runs: NotesRuns) => void) => {
+      const runs: NotesRuns = new NotesRuns({
+        platformOf: () => undefined,
+        meetingPlatform: async () => 'slack',
+        meetingTranscript: reader([row(1, 'hello')]),
+        dispatch: async (_agentId, _msg, onSessionReady) => {
+          onSessionReady('session-p')
+          publish(runs)
+          return 'session-p'
+        },
+        newId: () => 'run-p'
+      })
+      return await runs.runMeeting(job())
+    }
+    // Begun and never completed: the run is retried, so the recording it carried is kept.
+    expect(await outcome((runs) => runs.notePending('session-p', 'art-p', 2))).toBe(false)
+    expect(
+      await outcome((runs) => {
+        runs.notePending('session-p', 'art-p', 2)
+        runs.noteCompleted('art-p', 2)
+      })
+    ).toEqual({ artifactId: 'art-p' })
+    // A failed upload the agent published again, as a new revision that completed, is superseded.
+    expect(
+      await outcome((runs) => {
+        runs.notePending('session-p', 'art-p', 2)
+        runs.notePending('session-p', 'art-p', 3)
+        runs.noteCompleted('art-p', 3)
+      })
+    ).toEqual({ artifactId: 'art-p' })
+    // A completion of a revision no live run began changes nothing.
+    expect(await outcome((runs) => runs.noteCompleted('art-x', 1))).toEqual({})
   })
 
   it('fetches existing notes first when the recording-only run updates them', async () => {

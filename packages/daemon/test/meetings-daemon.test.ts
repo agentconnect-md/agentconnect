@@ -396,6 +396,45 @@ describe("a meeting's recording in a running daemon", () => {
     }
   })
 
+  it('counts a notes publish only once its revision is ready, and offers the recording only within the transfer limit', async () => {
+    const { daemon, d } = await boot({
+      features: [MEETINGS_FEATURE, NOTES_MEETING_RECORDING_FEATURE],
+      credential: true,
+      spec: SPEC
+    })
+    try {
+      const pending = vi.spyOn(d.notesRuns, 'notePending')
+      const published = vi.spyOn(d.notesRuns, 'notePublished')
+      const completed = vi.spyOn(d.notesRuns, 'noteCompleted')
+      d.cpClient.beginArtifactPublish = async () => ({
+        state: 'pending',
+        artifactId: 'art-1',
+        revision: 4,
+        uploads: [],
+        expiresAt: 0
+      })
+      d.cpClient.completeArtifactPublish = async () => ({ artifactId: 'art-1', revision: 4 })
+      const port = d.artifactPort()
+      await port.begin({ agentId: 'bot-a', sessionId: 'session-n', manifest: { entry: 'n.md', files: [] } })
+      expect(pending).toHaveBeenCalledWith('session-n', 'art-1', 4)
+      expect(published).not.toHaveBeenCalled()
+      await port.complete({ agentId: 'bot-a', artifactId: 'art-1', revision: 4 })
+      expect(completed).toHaveBeenCalledWith('art-1', 4)
+      d.cpClient.beginArtifactPublish = async () => ({ state: 'ready', artifactId: 'art-2', revision: 1 })
+      await port.begin({ agentId: 'bot-a', sessionId: 'session-n', manifest: { entry: 'n.md', files: [] } })
+      expect(published).toHaveBeenCalledWith('session-n', 'art-2')
+      // The no-transcript run promises the recording only when it can be attached.
+      const job = { meeting: { meetingId: ID } }
+      expect(d.notesRuns.deps.meetingRecording(job)).toBe(false)
+      d.meetingRecordings.append(ID, Buffer.from('webm'))
+      expect(d.notesRuns.deps.meetingRecording(job)).toBe(true)
+      d.fileTransfer = { maxBytes: 3 }
+      expect(d.notesRuns.deps.meetingRecording(job)).toBe(false)
+    } finally {
+      await daemon.stop()
+    }
+  })
+
   it('deletes a recording with its meeting, and sweeps the ones no meeting is owed notes for', async () => {
     const { daemon, d } = await boot({ features: [MEETINGS_FEATURE], credential: true, spec: SPEC })
     try {

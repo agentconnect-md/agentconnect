@@ -925,6 +925,10 @@ async function putFile(
   }
 }
 
+/** The notice a notes run gets when its publish went out without the meeting's recording. */
+export const MEETING_RECORDING_NOT_ATTACHED =
+  "The meeting's recording could not be attached, so these notes were published without it"
+
 /** Refusals of a publish carrying a recording that the same publish without it may pass: its size, or a CP that takes no recording here. */
 const RECORDING_REFUSALS = new Set(['too-large', 'revision-limit', 'org-limit', 'notes-format'])
 
@@ -1030,6 +1034,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
 
   // A meeting's notes carry its recording beside the agent's file, which the agent never handles (meeting-notetaker.md §6).
   let recording = isNotesCoordinate(ctx.thread) ? await withRecording(ctx, port, built.manifest) : undefined
+  let recordingRefused: string | undefined
 
   const creating = a.artifactId === undefined
   const organizationConversation = creating && (await port.organizationConversation?.(ctx).catch(() => false))
@@ -1064,6 +1069,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     } catch (err) {
       // A refused recording is left out and the notes published without it, so they are never lost with it.
       if (!(err instanceof WireError) || !RECORDING_REFUSALS.has(String(err.details?.reason))) throw err
+      recordingRefused = String(err.details?.reason)
       recording = undefined
       return await beginWith(built.manifest)
     }
@@ -1098,6 +1104,10 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   if (!forkedFrom && !creating && a.title !== undefined && a.title !== published.title)
     notices.push(`A new revision keeps the artifact’s title "${published.title}"; only people rename it.`)
   if (built.skipped.length) notices.push(`Left out: ${built.skipped.join(', ')}.`)
+  if (recordingRefused)
+    notices.push(
+      `${MEETING_RECORDING_NOT_ATTACHED} (${recordingRefused}). If your notes say it is attached, publish them again without saying so.`
+    )
   if (!forkedFrom && a.baseRevision !== undefined && !checked)
     notices.push(
       'This control plane does not check base revisions yet, so this revision became the latest without checking ' +

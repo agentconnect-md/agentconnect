@@ -20,6 +20,7 @@ import {
   fetchArtifact,
   listArtifactFolders,
   listArtifacts,
+  MEETING_RECORDING_NOT_ATTACHED,
   NOTES_IMAGE_REFUSAL,
   publishArtifact,
   PUBLISH_ARTIFACT_FOLDER_TOOL,
@@ -471,6 +472,14 @@ describe('publishArtifact of a meeting’s notes with its recording (meeting-not
     expect([result.entry, result.files]).toEqual(['notes.md', 1])
   })
 
+  it('says nothing of a recording that was attached', async () => {
+    const h = harness('# Notes\n', { recording: async () => recording })
+    const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {
+      notice?: string
+    }
+    expect(result.notice).toBeUndefined()
+  })
+
   it('asks for no recording outside a notes run, and adds none when there is none', async () => {
     let asked = 0
     const port = {
@@ -507,8 +516,12 @@ describe('publishArtifact of a meeting’s notes with its recording (meeting-not
         return await begin(req)
       }
       h.port.recording = async () => recording
-      await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)
+      const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {
+        notice?: string
+      }
       expect(tried).toEqual([['notes.md', 'recording.webm'], ['notes.md']])
+      // The run is told, so notes that promised the recording can be corrected.
+      expect(result.notice).toContain(`${MEETING_RECORDING_NOT_ATTACHED} (${reason})`)
       expect(h.puts.map((put) => put.url)).toEqual(['https://store.example.test/notes.md'])
       expect(h.completes).toHaveLength(1)
     }

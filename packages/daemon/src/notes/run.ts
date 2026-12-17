@@ -58,6 +58,8 @@ export function notesRunMessage(job: NotesJob, platform: string, runId: string, 
 export class NotesRuns {
   // The artifact each live run's session published, by the session's outward id.
   private readonly published = new Map<string, string | undefined>()
+  // Revisions a live run's session began and has not yet seen ready, by `artifactId:revision`, with the session.
+  private readonly pending = new Map<string, string>()
   // Live runs' sessions whose notes the Control Plane refused as not one Markdown file.
   private readonly refused = new Set<string>()
   // Live runs' sessions told their notes no longer exist, as after an owner deleted them.
@@ -109,6 +111,8 @@ export class NotesRuns {
       if (sessionId && this.refused.has(sessionId)) return 'refused'
       const published = sessionId ? this.published.get(sessionId) : undefined
       if (done === null) return false
+      // A publish whose upload never completed is retried, so what it carried, such as a recording, is kept.
+      if (sessionId && [...this.pending.values()].includes(sessionId)) return false
       return published ? { artifactId: published } : sessionId && this.gone.has(sessionId) ? 'gone' : {}
     } finally {
       if (sessionId) this.published.delete(sessionId)
@@ -116,6 +120,7 @@ export class NotesRuns {
       if (sessionId) this.gone.delete(sessionId)
       if (sessionId) this.given.delete(sessionId)
       if (sessionId) this.live.delete(sessionId)
+      if (sessionId) for (const [key, owner] of this.pending) if (owner === sessionId) this.pending.delete(key)
     }
   }
 
@@ -135,8 +140,21 @@ export class NotesRuns {
     if (artifactId !== undefined && this.given.get(sessionId) === artifactId) this.gone.add(sessionId)
   }
 
-  /** An artifact a session published; kept only for a live notes run's session. */
+  /** A revision a session's publish made ready; kept only for a live notes run's session, and it settles that session's earlier pending ones. */
   notePublished(sessionId: string, artifactId: string): void {
-    if (this.published.has(sessionId)) this.published.set(sessionId, artifactId)
+    if (!this.published.has(sessionId)) return
+    this.published.set(sessionId, artifactId)
+    for (const [key, owner] of this.pending) if (owner === sessionId) this.pending.delete(key)
+  }
+
+  /** A revision a live run's session began, still uploading until its completion is noted. */
+  notePending(sessionId: string, artifactId: string, revision: number): void {
+    if (this.published.has(sessionId)) this.pending.set(`${artifactId}:${revision}`, sessionId)
+  }
+
+  /** A revision whose completion made it ready: the session that began it published it. */
+  noteCompleted(artifactId: string, revision: number): void {
+    const sessionId = this.pending.get(`${artifactId}:${revision}`)
+    if (sessionId) this.notePublished(sessionId, artifactId)
   }
 }

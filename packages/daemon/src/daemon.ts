@@ -13947,8 +13947,11 @@ export class Daemon {
       meetingTranscript: {
         transcript: (meetingId, before, limit) => this.store.meetings.transcript(meetingId, before, limit)
       },
-      meetingRecording: (job) =>
-        this.meetingRecordingServed() && this.meetingRecordings.size(job.meeting.meetingId) !== undefined,
+      // A recording over the transfer limit can never be attached, so the run does not promise it.
+      meetingRecording: (job) => {
+        const size = this.meetingRecordingServed() ? this.meetingRecordings.size(job.meeting.meetingId) : undefined
+        return size !== undefined && size <= (this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES)
+      },
       dispatch: (agentId, msg, onSessionReady) =>
         this.dispatch(agentId, msg, undefined, undefined, undefined, { onSessionReady }),
       newId: () => randomUUID()
@@ -16715,10 +16718,16 @@ export class Daemon {
               this.log.warn(`meetings: notes publish with the recording refused (${String(err.details?.reason)})`)
             throw err
           })
-        this.notesRuns.notePublished(req.sessionId, begun.artifactId)
+        // A notes run counts as published only once the revision is ready, so a failed upload keeps what it carried.
+        if (begun.state === 'ready') this.notesRuns.notePublished(req.sessionId, begun.artifactId)
+        else this.notesRuns.notePending(req.sessionId, begun.artifactId, begun.revision)
         return begun
       },
-      complete: (req) => client().completeArtifactPublish(req, this.orgForAgent(req.agentId)),
+      complete: async (req) => {
+        const done = await client().completeArtifactPublish(req, this.orgForAgent(req.agentId))
+        this.notesRuns.noteCompleted(req.artifactId, req.revision)
+        return done
+      },
       fetch: (req) =>
         client()
           .fetchArtifact(req, this.orgForAgent(req.agentId))
