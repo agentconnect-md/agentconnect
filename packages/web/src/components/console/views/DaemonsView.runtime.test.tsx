@@ -143,3 +143,20 @@ describe('DaemonsView runtime readiness', () => {
     expect(html).not.toContain('>No runtime<')
   })
 })
+
+describe('DaemonsView rename', () => {
+  it('puts focus in the rename input chosen from the actions menu', async () => {
+    mocks.daemons = [daemon({ canEdit: true })]
+    const { unmount } = mount()
+    act(() => document.querySelector<HTMLButtonElement>('[aria-label="Daemon actions"]')!.click())
+    const rename = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (i) => i.textContent === 'Rename'
+    )
+    act(() => rename!.click())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    const focused = document.activeElement?.getAttribute('aria-label')
+    unmount()
+
+    expect(focused).toBe('Rename')
+  })
+})
