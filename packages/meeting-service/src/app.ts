@@ -20,6 +20,10 @@ import { RunnerHub, type AudioSink } from './runner/hub.js'
 import { memoryNotifier, type Notifier } from './runner/notifier.js'
 import type { PoolCluster } from './scheduler/cluster.js'
 import { Scheduler } from './scheduler/scheduler.js'
+import { EventSender } from './events/outbox.js'
+import { Finalizer } from './transcription/final.js'
+import { LiveTranscriber } from './transcription/live.js'
+import { transcriptionFromConfig, type Transcription } from './transcription/setup.js'
 
 export interface BuildAppDeps {
   config: MeetingServiceConfig
@@ -34,11 +38,14 @@ export interface BuildAppDeps {
   review?: ReviewToken
   objectStore?: ObjectStore
   notifier?: Notifier
+  /** Replaces the live transcriber built from the configuration. */
   audio?: AudioSink
   /** The api role's session-token and download keys; read from their files when absent. */
   secrets?: Secrets
   /** How long `sendChat` waits for the runner's result. */
   chatResultTimeoutMs?: number
+  /** Replaces the transcription built from the configuration; `null` turns it off. */
+  transcription?: Transcription | null
   /** The scheduler role's claims and pods, and whether a meeting-api replica is up. */
   cluster?: PoolCluster
   apiUp?: () => Promise<boolean>
@@ -49,13 +56,14 @@ export interface MeetingServiceApp {
   container: Container
   meetings: Meetings
   hub?: RunnerHub
+  live?: LiveTranscriber
   recordings?: Recordings
   tools?: MeetingTools
   scheduler?: Scheduler
   shutdown(): Promise<void>
 }
 
-/** Live audio is dropped until transcription is wired (milestone 3). */
+/** Live audio is dropped where no transcription key is configured. */
 const dropAudio: AudioSink = { accept: async () => undefined }
 
 export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
@@ -105,15 +113,33 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
   )
   let recordings: Recordings | undefined
   let tools: MeetingTools | undefined
+  let live: LiveTranscriber | undefined
+  let finalizer: Finalizer | undefined
+  // Each process holds its own credential: a key is never passed between processes (§7.2).
+  const transcription = (): Transcription | undefined =>
+    deps.transcription === undefined
+      ? transcriptionFromConfig(config, container.clock, log)
+      : (deps.transcription ?? undefined)
   if (config.role === 'api') {
     if (!deps.review || !deps.objectStore) throw new Error('the api role needs its token review and object store')
+    const t = deps.audio ? undefined : transcription()
+    if (t)
+      live = new LiveTranscriber({
+        prisma: deps.prisma,
+        clock: container.clock,
+        ...t,
+        model: config.MEETING_TRANSCRIBE_MODEL,
+        mentionMinIntervalSec: config.MEETING_MENTION_MIN_INTERVAL_SEC,
+        log
+      })
+    else if (!deps.audio) log('transcription-off', { reason: 'no key configured' })
     hub = new RunnerHub({
       prisma: deps.prisma,
       clock: container.clock,
       config,
       meetings,
       notifier,
-      audio: deps.audio ?? dropAudio,
+      audio: deps.audio ?? live ?? dropAudio,
       log
     })
     await hub.start()
@@ -150,7 +176,25 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
   let scheduler: Scheduler | undefined
   if (config.role === 'scheduler') {
     if (!deps.cluster) throw new Error('the scheduler role needs its cluster')
-    if (deps.objectStore) recordings = new Recordings(deps.prisma, deps.objectStore, container.clock)
+    if (deps.objectStore) {
+      recordings = new Recordings(deps.prisma, deps.objectStore, container.clock)
+      const t = transcription()
+      finalizer = new Finalizer({
+        prisma: deps.prisma,
+        clock: container.clock,
+        store: deps.objectStore,
+        ...(t ? { transcription: { ...t, model: config.MEETING_DIARIZE_MODEL } } : {}),
+        log
+      })
+    }
+    const events = new EventSender({
+      prisma: deps.prisma,
+      clock: container.clock,
+      controlPlaneUrl: config.CP_INTERNAL_URL!,
+      tokenFile: config.MEETING_CP_TOKEN_FILE!,
+      maxAgeSec: config.MEETING_OUTBOX_MAX_AGE_SEC,
+      log
+    })
     scheduler = new Scheduler({
       prisma: deps.prisma,
       clock: container.clock,
@@ -158,6 +202,8 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
       meetings,
       cluster: deps.cluster,
       ...(recordings ? { recordings } : {}),
+      ...(finalizer ? { finalizer } : {}),
+      events,
       apiUp: deps.apiUp ?? (async () => true),
       log
     })
@@ -168,10 +214,14 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     container,
     meetings,
     ...(hub ? { hub } : {}),
+    ...(live ? { live } : {}),
     ...(recordings ? { recordings } : {}),
     ...(tools ? { tools } : {}),
     ...(scheduler ? { scheduler } : {}),
     async shutdown() {
+      // Keys are revoked at stop; one a crash leaves behind expires by itself.
+      await live?.stop()
+      await finalizer?.stop()
       if (hub) await hub.stop()
       else await notifier.close()
       await http.close()

@@ -412,14 +412,15 @@ model EventOutbox {
 }
 
 model MeetingUsage {
-  meetingId       String   @id @map("meeting_id") @db.Uuid
-  orgId           String   @map("org_id")
-  agentId         String   @map("agent_id") @db.Uuid
-  admittedAt      DateTime @map("admitted_at") @db.Timestamptz(3)
-  endedAt         DateTime @map("ended_at") @db.Timestamptz(3)
-  inCallSeconds   Int      @map("in_call_seconds")
-  audioSeconds    Int      @map("audio_seconds")
-  transcribeCalls Int      @map("transcribe_calls")
+  meetingId       String    @id @map("meeting_id") @db.Uuid
+  orgId           String    @map("org_id")
+  agentId         String    @map("agent_id") @db.Uuid
+  admittedAt      DateTime  @map("admitted_at") @db.Timestamptz(3)
+  // Null while the meeting is live: transcription is counted as it is made.
+  endedAt         DateTime? @map("ended_at") @db.Timestamptz(3)
+  inCallSeconds   Int       @map("in_call_seconds")
+  audioSeconds    Int       @map("audio_seconds")
+  transcribeCalls Int       @map("transcribe_calls")
 
   @@index([orgId, endedAt])
   @@map("meeting_usage")

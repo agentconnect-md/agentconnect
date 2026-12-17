@@ -1,0 +1,173 @@
+// The event outbox's sender (google-meeting-service.md §9.3): batches to the Control Plane, at least once, in order per meeting.
+import { readFileSync } from 'node:fs'
+import { MeetingServiceEventsResult, type MeetingServiceEventsBody } from '@agentconnect.md/protocol'
+import type { Clock } from '../clock.js'
+import { errorName } from '../errors.js'
+import type { PrismaClient } from '../persistence/prisma.js'
+
+export const EVENTS_PATH = '/internal/meeting-service/events'
+/** The most events in one request. */
+export const BATCH_MAX = 100
+/** The Control Plane waits up to 10 s per event for its daemon, so a batch gets longer. */
+export const SEND_TIMEOUT_MS = 30_000
+/** Delivered rows are deleted after a day (§10.4). */
+export const DELIVERED_KEEP_MS = 86_400_000
+const PRUNE_EVERY_MS = 3_600_000
+
+/** The wait before the next try after `attempts` tries: 5 s doubling, at most 5 minutes. */
+export function outboxBackoffMs(attempts: number): number {
+  return Math.min(5_000 * 2 ** Math.max(0, attempts - 1), 5 * 60_000)
+}
+
+export class OutboxError extends Error {
+  override name = 'OutboxError'
+}
+
+export interface EventSenderDeps {
+  prisma: PrismaClient
+  clock: Clock
+  /** CP_INTERNAL_URL. */
+  controlPlaneUrl: string
+  /** MEETING_CP_TOKEN_FILE, read for every request so a rotated token is used. */
+  tokenFile: string
+  maxAgeSec: number
+  fetch?: typeof fetch
+  readFile?: (path: string) => string
+  log?: (event: string, fields?: Record<string, unknown>) => void
+}
+
+interface Due {
+  id: string
+  meeting_id: string
+  seq: number
+  kind: string
+  created_at: Date
+  attempts: number
+  route_ticket: string
+}
+
+export class EventSender {
+  private prunedAt = 0
+
+  constructor(private readonly deps: EventSenderDeps) {}
+
+  /** Sends what is due, one batch; returns how many were delivered. */
+  async send(): Promise<number> {
+    const { prisma, clock } = this.deps
+    const now = clock.now()
+    await this.expire(now)
+    await this.prune(now)
+    // A meeting's event waits while an earlier one of it is still undelivered, so the daemon sees them in order.
+    const due = await prisma.$queryRaw<Due[]>`
+      SELECT o.id, o.meeting_id, o.seq, o.kind::text AS kind, o.created_at, o.attempts, m.route_ticket
+      FROM event_outbox o JOIN meeting m ON m.id = o.meeting_id
+      WHERE o.delivered_at IS NULL AND o.dropped_reason IS NULL AND o.next_attempt_at <= ${now}
+        AND NOT EXISTS (
+          SELECT 1 FROM event_outbox e
+          WHERE e.meeting_id = o.meeting_id AND e.seq < o.seq AND e.delivered_at IS NULL AND e.dropped_reason IS NULL)
+      ORDER BY o.created_at, o.seq
+      LIMIT ${BATCH_MAX}`
+    if (due.length === 0) return 0
+    const body: MeetingServiceEventsBody = {
+      events: due.map((row) => ({
+        id: row.id,
+        route: row.route_ticket,
+        meetingId: row.meeting_id,
+        seq: row.seq,
+        kind: row.kind as MeetingServiceEventsBody['events'][number]['kind'],
+        at: row.created_at.toISOString()
+      }))
+    }
+    let results: Map<string, { status: string; code?: string }>
+    try {
+      results = await this.post(body)
+    } catch (error) {
+      this.log('events-send-failed', { count: due.length, error: errorName(error) })
+      results = new Map()
+    }
+    let delivered = 0
+    for (const row of due) {
+      const result = results.get(row.id)
+      if (result?.status === 'delivered') {
+        delivered++
+        await prisma.eventOutbox.update({
+          where: { id: row.id },
+          data: { deliveredAt: now, attempts: { increment: 1 } }
+        })
+      } else if (result?.status === 'rejected') {
+        this.log('event-rejected', { meeting: row.meeting_id, seq: row.seq, code: result.code ?? 'rejected' })
+        await prisma.eventOutbox.update({
+          where: { id: row.id },
+          data: { droppedReason: result.code ?? 'rejected', attempts: { increment: 1 } }
+        })
+      } else {
+        await prisma.eventOutbox.update({
+          where: { id: row.id },
+          data: {
+            attempts: row.attempts + 1,
+            nextAttemptAt: new Date(now.getTime() + outboxBackoffMs(row.attempts + 1))
+          }
+        })
+      }
+    }
+    if (delivered > 0) this.log('events-delivered', { count: delivered })
+    return delivered
+  }
+
+  /** The age of the oldest undelivered event, in seconds; for the lag alert (§16). */
+  async lagSeconds(): Promise<number> {
+    const oldest = await this.deps.prisma.eventOutbox.findFirst({
+      where: { deliveredAt: null, droppedReason: null },
+      orderBy: { createdAt: 'asc' },
+      select: { createdAt: true }
+    })
+    return oldest ? Math.max(0, (this.deps.clock.now().getTime() - oldest.createdAt.getTime()) / 1000) : 0
+  }
+
+  private async post(body: MeetingServiceEventsBody): Promise<Map<string, { status: string; code?: string }>> {
+    const token = (this.deps.readFile ?? ((p: string) => readFileSync(p, 'utf8')))(this.deps.tokenFile).trim()
+    let res: Response
+    try {
+      res = await (this.deps.fetch ?? fetch)(`${this.deps.controlPlaneUrl}${EVENTS_PATH}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
+      })
+    } catch (error) {
+      throw new OutboxError(`control plane unreachable: ${error instanceof Error ? error.name : 'error'}`)
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined)
+      throw new OutboxError(`control plane answered HTTP ${res.status}`)
+    }
+    const parsed = MeetingServiceEventsResult.safeParse(await res.json().catch(() => undefined))
+    if (!parsed.success) throw new OutboxError('control plane answered in an unknown shape')
+    return new Map(parsed.data.results.map((r) => [r.id, { status: r.status, ...(r.code ? { code: r.code } : {}) }]))
+  }
+
+  /** Undelivered events older than MEETING_OUTBOX_MAX_AGE_SEC are dropped. */
+  private async expire(now: Date): Promise<void> {
+    const dropped = await this.deps.prisma.eventOutbox.updateMany({
+      where: {
+        deliveredAt: null,
+        droppedReason: null,
+        createdAt: { lt: new Date(now.getTime() - this.deps.maxAgeSec * 1000) }
+      },
+      data: { droppedReason: 'expired' }
+    })
+    if (dropped.count > 0) this.log('events-expired', { count: dropped.count })
+  }
+
+  private async prune(now: Date): Promise<void> {
+    if (now.getTime() - this.prunedAt < PRUNE_EVERY_MS) return
+    this.prunedAt = now.getTime()
+    await this.deps.prisma.eventOutbox.deleteMany({
+      where: { deliveredAt: { lt: new Date(now.getTime() - DELIVERED_KEEP_MS) } }
+    })
+  }
+
+  private log(event: string, fields: Record<string, unknown> = {}): void {
+    this.deps.log?.(event, fields)
+  }
+}
