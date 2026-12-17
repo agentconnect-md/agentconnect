@@ -705,7 +705,12 @@ common optimistic-edit contract today; a common scheme can be designed later.
 Existing AgentSpec delivery versions and ownership fences remain in use.
 
 The model selector reads supported IDs, labels, and question types from provider
-metadata. Stage 1 offers **Jev 1.13** (`jev-1.13.0`), visible even as the only option.
+metadata. TypeSafe offers **Jev 1.13** (`jev-1.13.0`, the default), **Jev 1.14**
+(`jev-1.14.0`), **Jev 1.16** (`jev-1.16.0`, TypeSafe's first long-term-support release), and
+the moving aliases `jev-latest` and `jev-preview`. The default stays a model every daemon
+serves, since the editor picks it before a daemon reports its catalog. An evaluation on an
+alias shows the version that answered, and Recent evaluations marks one answered by a
+different version than the previous evaluation of the same Decision and model.
 Persist this selection on the Decision and send it unchanged. The response's actual
 model is recorded separately, following the [TypeSafe model contract](https://docs.typesafe.ai/models).
 Additional models extend that metadata and their adapter validation; a different

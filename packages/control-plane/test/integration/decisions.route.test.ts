@@ -396,7 +396,13 @@ describe('Decision management and standalone preview', () => {
     const byok = await app.inject({ method: 'GET', url: path })
     expect(byok.json()[0]).toMatchObject({
       source: 'byok',
-      models: [{ id: 'jev-1.13.0' }, { id: 'jev-latest' }, { id: 'jev-preview' }]
+      models: [
+        { id: 'jev-1.13.0' },
+        { id: 'jev-1.14.0' },
+        { id: 'jev-1.16.0' },
+        { id: 'jev-latest' },
+        { id: 'jev-preview' }
+      ]
     })
     expect(byok.body).not.toContain('example-key')
     expect(preview).not.toHaveBeenCalled()

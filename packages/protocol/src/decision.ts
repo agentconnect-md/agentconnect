@@ -70,9 +70,13 @@ export const DECISION_PROVIDER_PROFILES = [
     name: 'TypeSafe',
     kind: 'typesafe',
     models: [
+      // The first model is the editor's default before any daemon reports its catalog, so it stays one every daemon serves.
       { id: 'jev-1.13.0', label: 'Jev 1.13', questionTypes: ['boolean', 'choice', 'score'] },
-      { id: 'jev-latest', label: 'Jev latest', questionTypes: ['boolean', 'choice', 'score'] },
-      { id: 'jev-preview', label: 'Jev preview', questionTypes: ['boolean', 'choice', 'score'] }
+      { id: 'jev-1.14.0', label: 'Jev 1.14', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'jev-1.16.0', label: 'Jev 1.16 (LTS)', questionTypes: ['boolean', 'choice', 'score'] },
+      // Aliases move to newer releases without notice; an evaluation records the version that answered.
+      { id: 'jev-latest', label: 'Jev latest (alias)', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'jev-preview', label: 'Jev preview (alias)', questionTypes: ['boolean', 'choice', 'score'] }
     ]
   },
   {
