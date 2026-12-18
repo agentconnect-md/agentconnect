@@ -23,7 +23,7 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
-**Changes in the ninth revision** (2026-12-18, the owner's decision on processes):
+**Changes in the ninth revision** (2026-12-18, the owner's decision on processes; designed here, built in the change that follows):
 
 - The service runs as two processes, not three. The scheduler's role moves into `meeting-api`:
   its replicas elect one leader by the existing Lease, and the `meeting-scheduler` Deployment
@@ -183,6 +183,12 @@ other replicas serve requests and wait for the Lease. `meeting-idp` stays a Depl
 because it is the only process that can read the signing key (§6.1): folding it in would give
 that key to the pods that serve every public request.
 
+One process has costs. Every `meeting-api` rollout moves the Lease, so pool changes, final
+transcripts and event delivery pause for one Lease handoff per rollout. The final pass shares a
+replica's event loop with runner connections and the Lease renewal. Its synchronous work is
+parsing one recording part and cutting it into pieces; the rest is waiting on the object store and
+the transcription provider, piece by piece, which yields the loop between calls.
+
 ### 4.3 Namespaces and RBAC
 
 Two namespaces the install already has, and no new one:
@@ -212,7 +218,10 @@ both sides gets neither for meeting pods, as it gets neither for agent sandboxes
   chart and matched to the `meeting-api` service account, close that: a claim it creates must
   name the meeting warm pool and carry the `agentconnect.md/meeting` label, a claim it updates
   must stay so, and it may delete only a claim whose stored object (`oldObject`) carries that
-  label. The policy fails closed. A chart test pins it.
+  label, and a claim may add only that label to its pod. The policy fails closed, and the chart
+  has no switch to leave it out: without it the Role would fail open. A chart test pins it.
+- **Reads are not narrowed.** The policy holds writes only. `meeting-api` can read every claim,
+  Sandbox and pod in the agents namespace, the reads the daemon pool already holds there.
 - **Only the IdP can get the key.** No Role or ClusterRole the chart renders grants `get` on
   Secrets without `resourceNames`, and none grants `list` or `watch` on Secrets, which
   `resourceNames` cannot narrow. A chart test pins both.
@@ -244,9 +253,10 @@ and Roles above, and, in the agents namespace as `computer-pool.yaml` does for C
 meeting SandboxTemplate, its SandboxWarmPool and their policies. Outside any namespace it renders
 the admission policy of §4.3 and its binding, which are cluster-scoped: they match SandboxClaim
 writes by `meeting-api`'s service account, which RBAC allows only in the agents namespace, so the
-claims they govern are that namespace's. Installing the chart therefore needs the right to create
-admission policies; an installer without it sets `meetingService.claimsPolicy.enabled` to false and
-has a cluster administrator apply the two objects instead. It also sets the Control Plane's variables of §4.5 and requires
+claims they govern are that namespace's. Installing the meeting service therefore needs the right
+to create admission policies, as the daemon pool needs the cluster-scoped grants of
+`cluster-rbac.yaml`, and Kubernetes 1.30 or later, where the policy kind is served; the chart
+refuses to render it on an older cluster. It also sets the Control Plane's variables of §4.5 and requires
 `features.meetings`. Phase 1 has no Compose form.
 
 The pod's shape is chart values, because it is the template that fixes it:
@@ -1866,8 +1876,8 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - **The signing key** (§6.1): what it can do is bounded by the organizational unit, and it is
   read by one process no page ever reaches.
 - **A service that can claim pods** (§4.3): an admission policy holds `meeting-api` to
-  claims on the meeting warm pool and to deleting only claims it labelled, so it cannot touch
-  agent sandboxes or Computers.
+  claims on the meeting warm pool and to deleting only claims it labelled, so it cannot change
+  agent sandboxes or Computers. It can still read them, and their pods (§4.3).
 - **A pod created to mount the key** (§4.3): an accepted risk for phase 1, since RBAC stops
   only API reads; closed when the key moves to a KMS.
 - **Untrusted pods** (§4.3): in the agents namespace with Computers, under its `restricted`
