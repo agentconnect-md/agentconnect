@@ -171,6 +171,28 @@ describe('a signed-in join', () => {
     await join.leave()
   })
 
+  it('still fails in time when a session that appeared is lost before landing on Meet', async () => {
+    const scenes = signedInScenes({
+      idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', cookies: SESSION, after: { ms: 1500, next: 'lost' } },
+      lost: {
+        url: 'https://accounts.google.com/v3/signin/confirmidentifier?continue=x',
+        title: 'Sign in - Google Accounts',
+        headings: ['Verify it’s you'],
+        text: 'Verify it’s you',
+        clearsCookies: true
+      }
+    })
+    const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 5_000 } })
+    const final = await join.ended
+    expect(final).toMatchObject({
+      state: 'failed',
+      reason: 'sign_in_failed',
+      detail:
+        'no Google session after 5 s; stopped at https://accounts.google.com/v3/signin/confirmidentifier ("Sign in - Google Accounts"); headings "Verify it’s you"'
+    })
+    expect(page().navigated).toEqual([GOOGLE_SIGN_IN_URL])
+  })
+
   it("clicks through Google's SAML account confirmation, then joins", async () => {
     const scenes = signedInScenes({
       idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'confirm' } },

@@ -557,6 +557,8 @@ class JoinRunner implements MeetingJoin {
       // Google carries the session over to Meet on its way to the continue URL, so the sign-in is done once the browser lands there.
       if (hasGoogleSession(await page.cookies(GOOGLE_COOKIE_URLS).catch(() => []))) {
         sessionAt ??= this.clock.now()
+        // A session that drops before landing still fails, at the later of the deadline and the landing wait.
+        deadline = Math.max(deadline, sessionAt + SIGN_IN_LANDING_MS)
         if (hostOf(where?.url ?? '') === MEET_HOST || this.clock.now() - sessionAt >= SIGN_IN_LANDING_MS) {
           this.log('signed-in', hostOf(where?.url ?? '') === MEET_HOST ? {} : { landed: false })
           try {
@@ -570,7 +572,7 @@ class JoinRunner implements MeetingJoin {
       // Kept apart from a failed sign-in, so an IdP that is down never marks the account unhealthy (§15).
       if (where?.unreachableUrl && hostOf(where.unreachableUrl) === idp.host)
         return failed('idp_unreachable', 'the browser could not reach the IdP')
-      if (this.clock.now() > deadline && sessionAt === undefined) {
+      if (this.clock.now() > deadline) {
         const seen = await page.snapshot()
         return failed(
           'sign_in_failed',
