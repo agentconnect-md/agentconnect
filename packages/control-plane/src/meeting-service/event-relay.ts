@@ -29,12 +29,28 @@ export interface MeetingEventRelayDeps {
   send: (daemonId: string, orgId: string, event: SessionMeetingEvent) => Promise<SessionMeetingEventResult>
   clock: Clock
   waitMs?: number
-  log: { debug(obj: unknown, msg?: string): void; warn(obj: unknown, msg?: string): void }
+  log: { info(obj: unknown, msg?: string): void; warn(obj: unknown, msg?: string): void }
 }
+
+/** Why an event was not delivered this time; the service resends it. */
+type RetryReason =
+  | 'unresolved'
+  | 'no_daemon'
+  | 'not_session_holder'
+  | 'daemon_offline'
+  | 'no_meeting_feature'
+  | 'timeout'
+  | 'send_failed'
+  | `daemon_refused:${string}`
 
 // `synced` is false while the CP has no row for the session, so only the agent's holder can tell whether it exists.
 type Target =
-  { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean } | 'bad_route' | 'session_gone' | 'retry'
+  | { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean }
+  | 'bad_route'
+  | 'session_gone'
+  | { retry: RetryReason }
+
+type Settled = { outcome: MeetingEventOutcome; reason?: RetryReason }
 
 export class MeetingEventRelay {
   constructor(private readonly deps: MeetingEventRelayDeps) {}
@@ -55,25 +71,38 @@ export class MeetingEventRelay {
   // After one event is not delivered the later ones wait too, so the daemon never sees a gap it would skip past.
   private async relayRoute(route: string, group: ServiceEvent[]): Promise<MeetingEventOutcome[]> {
     const ordered = [...group].sort((a, b) => a.seq - b.seq)
-    const target = await this.target(route).catch((err: unknown) => {
+    const target = await this.target(route).catch((err: unknown): Target => {
       this.deps.log.warn({ err }, 'meeting event relay: could not resolve the session')
-      return 'retry' as const
+      return { retry: 'unresolved' }
     })
-    if (target === 'bad_route' || target === 'session_gone')
-      return ordered.map((event) => ({ id: event.id, status: 'rejected', code: target }))
-    if (target === 'retry') return ordered.map((event) => ({ id: event.id, status: 'retry' }))
-    const outcomes: MeetingEventOutcome[] = []
-    let rest: MeetingEventOutcome | undefined
+    const daemonId = typeof target === 'object' && 'daemonId' in target ? target.daemonId : undefined
+    const settled: Settled[] = []
+    let rest: Settled | undefined
     for (const event of ordered) {
-      if (rest) {
-        outcomes.push({ ...rest, id: event.id })
-        continue
-      }
-      const outcome = await this.deliver(target, event)
-      outcomes.push(outcome)
-      if (outcome.status !== 'delivered') rest = outcome
+      const next: Settled = rest
+        ? { ...rest, outcome: { ...rest.outcome, id: event.id } }
+        : target === 'bad_route' || target === 'session_gone'
+          ? { outcome: { id: event.id, status: 'rejected', code: target } }
+          : 'retry' in target
+            ? { outcome: { id: event.id, status: 'retry' }, reason: target.retry }
+            : await this.deliver(target, event)
+      if (next.outcome.status !== 'delivered') rest = next
+      settled.push(next)
+      // Info on purpose: a meeting that never tells its session anything is otherwise invisible (#5038).
+      this.deps.log.info(
+        {
+          meetingId: event.meetingId,
+          seq: event.seq,
+          kind: event.kind,
+          ...(daemonId ? { daemonId } : {}),
+          status: next.outcome.status,
+          ...(next.outcome.code ? { code: next.outcome.code } : {}),
+          ...(next.reason ? { reason: next.reason } : {})
+        },
+        `meeting event relay: ${next.outcome.status}`
+      )
     }
-    return outcomes
+    return settled.map((s) => s.outcome)
   }
 
   private async target(route: string): Promise<Target> {
@@ -85,22 +114,24 @@ export class MeetingEventRelay {
     const agent = await this.deps.agents.getUnscoped(AgentId(claims.agt))
     if (!agent || agent.orgId !== claims.org) return 'session_gone'
     const daemonId = await this.deps.placement.dispatchDaemon(agent)
-    if (!daemonId) return 'retry'
+    if (!daemonId) return { retry: 'no_daemon' }
     // With no row yet (not synced, or an invite's id minted for its join) the agent's holder is asked as is.
     if (session) {
       const sharedStoreMembers = await this.deps.memberSets.sharedStoreMemberIdsOf(session)
-      if (!servesSessionContent({ recordedDaemonId: session.daemonId, sharedStoreMembers }, daemonId)) return 'retry'
+      if (!servesSessionContent({ recordedDaemonId: session.daemonId, sharedStoreMembers }, daemonId))
+        return { retry: 'not_session_holder' }
     }
     const daemon = this.deps.daemon(daemonId)
-    if (daemon?.state !== 'READY' || !daemon.capabilities?.features?.includes(MEETING_SERVICE_FEATURE)) return 'retry'
+    if (daemon?.state !== 'READY') return { retry: 'daemon_offline' }
+    if (!daemon.capabilities?.features?.includes(MEETING_SERVICE_FEATURE)) return { retry: 'no_meeting_feature' }
     return { daemonId, claims, synced: session !== null }
   }
 
   // Ticket, session, agent and requester come from the ticket, never from the service's own fields.
   private async deliver(
-    { daemonId, claims, synced }: Exclude<Target, string>,
+    { daemonId, claims, synced }: { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean },
     event: ServiceEvent
-  ): Promise<MeetingEventOutcome> {
+  ): Promise<Settled> {
     const frame: SessionMeetingEvent = {
       eventId: event.id,
       ticketId: claims.tid,
@@ -112,20 +143,20 @@ export class MeetingEventRelay {
       requesterUserId: claims.usr,
       at: event.at
     }
-    const detail = { meetingId: event.meetingId, seq: event.seq, kind: event.kind, daemonId }
     try {
       const result = await this.within(this.deps.send(daemonId, claims.org, frame))
-      if (result === 'timeout') {
-        this.deps.log.debug(detail, 'meeting event relay: the daemon did not answer in time')
-        return { id: event.id, status: 'retry' }
-      }
-      if (result.ok) return { id: event.id, status: 'delivered' }
+      if (result === 'timeout') return { outcome: { id: event.id, status: 'retry' }, reason: 'timeout' }
+      if (result.ok) return { outcome: { id: event.id, status: 'delivered' } }
       // Without a row the holder may simply not have the session yet, so its `session_gone` is retried until the service gives up.
-      if (result.code === 'session_gone' && synced) return { id: event.id, status: 'rejected', code: 'session_gone' }
-      return { id: event.id, status: 'retry' }
+      if (result.code === 'session_gone' && synced)
+        return { outcome: { id: event.id, status: 'rejected', code: 'session_gone' } }
+      return { outcome: { id: event.id, status: 'retry' }, reason: `daemon_refused:${result.code}` }
     } catch (err) {
-      this.deps.log.debug({ ...detail, err }, 'meeting event relay: delivery failed')
-      return { id: event.id, status: 'retry' }
+      this.deps.log.warn(
+        { meetingId: event.meetingId, seq: event.seq, kind: event.kind, daemonId, err },
+        'meeting event relay: delivery failed'
+      )
+      return { outcome: { id: event.id, status: 'retry' }, reason: 'send_failed' }
     }
   }
 

@@ -1618,7 +1618,7 @@ export function buildContainer(
         daemon: (daemonId) => connReg.get(daemonId),
         send: (daemonId, orgId, event) => sender.sessionMeetingEvent(daemonId, orgId, event, MEETING_EVENT_WAIT_MS),
         clock,
-        log: { debug: (o, m) => http.log.debug(o, m), warn: (o, m) => http.log.warn(o, m) }
+        log: { info: (o, m) => http.log.info(o, m), warn: (o, m) => http.log.warn(o, m) }
       })
     : undefined
   const meetingServiceSecret =
