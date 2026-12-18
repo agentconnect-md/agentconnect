@@ -212,7 +212,7 @@ describe('AgentApiCard', () => {
   it('steps back from key creation to the Quickstart on Escape, then closes it', async () => {
     const escape = () =>
       act(async () => {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       })
     await render()
     await click('Quickstart')

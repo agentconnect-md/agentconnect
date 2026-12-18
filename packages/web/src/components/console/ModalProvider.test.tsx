@@ -97,7 +97,9 @@ describe('ModalProvider dismissal', () => {
     )
     await act(async () => host.querySelector<HTMLButtonElement>('button')?.click())
 
-    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    await act(async () =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    )
     expect(host.textContent).toContain('Cancelling…')
 
     await act(async () => {
@@ -158,7 +160,9 @@ describe('ModalProvider dismissal', () => {
       sharedWith: ['user-current']
     })
 
-    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    await act(async () =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    )
     expect(host.textContent).toContain('Saving…')
     expect(mocks.deleteDaemon).not.toHaveBeenCalled()
 

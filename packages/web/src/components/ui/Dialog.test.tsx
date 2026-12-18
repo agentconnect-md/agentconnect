@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextIntlClientProvider } from 'next-intl'
 import { AnchoredFlyout } from './AnchoredFlyout'
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from './Dialog'
+import { EscapeLayer } from './Scrim'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -155,7 +156,7 @@ describe('Dialog', () => {
         <DialogHeader>Title</DialogHeader>
       </Dialog>
     )
-    key(window, { key: 'Escape' })
+    key(document.activeElement!, { key: 'Escape' })
     act(() => dialog().querySelector<HTMLButtonElement>('.iconbtn')!.click())
     expect(onClose).toHaveBeenCalledTimes(2)
 
@@ -164,7 +165,7 @@ describe('Dialog', () => {
         <DialogHeader>Title</DialogHeader>
       </Dialog>
     )
-    key(window, { key: 'Escape' })
+    key(document.activeElement!, { key: 'Escape' })
     expect(dialog().querySelector<HTMLButtonElement>('.iconbtn')!.disabled).toBe(true)
     expect(onClose).toHaveBeenCalledTimes(2)
   })
@@ -268,7 +269,7 @@ describe('Dialog', () => {
     act(() => save.focus())
     expect(upper.contains(document.activeElement)).toBe(true)
 
-    key(window, { key: 'Escape' })
+    key(document.activeElement!, { key: 'Escape' })
     expect(upperClose).toHaveBeenCalledTimes(1)
     expect(lowerClose).not.toHaveBeenCalled()
 
@@ -308,6 +309,64 @@ describe('Dialog', () => {
     expect(document.querySelector('[data-anchored-flyout]')).toBeNull()
     expect(onClose).not.toHaveBeenCalled()
     key(trigger, { key: 'Escape', cancelable: false })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes Escape before a flyout it was opened from, and leaves the flyout open', () => {
+    const onClose = vi.fn()
+    const ui = (confirming: boolean) => (
+      <AnchoredFlyout ariaLabel="Options" trigger={({ toggle }) => <button onClick={toggle}>open</button>}>
+        {() => (
+          <>
+            <button>option</button>
+            {confirming && (
+              <Dialog onClose={onClose} ariaLabel="confirm">
+                <button>ok</button>
+              </Dialog>
+            )}
+          </>
+        )}
+      </AnchoredFlyout>
+    )
+    render(ui(false))
+    act(() => host.querySelector('button')!.click())
+    render(ui(true))
+    key(document.activeElement!, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[data-anchored-flyout]')).not.toBeNull()
+  })
+
+  it('gives Escape to a hand-drawn layer above a flyout, then to the flyout', () => {
+    const onEscape = vi.fn()
+    const ui = (picking: boolean) => (
+      <AnchoredFlyout ariaLabel="Options" trigger={({ toggle }) => <button onClick={toggle}>open</button>}>
+        {() => <button>option{picking && <EscapeLayer onEscape={onEscape} />}</button>}
+      </AnchoredFlyout>
+    )
+    render(ui(false))
+    act(() => host.querySelector('button')!.click())
+    render(ui(true))
+    key(document.body, { key: 'Escape' })
+    expect(onEscape).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[data-anchored-flyout]')).not.toBeNull()
+    render(ui(false))
+    key(document.body, { key: 'Escape' })
+    expect(document.querySelector('[data-anchored-flyout]')).toBeNull()
+  })
+
+  it('stays open when a control inside claims Escape for itself', () => {
+    const onClose = vi.fn()
+    render(
+      <Dialog onClose={onClose}>
+        <input onKeyDown={(event) => event.key === 'Escape' && event.preventDefault()} />
+      </Dialog>
+    )
+    const input = dialog().querySelector('input')!
+    act(() => input.focus())
+    key(input, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+    act(() => dialog().focus())
+    key(dialog(), { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

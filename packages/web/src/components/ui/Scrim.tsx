@@ -1,43 +1,55 @@
 'use client'
 
-import { useEffect, useRef, type MouseEventHandler, type ReactNode } from 'react'
-import { isImeKey } from '@/lib/ime'
+import { useCallback, useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { DismissableLayer } from '@radix-ui/react-dismissable-layer'
 
-type Layer = { dismiss: () => void }
+// The Escape one of our layers took as Radix's topmost layer, settled once it has bubbled past the controls inside.
+let pending: { event: KeyboardEvent; dismiss: () => void } | null = null
+let mounted = 0
 
-// Open dialog layers, bottom to top; Escape dismisses only the topmost one.
-const layers: Layer[] = []
-
-function onKeyDown(event: KeyboardEvent) {
-  // An open menu inside the dialog claims Escape by preventing it; an IME uses it to cancel composition.
-  if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event)) return
-  const top = layers.at(-1)
-  if (!top) return
+function settle(event: KeyboardEvent) {
+  if (pending?.event !== event) return
+  const { dismiss } = pending
+  pending = null
+  // A control inside claims Escape by preventing it: a suggestion list, an inline edit.
+  if (event.defaultPrevented) return
   event.preventDefault()
-  top.dismiss()
+  dismiss()
 }
 
-/** Stacks a dialog layer while mounted; Escape calls `onEscape` when this layer is on top, or is swallowed without it (busy). */
-export function useEscapeLayer(onEscape: (() => void) | undefined) {
+/** A Radix layer's `onEscapeKeyDown` that calls `onEscape` once no control inside claimed the key, or swallows it without one (busy). */
+function useEscapeLayer(onEscape: (() => void) | undefined) {
   const handler = useRef(onEscape)
   useEffect(() => {
     handler.current = onEscape
   })
   useEffect(() => {
-    const layer: Layer = { dismiss: () => handler.current?.() }
-    layers.push(layer)
-    if (layers.length === 1) window.addEventListener('keydown', onKeyDown)
+    if (mounted++ === 0) window.addEventListener('keydown', settle)
     return () => {
-      layers.splice(layers.indexOf(layer), 1)
-      if (layers.length === 0) window.removeEventListener('keydown', onKeyDown)
+      if (--mounted === 0) window.removeEventListener('keydown', settle)
     }
+  }, [])
+  // Radix calls this on the way down, and only for the topmost layer; left unprevented, Radix itself does nothing more.
+  return useCallback((event: KeyboardEvent) => {
+    pending = { event, dismiss: () => handler.current?.() }
   }, [])
 }
 
-/** `useEscapeLayer` for an overlay that renders its own backdrop. */
+/** Joins Radix's layer stack for an overlay that renders its own backdrop: Escape calls `onEscape` while it is on top. */
 export function EscapeLayer({ onEscape }: { onEscape: (() => void) | undefined }) {
-  useEscapeLayer(onEscape)
-  return null
+  const onEscapeKeyDown = useEscapeLayer(onEscape)
+  // A layer needs a node; one in `body` stays out of the overlay's own `:last-child` and `space-y` selectors.
+  const [body, setBody] = useState<HTMLElement | null>(null)
+  useEffect(() => setBody(document.body), [])
+  return body
+    ? createPortal(
+        <DismissableLayer asChild onEscapeKeyDown={onEscapeKeyDown}>
+          <span hidden />
+        </DismissableLayer>,
+        body
+      )
+    : null
 }
 
 /** The `.scrim` backdrop `Dialog` is built on: Escape closes it, a drag out does not. A call site uses `Dialog`; only a lightbox takes this directly. */
@@ -52,21 +64,23 @@ export function Scrim({
   className?: string
   children: ReactNode
 }) {
-  useEscapeLayer(onEscape)
+  const onEscapeKeyDown = useEscapeLayer(onEscape)
   const pressedInside = useRef(false)
   return (
-    <div
-      className={className ? `scrim ${className}` : 'scrim'}
-      onMouseDown={(event) => {
-        pressedInside.current = event.target !== event.currentTarget
-      }}
-      onClick={(event) => {
-        const dragged = pressedInside.current
-        pressedInside.current = false
-        if (!dragged) onClick?.(event)
-      }}
-    >
-      {children}
-    </div>
+    <DismissableLayer asChild onEscapeKeyDown={onEscapeKeyDown}>
+      <div
+        className={className ? `scrim ${className}` : 'scrim'}
+        onMouseDown={(event) => {
+          pressedInside.current = event.target !== event.currentTarget
+        }}
+        onClick={(event) => {
+          const dragged = pressedInside.current
+          pressedInside.current = false
+          if (!dragged) onClick?.(event)
+        }}
+      >
+        {children}
+      </div>
+    </DismissableLayer>
   )
 }

@@ -359,7 +359,9 @@ describe('People with access (artifacts.md §6.4)', () => {
     expect(confirmButton('Remove')?.className).toContain('dsbtn-danger')
     // Escape closes the confirmation alone, and nothing is removed.
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
     })
     await settle()
     expect(confirmation()).toBeNull()

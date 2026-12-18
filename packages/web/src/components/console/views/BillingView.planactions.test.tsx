@@ -376,7 +376,12 @@ describe('Change plan: an immediate upgrade', () => {
     expect(mocks.quote).toHaveBeenLastCalledWith('org_example', { tierId: 'pro', optionId: 'double' })
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Review upgrade')
     // Escape on the review is its Back button.
-    await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
+    await act(
+      async () =>
+        void document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+    )
     expect(step()).toBe('choose')
     await press('pro', 'Upgrade')
     expect(dialog()!.textContent).toContain('Current planPro Standard')
@@ -666,7 +671,12 @@ describe('a pending upgrade', () => {
     await openChangePlan()
     await click(blocked()!.querySelector('[data-plan-pending-cancel]'))
     const escape = () =>
-      act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
+      act(
+        async () =>
+          void document.activeElement!.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+          )
+      )
     await escape()
     expect(dialog()!.querySelector('[role="dialog"]')).toBeNull()
     await escape()
