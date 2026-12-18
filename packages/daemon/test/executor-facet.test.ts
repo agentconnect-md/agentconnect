@@ -401,6 +401,11 @@ describe('executor facet', () => {
           hosted: { env: { DEEPSEEK_API_KEY: secret.placeholder } }
         }
       ])
+      // A new launch on the warm VM seeds again its own way, never the plain way, and starts no second VM.
+      ready(await facet.prepare(req(2, { strategy: 'microsandbox' })))
+      expect(launcherSeeded).toEqual([join(directory, 'home'), join(directory, 'home')])
+      expect(seeded).toEqual([])
+      expect(vmStarts).toEqual([LEAF])
     })
 
     it('says how the environment it prepared starts the runtime a launch names: this machine’s install, or its image’s', async () => {
