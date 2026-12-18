@@ -161,6 +161,14 @@ const SIGN_IN_CONFIRM_GRACE_MS = 15_000
 /** How long a sign-in that holds a session waits to land on Meet, Google's continue URL, before opening the meeting anyway. */
 const SIGN_IN_LANDING_MS = 15_000
 const MEET_HOST = 'meet.google.com'
+/** How long the meeting tab stays on Meet's home page before the code counts as unknown. */
+const MEET_HOME_SETTLE_MS = 5_000
+
+/** Meet's own home page, where it sends a signed-in browser whose code names no meeting. */
+const onMeetHome = (where: PageLocation | null): boolean => {
+  if (!where || hostOf(where.url) !== MEET_HOST) return false
+  return /^\/(home|landing)?\/?$/.test(new URL(where.url).pathname)
+}
 const PANEL_SETTLE_MS = 500
 
 /** Meet shows its chat control or field disabled: the host turned chat off. */
@@ -628,6 +636,7 @@ class JoinRunner implements MeetingJoin {
     let asked = false
     let waiting = false
     let nextIdle = 0
+    let homeSince: number | undefined
     const deviceTries = new Map<Matcher, number>()
     for (;;) {
       await this.clock.sleep(TICK_MS, this.stopping.signal)
@@ -643,6 +652,13 @@ class JoinRunner implements MeetingJoin {
       if (refused) return { kind: 'refused', detail: refused[0] }
       const denied = deniedReason(snapshot.text)
       if (denied) return failed(denied.reason, denied.detail)
+      const where = await page.location()
+      homeSince = onMeetHome(where) ? (homeSince ?? now) : undefined
+      if (homeSince !== undefined && now - homeSince >= MEET_HOME_SETTLE_MS)
+        return failed(
+          'invalid_meeting',
+          `Meet opened its home page instead of the meeting${stoppedAt(where, snapshot)}`
+        )
       const waitingText = WAITING.test(snapshot.text)
       if (!waitingText && find(snapshot, LEAVE)) return this.inCall(page, hand)
       if (waitingText) {
@@ -661,7 +677,7 @@ class JoinRunner implements MeetingJoin {
       }
       if (now > deadline) {
         const why = asked ? 'no waiting room after asking to join' : 'the join page offered no way in'
-        return failed('internal', `${why}${stoppedAt(await page.location(), snapshot)}`)
+        return failed('internal', `${why}${stoppedAt(where, snapshot)}`)
       }
       const overlay = firstShown(snapshot, OVERLAYS)
       if (overlay) {
