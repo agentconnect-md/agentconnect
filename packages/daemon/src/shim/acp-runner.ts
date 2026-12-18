@@ -14,6 +14,7 @@ import { seedDshPreset } from './dsh-preset.js'
 import { SANDBOX_BROWSER_EXECUTABLE_ENV, SANDBOX_PATHBIN_DIR } from './sandbox-paths.js'
 import { SHIM_RUNTIME_MARK_ENV, type ShimEvent } from './protocol.js'
 import { seedEnv } from './seed-env.js'
+import { dropSignInLinks } from './sign-in-links.js'
 import { seedTeaLogin } from './tea-login.js'
 import { applySrtProxyEnv } from './srt-route.js'
 
@@ -280,6 +281,8 @@ export class AcpRunner {
   ): void {
     // A placed session's own authority files, and those its seed names, are on this machine, so its proxy trust bundle is completed here.
     applySessionTrust(env, (message) => this.deps.log?.warn(message), guestEnv)
+    for (const path of dropSignInLinks(env))
+      this.deps.log?.info(`acp: unlinked the machine sign-in at ${path}; this launch carries its own credential`)
     if (this.deps.runtimeMark) env[SHIM_RUNTIME_MARK_ENV] = this.deps.runtimeMark
     const child = spawn(command, payload.args, {
       stdio: ['pipe', 'pipe', 'inherit'],

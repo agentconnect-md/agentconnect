@@ -401,6 +401,11 @@ describe('executor facet', () => {
           hosted: { env: { DEEPSEEK_API_KEY: secret.placeholder } }
         }
       ])
+      // A new launch on the warm VM seeds again its own way, never the plain way, and starts no second VM.
+      ready(await facet.prepare(req(2, { strategy: 'microsandbox' })))
+      expect(launcherSeeded).toEqual([join(directory, 'home'), join(directory, 'home')])
+      expect(seeded).toEqual([])
+      expect(vmStarts).toEqual([LEAF])
     })
 
     it('says how the environment it prepared starts the runtime a launch names: this machine’s install, or its image’s', async () => {
@@ -482,6 +487,18 @@ describe('executor facet', () => {
       await vi.waitFor(() => expect(shims.get(LEAF)!.received()).toBe('successor'), WAIT)
       expect(starts).toHaveLength(1)
       expect(record()).toMatchObject({ generation: 2, launchId: LAUNCH(4) })
+    })
+
+    it('seeds the HOME again for a new launch on a warm shim, so a sign-in link a launch on its own credential dropped comes back', async () => {
+      const { facet } = await start()
+      ready(await facet.prepare(req(3)))
+      ready(await facet.prepare(req(4)))
+      const home = join(root!, 'sessions', LEAF, 'home')
+      expect(seeded).toEqual([home, home])
+      expect(starts).toHaveLength(1)
+      // The same launch asked again rotates nothing, and seeds nothing.
+      ready(await facet.prepare(req(4)))
+      expect(seeded).toEqual([home, home])
     })
 
     it('remembers the generation and the launch across a restart, and gives the interrupted launch no second key', async () => {

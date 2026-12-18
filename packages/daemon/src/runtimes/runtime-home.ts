@@ -359,7 +359,19 @@ export function prepareRuntimeHome(
       extractOmpCredentials(join(location.source, 'agent.db'), join(destination, 'agent.db'))
     }
   }
+  // Seeding makes the runtime's state directory only from the host's, so a launch on its own credential needs it made here.
+  for (const [name, path] of Object.entries(RUNTIME_PRIVATE_ENV[runtimeId]?.(home, hostEnv) ?? {}))
+    if (!/_(PATH|FILE)$/.test(name) && dirname(path) === home && !lexists(path)) ensurePrivateDir(path)
   return home
+}
+
+function lexists(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
 }
 
 const AMBIENT_STATE_ENV = new Set([
