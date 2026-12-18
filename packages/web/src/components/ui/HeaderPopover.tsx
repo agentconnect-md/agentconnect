@@ -36,7 +36,7 @@ export function useHeaderPopover() {
   // Stable, so session-switch reset effects can depend on it.
   const reset = useCallback(() => setState({ hovered: false, focused: false, tapped: false, dismissed: false }), [])
   const dismiss = useCallback(() => setState((current) => ({ ...current, tapped: false, dismissed: true })), [])
-  return { open, setPresence, toggleTap, reset, dismiss }
+  return { open, pinned: state.tapped, setPresence, toggleTap, reset, dismiss }
 }
 
 export type HeaderPopoverState = ReturnType<typeof useHeaderPopover>
@@ -80,6 +80,10 @@ export function HeaderPopover({
   const panel = useRef<HTMLDivElement>(null)
   const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const overlayRoot = useOverlayRoot()
+  // A touch or a pen pinned it: Radix closes on the click outside without taking it from what is under the tap.
+  const [touch, setTouch] = useState(false)
+  // The press behind the next click on the trigger; a keyboard's click has none.
+  const pointer = useRef<string | null>(null)
   useEffect(() => () => clearTimeout(leave.current), [])
   const within = (node: EventTarget | null) =>
     node instanceof Node && (!!wrap.current?.contains(node) || !!panel.current?.contains(node))
@@ -114,6 +118,15 @@ export function HeaderPopover({
     <div
       ref={wrap}
       className={`flex flex-none items-center ${className}`}
+      // React carries the portaled panel's and backdrop's events here too; only those on the trigger say how it was pinned.
+      onPointerDownCapture={(event) => {
+        if (wrap.current?.contains(event.target as Node)) pointer.current = event.pointerType
+      }}
+      onClickCapture={(event) => {
+        if (!wrap.current?.contains(event.target as Node)) return
+        setTouch(pointer.current !== null && pointer.current !== 'mouse')
+        pointer.current = null
+      }}
       onPointerEnter={(event) => {
         if (event.pointerType !== 'mouse') return
         clearTimeout(leave.current)
@@ -148,36 +161,55 @@ export function HeaderPopover({
           })}
         </Popover.Anchor>
         <Popover.Portal container={overlayRoot}>
-          <Popover.Content
-            ref={panel}
-            {...panelData}
-            id={id}
-            role="dialog"
-            aria-label={ariaLabel}
-            side="bottom"
-            align="end"
-            sideOffset={5}
-            collisionPadding={16}
-            hideWhenDetached
-            // A hover or a glance never takes focus, and gives none back.
-            onOpenAutoFocus={(event) => event.preventDefault()}
-            onCloseAutoFocus={(event) => event.preventDefault()}
-            // Escape closes this panel alone, not the dialog or page under it.
-            onEscapeKeyDown={(event) => event.stopPropagation()}
-            // A press outside clears every reason it was open, so the next hover shows it again.
-            onPointerDownOutside={(event) => {
-              event.preventDefault()
-              if (!within(event.target)) state.reset()
-            }}
-            // Focus leaving is the blur handler's to judge.
-            onFocusOutside={(event) => event.preventDefault()}
-            onKeyDown={tabWithinPanel}
-            className={`z-50 max-h-[min(340px,60vh)] max-w-[calc(100vw-32px)] overflow-auto rounded-[9px] border border-(--border-default) bg-(--surface-card) shadow-(--shadow-lg) outline-none max-desktop:w-[calc(100vw-32px)] ${panelClassName}`}
-          >
-            {children}
-          </Popover.Content>
+          {/* The portal takes one child; `contents` keeps this wrapper out of the layout. */}
+          <div className="contents">
+            {state.pinned && touch ? <PanelBackdrop onClose={state.reset} /> : null}
+            <Popover.Content
+              ref={panel}
+              {...panelData}
+              id={id}
+              role="dialog"
+              aria-label={ariaLabel}
+              side="bottom"
+              align="end"
+              sideOffset={5}
+              collisionPadding={16}
+              hideWhenDetached
+              // A hover or a glance never takes focus, and gives none back.
+              onOpenAutoFocus={(event) => event.preventDefault()}
+              onCloseAutoFocus={(event) => event.preventDefault()}
+              // Escape closes this panel alone, not the dialog or page under it.
+              onEscapeKeyDown={(event) => event.stopPropagation()}
+              // A press outside clears every reason it was open, so the next hover shows it again.
+              onPointerDownOutside={(event) => {
+                event.preventDefault()
+                if (!within(event.target)) state.reset()
+              }}
+              // Focus leaving is the blur handler's to judge.
+              onFocusOutside={(event) => event.preventDefault()}
+              onKeyDown={tabWithinPanel}
+              className={`z-50 max-h-[min(340px,60vh)] max-w-[calc(100vw-32px)] overflow-auto rounded-[9px] border border-(--border-default) bg-(--surface-card) shadow-(--shadow-lg) outline-none max-desktop:w-[calc(100vw-32px)] ${panelClassName}`}
+            >
+              {children}
+            </Popover.Content>
+          </div>
         </Popover.Portal>
       </Popover.Root>
     </div>
+  )
+}
+
+/** Takes the tap that closes a pinned panel, so nothing under it fires; one layer under the panel's `z-50`. */
+function PanelBackdrop({ onClose }: { onClose: () => void }) {
+  return (
+    <span
+      data-header-popover-backdrop=""
+      aria-hidden="true"
+      className="pointer-events-auto fixed inset-0 z-[49]"
+      onClick={(event) => {
+        event.stopPropagation()
+        onClose()
+      }}
+    />
   )
 }

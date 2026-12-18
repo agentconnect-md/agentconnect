@@ -2,7 +2,7 @@
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HeaderPopover, useHeaderPopover } from './HeaderPopover'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -83,4 +83,48 @@ it('takes no focus when hovered open', () => {
   )
   expect(trigger.getAttribute('aria-expanded')).toBe('true')
   expect(document.activeElement).toBe(document.body)
+})
+
+const press = (target: Element, pointerType: string) =>
+  act(() => void target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType })))
+const backdrop = () => document.querySelector<HTMLElement>('[data-header-popover-backdrop]')
+
+it('puts a backdrop under a panel pinned by touch, which takes the tap that closes it', () => {
+  const behind = vi.fn()
+  act(() =>
+    root.render(
+      <div onClick={behind}>
+        <Header />
+      </div>
+    )
+  )
+  const trigger = button('Requests')
+  press(trigger, 'touch')
+  act(() => trigger.click())
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  // A fixed layer over the page, one step under the panel.
+  expect(backdrop()!.className).toContain('fixed inset-0 z-[49]')
+  // A press inside the portaled panel reaches the trigger's wrapper through React, and must not count as the pin.
+  press(button('Allow'), 'mouse')
+  expect(backdrop()).not.toBeNull()
+
+  behind.mockClear()
+  act(() => backdrop()!.click())
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(backdrop()).toBeNull()
+  expect(behind).not.toHaveBeenCalled()
+
+  // A keyboard's click sends no press, so the touch before it does not count for it.
+  act(() => trigger.click())
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  expect(backdrop()).toBeNull()
+})
+
+it('leaves a panel pinned by a mouse click without a backdrop', () => {
+  act(() => root.render(<Header />))
+  const trigger = button('Requests')
+  press(trigger, 'mouse')
+  act(() => trigger.click())
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  expect(backdrop()).toBeNull()
 })
