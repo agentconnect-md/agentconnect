@@ -35052,7 +35052,7 @@ export class Daemon {
     if (!agent || (!this.sessionMayOwnDirectories(agent, rec) && !this.sessionMayOwnFiles(agent, rec))) {
       return { outcome: 'not_applicable' }
     }
-    return this.withWorkspaceAdmissionFence(rec.agentId, async () => {
+    const cleanup = async (): Promise<SessionWorktreeCleanupResult> => {
       // A turn may claim the session between the optimistic check above and this
       // queued mutation boundary. In that case it owns the worktree, so defer.
       if (await this.sessionRetentionActive(rec)) return { outcome: 'active' }
@@ -35086,7 +35086,11 @@ export class Daemon {
         }
       }
       return result
-    })
+    }
+    // A session's own clones are its alone: their removal queues as that session's work, not as an agent-wide mutation whose fence holds every host start behind the whole preparation queue.
+    return rec.workspaceIsolation === 'session' && !this.clusterConversionDue(agent)
+      ? this.workspacePreparations.shared(rec.agentId, rec.key, cleanup)
+      : this.withWorkspaceAdmissionFence(rec.agentId, cleanup)
   }
 
   /** Whether a session may have `files/<leaf>` beside the agent's roots to retire: asked of this disk, and of a pool agent's volume only while its pod is already up. */

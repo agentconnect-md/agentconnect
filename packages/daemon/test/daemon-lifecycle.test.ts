@@ -4244,6 +4244,38 @@ describe('Daemon session retention GC (#485)', () => {
     await daemon.stop()
   })
 
+  it("removes a session-isolated workspace as that session's own work, without fencing the agent's host starts", async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({}, { retention: '7d' }),
+      hostFactory: () => quietHost() as any,
+      clock: new FakeClock()
+    })
+    await daemon.start()
+    const rec = { key: 'iso-1', agentId: 'bot-a', platform: 'slack', workspaceIsolation: 'session' } as any
+    vi.spyOn(daemon as any, 'sessionRetentionActive').mockResolvedValue(false)
+    vi.spyOn(daemon as any, 'sessionMayOwnDirectories').mockReturnValue(true)
+    vi.spyOn(daemon as any, 'stopSessionHost').mockResolvedValue(undefined)
+    vi.spyOn(daemon as any, 'retireSessionFiles').mockResolvedValue(undefined)
+    const seen: Array<{ fenced: boolean; busy: boolean }> = []
+    vi.spyOn(daemon as any, 'judgeSessionDirectories').mockImplementation(async () => {
+      seen.push({
+        fenced: (daemon as any).workspaceDispatchFences.has('bot-a'),
+        busy: (daemon as any).workspacePreparations.busy('bot-a')
+      })
+      return { outcome: 'removed' }
+    })
+
+    await expect((daemon as any).cleanupSessionWorktree(rec)).resolves.toMatchObject({ outcome: 'removed' })
+    expect(seen).toEqual([{ fenced: false, busy: true }])
+
+    seen.length = 0
+    await (daemon as any).cleanupSessionWorktree({ ...rec, key: 'shared-1', workspaceIsolation: 'shared' })
+    expect(seen).toEqual([{ fenced: true, busy: true }])
+
+    await daemon.stop()
+  })
+
   it('keeps the session row until VM destruction succeeds, retries the next sweep, then collects images', async () => {
     const daemon = new Daemon({
       slackAppFactory: fakeSlackAppFactory(),
