@@ -1451,7 +1451,8 @@ All run in the scheduler's leader.
 | History and usage | 1 day      | Deletes state history of meetings purged 90 days ago, and those meeting rows. Usage rows are kept a year.                                        |
 
 Retention deletes the keys the meeting's rows name: each `recording_file` object, each part an
-audio file was sent in, and `transcript.json`. It never lists, so the object-store key needs no
+audio file was sent in, and `transcript.json`, 16 at a time so a long recording's hundreds of
+parts fit the purge's transaction. It never lists, so the object-store key needs no
 `s3:ListBucket`. An object a failed write left unrecorded, such as a part whose row update did not
 land, is left to the bucket's lifecycle rule.
 

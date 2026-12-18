@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { backstopDays, cutoffs, due, judgeLifecycle } from './retention.js'
+import { memoryObjectStore } from '../files/object-store.js'
+import { backstopDays, cutoffs, deleteAll, due, judgeLifecycle } from './retention.js'
 
 const DAY = 86_400_000
 const now = new Date('2026-12-17T12:00:00Z')
@@ -27,6 +28,40 @@ describe('the retention cut-offs (§10.4)', () => {
 const tagged = (prefix: string, value: string, d: number) =>
   `<LifecycleConfiguration><Rule><ID>t</ID><Filter><And><Prefix>${prefix}</Prefix><Tag><Key>ac-cache</Key><Value>${value}</Value></Tag></And></Filter><Status>Enabled</Status><Expiration><Days>${d}</Days></Expiration></Rule></LifecycleConfiguration>`
 const TAGS = [{ key: 'ac-cache', value: 'unreferenced' }]
+
+describe("a purge's object deletes", () => {
+  const keys = Array.from({ length: 50 }, (_, i) => `org/m/parts/audio-1/${String(i + 1).padStart(5, '0')}`)
+
+  it('deletes every key with at most the given number in flight', async () => {
+    const store = memoryObjectStore()
+    for (const key of keys) store.objects.set(key, Buffer.from('x'))
+    let inFlight = 0
+    let peak = 0
+    const remove = store.delete.bind(store)
+    store.delete = async (key) => {
+      peak = Math.max(peak, ++inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      inFlight--
+      await remove(key)
+    }
+    await deleteAll(store, keys, 16)
+    expect(store.objects.size).toBe(0)
+    expect(peak).toBe(16)
+  })
+
+  it('rejects on the first failure and starts no delete after it', async () => {
+    const store = memoryObjectStore()
+    const started: string[] = []
+    store.delete = async (key) => {
+      started.push(key)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      if (key === keys[3]) throw new Error('refused')
+    }
+    await expect(deleteAll(store, keys, 4)).rejects.toThrow('refused')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(started.length).toBeLessThan(10)
+  })
+})
 
 describe('the bucket lifecycle check with tagged objects (§10.4)', () => {
   it('accepts a rule on their tag at retention alone, a test-only trade', () => {

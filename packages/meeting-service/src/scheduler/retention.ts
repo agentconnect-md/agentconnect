@@ -23,6 +23,8 @@ export const USAGE_KEEP_DAYS = 365
 export const PURGE_MAX_PER_RUN = 200
 /** One meeting's purge holds its lock across the object deletes, bounded by this. */
 export const PURGE_TX_TIMEOUT_MS = 120_000
+/** Object deletes in flight at once, so a long recording's hundreds of parts fit the transaction. */
+export const PURGE_DELETE_CONCURRENCY = 16
 /** An expired meeting still holding content this long past its expiry is the "retention not finishing" alert (§16). */
 export const RETENTION_BEHIND_MS = DAY_MS
 
@@ -84,6 +86,24 @@ export function judgeLifecycle(
   return { ok: true, days }
 }
 
+/** Deletes every key, `concurrency` at a time; the first failure stops new deletes and rejects. */
+export async function deleteAll(store: ObjectStore, keys: readonly string[], concurrency: number): Promise<void> {
+  let next = 0
+  let failed = false
+  const worker = async (): Promise<void> => {
+    while (!failed && next < keys.length) {
+      const key = keys[next++]!
+      try {
+        await store.delete(key)
+      } catch (error) {
+        failed = true
+        throw error
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, keys.length) }, worker))
+}
+
 export interface RetentionDeps {
   prisma: PrismaClient
   clock: Clock
@@ -138,7 +158,7 @@ export class Retention {
           where: { meetingId },
           select: { kind: true, part: true, objectKey: true, parts: true }
         })
-        for (const key of Recordings.objectKeys(orgId, meetingId, files)) await store.delete(key)
+        await deleteAll(store, Recordings.objectKeys(orgId, meetingId, files), PURGE_DELETE_CONCURRENCY)
         await tx.transcriptSegment.deleteMany({ where: { meetingId } })
         await tx.meetingParticipant.deleteMany({ where: { meetingId } })
         await tx.chatMessage.deleteMany({ where: { meetingId } })
