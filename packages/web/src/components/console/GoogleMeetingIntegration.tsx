@@ -276,10 +276,12 @@ export function AgentGoogleMeetingCard({
 function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
   const { orgPath } = useOrgs()
-  const { openPlayground, pgSend } = usePlayground()
+  const { openPlayground, pgSend, pgSessionList } = usePlayground()
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
   const [started, setStarted] = useState<string | null>(null)
+  // The playground's local `pg_` id resolves only in this tab, so the link moves to the durable id once it exists.
+  const startedHref = started && (pgSessionList.find((s) => s.id === started)?.realSessionId ?? started)
 
   const join = () => {
     const link = meetingLink(value)
@@ -325,7 +327,7 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
       {started && (
         <p className="m-0 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)" role="status">
           {t('started', { name })}{' '}
-          <Link className="lnk" href={orgPath(`/sessions/${started}`)}>
+          <Link className="lnk" href={orgPath(`/sessions/${startedHref}`)}>
             {t('open')}
           </Link>
         </p>
