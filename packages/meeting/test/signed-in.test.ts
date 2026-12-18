@@ -62,9 +62,9 @@ function signedInScenes(overrides: Scenes = {}): Scenes {
 
 const route = (url: string): string => (url.startsWith('https://accounts.google.com/') ? 'signin' : 'form')
 
-function setup(scenes: Scenes, options: Partial<JoinMeetingOptions> = {}) {
+function setup(scenes: Scenes, options: Partial<JoinMeetingOptions> = {}, routes = route) {
   const clock = new FakeClock()
-  const launcher = new FakeLauncher(clock, () => ({ scenes, start: 'signin', route }))
+  const launcher = new FakeLauncher(clock, () => ({ scenes, start: 'signin', route: routes }))
   const statuses: JoinStatus[] = []
   let inCall!: () => void
   const admitted = new Promise<void>((resolve) => (inCall = resolve))
@@ -191,6 +191,45 @@ describe('a signed-in join', () => {
         'no Google session after 5 s; stopped at https://accounts.google.com/v3/signin/confirmidentifier ("Sign in - Google Accounts"); headings "Verify it’s you"'
     })
     expect(page().navigated).toEqual([GOOGLE_SIGN_IN_URL])
+  })
+
+  it('fails as invalid_meeting when Meet sends a signed-in browser to its home page instead of the meeting', async () => {
+    const scenes = signedInScenes({
+      form: {
+        url: 'https://meet.google.com/home',
+        title: 'Google Meet',
+        headings: ['Meet', 'No meetings scheduled for today'],
+        text: 'Video calls and meetings for everyone',
+        controls: [
+          { text: 'New meeting', rect: box() },
+          { text: 'Join', rect: box() }
+        ]
+      }
+    })
+    const { join, page } = setup(scenes)
+    const final = await join.ended
+    expect(final).toMatchObject({
+      state: 'failed',
+      reason: 'invalid_meeting',
+      detail:
+        'Meet opened its home page instead of the meeting; stopped at https://meet.google.com/home ("Google Meet"); headings "Meet", "No meetings scheduled for today"; buttons "New meeting", "Join"'
+    })
+    expect(page().pressed).toEqual(['Email or phone', 'Next'])
+  })
+
+  it('opens the meeting when Meet shows its home page only briefly on the way', async () => {
+    const scenes = signedInScenes({
+      home: {
+        url: 'https://meet.google.com/landing?hl=en',
+        text: 'Video calls and meetings for everyone',
+        after: { ms: 3000, next: 'form' }
+      }
+    })
+    const { join, admitted } = setup(scenes, {}, (url) =>
+      url.startsWith('https://accounts.google.com/') ? 'signin' : 'home'
+    )
+    await admitted
+    await join.leave()
   })
 
   it("clicks through Google's SAML account confirmation, then joins", async () => {

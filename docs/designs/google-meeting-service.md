@@ -1684,7 +1684,9 @@ stopped on: origin and path without the query, title, headings and button labels
 A session cookie on `accounts.google.com` is not yet a session Meet can use: Google carries it
 over on its way to the continue URL. So the runner opens the meeting once the browser has landed on
 `meet.google.com`, or 15 seconds after the session first appeared. A session lost before either
-still fails as `sign_in_failed`, no sooner than those 15 seconds.
+still fails as `sign_in_failed`, no sooner than those 15 seconds. Once signed in, Meet answers a
+code that names no meeting by sending the browser to its home page instead of an error page. A
+meeting tab that stays there for five seconds fails as `meeting_not_found`.
 
 ### 12.4 Admitted, in the call, a mention, then `sendChat`
 
