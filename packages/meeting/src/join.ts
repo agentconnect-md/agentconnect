@@ -29,7 +29,7 @@ import {
   participantCount,
   type Matcher
 } from './meet-ui.js'
-import { CdpMeetPage, type MeetPage, type PageSnapshot } from './page.js'
+import { CdpMeetPage, type MeetPage, type PageLocation, type PageSnapshot } from './page.js'
 import { PEOPLE_SCRIPT, UNKNOWN_PARTICIPANTS, panelShown, participantRead, type ParticipantRead } from './people.js'
 import {
   GOOGLE_COOKIE_URLS,
@@ -172,6 +172,20 @@ const failed = (reason: JoinFailureReason, detail?: string): Final => ({
   ...(detail ? { detail } : {})
 })
 const ended = (detail?: string): Final => ({ kind: 'final', state: 'ended', ...(detail ? { detail } : {}) })
+
+/** Where a sign-in stopped, without the query or fragment that can carry a ticket or an address. */
+export function stoppedAt(where: PageLocation | null): string {
+  if (!where) return ''
+  let page: string
+  try {
+    const url = new URL(where.url)
+    page = url.protocol === 'http:' || url.protocol === 'https:' ? `${url.origin}${url.pathname}` : url.protocol
+  } catch {
+    return ''
+  }
+  const title = where.title?.replace(/\s+/g, ' ').trim().slice(0, 120)
+  return `; stopped at ${page}${title ? ` ("${title}")` : ''}`
+}
 
 /** Starts joining a Google Meet, as a signed-out guest or signed in; returns at once with a handle to the running join. */
 export function joinMeeting(options: JoinMeetingOptions): MeetingJoin {
@@ -512,11 +526,11 @@ class JoinRunner implements MeetingJoin {
       if (where?.unreachableUrl && hostOf(where.unreachableUrl) === idp.host)
         return failed('idp_unreachable', 'the browser could not reach the IdP')
       if (this.clock.now() > deadline)
-        return failed('sign_in_failed', `no Google session after ${Math.round(timeoutMs / 1000)} s`)
+        return failed('sign_in_failed', `no Google session after ${Math.round(timeoutMs / 1000)} s${stoppedAt(where)}`)
       const snapshot = await page.snapshot()
       if (!snapshot) continue
       if (where && hostOf(where.url) === idp.host && IDP_REFUSED.test(snapshot.text))
-        return failed('sign_in_failed', 'the IdP refused the sign-in')
+        return failed('sign_in_failed', `the IdP refused the sign-in${stoppedAt(where)}`)
       const field = find(snapshot, SIGN_IN_EMAIL)
       if (submitted || !field) continue
       await this.pauseBetween(400, 1000)

@@ -55,6 +55,7 @@ export interface FakeScene {
   // The top frame's URL, and the URL of a load that failed when the scene is Chrome's error page.
   url?: string
   unreachableUrl?: string
+  title?: string
   // Cookies the browser holds from entering the scene on.
   cookies?: CookieSeen[]
 }
@@ -142,7 +143,8 @@ export class FakePage implements MeetPage {
     const scene = this.scene ? this.scenes[this.scene]! : {}
     return {
       url: scene.url ?? 'about:blank',
-      ...(scene.unreachableUrl ? { unreachableUrl: scene.unreachableUrl } : {})
+      ...(scene.unreachableUrl ? { unreachableUrl: scene.unreachableUrl } : {}),
+      ...(scene.title ? { title: scene.title } : {})
     }
   }
 

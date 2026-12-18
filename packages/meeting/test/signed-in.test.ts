@@ -117,10 +117,20 @@ describe('a signed-in join', () => {
   })
 
   it('fails as sign_in_failed when no Google session appears in time', async () => {
-    const scenes = signedInScenes({ google: { url: 'https://accounts.google.com/challenge', text: 'Verify it’s you' } })
+    const scenes = signedInScenes({
+      google: {
+        url: 'https://accounts.google.com/challenge?Email=bot%40example.test#x',
+        title: '  Verify it’s\n you ',
+        text: 'Verify it’s you'
+      }
+    })
     const { join, launcher } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 20_000 } })
     const final = await join.ended
-    expect(final).toMatchObject({ state: 'failed', reason: 'sign_in_failed', detail: 'no Google session after 20 s' })
+    expect(final).toMatchObject({
+      state: 'failed',
+      reason: 'sign_in_failed',
+      detail: 'no Google session after 20 s; stopped at https://accounts.google.com/challenge ("Verify it’s you")'
+    })
     expect(launcher.pages[0]!.navigated).toEqual([GOOGLE_SIGN_IN_URL])
     expect(launcher.pages).toHaveLength(1)
   })
@@ -136,7 +146,11 @@ describe('a signed-in join', () => {
   it('fails at once when the IdP refuses the ticket', async () => {
     const scenes = signedInScenes({ idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: 'Could not sign in' } })
     const final = await setup(scenes).join.ended
-    expect(final).toMatchObject({ state: 'failed', reason: 'sign_in_failed', detail: 'the IdP refused the sign-in' })
+    expect(final).toMatchObject({
+      state: 'failed',
+      reason: 'sign_in_failed',
+      detail: `the IdP refused the sign-in; stopped at ${IDP}/saml/sso`
+    })
     expect(Date.parse(final.endedAt!) - EPOCH).toBeLessThan(SIGN_IN_TIMEOUT_MS)
   })
 

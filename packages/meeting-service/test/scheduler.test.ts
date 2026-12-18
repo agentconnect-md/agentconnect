@@ -6,11 +6,12 @@ import { claimName, type ClusterClaim, type ClusterPod, type PoolCluster } from 
 import type { Scheduler } from '../src/scheduler/scheduler.js'
 import { prisma } from './setup.db.js'
 
-const config = apiConfig({
+const env = {
   MEETING_POOL_MIN_PODS: '1',
   MEETING_POOL_WARM_PODS: '1',
   MEETING_POOL_MAX_PODS: '3'
-})
+}
+const config = apiConfig(env)
 
 class FakeCluster implements PoolCluster {
   claims = new Map<string, ClusterClaim>()
@@ -33,13 +34,14 @@ class FakeCluster implements PoolCluster {
     return [...this.pods.values()]
   }
   /** The warm pool binds a pod to a claim, with two browser containers. */
-  bind(podRowId: string, name = `pod-${podRowId.slice(0, 8)}`): ClusterPod {
+  bind(podRowId: string, name = `pod-${podRowId.slice(0, 8)}`, image?: string): ClusterPod {
     const pod: ClusterPod = {
       name,
       uid: `uid-${name}`,
       podRowId,
       ip: '192.0.2.7',
       node: 'node-a',
+      ...(image ? { image } : {}),
       finished: false,
       browsers: [0, 1].map((slot) => ({ slot, restarts: 0, terminated: false }))
     }
@@ -61,7 +63,7 @@ let store: ReturnType<typeof memoryObjectStore>
 const rows = () => prisma.pod.findMany({ orderBy: { createdAt: 'asc' } })
 
 /** A claimed pod whose runners have all connected, as the hub would leave it. */
-async function readyPod(slots = 2): Promise<string> {
+async function readyPod(slots = 2, image?: string): Promise<string> {
   const pod = await prisma.pod.create({
     data: {
       claimName: `claim-${t}-${Math.random()}`,
@@ -71,7 +73,7 @@ async function readyPod(slots = 2): Promise<string> {
       readyAt: clock.now()
     }
   })
-  const bound = cluster.bind(pod.id)
+  const bound = cluster.bind(pod.id, undefined, image)
   await prisma.pod.update({
     where: { id: pod.id },
     data: { claimName: claimName(pod.id), podName: bound.name, podUid: bound.uid }
@@ -84,8 +86,8 @@ async function readyPod(slots = 2): Promise<string> {
 
 const heard = (podId: string) => prisma.podSlot.updateMany({ where: { podId }, data: { lastSeenAt: clock.now() } })
 
-async function join(code = 'abc-defg-hij') {
-  const answer = await app.meetings.join({
+async function join(code = 'abc-defg-hij', meetings = app.meetings) {
+  const answer = await meetings.join({
     orgId: 'org-1',
     agentId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
     sessionId: `session-${code}`,
@@ -208,6 +210,46 @@ describe('the pool (§5.3)', () => {
     cluster.claims.set('meeting-stray', { name: 'meeting-stray' })
     await scheduler.sweep()
     expect(cluster.claims.has('meeting-stray')).toBe(false)
+  })
+})
+
+describe('runner images', () => {
+  it('places only on pods seen on the current image, and drains and replaces the others', async () => {
+    const old = await readyPod(1, 'meeting:v1')
+    advance(1)
+    const fresh = await readyPod(1, 'meeting:v2')
+    // Placed before the image was known, as during a rollout: it keeps its meeting.
+    const kept = await join('kep-tkep-tkk')
+    expect((await attemptOf(kept.id)).podId).toBe(old)
+    await app.meetings.report((await attemptOf(kept.id)).id, { state: 'signing_in' })
+    scheduler.stoppedLeading()
+    const current = await buildApp({
+      config: apiConfig({ ...env, MEETING_RUNNER_IMAGE: 'meeting:v2' }),
+      prisma,
+      clock,
+      review: noRunners,
+      cluster,
+      objectStore: store
+    })
+    try {
+      await expect(join('abc-defg-hij', current.meetings)).rejects.toThrow('busy')
+      current.scheduler!.startedLeading()
+      await current.scheduler!.sweep()
+      expect(await prisma.pod.findUniqueOrThrow({ where: { id: old } })).toMatchObject({
+        image: 'meeting:v1',
+        state: 'draining'
+      })
+      expect(cluster.claims.has(claimName(old))).toBe(true)
+      const placed = await join('abc-defg-hij', current.meetings)
+      expect((await attemptOf(placed.id)).podId).toBe(fresh)
+      await current.meetings.report((await attemptOf(kept.id)).id, { state: 'failed', reason: 'meeting_not_found' })
+      await current.scheduler!.sweep()
+      expect((await prisma.pod.findUniqueOrThrow({ where: { id: old } })).state).toBe('deleted')
+      expect(cluster.claims.has(claimName(old))).toBe(false)
+      expect((await rows()).filter((row) => row.state === 'starting')).toHaveLength(1)
+    } finally {
+      await current.shutdown()
+    }
   })
 })
 
