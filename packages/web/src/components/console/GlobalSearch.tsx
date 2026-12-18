@@ -31,6 +31,7 @@ import { isAuthConfigured } from '@/lib/auth'
 import { fetchSessionExternalAccess, type SessionAccessProvider } from '@/lib/api'
 import { consoleKeys } from '@/lib/swr-keys'
 import { Icon } from '@/components/ui'
+import { EscapeLayer } from '@/components/ui/Scrim'
 import { AgentIconView } from '@/components/marks'
 import type { AgentIcon } from '@/lib/agent-icon'
 import { SEARCH_PAGES, navVisible, type ConsolePage } from './nav'
@@ -449,10 +450,12 @@ export function GlobalSearch({
     } else if (e.key === 'Enter') {
       const item = flat[selClamped]
       if (item) go(item)
-    } else if (e.key === 'Escape') {
-      setOpen(false)
-      inputRef.current?.blur()
     }
+  }
+  // Escape closes the box wherever focus is, and only while it is the top layer.
+  const dismiss = () => {
+    setOpen(false)
+    inputRef.current?.blur()
   }
 
   const isHint = open && query === ''
@@ -508,6 +511,7 @@ export function GlobalSearch({
     }
     return (
       <div className="fixed inset-0 z-80 flex flex-col bg-(--surface-card)">
+        {open && <EscapeLayer onEscape={dismiss} />}
         <div className="flex h-16 flex-none items-center gap-1 border-b border-(--border-subtle) pr-2 pl-3">
           <div className="box-border flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-(--border-strong) px-3 shadow-(--focus-shadow)">
             <Icon name="search" size={18} color="var(--text-tertiary)" />
@@ -687,6 +691,7 @@ export function GlobalSearch({
 
       {open && (
         <>
+          <EscapeLayer onEscape={dismiss} />
           <div className="srscrim" onClick={() => setOpen(false)} />
           <div className="srpanel">
             {typeChipRow}
