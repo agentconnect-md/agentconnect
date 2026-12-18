@@ -288,8 +288,8 @@ export interface ArtifactServiceDeps {
   memberAccess?: ArtifactMemberAccess
   /** The organization's artifact total in bytes, null for none; absent sets no total (artifacts.md §10.2). */
   orgBytesLimit?: (orgId: string) => Promise<number | null>
-  /** The organization's Google Meeting switch where a meeting service is configured; absent, only a meeting's notes carry a recording. */
-  meetingIntegration?: (orgId: string) => Promise<boolean>
+  /** Whether the agent has Google Meeting where a meeting service is configured; absent, only a meeting's notes carry a recording. */
+  meetingIntegration?: (agentId: string) => Promise<boolean>
   /** The console's origin, for absolute links. */
   webAppUrl?: string
   /** The PUT lifetime the bucket signs (`limits.putUrlSeconds`); a deletion sweeps once more after it. */
@@ -1036,17 +1036,17 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           : 'notes are one Markdown file'
         throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', message)
       }
-      // Recordings are left out of the revision's byte limit: a meeting's notes carry one, another document several while Google Meeting is on.
+      // Recordings are left out of the revision's byte limit: a meeting's notes carry one, another document several while the agent has Google Meeting.
       if (!session.notesSource && req.manifest.files.some((file) => file.role !== undefined)) {
         if (!deps.meetingIntegration)
           throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', "only a meeting's notes carry a recording")
         const problem = recordingManifestProblem(req.manifest)
         if (problem) throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', problem)
-        if (!(await deps.meetingIntegration(orgId)))
+        if (!(await deps.meetingIntegration(agent.id)))
           throw new ArtifactRefusal(
             'notes-format',
             'BAD_PAYLOAD',
-            'recordings ride an artifact only while the organization has Google Meeting on'
+            'recordings ride an artifact only while the agent has the Google Meeting integration'
           )
       }
       // A notes run has no person behind it and publishes as its own kind (notes.md §5).

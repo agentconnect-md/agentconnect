@@ -391,29 +391,36 @@ export class RunnerHub {
       if (attempt.state === 'assigned' && !slot.started.has(attempt.id)) {
         slot.started.add(attempt.id)
         const now = clock.now()
-        const { ticket, hash } = newTicket()
-        await prisma.signInTicket.create({
-          data: {
-            tokenHash: hash,
-            attemptId: attempt.id,
-            accountId: attempt.accountId,
-            podIp: slot.podIp,
-            expiresAt: new Date(now.getTime() + config.MEETING_TICKET_TTL_SEC * 1000)
+        let signIn = {}
+        // An anonymous join has no account, so it gets no ticket and joins as a guest (§9.4).
+        if (attempt.account) {
+          const { ticket, hash } = newTicket()
+          await prisma.signInTicket.create({
+            data: {
+              tokenHash: hash,
+              attemptId: attempt.id,
+              accountId: attempt.account.id,
+              podIp: slot.podIp,
+              expiresAt: new Date(now.getTime() + config.MEETING_TICKET_TTL_SEC * 1000)
+            }
+          })
+          const keys = await prisma.idpTlsKey.findMany({
+            where: { seenAt: { gte: new Date(now.getTime() - SPKI_WINDOW_MS) } },
+            orderBy: { seenAt: 'desc' },
+            take: 16
+          })
+          signIn = {
+            account: { email: attempt.account.email },
+            ticket,
+            idpUrl: config.MEETING_IDP_URL!,
+            idpSpki: keys.map((row) => row.spki)
           }
-        })
-        const keys = await prisma.idpTlsKey.findMany({
-          where: { seenAt: { gte: new Date(now.getTime() - SPKI_WINDOW_MS) } },
-          orderBy: { seenAt: 'desc' },
-          take: 16
-        })
+        }
         slot.socket.send({
           type: 'slot/start',
           attemptId: attempt.id,
           meetingUrl: meetUrl(attempt.meetingCode),
-          account: { email: attempt.account.email },
-          ticket,
-          idpUrl: config.MEETING_IDP_URL!,
-          idpSpki: keys.map((row) => row.spki),
+          ...signIn,
           notice: joiningNotice(attempt.meeting.agentName),
           limits: runnerLimits(config),
           part: attempt.part,

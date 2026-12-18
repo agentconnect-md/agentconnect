@@ -129,14 +129,14 @@ export class AgentSpecAssembler {
     private readonly mcpToolPolicies?: Pick<AgentMcpToolPolicyRepo, 'listForAgent'>,
     // The deployment's meetings switch (meeting-notetaker.md §8.1); off, every spec ships `meetings: null`.
     private readonly meetingsEnabled = false,
-    // The organization's Google Meeting switch, only where a meeting service is configured (google-meeting-service.md §8.1).
-    private readonly meetingIntegration?: { enabled(orgId: string): Promise<boolean> }
+    // Whether an agent has the Google Meeting integration, only where a meeting service is configured (google-meeting-service.md §8.1).
+    private readonly meetingIntegration?: { has(agentId: string): Promise<boolean> }
   ) {}
 
-  /** The organization's integration switch for the spec; undefined where no meeting service is configured. */
-  async meetingIntegrationOf(a: Pick<AgentRecord, 'orgId' | 'meetings'>): Promise<boolean | undefined> {
+  /** Whether the agent has the integration, for the spec; undefined where no meeting service is configured. */
+  async meetingIntegrationOf(a: Pick<AgentRecord, 'id'>): Promise<boolean | undefined> {
     if (!this.meetingIntegration) return undefined
-    return this.meetingsEnabled && a.meetings?.enabled === true ? await this.meetingIntegration.enabled(a.orgId) : false
+    return this.meetingsEnabled ? await this.meetingIntegration.has(a.id) : false
   }
 
   /** The enabled MCP providers this agent is restricted on, which an older daemon must not attach at all. */

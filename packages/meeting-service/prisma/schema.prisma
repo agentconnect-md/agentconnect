@@ -12,6 +12,14 @@ datasource db {
   provider = "postgresql"
 }
 
+// How the bot joins, from the session token's `jm` (google-meeting-service.md §14).
+enum JoinMode {
+  account
+  anonymous
+
+  @@map("join_mode")
+}
+
 enum MeetingState {
   joining
   waiting
@@ -150,6 +158,7 @@ model Meeting {
   agentId          String          @map("agent_id") @db.Uuid
   sessionId        String          @map("session_id")
   requesterUserId  String          @map("requester_user_id")
+  joinMode         JoinMode        @default(account) @map("join_mode")
   agentName        String          @map("agent_name")
   routeTicket      String          @map("route_ticket")
   meetingCode      String          @map("meeting_code")
@@ -193,7 +202,8 @@ model MeetingAttempt {
   meetingCode   String       @map("meeting_code")
   podId         String       @map("pod_id") @db.Uuid
   slot          Int
-  accountId     String       @map("account_id") @db.Uuid
+  // Null for an anonymous join, which takes no account.
+  accountId     String?      @map("account_id") @db.Uuid
   state         AttemptState
   reason        String?
   egressIp      String?      @map("egress_ip") @db.Inet
@@ -208,7 +218,7 @@ model MeetingAttempt {
 
   meeting Meeting    @relation(fields: [meetingId], references: [id], onDelete: Cascade)
   pod     Pod        @relation(fields: [podId], references: [id])
-  account BotAccount @relation(fields: [accountId], references: [id])
+  account BotAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
   tickets SignInTicket[]
   files   RecordingFile[]
 

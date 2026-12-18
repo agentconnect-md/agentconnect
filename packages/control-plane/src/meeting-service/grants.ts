@@ -8,6 +8,7 @@ import {
   type MeetingGrantRefusal,
   type MeetingGrantRequest,
   type MeetingGrantResult,
+  type MeetingJoinMode,
   type MeetingRouteTicketClaims
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../domain/clock.js'
@@ -17,7 +18,7 @@ import { standingRefusal, type OrgStanding } from '../key-server/org-standing.js
 import { meetingDisplayNameOf } from '../agents/meetings.js'
 import type { MeetingServiceKeys } from './keys.js'
 
-export type MeetingGrantAgent = Pick<AgentRecord, 'id' | 'name' | 'displayName' | 'meetings'>
+export type MeetingGrantAgent = Pick<AgentRecord, 'id' | 'name' | 'displayName'>
 
 export interface MeetingGrantsDeps {
   /** The service's public origin, handed to the daemon with each token. */
@@ -26,8 +27,8 @@ export interface MeetingGrantsDeps {
   clock: Clock
   /** The key server's org standing (key-server.md §2.3); absent, no organization is refused for standing. */
   standing?: OrgStanding
-  /** The organization's `meeting_integration` switch (§10.2); absent only in test graphs, where every organization has it on. */
-  orgEnabled?: (orgId: OrgId) => Promise<boolean>
+  /** The agent's Google Meeting integration (§10.2, §14); null when the agent does not have it. */
+  integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode } | null>
   log?: { warn(obj: unknown, msg?: string): void }
 }
 
@@ -45,12 +46,11 @@ export class MeetingGrants {
     daemonId: string,
     req: MeetingGrantRequest
   ): Promise<MeetingGrantResult> {
-    let join: { usr: string; agn: string; rte: string } | undefined
+    let join: { usr: string; agn: string; rte: string; jm: MeetingJoinMode } | undefined
     if (req.scope === 'join') {
-      if (this.deps.orgEnabled && !(await this.deps.orgEnabled(orgId)))
-        return meetingGrantRefusal('not_enabled', 'this organization has Google Meeting turned off')
-      if (agent.meetings?.enabled !== true)
-        return meetingGrantRefusal('not_enabled', 'this agent has Google Meeting turned off')
+      const integration = await this.deps.integration(agent.id)
+      if (!integration)
+        return meetingGrantRefusal('not_enabled', 'this agent does not have the Google Meeting integration')
       if (!req.requesterUserId)
         return meetingGrantRefusal('no_requester', 'a turn with no person may not join a meeting')
       const standing = await standingRefusal(this.deps.standing, orgId, this.deps.log)
@@ -58,7 +58,8 @@ export class MeetingGrants {
       join = {
         usr: req.requesterUserId,
         agn: meetingDisplayNameOf(agent.displayName ?? agent.name),
-        rte: this.ticket({ org: orgId, agt: agent.id, ses: req.sessionId, usr: req.requesterUserId })
+        rte: this.ticket({ org: orgId, agt: agent.id, ses: req.sessionId, usr: req.requesterUserId }),
+        jm: integration.joinMode
       }
     }
     const { kid, key } = await this.deps.keys.sessionKey()

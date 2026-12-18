@@ -541,9 +541,9 @@ export function buildHttpApp(
     new PgGithubAppRepo(prisma),
     agentMcpToolPolicyRepo,
     configOverrides?.MEETINGS_ENABLED === true,
-    // As the container binds it: the organization's switch gates the spec only where a meeting service is configured.
-    depsOverrides?.meetingIntegration
-      ? { enabled: async (orgId) => (await depsOverrides.meetingIntegration!.get(orgId))?.enabled === true }
+    // As the container binds it: the agent's integration gates the spec only where a meeting service is configured.
+    depsOverrides?.agentMeetingIntegration
+      ? { has: async (agentId: string) => (await depsOverrides.agentMeetingIntegration!.get(agentId)) !== null }
       : undefined
   )
   const agentDelivery = new AgentDelivery({

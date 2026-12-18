@@ -54,15 +54,13 @@ describe('the spec projection', () => {
     expect(agentMeetingsSpecOf(true, { ...computer, displayName: 'Scribe' }, agent)?.displayName).toBe('Scribe')
   })
 
-  it('follows the organization integration where a meeting service is configured, and needs no location there', () => {
+  it("follows only the agent's integration where a meeting service is configured, ignoring the first build's setting", () => {
     const noPlace = { enabled: true, location: null, notes: true }
-    expect(agentMeetingsSpecOf(true, noPlace, agent, true)).toEqual({
-      location: { kind: 'daemon' },
-      displayName: 'Notes Bot',
-      notes: true
-    })
+    const shipped = { location: { kind: 'daemon' }, displayName: 'Notes Bot', notes: true }
+    expect(agentMeetingsSpecOf(true, noPlace, agent, true)).toEqual(shipped)
+    expect(agentMeetingsSpecOf(true, undefined, agent, true)).toEqual(shipped)
+    expect(agentMeetingsSpecOf(true, { ...computer, displayName: 'Scribe' }, agent, true)).toEqual(shipped)
     expect(agentMeetingsSpecOf(true, noPlace, agent, false)).toBeNull()
-    expect(agentMeetingsSpecOf(true, { ...noPlace, enabled: false }, agent, true)).toBeNull()
     expect(agentMeetingsSpecOf(false, noPlace, agent, true)).toBeNull()
   })
 

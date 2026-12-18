@@ -91,8 +91,9 @@ async function hello(token = slotToken(0), slot = 0, attempt?: { attemptId: stri
   return runner
 }
 
-const join = (session = 'session-1', url = 'https://meet.google.com/abc-defg-hij') =>
+const join = (session = 'session-1', url = 'https://meet.google.com/abc-defg-hij', joinMode?: 'anonymous') =>
   app.meetings.join({
+    ...(joinMode ? { joinMode } : {}),
     orgId: 'org-1',
     agentId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
     sessionId: session,
@@ -219,6 +220,30 @@ describe('a meeting through its runner', () => {
     const ticket = await prisma.signInTicket.findFirst({ where: { attemptId: start.attemptId } })
     expect(ticket).toMatchObject({ podIp: '192.0.2.7', consumedAt: null })
     expect(meeting.state).toBe('joining')
+  })
+
+  it('starts an anonymous join as a guest: no account, no ticket, no IdP (§9.4)', async () => {
+    const [runner] = [await hello(slotToken(0), 0), await hello(slotToken(1), 1)]
+    await prisma.botAccount.updateMany({ data: { state: 'unhealthy' } })
+    const answer = await join('session-1', 'https://meet.google.com/abc-defg-hij', 'anonymous')
+    if (!answer.ok) throw new Error(answer.code)
+    expect(answer.meeting.joinMode).toBe('anonymous')
+    const start = await runner.until('slot/start')
+    expect(start.account).toBeUndefined()
+    expect(start.ticket).toBeUndefined()
+    expect(start.idpUrl).toBeUndefined()
+    expect(start.notice).toBe("I'm Helper's notetaker agent, recording audio and transcribing this meeting")
+    expect(await prisma.meetingAttempt.findUnique({ where: { id: start.attemptId } })).toMatchObject({
+      accountId: null
+    })
+    expect(await prisma.signInTicket.count()).toBe(0)
+    runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'joining', at: Date.now() })
+    runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'failed', reason: 'refused', at: Date.now() })
+    const failed = await eventually(
+      () => prisma.meeting.findUniqueOrThrow({ where: { id: answer.meeting.id } }),
+      (m) => m.state === 'failed'
+    )
+    expect(failed.reason).toBe('refused')
   })
 
   it('answers a second join: the same meeting to the owner, already_joined to another session, busy once both slots are taken', async () => {
@@ -373,8 +398,8 @@ describe('a meeting through its runner', () => {
       })
     )
     const retry = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
-    expect(retry.account.email).not.toBe(start.account.email)
-    expect((await prisma.botAccount.findUnique({ where: { email: start.account.email } }))!.state).toBe('unhealthy')
+    expect(retry.account!.email).not.toBe(start.account!.email)
+    expect((await prisma.botAccount.findUnique({ where: { email: start.account!.email } }))!.state).toBe('unhealthy')
     await runner.acked(
       runner.send({
         type: 'slot/state',

@@ -20,6 +20,11 @@ export type MeetingTokenScope = (typeof MEETING_TOKEN_SCOPES)[number]
 
 const Id = z.string().min(1).max(256)
 
+/** How an agent's bot joins (google-meeting-service.md §14): signed in with a pool account, or as a guest. */
+export const MEETING_JOIN_MODES = ['account', 'anonymous'] as const
+export const MeetingJoinMode = z.enum(MEETING_JOIN_MODES)
+export type MeetingJoinMode = z.infer<typeof MeetingJoinMode>
+
 export const MeetingSessionTokenClaims = z
   .object({
     aud: z.literal('meeting'),
@@ -34,7 +39,9 @@ export const MeetingSessionTokenClaims = z
     // `join` only: the requester, the agent's display name and the routing ticket.
     usr: Id.optional(),
     agn: z.string().min(1).max(128).optional(),
-    rte: z.string().min(1).max(4096).optional()
+    rte: z.string().min(1).max(4096).optional(),
+    // `join` only: how the bot joins; absent reads as `account`.
+    jm: MeetingJoinMode.optional()
   })
   .strip()
   .refine((c) => c.scp !== 'join' || (c.usr !== undefined && c.agn !== undefined && c.rte !== undefined), {
@@ -405,20 +412,28 @@ export const RunnerToService = z.discriminatedUnion('type', [
 export type RunnerToService = z.infer<typeof RunnerToService>
 
 export const RunnerAck = z.object({ type: z.literal('runner/ack'), n: N })
-export const SlotStart = z.object({
-  type: z.literal('slot/start'),
-  attemptId: AttemptId,
-  meetingUrl: z.string().url(),
-  account: z.object({ email: z.string().email() }),
-  ticket: z.string().min(1).max(256),
-  idpUrl: z.string().url(),
-  // SPKI hashes (base64 SHA-256) of the IdP's serving certificates, pinned by the browser.
-  idpSpki: z.array(z.string().min(1).max(128)).max(16),
-  notice: z.string().max(1000),
-  limits: RunnerLimits,
-  part: z.number().int().positive(),
-  clockOffsetMs: N
-})
+export const SlotStart = z
+  .object({
+    type: z.literal('slot/start'),
+    attemptId: AttemptId,
+    meetingUrl: z.string().url(),
+    // The sign-in fields are all absent for an anonymous join, which joins as a guest (§9.4).
+    account: z.object({ email: z.string().email() }).optional(),
+    ticket: z.string().min(1).max(256).optional(),
+    idpUrl: z.string().url().optional(),
+    // SPKI hashes (base64 SHA-256) of the IdP's serving certificates, pinned by the browser.
+    idpSpki: z.array(z.string().min(1).max(128)).max(16).optional(),
+    notice: z.string().max(1000),
+    limits: RunnerLimits,
+    part: z.number().int().positive(),
+    clockOffsetMs: N
+  })
+  .refine(
+    (s) =>
+      [s.account, s.ticket, s.idpUrl, s.idpSpki].every((v) => v === undefined) ||
+      [s.account, s.ticket, s.idpUrl, s.idpSpki].every((v) => v !== undefined),
+    { message: 'a signed-in start carries the account, ticket and IdP; an anonymous one carries none' }
+  )
 export type SlotStart = z.infer<typeof SlotStart>
 export const SlotChat = z.object({
   type: z.literal('slot/chat'),

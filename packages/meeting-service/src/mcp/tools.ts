@@ -60,6 +60,7 @@ export class MeetingTools {
       requesterUserId: caller.usr!,
       agentName: caller.agn!,
       routeTicket: caller.rte!,
+      joinMode: caller.jm ?? 'account',
       url: input.url,
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {})
     })

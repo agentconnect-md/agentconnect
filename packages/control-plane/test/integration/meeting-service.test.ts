@@ -19,7 +19,7 @@ import { buildHttpApp } from '../fakes/build-http.js'
 import { FakeOrgStanding, SUSPENDED, SUSPENDED_MESSAGE, UNAVAILABLE } from '../fakes/org-standing.js'
 import { seedAgent, seedSessionMeta } from '../fixtures/seed.js'
 import { systemClock } from '../../src/domain/clock.js'
-import { PgAgentRepo, PgLaunchRepo, PgMeetingIntegrationRepo, PgSessionRepo } from '../../src/persistence/index.js'
+import { PgAgentRepo, PgLaunchRepo, PgAgentMeetingIntegrationRepo, PgSessionRepo } from '../../src/persistence/index.js'
 import { PgMemberSetRepo } from '../../src/persistence/repositories/member-set.repo.js'
 import { ControlSender } from '../../src/orchestrator/outbound.js'
 import { MeetingGrants } from '../../src/meeting-service/grants.js'
@@ -40,12 +40,9 @@ const SERVICE_URL = 'https://meetings.example.test'
 const EVENTS = MEETING_SERVICE_EVENTS_PATH
 const PROJECTED = 'eyJhbGciOiJSUzI1NiJ9.scheduler.sig'
 const MEETING_API_SA = 'example-meeting-api'
-const MEETINGS_ON = { meetings: { enabled: true, location: null, notes: true } }
+const integrations = () => new PgAgentMeetingIntegrationRepo(prisma)
 
-function harness(
-  standing?: FakeOrgStanding,
-  orgEnabled?: (orgId: string) => Promise<boolean>
-): WsHarness & { grants: MeetingGrants } {
+function harness(standing?: FakeOrgStanding): WsHarness & { grants: MeetingGrants } {
   const h = buildWsHarness(prisma)
   const grants = new MeetingGrants({
     serviceUrl: SERVICE_URL,
@@ -57,7 +54,7 @@ function harness(
     }),
     clock: h.clock,
     ...(standing ? { standing } : {}),
-    ...(orgEnabled ? { orgEnabled } : {})
+    integration: (agentId) => integrations().get(agentId)
   })
   h.deps.meetingGrants = grants
   return Object.assign(h, { grants })
@@ -99,9 +96,11 @@ async function seed(): Promise<void> {
       approvalStatus: 'approved' as const
     }))
   })
-  await seedAgent(prisma, AGENT, { daemonId: DAEMON, name: 'notes-helper', runtimeOverrides: MEETINGS_ON })
+  await seedAgent(prisma, AGENT, { daemonId: DAEMON, name: 'notes-helper' })
   await seedAgent(prisma, OFF_AGENT, { daemonId: DAEMON })
-  await seedAgent(prisma, OTHER_AGENT, { daemonId: OTHER_DAEMON, runtimeOverrides: MEETINGS_ON })
+  await seedAgent(prisma, OTHER_AGENT, { daemonId: OTHER_DAEMON })
+  for (const agentId of [AGENT, OTHER_AGENT])
+    await integrations().put(DEFAULT_ORG_ID, agentId, { acceptNotice: true, userId: null, now: new Date() })
 }
 
 const join = { agentId: AGENT, sessionId: SESSION, scope: 'join', requesterUserId: 'user-1' }
@@ -166,15 +165,19 @@ describe('meeting/grant', () => {
     expect(standing.asked).toEqual([DEFAULT_ORG_ID, DEFAULT_ORG_ID, DEFAULT_ORG_ID])
   })
 
-  it('refuses a join while the organization has the integration off, and keeps use grants', async () => {
+  it("refuses a join once the agent's integration is removed, keeps use grants, and carries the join mode", async () => {
     await seed()
-    const integration = new PgMeetingIntegrationRepo(prisma)
-    const orgEnabled = async (orgId: string) => (await integration.get(orgId))?.enabled === true
-    const { stub } = await connect(harness(undefined, orgEnabled), DAEMON, [MEETING_SERVICE_FEATURE])
-    expect(await grant(stub, join)).toMatchObject({ ok: false, code: 'not_enabled' })
-    await integration.set(DEFAULT_ORG_ID, { enabled: true, userId: 'user-1', acceptNotice: true, now: new Date() })
-    expect(await grant(stub, join)).toMatchObject({ ok: true })
-    await integration.set(DEFAULT_ORG_ID, { enabled: false, userId: 'user-1', acceptNotice: false, now: new Date() })
+    const { stub } = await connect(harness(), DAEMON, [MEETING_SERVICE_FEATURE])
+    await integrations().put(DEFAULT_ORG_ID, AGENT, {
+      joinMode: 'anonymous',
+      acceptNotice: false,
+      userId: null,
+      now: new Date()
+    })
+    const granted = await grant(stub, join)
+    if (!granted.ok) throw new Error(granted.message)
+    expect(meetingSessionToken.read(granted.token)).toMatchObject({ jm: 'anonymous' })
+    await integrations().remove(DEFAULT_ORG_ID, AGENT)
     expect(await grant(stub, join)).toMatchObject({ ok: false, code: 'not_enabled' })
     expect(await grant(stub, { agentId: AGENT, sessionId: SESSION, scope: 'use' })).toMatchObject({ ok: true })
   })
