@@ -34,6 +34,8 @@ export interface MeetingsOptions {
   rejoinMax: number
   unreachableSec: number
   retentionDays: number
+  /** When set, only pods the scheduler saw on this runner image take a meeting. */
+  runnerImage?: string
 }
 
 /** Work for the replica that holds a slot's runner socket: it reads what is pending when kicked. */
@@ -159,11 +161,13 @@ export class Meetings {
     const only = exclude
       ? Prisma.sql`AND NOT (p.id = ${exclude.podId}::uuid AND s.slot = ${exclude.slot})`
       : Prisma.empty
+    // A runner of another image may not read this service's frames, so it is refused here rather than lose the attempt.
+    const image = this.options.runnerImage ? Prisma.sql`AND p.image = ${this.options.runnerImage}` : Prisma.empty
     const rows = await tx.$queryRaw<{ pod_id: string; slot: number }[]>`
       SELECT p.id AS pod_id, s.slot
       FROM pod p
       JOIN pod_slot s ON s.pod_id = p.id
-      WHERE p.state = 'ready' ${only}
+      WHERE p.state = 'ready' ${only} ${image}
         AND s.connected_at IS NOT NULL AND s.last_seen_at >= ${seen}
         AND NOT EXISTS (SELECT 1 FROM meeting_attempt t WHERE t.pod_id = p.id AND t.slot = s.slot AND t.${LIVE_ATTEMPT})
       ORDER BY (SELECT count(*) FROM meeting_attempt t WHERE t.pod_id = p.id AND t.${LIVE_ATTEMPT}), p.created_at, s.slot

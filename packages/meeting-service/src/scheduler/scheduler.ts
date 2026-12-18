@@ -159,7 +159,8 @@ export class Scheduler {
         row.podUid !== pod.uid ||
         (slots > 0 && row.slots !== slots) ||
         (!row.nodeName && pod.node) ||
-        (!row.podIp && pod.ip)
+        (!row.podIp && pod.ip) ||
+        (pod.image && row.image !== pod.image)
       )
         await this.deps.prisma.pod.update({
           where: { id: row.id },
@@ -168,7 +169,8 @@ export class Scheduler {
             podUid: pod.uid,
             ...(slots > 0 ? { slots } : {}),
             ...(pod.node ? { nodeName: pod.node } : {}),
-            ...(pod.ip && !row.podIp ? { podIp: pod.ip } : {})
+            ...(pod.ip && !row.podIp ? { podIp: pod.ip } : {}),
+            ...(pod.image ? { image: pod.image } : {})
           }
         })
       for (const browser of pod.browsers) {
@@ -204,9 +206,17 @@ export class Scheduler {
     await this.deps.cluster.deleteClaim(row.claimName)
   }
 
-  /** Too many crashes in a row, or the recycle count reached: no new meeting, released when its meetings end. */
+  /** Too many crashes in a row, the recycle count reached, or another runner image: no new meeting, released when its meetings end. */
   private async drain(): Promise<void> {
     const { MEETING_POOL_CRASH_DRAIN: crashes, MEETING_POOL_RECYCLE_AFTER: recycle } = this.deps.config
+    const image = this.deps.config.MEETING_RUNNER_IMAGE
+    if (image) {
+      const outdated = await this.deps.prisma.pod.updateMany({
+        where: { state: { in: ['starting', 'ready'] }, image: { not: null }, NOT: { image } },
+        data: { state: 'draining' }
+      })
+      if (outdated.count > 0) this.log('pods-draining', { count: outdated.count, why: 'outdated_image' })
+    }
     const drained = await this.deps.prisma.pod.updateMany({
       where: {
         state: { in: ['starting', 'ready'] },

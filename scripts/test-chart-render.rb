@@ -1449,7 +1449,7 @@ end
 meeting_contract = {
   'api' => %w[DATABASE_URL HOST PORT MEETING_PUBLIC_URL MEETING_TOKEN_KEY_FILE MEETING_IDP_URL MEETING_SANDBOX_NAMESPACE
               MEETING_RUNNER_SERVICE_ACCOUNT MEETING_S3_ENDPOINT MEETING_S3_BUCKET MEETING_S3_PREFIX MEETING_S3_REGION
-              MEETING_S3_CREDENTIALS_FILE MEETING_DOWNLOAD_KEY_FILE CP_INTERNAL_URL MEETING_CP_TOKEN_FILE MEETING_WARM_POOL
+              MEETING_S3_CREDENTIALS_FILE MEETING_DOWNLOAD_KEY_FILE CP_INTERNAL_URL MEETING_CP_TOKEN_FILE MEETING_WARM_POOL MEETING_RUNNER_IMAGE
               POD_NAMESPACE MEETING_POOL_MIN_PODS MEETING_POOL_WARM_PODS MEETING_POOL_MAX_PODS MEETING_POOL_RECYCLE_AFTER
               MEETING_POOL_CRASH_DRAIN MEETING_POOL_IDLE_DELETE_SEC MEETING_POD_READY_TIMEOUT_SEC MEETING_RUNNER_FENCE_SEC],
   'idp' => %w[DATABASE_URL HOST PORT MEETING_IDP_URL MEETING_IDP_KEY_SECRET POD_NAMESPACE]
@@ -1483,6 +1483,8 @@ abort('every process must name the same IdP URL') unless api_env['MEETING_IDP_UR
 abort('no transcription key unless one is configured') if api_env.key?('MEETING_OPENAI_API_KEY_FILE')
 abort('meeting-api runs the scheduler, so it must claim against the meeting warm pool in the agents namespace') unless
   api_env['MEETING_WARM_POOL'] == 'example-agentconnect-meeting-pool'
+abort('meeting-api must know the runner image its template runs') unless
+  api_env['MEETING_RUNNER_IMAGE'] == 'registry.example.test/meeting:v1'
 abort('meeting-api must reach the Control Plane in-cluster') unless api_env['CP_INTERNAL_URL'] == 'http://example-agentconnect-control-plane:8080'
 cp_token = meeting_pods['api'][0].fetch('volumes').find { |item| item['name'] == 'cp-token' }
 abort('meeting-api must present a projected token to the Control Plane') unless

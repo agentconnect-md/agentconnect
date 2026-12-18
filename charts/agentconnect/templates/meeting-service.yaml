@@ -71,7 +71,7 @@ spec:
 {{- $env = merge $env $s3Env (dict "MEETING_PUBLIC_URL" $publicUrl "MEETING_TOKEN_KEY_FILE" (printf "%s/token-key" $secretDir) "MEETING_DOWNLOAD_KEY_FILE" (printf "%s/download-key" $secretDir) "MEETING_IDP_URL" $idpUrl "MEETING_SANDBOX_NAMESPACE" $poolNamespace "MEETING_RUNNER_SERVICE_ACCOUNT" $pool.serviceAccountName) }}
 {{- /* The api replicas also run the scheduler, so they hold its Control Plane credential, warm pool and pool sizes (§4.2). */}}
 {{- $cpToken := ternary (printf "%s/cp-token" $secretDir) "/var/run/meeting-service/cp-token/token" (not (empty $ms.controlPlane.tokenSecretKey)) }}
-{{- $env = merge $env (dict "CP_INTERNAL_URL" (printf "http://%s-control-plane:%v" $fullname $.Values.controlPlane.port) "MEETING_CP_TOKEN_FILE" $cpToken "MEETING_WARM_POOL" (include "agentconnect.meetingWarmPoolName" $)) }}
+{{- $env = merge $env (dict "CP_INTERNAL_URL" (printf "http://%s-control-plane:%v" $fullname $.Values.controlPlane.port) "MEETING_CP_TOKEN_FILE" $cpToken "MEETING_WARM_POOL" (include "agentconnect.meetingWarmPoolName" $) "MEETING_RUNNER_IMAGE" (include "agentconnect.meetingImage" $)) }}
 {{- $env = merge $env (dict "MEETING_POOL_MIN_PODS" $pool.minPods "MEETING_POOL_WARM_PODS" $pool.warmPods "MEETING_POOL_MAX_PODS" $pool.maxPods "MEETING_POOL_RECYCLE_AFTER" $pool.recycleAfter "MEETING_POOL_CRASH_DRAIN" $pool.crashDrain "MEETING_POOL_IDLE_DELETE_SEC" $pool.idleDeleteSeconds "MEETING_POD_READY_TIMEOUT_SEC" $pool.readyTimeoutSeconds "MEETING_RUNNER_FENCE_SEC" $pool.fenceSeconds) }}
 {{- else }}
 {{- $env = merge $env (dict "MEETING_IDP_URL" $idpUrl "MEETING_IDP_KEY_SECRET" $keySecret) }}

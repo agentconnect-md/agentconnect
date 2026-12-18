@@ -311,6 +311,7 @@ the IdP reads from the API (§4.3).
 | `MEETING_TOKEN_KEY_FILE`           | required                    | The key that verifies session tokens (§9.1), shared with the Control Plane.                                                       |
 | `MEETING_SANDBOX_NAMESPACE`        | required                    | The agents namespace, where claims are created.                                                                                   |
 | `MEETING_WARM_POOL`                | required                    | The name of the meeting SandboxWarmPool.                                                                                          |
+| `MEETING_RUNNER_IMAGE`             | none                        | The runner image of the meeting template; a claimed pod on another image takes no meeting and is replaced. The chart sets it.     |
 | `MEETING_POOL_MIN_PODS`            | `1`                         | Claimed pods kept even when idle.                                                                                                 |
 | `MEETING_POOL_WARM_PODS`           | `1`                         | Empty claimed pods kept ready beyond the busy ones.                                                                               |
 | `MEETING_POOL_MAX_PODS`            | `3`                         | The most pods the service claims.                                                                                                 |
@@ -442,7 +443,8 @@ answer is immediate:
    live meeting with that code, take the least loaded, locking its row
    (`FOR UPDATE SKIP LOCKED`). With no healthy account at all the answer is `no_account`; with
    healthy accounts that are all at their cap or already in this meeting it is `busy`.
-4. **Pick a slot.** Among `ready` pods with a free slot, take the one with the fewest live
+4. **Pick a slot.** Among `ready` pods with a free slot, on the runner image the scheduler last
+   saw (`MEETING_RUNNER_IMAGE`), take the one with the fewest live
    attempts, locking its row, and its lowest free slot. With none the answer is `busy`.
 5. Insert the meeting (`joining`), its first attempt (`assigned`) and, for a signed-in join, a
    sign-in ticket, and commit.
@@ -471,8 +473,10 @@ The scheduler, on the `meeting-api` replica that holds the Lease, runs every 10 
   `starting` until all its runners have connected.
 - **Down.** An empty pod beyond the target for `MEETING_POOL_IDLE_DELETE_SEC` has its claim
   deleted, and so does a drained pod with no live attempt. Deleting the claim deletes the pod.
-- **Drain.** A pod with `MEETING_POOL_CRASH_DRAIN` browser crashes in a row, or one that
-  reached its recycle count, takes no new meeting and is released when its meetings end.
+- **Drain.** A pod with `MEETING_POOL_CRASH_DRAIN` browser crashes in a row, one that
+  reached its recycle count, or one whose browser containers run another image than
+  `MEETING_RUNNER_IMAGE`, takes no new meeting and is released when its meetings end. So after a
+  rollout every pod still on the old image is replaced once it is empty.
 - **Unreachable is not lost.** A slot whose `last_seen_at` is older than
   `MEETING_RUNNER_UNREACHABLE_SEC` is `unreachable`: nothing new is placed on it, and its
   attempt, its account and the slot itself stay reserved. Its browser may well still be in the

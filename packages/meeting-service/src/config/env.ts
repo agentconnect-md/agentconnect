@@ -37,6 +37,8 @@ const Env = z.object({
   MEETING_TOKEN_KEY_FILE: path.optional(),
   MEETING_SANDBOX_NAMESPACE: z.string().min(1).optional(),
   MEETING_WARM_POOL: z.string().min(1).optional(),
+  // The meeting template's runner image: a claimed pod on another image takes no meeting and is replaced.
+  MEETING_RUNNER_IMAGE: z.string().min(1).optional(),
   // Not in §4.5: the ServiceAccount the meeting template's pods run as, which a runner's token must name.
   MEETING_RUNNER_SERVICE_ACCOUNT: z.string().min(1).default('meeting-runner'),
   MEETING_POOL_MIN_PODS: int(1),

@@ -116,7 +116,8 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
       accountMaxMeetings: config.MEETING_ACCOUNT_MAX_MEETINGS,
       rejoinMax: config.MEETING_REJOIN_MAX,
       unreachableSec: config.MEETING_RUNNER_UNREACHABLE_SEC,
-      retentionDays: config.MEETING_RETENTION_DAYS
+      retentionDays: config.MEETING_RETENTION_DAYS,
+      ...(config.MEETING_RUNNER_IMAGE ? { runnerImage: config.MEETING_RUNNER_IMAGE } : {})
     },
     kick
   )

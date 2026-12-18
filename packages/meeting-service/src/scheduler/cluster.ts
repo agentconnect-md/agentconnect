@@ -28,6 +28,8 @@ export interface ClusterPod {
   podRowId: string
   ip?: string
   node?: string
+  /** Its browser containers' image; every slot runs the same one. */
+  image?: string
   /** Failed or Succeeded: its browsers are gone although the object is not. */
   finished: boolean
   browsers: ClusterContainer[]
@@ -42,7 +44,7 @@ export interface PoolCluster {
 
 interface PodObject {
   metadata?: { name?: string; uid?: string; labels?: Record<string, string> }
-  spec?: { nodeName?: string }
+  spec?: { nodeName?: string; containers?: Array<{ name?: string; image?: string }> }
   status?: {
     phase?: string
     podIP?: string
@@ -75,12 +77,14 @@ export function podFromObject(object: PodObject): ClusterPod | null {
     })
   }
   const phase = object.status?.phase
+  const image = object.spec?.containers?.find((container) => BROWSER_CONTAINER.test(container.name ?? ''))?.image
   return {
     name,
     uid,
     podRowId,
     ...(object.status?.podIP ? { ip: object.status.podIP } : {}),
     ...(object.spec?.nodeName ? { node: object.spec.nodeName } : {}),
+    ...(image ? { image } : {}),
     finished: phase === 'Failed' || phase === 'Succeeded',
     browsers: browsers.sort((a, b) => a.slot - b.slot)
   }
