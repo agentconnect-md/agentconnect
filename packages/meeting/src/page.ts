@@ -45,6 +45,8 @@ export interface CookieSeen {
 export interface PageLocation {
   url: string
   unreachableUrl?: string
+  // The current history entry's title, when the browser gives one.
+  title?: string
 }
 
 /** The page the join drives; the fake page of the tests implements it too. */
@@ -202,9 +204,22 @@ export class CdpMeetPage implements MeetPage {
         frameTree: { frame: { url: string; unreachableUrl?: string } }
       }>('Page.getFrameTree', {}, this.sessionId)
       const { url, unreachableUrl } = frameTree.frame
-      return { url, ...(unreachableUrl ? { unreachableUrl } : {}) }
+      const title = await this.title()
+      return { url, ...(unreachableUrl ? { unreachableUrl } : {}), ...(title ? { title } : {}) }
     } catch {
       return null
+    }
+  }
+
+  private async title(): Promise<string | undefined> {
+    try {
+      const { currentIndex, entries } = await this.connection.send<{
+        currentIndex?: number
+        entries?: { title?: string }[]
+      }>('Page.getNavigationHistory', {}, this.sessionId)
+      return entries?.[currentIndex ?? -1]?.title || undefined
+    } catch {
+      return undefined
     }
   }
 

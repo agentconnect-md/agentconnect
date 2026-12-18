@@ -98,6 +98,8 @@ describe('CdpMeetPage', () => {
             }
           }
         }
+      if (method === 'Page.getNavigationHistory')
+        return { currentIndex: 1, entries: [{ title: 'Sign in' }, { title: 'idp.example.test' }] }
       return {}
     })
     const page = await CdpMeetPage.attach(fake)
@@ -121,7 +123,8 @@ describe('CdpMeetPage', () => {
     })
     expect(await page.location()).toEqual({
       url: 'chrome-error://chromewebdata/',
-      unreachableUrl: 'https://idp.example.test/saml/sso'
+      unreachableUrl: 'https://idp.example.test/saml/sso',
+      title: 'idp.example.test'
     })
   })
 
