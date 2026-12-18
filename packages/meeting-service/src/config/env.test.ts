@@ -21,13 +21,19 @@ describe('loadConfig', () => {
   it('names every missing setting of a role at once', () => {
     let error: unknown
     try {
-      loadConfig('scheduler', { DATABASE_URL: idp.DATABASE_URL })
+      loadConfig('api', { DATABASE_URL: idp.DATABASE_URL })
     } catch (caught) {
       error = caught
     }
     expect(error).toBeInstanceOf(ConfigError)
     const message = (error as Error).message
-    for (const key of ['CP_INTERNAL_URL', 'MEETING_CP_TOKEN_FILE', 'MEETING_SANDBOX_NAMESPACE', 'MEETING_WARM_POOL'])
+    for (const key of [
+      'MEETING_PUBLIC_URL',
+      'CP_INTERNAL_URL',
+      'MEETING_CP_TOKEN_FILE',
+      'MEETING_WARM_POOL',
+      'POD_NAMESPACE'
+    ])
       expect(message).toContain(key)
   })
 

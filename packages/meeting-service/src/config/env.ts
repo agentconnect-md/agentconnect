@@ -1,8 +1,8 @@
 // The service's settings (google-meeting-service.md §4.5): every one an environment variable, validated once at start, fail-fast.
 import { z } from 'zod'
 
-/** The three processes of one image, plus the operator command line. */
-export const ROLES = ['api', 'scheduler', 'idp', 'cli'] as const
+/** The two processes of one image, plus the operator command line. */
+export const ROLES = ['api', 'idp', 'cli'] as const
 export type Role = (typeof ROLES)[number]
 
 const int = (fallback: number, min = 0) => z.coerce.number().int().min(min).default(fallback)
@@ -116,18 +116,11 @@ const REQUIRED: Record<Role, readonly (keyof Env)[]> = {
     'MEETING_S3_ENDPOINT',
     'MEETING_S3_BUCKET',
     'MEETING_S3_CREDENTIALS_FILE',
-    'MEETING_DOWNLOAD_KEY_FILE'
-  ],
-  scheduler: [
-    'DATABASE_URL',
+    'MEETING_DOWNLOAD_KEY_FILE',
     'CP_INTERNAL_URL',
     'MEETING_CP_TOKEN_FILE',
-    'MEETING_SANDBOX_NAMESPACE',
     'MEETING_WARM_POOL',
-    'POD_NAMESPACE',
-    'MEETING_S3_ENDPOINT',
-    'MEETING_S3_BUCKET',
-    'MEETING_S3_CREDENTIALS_FILE'
+    'POD_NAMESPACE'
   ],
   idp: ['DATABASE_URL', 'MEETING_IDP_URL', 'MEETING_IDP_KEY_SECRET'],
   cli: ['DATABASE_URL']

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { ServiceToRunner, type ServiceToRunner as Frame } from '@agentconnect.md/protocol'
 import { buildApp, type MeetingServiceApp } from '../src/app.js'
-import { loadConfig } from '../src/config/env.js'
+import { apiConfig } from './config.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
 import type { RunnerIdentity } from '../src/k8s/token-review.js'
 import type { AudioChunk } from '../src/runner/hub.js'
@@ -11,17 +11,7 @@ import { prisma } from './setup.db.js'
 
 const POD = { podName: 'meeting-pod-1', podUid: 'uid-1' }
 const slotToken = (slot: number) => `pod-1-slot-${slot}`
-const config = loadConfig('api', {
-  DATABASE_URL: process.env.DATABASE_URL,
-  MEETING_PUBLIC_URL: 'https://meetings.example.test',
-  MEETING_TOKEN_KEY_FILE: '/dev/null',
-  MEETING_IDP_URL: 'https://meeting-idp.example.test',
-  MEETING_SANDBOX_NAMESPACE: 'agents',
-  MEETING_S3_ENDPOINT: 'https://s3.example.test',
-  MEETING_S3_BUCKET: 'meetings',
-  MEETING_S3_CREDENTIALS_FILE: '/dev/null',
-  MEETING_DOWNLOAD_KEY_FILE: '/dev/null'
-})
+const config = apiConfig()
 
 let app: MeetingServiceApp
 let base: string

@@ -1,8 +1,9 @@
-{{- /* The Google Meeting service (google-meeting-service.md §4.2–§4.5, §5.1): three processes here, meeting pods in the agents namespace. */ -}}
+{{- /* The Google Meeting service (google-meeting-service.md §4.2–§4.5, §5.1): two processes here, meeting pods in the agents namespace. */ -}}
 {{- if .Values.meetingService.enabled }}
 {{- $ms := .Values.meetingService }}
 {{- $pool := $ms.pool }}
 {{- if not .Values.daemonPool.enabled }}{{ fail "meetingService.enabled needs daemonPool.enabled: meeting pods are sandboxes in the agents namespace" }}{{ end }}
+{{- if not (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}{{ fail "meetingService.enabled needs Kubernetes 1.30 or later: a ValidatingAdmissionPolicy holds meeting-api to meeting claims" }}{{ end }}
 {{- if ne .Values.features.meetings true }}{{ fail "meetingService.enabled needs features.meetings: the service is the meetings feature's back end" }}{{ end }}
 {{- $publicUrl := include "agentconnect.meetingPublicUrl" . }}
 {{- $_ := required "meetingService.publicUrl or meetingService.host is required: MEETING_PUBLIC_URL is the origin daemons and agents reach" $publicUrl }}
@@ -54,7 +55,7 @@ spec:
   policyTypes: ['Ingress', 'Egress']
 ---
 {{- end }}
-{{- range $role := list "api" "scheduler" "idp" }}
+{{- range $role := list "api" "idp" }}
 {{- $name := printf "%s-meeting-%s" $fullname $role }}
 {{- $component := printf "meeting-%s" $role }}
 {{- $settings := index $ms $role }}
@@ -62,17 +63,15 @@ spec:
 {{- $files := dict }}
 {{- if eq $role "api" }}
 {{- $files = dict $ms.secrets.tokenKeyKey "token-key" $ms.secrets.downloadKeyKey "download-key" $ms.secrets.s3CredentialsKey "s3-credentials.json" }}
-{{- else if eq $role "scheduler" }}
-{{- $files = dict $ms.secrets.s3CredentialsKey "s3-credentials.json" }}
 {{- with $ms.controlPlane.tokenSecretKey }}{{ $_ := set $files . "cp-token" }}{{ end }}
 {{- end }}
 {{- if and $ms.secrets.openaiApiKeyKey (ne $role "idp") }}{{ $_ := set $files $ms.secrets.openaiApiKeyKey "openai-api-key" }}{{ end }}
 {{- $env := dict "HOST" "0.0.0.0" "PORT" (toString $ms.port) }}
 {{- if eq $role "api" }}
 {{- $env = merge $env $s3Env (dict "MEETING_PUBLIC_URL" $publicUrl "MEETING_TOKEN_KEY_FILE" (printf "%s/token-key" $secretDir) "MEETING_DOWNLOAD_KEY_FILE" (printf "%s/download-key" $secretDir) "MEETING_IDP_URL" $idpUrl "MEETING_SANDBOX_NAMESPACE" $poolNamespace "MEETING_RUNNER_SERVICE_ACCOUNT" $pool.serviceAccountName) }}
-{{- else if eq $role "scheduler" }}
+{{- /* The api replicas also run the scheduler, so they hold its Control Plane credential, warm pool and pool sizes (§4.2). */}}
 {{- $cpToken := ternary (printf "%s/cp-token" $secretDir) "/var/run/meeting-service/cp-token/token" (not (empty $ms.controlPlane.tokenSecretKey)) }}
-{{- $env = merge $env $s3Env (dict "CP_INTERNAL_URL" (printf "http://%s-control-plane:%v" $fullname $.Values.controlPlane.port) "MEETING_CP_TOKEN_FILE" $cpToken "MEETING_SANDBOX_NAMESPACE" $poolNamespace "MEETING_WARM_POOL" (include "agentconnect.meetingWarmPoolName" $)) }}
+{{- $env = merge $env (dict "CP_INTERNAL_URL" (printf "http://%s-control-plane:%v" $fullname $.Values.controlPlane.port) "MEETING_CP_TOKEN_FILE" $cpToken "MEETING_WARM_POOL" (include "agentconnect.meetingWarmPoolName" $)) }}
 {{- $env = merge $env (dict "MEETING_POOL_MIN_PODS" $pool.minPods "MEETING_POOL_WARM_PODS" $pool.warmPods "MEETING_POOL_MAX_PODS" $pool.maxPods "MEETING_POOL_RECYCLE_AFTER" $pool.recycleAfter "MEETING_POOL_CRASH_DRAIN" $pool.crashDrain "MEETING_POOL_IDLE_DELETE_SEC" $pool.idleDeleteSeconds "MEETING_POD_READY_TIMEOUT_SEC" $pool.readyTimeoutSeconds "MEETING_RUNNER_FENCE_SEC" $pool.fenceSeconds) }}
 {{- else }}
 {{- $env = merge $env (dict "MEETING_IDP_URL" $idpUrl "MEETING_IDP_KEY_SECRET" $keySecret) }}
@@ -111,7 +110,7 @@ spec:
         {{- include "agentconnect.componentLabels" (dict "ctx" $ "component" $component) | nindent 8 }}
     spec:
       serviceAccountName: {{ $name }}
-      # api reviews runner tokens, the scheduler claims pods and holds its Lease, the IdP reads its key: each through the API.
+      # api reviews runner tokens, claims pods and holds the scheduler's Lease; the IdP reads its key: each through the API.
       automountServiceAccountToken: true
       terminationGracePeriodSeconds: 30
       securityContext:
@@ -193,7 +192,7 @@ spec:
               mountPath: {{ $secretDir }}
               readOnly: true
             {{- end }}
-            {{- if and (eq $role "scheduler") (not $ms.controlPlane.tokenSecretKey) }}
+            {{- if and (eq $role "api") (not $ms.controlPlane.tokenSecretKey) }}
             - name: cp-token
               mountPath: /var/run/meeting-service/cp-token
               readOnly: true
@@ -214,8 +213,8 @@ spec:
                 path: {{ $file }}
               {{- end }}
         {{- end }}
-        {{- if and (eq $role "scheduler") (not $ms.controlPlane.tokenSecretKey) }}
-        # The scheduler's identity on the Control Plane's event route (§9.1), reviewed there by TokenReview.
+        {{- if and (eq $role "api") (not $ms.controlPlane.tokenSecretKey) }}
+        # meeting-api's identity on the Control Plane's event route (§9.1), reviewed there by TokenReview.
         - name: cp-token
           projected:
             defaultMode: 0440
@@ -299,11 +298,11 @@ subjects:
     name: {{ $fullname }}-meeting-api
     namespace: {{ .Release.Namespace }}
 ---
-# The scheduler's leader Lease; `create` cannot be narrowed by name, reading and renewing it are.
+# The scheduler's leader Lease, held by one meeting-api replica; `create` cannot be narrowed by name, reading and renewing it are.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $fullname }}-meeting-scheduler
+  name: {{ $fullname }}-meeting-api-lease
   labels:
     {{- include "agentconnect.labels" . | nindent 4 }}
 rules:
@@ -318,17 +317,17 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ $fullname }}-meeting-scheduler
+  name: {{ $fullname }}-meeting-api-lease
   labels:
     {{- include "agentconnect.labels" . | nindent 4 }}
 subjects:
   - kind: ServiceAccount
-    name: {{ $fullname }}-meeting-scheduler
+    name: {{ $fullname }}-meeting-api
     namespace: {{ .Release.Namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ $fullname }}-meeting-scheduler
+  name: {{ $fullname }}-meeting-api-lease
 ---
 # Only the IdP may read the signing key, and only that one Secret by name (§4.3); nothing in the chart may list or watch Secrets.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -358,11 +357,11 @@ roleRef:
   kind: Role
   name: {{ $fullname }}-meeting-idp-key
 ---
-# The scheduler claims meeting pods from the warm pool and watches them, the verbs the daemon pool holds for Computers.
+# meeting-api's scheduler claims meeting pods from the warm pool and watches them; the admission policy below holds it to meeting claims.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $fullname }}-meeting-scheduler-pool
+  name: {{ $fullname }}-meeting-api-pool
   namespace: {{ $poolNamespace }}
   labels:
     {{- include "agentconnect.labels" . | nindent 4 }}
@@ -383,18 +382,64 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ $fullname }}-meeting-scheduler-pool
+  name: {{ $fullname }}-meeting-api-pool
   namespace: {{ $poolNamespace }}
   labels:
     {{- include "agentconnect.labels" . | nindent 4 }}
 subjects:
   - kind: ServiceAccount
-    name: {{ $fullname }}-meeting-scheduler
+    name: {{ $fullname }}-meeting-api
     namespace: {{ .Release.Namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ $fullname }}-meeting-scheduler-pool
+  name: {{ $fullname }}-meeting-api-pool
+---
+# RBAC cannot narrow claims by what they claim, so this holds meeting-api to claims on the meeting warm pool that it labelled (§4.3).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $fullname }}-meeting-claims
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['extensions.agents.x-k8s.io']
+        apiVersions: ['*']
+        operations: ['CREATE', 'UPDATE', 'DELETE']
+        resources: ['sandboxclaims']
+  matchConditions:
+    - name: meeting-api
+      expression: {{ printf "request.userInfo.username == 'system:serviceaccount:%s:%s-meeting-api'" .Release.Namespace $fullname | quote }}
+  variables:
+    - name: label
+      expression: "'agentconnect.md/meeting'"
+    - name: meetingNew
+      expression: {{ printf "request.operation != 'DELETE' && has(object.metadata.labels) && variables.label in object.metadata.labels && has(object.spec.warmPoolRef) && object.spec.warmPoolRef.name == '%s'" (include "agentconnect.meetingWarmPoolName" .) | quote }}
+    # The pod may carry the meeting label and nothing else the claim adds.
+    - name: podMetadata
+      expression: "!has(object.spec.additionalPodMetadata) || (!has(object.spec.additionalPodMetadata.annotations) && (!has(object.spec.additionalPodMetadata.labels) || object.spec.additionalPodMetadata.labels.all(k, k == variables.label)))"
+    - name: meetingOld
+      expression: "request.operation != 'CREATE' && has(oldObject.metadata.labels) && variables.label in oldObject.metadata.labels"
+  validations:
+    - expression: "request.operation != 'CREATE' || (variables.meetingNew && variables.podMetadata)"
+      message: 'meeting-api may create only claims on the meeting warm pool that carry the agentconnect.md/meeting label'
+    - expression: "request.operation != 'UPDATE' || (variables.meetingOld && variables.meetingNew && variables.podMetadata)"
+      message: 'meeting-api may update only its own meeting claims, and they must stay meeting claims'
+    - expression: "request.operation != 'DELETE' || variables.meetingOld"
+      message: 'meeting-api may delete only claims that carry the agentconnect.md/meeting label'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $fullname }}-meeting-claims
+  labels:
+    {{- include "agentconnect.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $fullname }}-meeting-claims
+  validationActions: ['Deny']
 ---
 # Meeting pods' identity: bound to no Role, used only for the projected token a runner shows meeting-api.
 apiVersion: v1

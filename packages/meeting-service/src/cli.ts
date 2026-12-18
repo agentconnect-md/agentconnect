@@ -1,4 +1,4 @@
-// The service's command line (google-meeting-service.md §4.5): the three processes and the operator's account commands.
+// The service's command line (google-meeting-service.md §4.5): the two processes and the operator's account commands.
 import { Command, InvalidArgumentError } from 'commander'
 import { Accounts, AccountError } from './accounts/accounts.js'
 import { systemClock } from './clock.js'
@@ -45,7 +45,7 @@ export function buildCli(out: Out = (line) => console.log(line)): Command {
   const program = new Command('agentconnect-meeting-service').description('AgentConnect meeting service')
   program.exitOverride()
 
-  for (const role of ['api', 'scheduler', 'idp'] as const) {
+  for (const role of ['api', 'idp'] as const) {
     program
       .command(role)
       .description(`run the ${role} process`)

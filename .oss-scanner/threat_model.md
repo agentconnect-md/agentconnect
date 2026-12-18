@@ -284,6 +284,16 @@ a finding must show more than that.
     mounted; a principal that may create pods in that namespace could still mount it, a risk the
     owner accepted for phase 1 until the key moves to a KMS. Its TLS certificate is self-signed and
     pinned by the runner through its SPKI hash.
+18. **The meeting service's cluster rights** (`charts/agentconnect/templates/meeting-service.yaml`,
+    `meeting-service/src/scheduler/cluster.ts`, `google-meeting-service.md` §4.3). `meeting-api`
+    serves public requests and runner connections, and its replica holding the Lease claims meeting
+    pods, so its ServiceAccount's Role may create and delete SandboxClaims in the agents namespace,
+    beside agent sandboxes and Computers. A cluster-scoped ValidatingAdmissionPolicy that fails closed
+    and has no off switch holds those writes to claims on the meeting warm pool that carry the
+    `agentconnect.md/meeting` label, adding only that label to the pod, and deletes to claims whose
+    stored object carries it. Reads are not held: the account can read every claim, Sandbox and pod in
+    that namespace. A policy bypass, or a label the account could put on a claim it did not create, is
+    in scope.
 
 ## Invariants worth attacking
 

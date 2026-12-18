@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, type MeetingServiceApp } from '../src/app.js'
-import { loadConfig } from '../src/config/env.js'
+import { apiConfig, noRunners } from './config.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
 import type { Meeting } from '../src/generated/prisma/client.js'
 import type { PoolCluster } from '../src/scheduler/cluster.js'
@@ -153,16 +153,7 @@ describe('the live pass (§7.2)', () => {
 
 describe('the api role', () => {
   it('transcribes live audio with the static key and model the configuration names', async () => {
-    const config = loadConfig('api', {
-      DATABASE_URL: process.env.DATABASE_URL,
-      MEETING_PUBLIC_URL: 'https://meetings.example.test',
-      MEETING_TOKEN_KEY_FILE: '/dev/null',
-      MEETING_IDP_URL: 'https://meeting-idp.example.test',
-      MEETING_SANDBOX_NAMESPACE: 'agents',
-      MEETING_S3_ENDPOINT: 'https://s3.example.test',
-      MEETING_S3_BUCKET: 'meetings',
-      MEETING_S3_CREDENTIALS_FILE: '/dev/null',
-      MEETING_DOWNLOAD_KEY_FILE: '/dev/null',
+    const config = apiConfig({
       MEETING_OPENAI_API_KEY_FILE: keyFile,
       MEETING_OPENAI_BASE_URL: `${openai.url}/v1`,
       MEETING_TRANSCRIBE_MODEL: 'gpt-live'
@@ -192,23 +183,14 @@ describe('the final pass (§7.2, §12.6)', () => {
   }
 
   const start = async (env: Record<string, string> = {}) => {
-    const config = loadConfig('scheduler', {
-      DATABASE_URL: process.env.DATABASE_URL,
-      CP_INTERNAL_URL: 'http://control-plane.example.test',
-      MEETING_CP_TOKEN_FILE: '/dev/null',
-      MEETING_SANDBOX_NAMESPACE: 'agents',
-      MEETING_WARM_POOL: 'meeting-pool',
-      POD_NAMESPACE: 'control',
-      MEETING_S3_ENDPOINT: 'https://s3.example.test',
-      MEETING_S3_BUCKET: 'meetings',
-      MEETING_S3_CREDENTIALS_FILE: '/dev/null',
+    const config = apiConfig({
       MEETING_OPENAI_API_KEY_FILE: keyFile,
       MEETING_OPENAI_BASE_URL: `${openai.url}/v1`,
       MEETING_DIARIZE_MODEL: 'gpt-diarize',
       ...env
     })
     store = memoryObjectStore()
-    app = await buildApp({ config, prisma, clock, cluster, objectStore: store })
+    app = await buildApp({ config, prisma, clock, review: noRunners, cluster, objectStore: store })
     app.scheduler!.startedLeading()
   }
 

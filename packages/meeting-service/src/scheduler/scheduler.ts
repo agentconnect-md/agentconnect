@@ -41,18 +41,14 @@ export interface SchedulerDeps {
   events?: EventSender
   /** The retention jobs (§10.4); absent where no object store is configured. */
   retention?: Retention
-  /** Whether a meeting-api replica is up to hear runners; the fence clock stands still while none is. */
-  apiUp(): Promise<boolean>
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
 type PodRow = Pod & { slotRows: PodSlot[]; live: number }
 
 export class Scheduler {
-  /** When this replica took the Lease; silence before it does not count toward the fence. */
+  /** When this replica took the Lease; silence before it, an api outage included, does not count toward the fence. */
   private leaderSince: number | undefined
-  /** The last sweep that found no meeting-api replica. */
-  private apiDownAt = 0
   /** Container restart counts seen, by pod uid and slot, to notice a restart between two sweeps. */
   private readonly restarts = new Map<string, number>()
   /** Pods whose claim this replica deleted for silence, waiting for the cluster to report them gone. */
@@ -82,7 +78,6 @@ export class Scheduler {
     const now = this.deps.clock.now()
     const expired = await this.deps.meetings.expireAssigned(new Date(now.getTime() - ASSIGNED_TIMEOUT_MS))
     if (expired > 0) this.log('assigned-expired', { count: expired })
-    if (!(await this.deps.apiUp())) this.apiDownAt = now.getTime()
     const [pods, claims] = await Promise.all([this.deps.cluster.listPods(), this.deps.cluster.listClaims()])
     await this.observe(pods)
     await this.drain()
@@ -288,7 +283,7 @@ export class Scheduler {
   private fenced(row: PodRow, now: Date): boolean {
     if (this.leaderSince === undefined || row.slotRows.length === 0) return false
     const heard = Math.max(...row.slotRows.map((slot) => slot.lastSeenAt?.getTime() ?? 0))
-    const from = Math.max(heard, this.leaderSince, this.apiDownAt)
+    const from = Math.max(heard, this.leaderSince)
     return now.getTime() - from > this.deps.config.MEETING_RUNNER_FENCE_SEC * 1000
   }
 

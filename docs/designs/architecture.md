@@ -168,10 +168,11 @@ A daemon is a **self-contained message-processing + agent-execution unit**:
 ### 4.5 Meeting service (`meeting-service`)
 
 An optional service the install runs once for every organization
-([google-meeting-service.md](google-meeting-service.md)). It has three processes from one image:
-`meeting-api` (the runner endpoint and uploads, and from milestone 3 the agents' tools),
-`meeting-scheduler` (placement, the meeting pod pool and lost-pod handling, one leader by Lease) and
-`meeting-idp` (the SAML IdP its bots sign in through). Milestone 2 built these; the agents' tools,
+([google-meeting-service.md](google-meeting-service.md)). It has two processes from one image:
+`meeting-api` (the runner endpoint and uploads, and from milestone 3 the agents' tools; the replica
+holding the Lease also runs the scheduler: the meeting pod pool, lost-pod handling, the final
+transcript, the event outbox and retention) and `meeting-idp` (the SAML IdP its bots sign in
+through, the only process that can read the signing key). Milestone 2 built these; the agents' tools,
 the Control Plane's join check and its event relay arrive with milestone 3, and until milestone 5
 the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under the same
 `features.meetings` flag, with daemons that join meetings themselves.

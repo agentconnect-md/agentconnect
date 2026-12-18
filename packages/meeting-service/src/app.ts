@@ -47,9 +47,8 @@ export interface BuildAppDeps {
   chatResultTimeoutMs?: number
   /** Replaces the transcription built from the configuration; `null` turns it off. */
   transcription?: Transcription | null
-  /** The scheduler role's claims and pods, and whether a meeting-api replica is up. */
+  /** The api role's claims and pods for its scheduler, which is built only with them. */
   cluster?: PoolCluster
-  apiUp?: () => Promise<boolean>
 }
 
 export interface MeetingServiceApp {
@@ -125,7 +124,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
   let tools: MeetingTools | undefined
   let live: LiveTranscriber | undefined
   let finalizer: Finalizer | undefined
-  // Each process holds its own credential: a key is never passed between processes (§7.2).
+  // The live and final passes each hold their own credential: a key is never passed between holders (§7.2).
   const transcription = (): Transcription | undefined =>
     deps.transcription === undefined
       ? transcriptionFromConfig(config, container.clock, log)
@@ -185,10 +184,9 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
   }
   let scheduler: Scheduler | undefined
   let retention: Retention | undefined
-  if (config.role === 'scheduler') {
-    if (!deps.cluster) throw new Error('the scheduler role needs its cluster')
+  // The api replicas run the scheduler too; only the one holding the Lease drives it (§4.2).
+  if (config.role === 'api' && deps.cluster) {
     if (deps.objectStore) {
-      recordings = new Recordings(deps.prisma, deps.objectStore, container.clock)
       retention = new Retention({
         prisma: deps.prisma,
         clock: container.clock,
@@ -228,7 +226,6 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
       ...(finalizer ? { finalizer } : {}),
       ...(retention ? { retention } : {}),
       events,
-      apiUp: deps.apiUp ?? (async () => true),
       log
     })
   }
