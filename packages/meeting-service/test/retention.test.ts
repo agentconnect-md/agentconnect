@@ -116,7 +116,8 @@ async function endedMeeting() {
       objectKey: `${prefix}audio-1.ogg`,
       contentType: 'audio/ogg',
       bytes: 4,
-      state: 'ready'
+      state: 'ready',
+      parts: [3]
     }
   })
   await store.put(`${prefix}audio-1.ogg`, Buffer.from('OggS'), 'audio/ogg')
@@ -187,6 +188,16 @@ describe('retention (§10.4)', () => {
     expect(await prisma.meetingUsage.findUnique({ where: { meetingId: meeting.id } })).toBeNull()
   })
 
+  it('deletes only the keys its rows name, leaving an unrecorded part to the bucket backstop', async () => {
+    const { meeting, prefix } = await endedMeeting()
+    const orphan = `${prefix}parts/audio-1/00009`
+    await store.put(orphan, Buffer.from('lost'), 'application/octet-stream')
+    advance(7 * DAY)
+    await scheduler.housekeep()
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).purgedAt).not.toBeNull()
+    expect([...store.objects.keys()]).toEqual([orphan])
+  })
+
   it('leaves a live meeting and one not yet expired alone, and purges nothing while not leading', async () => {
     const live = await join('xyz-abcd-efg')
     await inCall(live.id)
@@ -246,7 +257,7 @@ describe('retention (§10.4)', () => {
           expiresAt: clock.now()
         }
       })
-    store.list = async () => {
+    store.delete = async () => {
       throw new Error('access denied')
     }
     const { meeting } = await endedMeeting()

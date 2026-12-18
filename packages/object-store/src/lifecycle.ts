@@ -170,13 +170,23 @@ export interface PrefixExpiration {
   shortestDays: number | undefined
 }
 
-/** How a bucket's GetBucketLifecycleConfiguration XML expires untagged objects under `prefix`; tag-filtered rules never reach them. */
-export function evaluatePrefixExpiration(xml: string, prefix: string): PrefixExpiration {
+export interface ObjectTag {
+  key: string
+  value: string
+}
+
+/** How a bucket's GetBucketLifecycleConfiguration XML expires objects under `prefix` that carry `tags`; a rule reaches them only when they hold every tag it filters on. */
+export function evaluatePrefixExpiration(
+  xml: string,
+  prefix: string,
+  tags: readonly ObjectTag[] = []
+): PrefixExpiration {
   const result: PrefixExpiration = { days: undefined, shortestDays: undefined }
   const min = (a: number | undefined, b: number) => Math.min(a ?? b, b)
+  const carried = (tag: ObjectTag) => tags.some((own) => own.key === tag.key && own.value === tag.value)
   for (const block of elements(xml, 'Rule').slice(0, MAX_RULES)) {
     const rule = parseRule(block)
-    if (!rule.enabled || rule.days === undefined || rule.tags.length > 0) continue
+    if (!rule.enabled || rule.days === undefined || !rule.tags.every(carried)) continue
     if (!prefix.startsWith(rule.prefix) && !rule.prefix.startsWith(prefix)) continue
     result.shortestDays = min(result.shortestDays, rule.days)
     if (prefix.startsWith(rule.prefix) && !rule.sizeFiltered) result.days = min(result.days, rule.days)

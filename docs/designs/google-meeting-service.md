@@ -280,7 +280,8 @@ the IdP reads from the API (§4.3).
 | `MEETING_S3_BUCKET`                | required                    | The bucket.                                                                                                                       |
 | `MEETING_S3_PREFIX`                | `meetings/`                 | The service's prefix in it.                                                                                                       |
 | `MEETING_S3_REGION`                | `us-east-1`                 | The signing region.                                                                                                               |
-| `MEETING_S3_CREDENTIALS_FILE`      | required                    | An access key of the service's own, limited to its prefix.                                                                        |
+| `MEETING_S3_TAGGING`               | unset                       | `key=value` pairs put on every object written, so a shared bucket's tag-filtered rule is the backstop (§10.4); test only.         |
+| `MEETING_S3_CREDENTIALS_FILE`      | required                    | An access key of the service's own, limited to its prefix: put, get and delete, and reading the bucket's lifecycle; never list.   |
 | `MEETING_RETENTION_DAYS`           | `7`                         | Recordings and transcripts are deleted this long after the meeting ends (§7.3).                                                   |
 | `MEETING_AUDIT_RETENTION_DAYS`     | `365`                       | Signature audit rows are deleted after this.                                                                                      |
 | `MEETING_DOWNLOAD_KEY_FILE`        | required                    | The key that signs download URLs (§9.6).                                                                                          |
@@ -1448,6 +1449,21 @@ All run in the scheduler's leader.
 | Outbox            | 1 hour     | Deletes delivered rows after a day, and marks undelivered ones dropped after `MEETING_OUTBOX_MAX_AGE_SEC`.                                       |
 | Open uploads      | 10 minutes | Completes, with the parts it has, a multipart upload whose attempt ended, or aborts one with no part.                                            |
 | History and usage | 1 day      | Deletes state history of meetings purged 90 days ago, and those meeting rows. Usage rows are kept a year.                                        |
+
+Retention deletes the keys the meeting's rows name: each `recording_file` object, each part an
+audio file was sent in, and `transcript.json`, 16 at a time so a long recording's hundreds of
+parts fit the purge's transaction. It never lists, so the object-store key needs no
+`s3:ListBucket`. An object a failed write left unrecorded, such as a part whose row update did not
+land, is left to the bucket's lifecycle rule.
+
+**Tagged objects, test only.** On a shared bucket whose rules expire only tagged objects, such as
+the Source Cache bucket's `ac-cache` rules, `MEETING_S3_TAGGING` (for example
+`ac-cache=unreferenced`) tags every object the service writes, and the lifecycle check then
+accepts a matching tag rule of `MEETING_RETENTION_DAYS` alone. Such a rule counts from each
+object's creation, and an audio file is written when its browser start ends, so for a meeting
+whose browser was restarted (§5.5) an earlier part can expire up to the time between that start's
+end and the meeting's end before the meeting's retention ends. That is a known limitation of the
+test deployment; production gives the prefix an untagged rule of retention plus one day.
 
 ## 11. The meeting state machine
 

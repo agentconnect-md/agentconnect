@@ -26,6 +26,7 @@
 {{- $idpUrl := include "agentconnect.meetingIdpUrl" . }}
 {{- $secretDir := "/var/run/meeting-service/secrets" }}
 {{- $s3Env := dict "MEETING_S3_ENDPOINT" $s3Endpoint "MEETING_S3_BUCKET" $s3Bucket "MEETING_S3_PREFIX" $ms.s3.prefix "MEETING_S3_REGION" $ms.s3.region "MEETING_S3_CREDENTIALS_FILE" (printf "%s/s3-credentials.json" $secretDir) }}
+{{- with $ms.s3.tagging }}{{ $_ := set $s3Env "MEETING_S3_TAGGING" . }}{{ end }}
 {{- if $ownNamespace }}
 # Meeting pods' own namespace, with the agents namespace's restricted level and nothing-in, nothing-out floor.
 apiVersion: v1

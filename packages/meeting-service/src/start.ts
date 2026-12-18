@@ -33,7 +33,8 @@ function objectStore(config: MeetingServiceConfig) {
     bucket: config.MEETING_S3_BUCKET!,
     region: config.MEETING_S3_REGION,
     prefix: config.MEETING_S3_PREFIX,
-    credentialsFile: config.MEETING_S3_CREDENTIALS_FILE!
+    credentialsFile: config.MEETING_S3_CREDENTIALS_FILE!,
+    ...(config.MEETING_S3_TAGGING ? { tagging: config.MEETING_S3_TAGGING } : {})
   })
 }
 

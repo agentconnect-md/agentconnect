@@ -32,6 +32,27 @@ export class Recordings {
     return `${encodeURIComponent(orgId)}/${meetingId}/`
   }
 
+  /** One part the runner sent of an audio file, before the parts are joined. */
+  static partKey(prefix: string, part: number, n: number): string {
+    return `${prefix}parts/audio-${part}/${pad(n)}`
+  }
+
+  /** Every key a meeting's rows say it wrote: each file, each part an audio file was sent in, and the transcript. */
+  static objectKeys(
+    orgId: string,
+    meetingId: string,
+    files: ReadonlyArray<{ kind: string; part: number; objectKey: string; parts: unknown }>
+  ): string[] {
+    const prefix = Recordings.meetingPrefix(orgId, meetingId)
+    const keys = new Set([`${prefix}transcript.json`])
+    for (const file of files) {
+      keys.add(file.objectKey)
+      if (file.kind !== 'audio' || !Array.isArray(file.parts)) continue
+      for (const n of file.parts) if (Number.isInteger(n)) keys.add(Recordings.partKey(prefix, file.part, n as number))
+    }
+    return [...keys]
+  }
+
   private async attemptOf(attemptId: string, identity: RunnerIdentity) {
     const attempt = await this.prisma.meetingAttempt.findUnique({
       where: { id: attemptId },
@@ -65,7 +86,7 @@ export class Recordings {
       update: {}
     })
     if (file.state !== 'uploading') throw new UploadError(409, 'already complete')
-    await this.store.put(`${prefix}parts/audio-${attempt.part}/${pad(n)}`, body, 'application/octet-stream')
+    await this.store.put(Recordings.partKey(prefix, attempt.part, n), body, 'application/octet-stream')
     await this.prisma.$executeRaw`
       UPDATE recording_file
       SET parts = (SELECT coalesce(jsonb_agg(DISTINCT p ORDER BY p), '[]'::jsonb) FROM jsonb_array_elements(parts || to_jsonb(${n}::int)) p)
@@ -95,7 +116,7 @@ export class Recordings {
     if (!file || file.state !== 'uploading') return
     const have = (file.parts as number[]).filter((n) => Number.isInteger(n)).sort((a, b) => a - b)
     const prefix = Recordings.meetingPrefix(file.meeting.orgId, file.meetingId)
-    const sources = have.map((n) => `${prefix}parts/audio-${file.part}/${pad(n)}`)
+    const sources = have.map((n) => Recordings.partKey(prefix, file.part, n))
     if (sources.length === 0) {
       await this.prisma.recordingFile.update({
         where: { id: file.id },

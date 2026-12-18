@@ -8,6 +8,7 @@ import {
   sha256Hex,
   signHeaders
 } from '@agentconnect.md/object-store'
+import type { ObjectTag } from '@agentconnect.md/object-store'
 import { z } from 'zod'
 
 const REQUEST_TIMEOUT_MS = 60_000
@@ -30,8 +31,6 @@ export interface ObjectStore {
   delete(key: string): Promise<void>
   /** Concatenates small objects into one, in order, through a multipart upload; S3 needs every part but the last at 5 MiB. */
   concat(target: string, sources: readonly string[], contentType: string): Promise<number>
-  /** Every key under `prefix`, relative to the service's prefix as the other methods take them. */
-  list(prefix: string): Promise<string[]>
   /** The bucket's lifecycle configuration XML, or null when it has none (§10.4). */
   bucketLifecycle(): Promise<string | null>
 }
@@ -44,6 +43,8 @@ export interface ObjectStoreOptions {
   forcePathStyle?: boolean
   /** A JSON file `{ accessKeyId, secretAccessKey }`, re-read every minute so a rotated Secret is picked up. */
   credentialsFile: string
+  /** MEETING_S3_TAGGING, sent as `x-amz-tagging` on every object written. */
+  tagging?: string
   fetch?: typeof fetch
   readFile?: (path: string) => string
   /** A request's timeout, and for a GET the longest pause in its body; 60 seconds unless a test shortens it. */
@@ -54,13 +55,14 @@ const MIN_PART = 5 * 1024 * 1024
 /** A lifecycle configuration holds at most 1,000 rules; anything larger is not read. */
 const LIFECYCLE_MAX_CHARS = 256 * 1024
 
-const unescapeXml = (value: string): string =>
-  value
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
+/** The tags a MEETING_S3_TAGGING value puts on each object. */
+export function taggingTags(tagging: string | undefined): ObjectTag[] {
+  if (!tagging) return []
+  return tagging.split('&').map((pair) => {
+    const [key, value = ''] = pair.split('=')
+    return { key: key!, value }
+  })
+}
 
 export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
   const doFetch = opts.fetch ?? fetch
@@ -80,7 +82,7 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
   }
   const send = async (input: {
     method: 'GET' | 'PUT' | 'POST' | 'DELETE'
-    /** null for a request on the bucket itself, such as a listing. */
+    /** null for a request on the bucket itself, such as its lifecycle. */
     key: string | null
     query?: Record<string, string>
     headers?: Record<string, string>
@@ -114,6 +116,8 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
       signal: input.signal ?? AbortSignal.timeout(timeoutMs)
     })
   }
+  const tagged = (headers: Record<string, string>) =>
+    opts.tagging ? { ...headers, 'x-amz-tagging': opts.tagging } : headers
   const ok = async (res: Response, operation: string, accept: number[] = [200]): Promise<Response> => {
     if (!accept.includes(res.status)) {
       await res.body?.cancel().catch(() => undefined)
@@ -124,7 +128,7 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
   const store: ObjectStore = {
     async put(key, body, contentType) {
       await (
-        await ok(await send({ method: 'PUT', key, headers: { 'content-type': contentType }, body }), 'PUT')
+        await ok(await send({ method: 'PUT', key, headers: tagged({ 'content-type': contentType }), body }), 'PUT')
       ).arrayBuffer()
     },
     async get(key, range) {
@@ -167,29 +171,6 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
     async delete(key) {
       await (await ok(await send({ method: 'DELETE', key }), 'DELETE', [200, 204, 404])).arrayBuffer()
     },
-    async list(prefix) {
-      if (prefix.includes('..') || prefix.startsWith('/')) throw new Error('bad object prefix')
-      const keys: string[] = []
-      let token: string | undefined
-      do {
-        const query: Record<string, string> = { 'list-type': '2', prefix: `${opts.prefix}${prefix}` }
-        if (token) query['continuation-token'] = token
-        const xml = await (await ok(await send({ method: 'GET', key: null, query }), 'list')).text()
-        // A page cut short or malformed is an error, never an empty listing, so retention tries again.
-        const state = /<IsTruncated>(true|false)<\/IsTruncated>/.exec(xml)?.[1]
-        if (!state || !/<\/ListBucketResult>\s*$/.test(xml)) throw new ObjectStoreError(200, 'list')
-        for (const match of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
-          const key = unescapeXml(match[1]!)
-          if (key.startsWith(opts.prefix)) keys.push(key.slice(opts.prefix.length))
-        }
-        const truncated = state === 'true'
-        token = truncated
-          ? unescapeXml(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1] ?? '')
-          : ''
-        if (truncated && !token) throw new ObjectStoreError(200, 'list')
-      } while (token)
-      return keys
-    },
     async bucketLifecycle() {
       const res = await send({ method: 'GET', key: null, query: { lifecycle: '' } })
       if (res.status === 404) {
@@ -203,7 +184,12 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
     },
     async concat(target, sources, contentType) {
       const created = await ok(
-        await send({ method: 'POST', key: target, query: { uploads: '' }, headers: { 'content-type': contentType } }),
+        await send({
+          method: 'POST',
+          key: target,
+          query: { uploads: '' },
+          headers: tagged({ 'content-type': contentType })
+        }),
         'multipart start'
       )
       const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(await created.text())?.[1]
@@ -269,9 +255,6 @@ export function memoryObjectStore(): ObjectStore & { objects: Map<string, Buffer
   return {
     objects,
     lifecycle: null,
-    async list(prefix) {
-      return [...objects.keys()].filter((key) => key.startsWith(prefix)).sort()
-    },
     async bucketLifecycle() {
       if (this.lifecycle instanceof Error) throw this.lifecycle
       return this.lifecycle

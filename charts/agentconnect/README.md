@@ -627,10 +627,16 @@ daemons' session tokens with it and hands them the service's public origin. The 
 the Control Plane's event route with its projected token, or with the shared secret under
 `meetingService.controlPlane.tokenSecretKey` of the same Secret when that is set.
 
-The object-store key must list and delete under the service's prefix (`meetings/` by default) and
-read the bucket's lifecycle configuration. Give the bucket a rule that expires that prefix after
+The object-store key must put, get and delete under the service's prefix (`meetings/` by default)
+and read the bucket's lifecycle configuration; it never lists, since retention deletes the keys
+the service's own rows name. Give the bucket a rule that expires that prefix after
 `MEETING_RETENTION_DAYS` plus one day (8 by default), as a backstop for the scheduler's retention
-job; the scheduler logs `bucket-lifecycle-problem` at start when the rule is missing or wrong.
+job and for any object a failed write left unrecorded; the scheduler logs
+`bucket-lifecycle-problem` at start when the rule is missing or wrong. On a shared bucket whose
+rules filter on a tag, `meetingService.s3.tagging` (for example `ac-cache=unreferenced`) tags
+every object the service writes so such a rule reaches them; the check then accepts a rule of
+`MEETING_RETENTION_DAYS` alone, which can expire an earlier browser start's audio before the
+meeting's retention ends, so use it only on test.
 
 | Value                                   | Default              | Meaning                                                |
 | --------------------------------------- | -------------------- | ------------------------------------------------------ |
