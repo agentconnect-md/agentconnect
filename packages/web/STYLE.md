@@ -187,6 +187,13 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       `DialogHeader`; the host's is a different function.
     - Only `components/ui` imports `@radix-ui/*`, and `components/ui` imports
       nothing from `components/console`.
+    - `Dialog` and `EscapeLayer` are Radix layers. They share one stack with
+      every menu, flyout and popover, so whichever opened last takes Escape,
+      whatever kind it is. Do not listen for Escape on `window` or `document`
+      to get ahead of that stack.
+    - A control inside a dialog that uses Escape itself, such as a suggestion
+      list or an inline edit, calls `preventDefault()` in its own `keydown`.
+      The dialog decides only after the key has bubbled up, so it stays open.
     - A test sends Escape as a bubbling `keydown` from the focused element.
 
     A few layers are hand-written on purpose and are not patterns to copy: the
@@ -316,9 +323,6 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       at its first control, and a `group` keeps what its own list focused.
     - Size it with `width`, `matchTriggerWidth` and `maxHeight`. Radix measures
       the height, so there is no estimate to pass.
-    - A layer drawn by hand that listens for Escape before Radix does, such as
-      the decision chain sheet, steps aside while
-      `[data-radix-popper-content-wrapper]` is open inside it.
 
 28. **Details on hover are `useHoverCard`.** `components/ui/HoverCard.tsx`
     keeps the dwell before opening and, for an `interactive` card, the grace

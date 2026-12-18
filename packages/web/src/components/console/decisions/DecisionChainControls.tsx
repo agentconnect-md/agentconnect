@@ -1,11 +1,12 @@
 'use client'
 
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { OverlayRoot } from '@/components/ui/Dialog'
+import { EscapeLayer } from '@/components/ui/Scrim'
 import type { DecisionDefinition } from '@agentconnect.md/protocol/decision'
 import { DecisionChip } from './DecisionChip'
 import { DecisionHoverRows } from './DecisionPicker'
@@ -88,18 +89,6 @@ export function DecisionChainSheet({
   }, [top])
   // Declared after the inert effect, so on close the opener is focusable again before it takes focus back.
   useLayoutEffect(() => () => void (opener?.isConnected && opener.focus()), [opener])
-  useEffect(() => {
-    if (!top) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      // An open menu or popover inside the sheet is the top layer; it closes itself.
-      if (scrim.current?.querySelector('[data-radix-popper-content-wrapper]')) return
-      event.stopImmediatePropagation()
-      onCancel()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [top, onCancel])
   return createPortal(
     <div
       ref={(node) => {
@@ -109,6 +98,8 @@ export function DecisionChainSheet({
       className="scrim bg-[rgba(17,22,29,0.28)]"
       onClick={onCancel}
     >
+      {/* Joins the layer stack when on top, above the dialog it covers and below the flyouts it hosts. */}
+      {top && <EscapeLayer onEscape={onCancel} />}
       <div
         ref={dialog}
         role="dialog"

@@ -17,8 +17,8 @@ function render(ui: React.ReactNode) {
 }
 
 function press(init: KeyboardEventInit = {}) {
-  const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, ...init })
-  act(() => void window.dispatchEvent(event))
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init })
+  act(() => void document.body.dispatchEvent(event))
   return event
 }
 
@@ -80,9 +80,9 @@ describe('Scrim', () => {
   it('leaves Escape to an inner menu that claimed it, and to IME composition', () => {
     const onEscape = vi.fn()
     render(<Scrim onEscape={onEscape}>dialog</Scrim>)
-    const claimed = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    const claimed = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     claimed.preventDefault()
-    act(() => void window.dispatchEvent(claimed))
+    act(() => void document.body.dispatchEvent(claimed))
     press({ isComposing: true })
     expect(onEscape).not.toHaveBeenCalled()
     press()
