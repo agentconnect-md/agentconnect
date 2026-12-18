@@ -26,7 +26,6 @@ export function DropdownMenu({
   align = 'end',
   side = 'bottom',
   sideOffset = 4,
-  modal = true,
   onCloseAutoFocus,
   onEscapeKeyDown,
   onKeyDown
@@ -41,8 +40,6 @@ export function DropdownMenu({
   align?: ContentProps['align']
   side?: ContentProps['side']
   sideOffset?: number
-  /** A modal menu blocks the page under it until it closes, as the old click-catching backdrop did. */
-  modal?: boolean
   onCloseAutoFocus?: ContentProps['onCloseAutoFocus']
   /** Call `event.preventDefault()` to keep the menu open, as a search box with a query does to clear it first. */
   onEscapeKeyDown?: ContentProps['onEscapeKeyDown']
@@ -58,7 +55,8 @@ export function DropdownMenu({
   // Radix opens on a mouse pointerdown; a touch, a pen, a script or a screen reader only sends a click.
   const pointer = useRef<string | null>(null)
   return (
-    <Primitive.Root open={isOpen} onOpenChange={setOpen} modal={modal}>
+    // Not modal: a modal menu closes on the touch's pointerdown and lets that touch's click land on what was under it.
+    <Primitive.Root open={isOpen} onOpenChange={setOpen} modal={false}>
       <Primitive.Trigger
         asChild
         onPointerDown={(event) => {
@@ -74,35 +72,58 @@ export function DropdownMenu({
         {trigger}
       </Primitive.Trigger>
       <Primitive.Portal container={container}>
-        <Primitive.Content
-          aria-label={ariaLabel}
-          // Radix names the menu by its trigger; a name of its own replaces that rather than losing to it.
-          {...(ariaLabel ? { 'aria-labelledby': undefined } : {})}
-          // `static` undoes `.dmenu`'s own absolute placement; Radix's wrapper places the menu.
-          className={`${className} static`}
-          align={align}
-          side={side}
-          sideOffset={sideOffset}
-          collisionPadding={8}
-          onCloseAutoFocus={(event) => {
-            onCloseAutoFocus?.(event)
-            // An item that opened a dialog has handed focus on; only a menu that left it on `body` takes it back.
-            const held = document.activeElement
-            if (held && held !== document.body) event.preventDefault()
-          }}
-          onEscapeKeyDown={(event) => {
-            // An IME uses Escape to cancel a composition, not to close the menu.
-            if (isImeKey(event)) return event.preventDefault()
-            onEscapeKeyDown?.(event)
-          }}
-          onKeyDown={onKeyDown}
-          // React carries a portal's clicks to the trigger's ancestors, such as a clickable card; a menu keeps its own.
-          onClick={(event) => event.stopPropagation()}
-        >
-          {children}
-        </Primitive.Content>
+        {/* The portal takes one child; `contents` keeps this wrapper out of the layout. */}
+        <div className="contents">
+          <MenuBackdrop onClose={() => setOpen(false)} />
+          <Primitive.Content
+            aria-label={ariaLabel}
+            // Radix names the menu by its trigger; a name of its own replaces that rather than losing to it.
+            {...(ariaLabel ? { 'aria-labelledby': undefined } : {})}
+            // `static` undoes `.dmenu`'s own absolute placement; Radix's wrapper places the menu.
+            className={`${className} static !z-[1100]`}
+            align={align}
+            side={side}
+            sideOffset={sideOffset}
+            collisionPadding={8}
+            onCloseAutoFocus={(event) => {
+              onCloseAutoFocus?.(event)
+              // An item that opened a dialog has handed focus on; only a menu that left it on `body` takes it back.
+              const held = document.activeElement
+              if (held && held !== document.body) event.preventDefault()
+            }}
+            onEscapeKeyDown={(event) => {
+              // An IME uses Escape to cancel a composition, not to close the menu.
+              if (isImeKey(event)) return event.preventDefault()
+              onEscapeKeyDown?.(event)
+            }}
+            onKeyDown={onKeyDown}
+            // A press on the backdrop closes the menu from its click: closing on the pointerdown would drop the backdrop first.
+            onPointerDownOutside={(event) => {
+              if ((event.target as Element | null)?.closest?.('[data-menu-backdrop]')) event.preventDefault()
+            }}
+            // React carries a portal's clicks to the trigger's ancestors, such as a clickable card; a menu keeps its own.
+            onClick={(event) => event.stopPropagation()}
+          >
+            {children}
+          </Primitive.Content>
+        </div>
       </Primitive.Portal>
     </Primitive.Root>
+  )
+}
+
+/** Takes the press that closes a menu, so nothing under it fires, as a touch's click otherwise would. */
+function MenuBackdrop({ onClose }: { onClose: () => void }) {
+  return (
+    <span
+      data-menu-backdrop=""
+      aria-hidden="true"
+      className="pointer-events-auto fixed inset-0 z-[1090]"
+      onClick={(event) => {
+        event.stopPropagation()
+        onClose()
+      }}
+    />
   )
 }
 
@@ -193,7 +214,7 @@ export function MenuSub({
         <Primitive.SubContent
           aria-label={ariaLabel}
           {...(ariaLabel ? { 'aria-labelledby': undefined } : {})}
-          className={`${contentClassName} static`}
+          className={`${contentClassName} static !z-[1100]`}
           sideOffset={4}
           collisionPadding={8}
           onClick={(event) => event.stopPropagation()}

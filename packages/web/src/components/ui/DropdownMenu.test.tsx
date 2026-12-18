@@ -185,3 +185,22 @@ describe('DropdownMenu opening a dialog', () => {
     expect(document.activeElement).toBe(trigger())
   })
 })
+
+describe('DropdownMenu backdrop', () => {
+  it('takes the press that closes it, so a touch outside reaches nothing under it', () => {
+    const behind = vi.fn()
+    render(
+      <div onClick={behind}>
+        <Actions onRename={() => {}} onDelete={() => {}} />
+      </div>
+    )
+    click(trigger())
+    behind.mockClear()
+    const backdrop = document.querySelector<HTMLElement>('[data-menu-backdrop]')!
+    // A fixed layer over the page, under the menu.
+    expect(backdrop.className).toContain('fixed inset-0')
+    click(backdrop)
+    expect(menu()).toBeNull()
+    expect(behind).not.toHaveBeenCalled()
+  })
+})

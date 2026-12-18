@@ -278,6 +278,9 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       `onEscapeKeyDown`.
     - Style with `className`, `.dmenu` and `.dmi` by default. Place with `side`,
       `align` and `sideOffset`, never with `absolute`, `top-*` or `right-*`.
+    - It is not modal, and its own backdrop takes the press that closes it,
+      from the click rather than the pointerdown: a touch outside would
+      otherwise land its click on the control under the finger.
     - Do not write a click-catching backdrop, an outside-click listener, a
       `keydown` handler for the arrows or Escape, or `role="menu"` by hand.
     - Escape and focus while a menu is open: the menu takes Escape first and
