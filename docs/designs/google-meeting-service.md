@@ -522,11 +522,13 @@ record continues.
 
 - **In place.** When Chrome or the recorder exits, the runner tells the service, deletes the
   slot's profile, asks for a new sign-in ticket for the same account, signs in again and opens
-  the same meeting. The service opens a new attempt of the same meeting. While this runs,
+  the same meeting. A meeting joined anonymously follows its stored `join_mode`, not the
+  agent's setting now: it rejoins as a guest, with no ticket and no account, so an exhausted
+  pool or a changed setting does not stop it, and the host must admit it again. The service opens a new attempt of the same meeting. While this runs,
   `getMeeting` reports `rejoining`.
 - **Elsewhere.** When the cluster confirms that the slot's container or its pod is gone (§5.3),
   the service places a new attempt on another slot, with the same account when it is still
-  healthy. A runner that is only silent is never replaced.
+  healthy, or as a guest again for an anonymous meeting. A runner that is only silent is never replaced.
 - **At most `MEETING_REJOIN_MAX` restarts** (3), each within `MEETING_JOIN_TIMEOUT_SEC` plus the
   waiting-room timeout. After that, or when no slot or account is free, the meeting fails as
   `browser_crashed` or `pod_lost`, and what exists is finalized (§11). If the meeting has ended
@@ -578,7 +580,10 @@ account. No password is involved. §12.3 has the sequence and §9.5 the endpoint
 - **An agent set to join anonymously** (§14) takes no account: its browser joins as a guest
   named "AgentConnect Notetaker", the host admits it, and it posts the same chat line. Two
   organizations may each have an anonymous bot in one meeting. A guest refused before the
-  name screen fails as `refused` and is not retried with an account.
+  name screen fails as `refused`; it is not retried, as a guest or with an account. An
+  anonymous join takes no account, so the account cap above does not bound it; the pool is
+  its only limit. **Not proven:** whether guest joins from a node's egress make Google refuse
+  that egress's signed-in joins too. Milestone 1 measures it.
 - **What a bot account can do.** Its organizational unit has every Google service but Meet
   turned off, so a browser taken over by a page holds a session that reaches no mail or files.
   The session is still shared by up to 20 meetings of several organizations: a taken-over
@@ -806,6 +811,10 @@ anonymous guest's page did not show. The new reader:
   lookup that failed (§2).
 - **Not proven:** the panel read and Meet's removal on a signed-in bot's live page. Milestone 1
   covers both.
+- **A guest.** An anonymous bot's page did not show the count in the first build, and Meet's
+  "still there" prompt is described for signed-in users. For a guest only the rules that do not
+  read the page are sure: the 10-minute silence rule, the 4-hour cap, `leaveMeeting` and the
+  end or removal the page shows. A panel it cannot read is "unknown", as above.
 
 ## 8. What the agent sees
 
@@ -936,7 +945,7 @@ digest of the key (`meetingTokenKeyId`), so both sides agree on it with no secon
 | `usr` | string          | `join` only: the requester.                                                           |
 | `agn` | string          | `join` only: the agent's display name, for the chat prefix and the `mentioned` match. |
 | `rte` | string          | `join` only: the routing ticket below.                                                |
-| `jm`  | string          | `join` only: how the bot joins, `account` or `anonymous` (§14).                       |
+| `jm`  | string          | `join` only: `account` or `anonymous` (§14); absent reads as `account`.               |
 
 The daemon gets it with a new request on the daemon wire, behind `meeting-service-v1`:
 
@@ -1821,6 +1830,13 @@ without the email integration has no such entry.
   started a join can get them (§3.2); a meeting in progress is not stopped by removing the
   integration; and use must follow Meet's terms. The confirmation is recorded on the agent's
   integration row. The Control Plane refuses an add without it.
+- **Who consents.** Whoever may edit the agent confirms the notice for it. An organization owner
+  no longer confirms anything and has no organization-wide off; the organization's Integrations
+  page does not list the agents that have it. The add is an ordinary agent edit: an API key or a
+  delegated call acts for its member, and the confirmation is recorded as theirs. The record
+  goes with the integration: removing it deletes the row, and adding it again asks again.
+- **In the dialog's terms** it is a core section, like Webhook and API: no bot, no hook and no
+  platform module ([integration-plugin-architecture.md](integration-plugin-architecture.md) §2).
 - **How the bot joins**, a setting of the integration, chosen in the add flow and changed in
   its settings. It applies to every join by that agent: a tool call, a calendar invite (§13) and
   a quick join.
@@ -1829,15 +1845,19 @@ without the email integration has no such entry.
   - **Anonymous**: the bot joins as a guest named "AgentConnect Notetaker" without signing in,
     takes no account from the pool, and the host has to admit it. It carries the risk the first
     build found (§2): a guest join from one egress may be refused, and then the join fails.
-  - **The user's own Google account** is not built. The console does not offer it, and the
-    setting's values leave room for it.
+  - **The user's own Google account** is not built. The console shows it as coming later, and
+    the setting's values leave room for it. It needs a design of its own: it would put a
+    person's Google session in a shared pod, where the organizational-unit bound of §6 does not
+    hold.
 - **Quick join.** The integration's settings have a field for a Google Meet link. It accepts
   only a `meet.google.com` meeting link. Submitting it starts a new conversation with the agent
   in the console, started by the person who submitted the link, and sends the agent a request
   to join that meeting. That person is therefore the requester for every rule that names one
   (§3.2, §8.3), the join is the agent's own `joinMeeting` in that conversation, and the
-  conversation then carries the meeting's events and the summary as for any join. The settings
-  link to the conversation it started.
+  conversation then carries the meeting's events and the summary as for any join. It is the
+  console's own chat send: no Control Plane route takes the link, so it stays on the data plane.
+  The settings link to the conversation it started for as long as the page is open; the link is
+  not stored.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is and that it records and transcribes.
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting
@@ -1848,7 +1868,9 @@ without the email integration has no such entry.
 - **Two limits.** A full pool answers `busy`, and a suspended organization's join is refused
   by the Control Plane (§9.1). Neither is a credit check.
 - **Removing it.** Removing the integration from an agent refuses that agent's new joins:
-  `joinMeeting` is no longer offered. A meeting already in progress is not ended; it runs
+  `joinMeeting` is no longer offered. A recording can then no longer be published into an
+  artifact outside the revision limit (§7.3), so what the agent wants to keep it should publish
+  before the integration is removed. A meeting already in progress is not ended; it runs
   to its end by its own leave rules. The session that started it keeps `leaveMeeting`,
   `sendChat` and the read tools, `getMeeting`, `readTranscript` and `getRecording`, for meetings
   that already exist, so it can still stop the bot, read what was recorded and post in the call's chat (§8.1). Turning
@@ -1889,24 +1911,24 @@ Telemetry uses `@agentconnect.md/observability`, with the service's own name and
 
 **Metrics.**
 
-| Metric                                        | Labels                                   | Use                                                 |
-| --------------------------------------------- | ---------------------------------------- | --------------------------------------------------- |
-| `meeting_join_total`                          | `outcome`, `reason`, `egress`, `account` | The join success rate per egress and per account.   |
-| `meeting_join_duration_seconds`               | `stage`                                  | Sign-in, reaching the waiting room, being admitted. |
-| `meeting_sign_in_total`                       | `outcome`, `account`                     | Account health.                                     |
-| `meeting_idp_signature_total`                 | `outcome`, `refuse_reason`               | Every signature and refusal.                        |
-| `meeting_live`                                | `state`                                  | Meetings by state.                                  |
-| `meeting_pool_pods`, `meeting_pool_slots`     | `state`                                  | Pool size and occupancy.                            |
-| `meeting_busy_total`                          | `cause` (`slot`, `account`, `rotation`)  | How often the pool refuses.                         |
-| `meeting_leave_total`                         | `reason`                                 | Which rule ends meetings.                           |
-| `meeting_restart_total`                       | `cause`, `outcome`                       | Browser restarts and whether they rejoined.         |
-| `meeting_reader_total`                        | `reader`, `outcome`                      | How often the participant read is "unknown".        |
-| `meeting_runner_heartbeat_age_seconds`        | `pod`, `slot`                            |                                                     |
-| `meeting_transcribe_seconds`, `_errors_total` | `pass` (`live`, `final`), `refused`      | Including calls the gateway refused.                |
-| `meeting_chat_total`                          | `kind`, `outcome`                        |                                                     |
-| `meeting_outbox_lag_seconds`                  |                                          | The age of the oldest undelivered event.            |
-| `meeting_in_call_seconds_total`               |                                          | The meter, summed.                                  |
-| `meeting_recording_bytes`                     | `kind`                                   |                                                     |
+| Metric                                        | Labels                                                | Use                                                              |
+| --------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------- |
+| `meeting_join_total`                          | `outcome`, `reason`, `egress`, `account`, `join_mode` | The join success rate per egress, per account and per join mode. |
+| `meeting_join_duration_seconds`               | `stage`                                               | Sign-in, reaching the waiting room, being admitted.              |
+| `meeting_sign_in_total`                       | `outcome`, `account`                                  | Account health.                                                  |
+| `meeting_idp_signature_total`                 | `outcome`, `refuse_reason`                            | Every signature and refusal.                                     |
+| `meeting_live`                                | `state`                                               | Meetings by state.                                               |
+| `meeting_pool_pods`, `meeting_pool_slots`     | `state`                                               | Pool size and occupancy.                                         |
+| `meeting_busy_total`                          | `cause` (`slot`, `account`, `rotation`)               | How often the pool refuses.                                      |
+| `meeting_leave_total`                         | `reason`                                              | Which rule ends meetings.                                        |
+| `meeting_restart_total`                       | `cause`, `outcome`                                    | Browser restarts and whether they rejoined.                      |
+| `meeting_reader_total`                        | `reader`, `outcome`                                   | How often the participant read is "unknown".                     |
+| `meeting_runner_heartbeat_age_seconds`        | `pod`, `slot`                                         |                                                                  |
+| `meeting_transcribe_seconds`, `_errors_total` | `pass` (`live`, `final`), `refused`                   | Including calls the gateway refused.                             |
+| `meeting_chat_total`                          | `kind`, `outcome`                                     |                                                                  |
+| `meeting_outbox_lag_seconds`                  |                                                       | The age of the oldest undelivered event.                         |
+| `meeting_in_call_seconds_total`               |                                                       | The meter, summed.                                               |
+| `meeting_recording_bytes`                     | `kind`                                                |                                                                  |
 
 An organization is never a metric label; per-organization questions are answered from
 `meeting_usage`.
@@ -2029,22 +2051,22 @@ server's message unchanged, failing closed with no answer and allowing with no r
 Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is merged behind
 `MEETINGS_ENABLED`, which is on only on a test deployment, so no data is migrated.
 
-| Existing                                                                                             | Outcome                                                                                                                       |
-| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                       |
-| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                       |
-| Anonymous guest join and its three retries                                                           | **Kept** for an agent set to join anonymously (§14); a signed-in join never falls back to it                                  |
-| In-page audio capture; speaker names from captions                                                   | Removed                                                                                                                       |
-| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                  |
-| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | Removed; the agent writes the summary itself                                                                                  |
-| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix                                                                           |
-| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                              |
-| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record   |
-| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from the participant panel with an audio veto, silence from the audio level (§7.4)                |
-| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                   |
-| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                    |
-| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path |
-| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                |
+| Existing                                                                                             | Outcome                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                         |
+| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                         |
+| Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with one attempt and no retries; a signed-in join never falls back to it |
+| In-page audio capture; speaker names from captions                                                   | Removed                                                                                                                                         |
+| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                    |
+| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | Removed; the agent writes the summary itself                                                                                                    |
+| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix                                                                                             |
+| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                |
+| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                     |
+| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from the participant panel with an audio veto, silence from the audio level (§7.4)                                  |
+| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                     |
+| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                      |
+| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                   |
+| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                  |
 
 **Migration.** Once the new path works on a test deployment, one pull request removes the old
 path. Keeping the daemon join as a fallback would mean two join paths, two audio paths and two
@@ -2052,7 +2074,8 @@ tool sets. That pull request also updates the sibling documents that still descr
 removed: "A grant for a meeting" in [computer-use.md](computer-use.md) §3.7, the transcription
 paragraph of [decisions.md](decisions.md), the meeting source, Meeting Notes folder, attendee
 audience and recording file in [notes.md](notes.md), the `recording` role in
-[artifacts.md](artifacts.md) §10.2, which §7.3 widens, and the status of
+[artifacts.md](artifacts.md) §10.2, which §7.3 widens and the tenth revision ties to the agent's
+integration, and the status of
 [voice-meeting-participation.md](voice-meeting-participation.md).
 
 ## 20. Milestones
@@ -2063,7 +2086,8 @@ audience and recording file in [notes.md](notes.md), the `recording` role in
      refuses an assertion for an account outside the unit;
    - join and record audio, and run two browser containers in the pod at once to confirm
      their sound stays apart; claim such a pod from a warm pool in the agents namespace;
-   - join ten times in a row from one egress and see whether any is refused;
+   - join ten times in a row from one egress and see whether any is refused, then mix guest
+     joins in and see whether the signed-in ones start being refused;
    - kill the browser during a call and rejoin, and see whether the host must admit it again;
    - send a recorded mixed Chinese and English meeting of three or four people through the
      diarizing model and measure the speaker-attribution error;
@@ -2174,9 +2198,11 @@ All made by the owner.
 
 ## 22. Decided later
 
-No question is open. One thing is left for a later decision, and phase 1's service does not
-need it:
+No question is open. Two things are left for a later decision, and phase 1's service does not
+need them:
 
+- **Whether a deployment can hold anonymous joins back**, for example on a shared pool, if
+  milestone 1 finds that guest joins hurt signed-in ones (§6).
 - **How a meeting's artifact is organised:** its layout, its folder, and whether the notes and
   the recording are one artifact or two. What is fixed already is §7.3: a recording published
   into an artifact stands outside the 200 MB revision limit, and the document links to it.
