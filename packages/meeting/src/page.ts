@@ -20,6 +20,8 @@ export interface PageSnapshot {
   text: string
   controls: Control[]
   viewport: { width: number; height: number }
+  // Visible headings, whitespace collapsed.
+  headings?: string[]
 }
 
 /** The control under a point, without its box. */
@@ -98,7 +100,13 @@ export const SNAPSHOT_SCRIPT = `(() => {${HELPERS}
     if (d) controls.push({ ...d, rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
     if (controls.length >= 400) break;
   }
-  return { text: (document.body ? document.body.innerText : '').slice(0, 20000), controls, viewport: { width: innerWidth, height: innerHeight } };
+  const headings = [];
+  for (const el of document.querySelectorAll('h1, h2, [role=heading]')) {
+    const t = squash(el.innerText || el.textContent, 120);
+    if (t && el.getClientRects().length > 0 && !headings.includes(t)) headings.push(t);
+    if (headings.length >= 6) break;
+  }
+  return { text: (document.body ? document.body.innerText : '').slice(0, 20000), controls, viewport: { width: innerWidth, height: innerHeight }, headings };
 })()`
 
 export const controlAtScript = (x: number, y: number): string => `(() => {${HELPERS}

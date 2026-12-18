@@ -56,6 +56,7 @@ export interface FakeScene {
   url?: string
   unreachableUrl?: string
   title?: string
+  headings?: string[]
   // Cookies the browser holds from entering the scene on.
   cookies?: CookieSeen[]
 }
@@ -154,6 +155,7 @@ export class FakePage implements MeetPage {
     const scene = this.scene ? this.scenes[this.scene]! : {}
     return {
       text: scene.text ?? '',
+      ...(scene.headings ? { headings: scene.headings } : {}),
       controls: this.visible().map((control) => this.describe(control)),
       viewport: { width: 1920, height: 960 }
     }
