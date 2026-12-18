@@ -144,6 +144,16 @@ it('closes on Escape when focus has left the input', () => {
   expect(host.querySelector('.srpanel')).toBeNull()
 })
 
+it('closes the mobile search screen on Escape', () => {
+  const onClose = vi.fn()
+  act(() => root.render(<GlobalSearch mobile autoFocus onClose={onClose} />))
+  act(
+    () =>
+      void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  )
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
 describe('SEARCH_PAGES index', () => {
   it('contains every rail destination as a page', () => {
     const pageHrefs = SEARCH_PAGES.filter((p) => p.kind === 'page').map((p) => p.href)
