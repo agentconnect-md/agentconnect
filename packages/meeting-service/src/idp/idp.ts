@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Clock } from '../clock.js'
 import type { Db } from '../persistence/prisma.js'
-import { googleAcsUrl, googleIssuers } from './google.js'
+import { googleServiceProvider, type GoogleSsoProfile } from './google.js'
 import { autoPostPage, buildResponse } from './response.js'
 import { SamlRequestError, parseAuthnRequest, type AuthnRequest } from './saml-request.js'
 import type { SamlSigner } from './signer.js'
@@ -18,11 +18,15 @@ export interface SsoRequest {
   relayState: string | undefined
 }
 
-export type SsoAnswer = { ok: true; html: string; nonce: string } | { ok: false; reason: RefuseReason }
+/** `formAction` is the origin the page may post to, Google's ACS origin. */
+export type SsoAnswer =
+  { ok: true; html: string; nonce: string; formAction: string } | { ok: false; reason: RefuseReason }
 
 export interface IdpOptions {
   entityId: string
   assertionTtlSec: number
+  /** A per-profile SSO profile assigned to the bots; unset, each domain's legacy profile. */
+  googleProfile?: GoogleSsoProfile
 }
 
 /** Compares addresses as the socket and inet print them: an IPv4-mapped IPv6 address equals its IPv4 form. */
@@ -61,10 +65,10 @@ export class Idp {
       return this.refuse('request', req.sourceIp, ids)
     }
     const seen = { ...ids, requestId: request.id, acsUrl: request.acsUrl.slice(0, 2048) }
-    // 4. Google's fixed values for the account's domain, never the request's own.
-    const domain = ticket.account.domain
-    if (request.acsUrl !== googleAcsUrl(domain)) return this.refuse('consumer_url', req.sourceIp, seen)
-    if (!googleIssuers(domain).includes(request.issuer)) return this.refuse('issuer', req.sourceIp, seen)
+    // 4. Google's pinned values for the configured profile or the account's domain, never the request's own.
+    const sp = googleServiceProvider(ticket.account.domain, this.options.googleProfile)
+    if (request.acsUrl !== sp.acsUrl) return this.refuse('consumer_url', req.sourceIp, seen)
+    if (!sp.issuers.includes(request.issuer)) return this.refuse('issuer', req.sourceIp, seen)
     // 5. Consumed in the statement that reads it again, so a replay finds none.
     const consumed = await this.db.signInTicket.updateMany({
       where: { id: ticket.id, consumedAt: null, expiresAt: { gt: now } },
@@ -72,7 +76,7 @@ export class Idp {
     })
     if (consumed.count !== 1) return this.refuse('replay', req.sourceIp, seen)
     const { xml, assertionId } = buildResponse({
-      acsUrl: googleAcsUrl(domain),
+      acsUrl: sp.acsUrl,
       audience: request.issuer,
       inResponseTo: request.id,
       issuer: this.options.entityId,
@@ -88,7 +92,8 @@ export class Idp {
     return {
       ok: true,
       nonce,
-      html: autoPostPage({ acsUrl: googleAcsUrl(domain), samlResponse: signed, relayState: req.relayState, nonce })
+      formAction: new URL(sp.acsUrl).origin,
+      html: autoPostPage({ acsUrl: sp.acsUrl, samlResponse: signed, relayState: req.relayState, nonce })
     }
   }
 

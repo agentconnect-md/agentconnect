@@ -593,6 +593,10 @@ meetingService:
     url: ''
     # The issuer the IdP signs as; empty ⇒ its URL.
     entityId: ''
+    # A per-profile SAML SSO profile assigned to the bots' OU, its ACS URL and entity ID as the Admin console shows them; empty ⇒ each domain's legacy profile.
+    googleSsoProfile:
+      acsUrl: ''
+      entityId: ''
     resources:
       requests:
         cpu: 50m

@@ -157,6 +157,51 @@ describe('GET /saml/sso (§9.5)', () => {
   })
 })
 
+describe('GET /saml/sso with a per-profile SSO profile', () => {
+  const ACS = 'https://accounts.google.com/samlrp/C01example/acs'
+  const ENTITY = 'https://accounts.google.com/samlrp/metadata?rpid=C01example'
+
+  beforeEach(async () => {
+    await app.shutdown()
+    const profiled = loadConfig('idp', {
+      DATABASE_URL: process.env.DATABASE_URL,
+      MEETING_IDP_URL: 'https://meeting-idp.example.test',
+      MEETING_IDP_KEY_SECRET: 'meeting-idp-key',
+      MEETING_GOOGLE_SSO_ACS_URL: ACS,
+      MEETING_GOOGLE_SSO_ENTITY_ID: ENTITY
+    })
+    app = await buildApp({
+      config: profiled,
+      prisma,
+      clock: { now: () => now },
+      signer: pemSigner(key.keyPem, key.certPem)
+    })
+  })
+
+  it("signs for the profile's ACS and entity ID, posting only to that origin", async () => {
+    const res = await sso({ request: encodeAuthnRequest({ acsUrl: ACS, issuer: ENTITY }) })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-security-policy']).toContain('form-action https://accounts.google.com;')
+    expect(res.body).toContain(`action="${ACS}"`)
+    const xml = Buffer.from(/name="SAMLResponse" value="([^"]+)"/.exec(res.body)![1]!, 'base64').toString('utf8')
+    expect(xml).toContain(`Destination="${ACS}"`)
+    expect(xml).toContain(`<saml:Audience>${ENTITY}</saml:Audience>`)
+  })
+
+  it.each([
+    ['the legacy consumer URL', encodeAuthnRequest({ issuer: ENTITY }), 'consumer_url'],
+    ['the legacy issuer', encodeAuthnRequest({ acsUrl: ACS }), 'issuer'],
+    [
+      'another profile',
+      encodeAuthnRequest({ acsUrl: ACS, issuer: 'https://accounts.google.com/samlrp/metadata?rpid=C02other' }),
+      'issuer'
+    ]
+  ])('refuses %s', async (_name, request, reason) => {
+    expect((await sso({ request })).statusCode).toBe(400)
+    expect((await audits()).map((row) => row.refuseReason)).toEqual([reason])
+  })
+})
+
 describe('GET /saml/slo', () => {
   it('answers 200 and does nothing', async () => {
     expect((await app.http.inject({ method: 'GET', url: '/saml/slo' })).statusCode).toBe(200)

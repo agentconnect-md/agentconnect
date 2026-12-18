@@ -293,13 +293,15 @@ the IdP reads from the API (§4.3).
 
 **IdP only.**
 
-| Variable                    | Default           | Meaning                                                                                                                                                                                            |
-| --------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MEETING_IDP_URL`           | required          | The HTTPS origin browsers reach the IdP at; the SSO profile's sign-in URL is under it.                                                                                                             |
-| `MEETING_IDP_ENTITY_ID`     | `MEETING_IDP_URL` | The issuer the IdP signs as.                                                                                                                                                                       |
-| `MEETING_IDP_KEY_SECRET`    | required          | The name of the Secret that holds the signing key and its certificate, as `tls.key` and `tls.crt`. The IdP reads it from the API at start; the certificate is the one uploaded to the SSO profile. |
-| `MEETING_TICKET_TTL_SEC`    | `120`             | The lifetime of a sign-in ticket.                                                                                                                                                                  |
-| `MEETING_ASSERTION_TTL_SEC` | `120`             | The lifetime of an assertion.                                                                                                                                                                      |
+| Variable                       | Default           | Meaning                                                                                                                                                                                            |
+| ------------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MEETING_IDP_URL`              | required          | The HTTPS origin browsers reach the IdP at; the SSO profile's sign-in URL is under it.                                                                                                             |
+| `MEETING_IDP_ENTITY_ID`        | `MEETING_IDP_URL` | The issuer the IdP signs as.                                                                                                                                                                       |
+| `MEETING_GOOGLE_SSO_ACS_URL`   | unset             | A per-profile SAML SSO profile's ACS URL, as the Admin console shows it; set with the next, it replaces the legacy profile's values.                                                               |
+| `MEETING_GOOGLE_SSO_ENTITY_ID` | unset             | That profile's entity ID, which Google's request carries as its issuer and the assertion names as its audience.                                                                                    |
+| `MEETING_IDP_KEY_SECRET`       | required          | The name of the Secret that holds the signing key and its certificate, as `tls.key` and `tls.crt`. The IdP reads it from the API at start; the certificate is the one uploaded to the SSO profile. |
+| `MEETING_TICKET_TTL_SEC`       | `120`             | The lifetime of a sign-in ticket.                                                                                                                                                                  |
+| `MEETING_ASSERTION_TTL_SEC`    | `120`             | The lifetime of an assertion.                                                                                                                                                                      |
 
 `MEETING_IDP_URL` names a host that resolves only inside the cluster, with a certificate the
 browser trusts. Google only redirects the browser there and never calls it.
@@ -481,7 +483,8 @@ record continues.
 
 ## 6. Accounts and the SAML IdP
 
-The Workspace domain has a legacy SSO profile whose sign-in URL is our IdP. When a browser
+The Workspace domain has an SSO profile whose sign-in URL is our IdP: its legacy profile, or a
+per-profile SAML profile when the organization's legacy profile is already taken. When a browser
 starts, the service gives it a one-time sign-in ticket as a cookie. The browser signs in to
 Google, Google redirects it to the IdP with a `SAMLRequest`, the IdP answers with a signed
 `SAMLResponse` that posts itself back to Google, and the browser is signed in as the bot
@@ -536,8 +539,10 @@ Whoever holds it can sign in as any user the SSO profile covers.
      browser start, and created by the service when it assigns the account.
    - The signed email comes from the account record the ticket names, never from the request.
    - The assertion consumer URL and the issuer must be Google's fixed values for the account's
-     domain. A value taken from the request would let a caller aim a signed assertion elsewhere,
-     so it is pinned.
+     domain, or the configured per-profile profile's own (`MEETING_GOOGLE_SSO_ACS_URL`,
+     `MEETING_GOOGLE_SSO_ENTITY_ID`, copied from the Admin console and refused unless on
+     `accounts.google.com`). A value taken from the request would let a caller aim a signed
+     assertion elsewhere, so it is pinned.
    - An assertion is valid for two minutes, and every signature and every refusal writes an
      audit row (§10.1).
 4. **On Google's side, the rule is the organizational unit.** The bot domain also holds an
@@ -1113,7 +1118,8 @@ On `meeting-idp`, reachable from meeting pods only.
 3. `SAMLRequest` inflates and parses as a SAML 2.0 `AuthnRequest`, with no DOCTYPE and no
    external entity.
 4. Its `AssertionConsumerServiceURL` and `Issuer` equal Google's fixed values for the domain of
-   the ticket's account.
+   the ticket's account, or, with a per-profile profile configured, that profile's ACS URL and
+   entity ID. The page's `form-action` is that ACS URL's origin.
 5. The ticket is marked consumed in the same statement that reads it, so a replay finds none.
 
 It then answers 200 with an HTML page that posts itself to that consumer URL, carrying

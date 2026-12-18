@@ -43,4 +43,26 @@ describe('loadConfig', () => {
       loadConfig('cli', { DATABASE_URL: 'postgresql://x', MEETING_KEY_SERVER_URL: 'http://keys.example.test' })
     ).toThrow(/KEY_SERVER_TOKEN_FILE/)
   })
+
+  it('takes a per-profile Google SSO profile verbatim, both values or neither, and only on accounts.google.com', () => {
+    const acs = 'https://accounts.google.com/samlrp/C01example/acs'
+    const entity = 'https://accounts.google.com/samlrp/metadata?rpid=C01example'
+    const config = loadConfig('idp', { ...idp, MEETING_GOOGLE_SSO_ACS_URL: acs, MEETING_GOOGLE_SSO_ENTITY_ID: entity })
+    expect([config.MEETING_GOOGLE_SSO_ACS_URL, config.MEETING_GOOGLE_SSO_ENTITY_ID]).toEqual([acs, entity])
+    expect(() => loadConfig('idp', { ...idp, MEETING_GOOGLE_SSO_ACS_URL: acs })).toThrow(/set both or neither/)
+    expect(() =>
+      loadConfig('idp', {
+        ...idp,
+        MEETING_GOOGLE_SSO_ACS_URL: 'https://evil.example.test/acs',
+        MEETING_GOOGLE_SSO_ENTITY_ID: entity
+      })
+    ).toThrow(/accounts\.google\.com/)
+    expect(() =>
+      loadConfig('idp', {
+        ...idp,
+        MEETING_GOOGLE_SSO_ACS_URL: 'http://accounts.google.com/samlrp/C01example/acs',
+        MEETING_GOOGLE_SSO_ENTITY_ID: entity
+      })
+    ).toThrow(ConfigError)
+  })
 })

@@ -93,7 +93,15 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     if (!deps.signer) throw new Error('the idp role needs its signer')
     const idp = new Idp(deps.prisma, container.clock, deps.signer, {
       entityId: deps.config.MEETING_IDP_ENTITY_ID!,
-      assertionTtlSec: deps.config.MEETING_ASSERTION_TTL_SEC
+      assertionTtlSec: deps.config.MEETING_ASSERTION_TTL_SEC,
+      ...(deps.config.MEETING_GOOGLE_SSO_ACS_URL && deps.config.MEETING_GOOGLE_SSO_ENTITY_ID
+        ? {
+            googleProfile: {
+              acsUrl: deps.config.MEETING_GOOGLE_SSO_ACS_URL,
+              entityId: deps.config.MEETING_GOOGLE_SSO_ENTITY_ID
+            }
+          }
+        : {})
     })
     registerIdpRoutes(http, idp, log)
   }
