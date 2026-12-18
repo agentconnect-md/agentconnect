@@ -11,6 +11,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const mocks = vi.hoisted(() => ({
   openPlayground: vi.fn(() => 'pg_a1_x'),
   pgSend: vi.fn(() => true),
+  sessions: [] as Array<{ id: string; realSessionId?: string }>,
   put: vi.fn(),
   remove: vi.fn(async () => undefined)
 }))
@@ -20,7 +21,11 @@ vi.mock('next/link', () => ({
 }))
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ orgPath: (p: string) => `/acme${p}` }) }))
 vi.mock('@/components/console/PlaygroundProvider', () => ({
-  usePlayground: () => ({ openPlayground: mocks.openPlayground, pgSend: mocks.pgSend })
+  usePlayground: () => ({
+    openPlayground: mocks.openPlayground,
+    pgSend: mocks.pgSend,
+    pgSessionList: mocks.sessions
+  })
 }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -76,6 +81,7 @@ beforeEach(() => {
   root = createRoot(host)
   changed = []
   for (const mock of [mocks.openPlayground, mocks.pgSend, mocks.put, mocks.remove]) mock.mockClear()
+  mocks.sessions = []
   mocks.put.mockImplementation(async (_id: string, input: { joinMode: 'account' | 'anonymous' }) => ({
     integration: { ...integration, joinMode: input.joinMode }
   }))
@@ -124,6 +130,14 @@ describe('AgentGoogleMeetingCard', () => {
     )
     const link = host.querySelector<HTMLAnchorElement>('[role="status"] a')!
     expect(link.getAttribute('href')).toBe('/acme/sessions/pg_a1_x')
+  })
+
+  it('links to the durable session once the daemon has made it', async () => {
+    mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    await submit()
+    expect(host.querySelector('[role="status"] a')!.getAttribute('href')).toBe('/acme/sessions/session-1')
   })
 
   it('removes the integration after confirming', async () => {
