@@ -1259,8 +1259,8 @@ the last of them.
   leaves it out; it still counts as one of the 200 files and toward the organization's total
   below, and the transfer cap still bounds it. In a meeting's notes the CP accepts it once,
   beside the Markdown entry ([notes.md](notes.md) §5). Elsewhere a revision may hold several,
-  each an audio file, when the deployment has the meeting service, the organization has Google
-  Meeting on, and the entry is a Markdown or HTML document without a role; the document links
+  each an audio file, when the deployment has the meeting service, the publishing agent has the
+  Google Meeting integration, and the entry is a Markdown or HTML document without a role; the document links
   to them and never embeds them. The CP then advertises `artifact-recordings-v1`. Any other
   `recording` is refused as `notes-format`. Toward such a CP the daemon offers `publishArtifact`
   a `recordings` argument naming audio files of the published directory; it gives them the role,
