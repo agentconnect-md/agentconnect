@@ -6,6 +6,7 @@ import { hostKeyDirName, hostKeySessionKey, type HostKey } from '../acp/host-key
 import type { RuntimeDef, SandboxMount } from '../config/config-schema.js'
 import { AGENT_CHANNEL_SOCKET_ENV } from '../agent-channel/env.js'
 import { shimPaths } from '../shim/sandbox-paths.js'
+import { DROP_SIGN_IN_LINKS_ENV } from '../shim/sign-in-links.js'
 import { prepareMicrosandboxLaunch } from '../microsandbox/launch.js'
 import {
   isRecognizedCredentialEnv,
@@ -14,7 +15,11 @@ import {
 } from '../microsandbox/secrets.js'
 import { replaceEnvironmentSecrets } from '../microsandbox/secret-values.js'
 import { compactReadRoots, protectedSandboxRoots, SandboxMountError } from '../runtimes/read-roots.js'
-import { prepareSharedRuntimeCredentials, sharedCredentialProfile } from '../runtimes/runtime-credentials.js'
+import {
+  prepareSharedRuntimeCredentials,
+  sharedCredentialProfile,
+  sharedSignInLinks
+} from '../runtimes/runtime-credentials.js'
 import { applyOpenCodeHostKeys, openCodeHostKeys } from '../runtimes/opencode-host-keys.js'
 import {
   CLAUDE_STATE_SECRETS,
@@ -226,6 +231,9 @@ function prepareExecutorLaunch(
   for (const name of Object.keys(env))
     if (opts.inheritRuntimeCredentials !== false && isRecognizedCredentialEnv(opts.runtimeId, opts.runtime, name))
       delete env[name]
+  // The executor seeds its own sign-in into the HOME, and a runtime may prefer a stored login over the launch's credential.
+  const signInLinks = opts.inheritRuntimeCredentials === false ? sharedSignInLinks(opts.runtimeId, opts.runtime) : []
+  if (signInLinks.length > 0) env[DROP_SIGN_IN_LINKS_ENV] = JSON.stringify(signInLinks)
   if (sharedCredentialProfile(opts.runtimeId, opts.runtime) !== 'codex') {
     return { env, inheritProcessEnv: false, runtimeHome: home, gitMetadataWriteRoots: [] }
   }
@@ -427,6 +435,9 @@ export function prepareRuntimeLaunch(opts: {
     unlinkSharedCredentialLinks(runtimeHome, ambient.seedExclusions)
     ambient.preparePrivateHome(runtimeHome)
   }
+  // A launch with its own credential drops the link an earlier launch made, since a runtime may prefer a stored login.
+  if (opts.inheritRuntimeCredentials === false)
+    unlinkSharedCredentialLinks(runtimeHome, sharedSignInLinks(opts.runtimeId, opts.runtime))
   credentials?.preparePrivateHome(runtimeHome)
   const packageCacheEnv = opts.hostPackageCache
     ? hostPackageCacheEnv(opts.runtime?.command, stateSourceEnv, opts.runtimeId, opts.runtime, opts.daemonRoot)
