@@ -552,6 +552,14 @@ meetingService:
     s3CredentialsKey: MEETING_S3_CREDENTIALS
     # A static transcription key (§7.2); empty leaves MEETING_OPENAI_API_KEY_FILE unset.
     openaiApiKeyKey: ''
+  # Transcription through the deployment's key server and AI gateway, so it is billed (§7.2); empty url ⇒ the static key, or none.
+  keyServer:
+    # Where meeting-api asks for a per-meeting credential, e.g. http://keys.example-ns.svc:8080.
+    url: ''
+    # Audience of meeting-api's projected token there: one per hop, like daemonPool.keyServer.tokenAudience.
+    tokenAudience: ac-key-server
+  # Where transcription calls go (MEETING_OPENAI_BASE_URL); required with keyServer.url, e.g. http://gateway.example-ns.svc:8082/v1.
+  openaiBaseUrl: ''
   # The deployment's existing object store; meeting pods never reach it, they upload through meeting-api.
   s3:
     # https:// S3 API origin; required.

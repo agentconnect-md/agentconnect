@@ -1481,6 +1481,37 @@ abort('meeting-api must accept runner tokens of meeting-runner in the agents nam
   api_env['MEETING_RUNNER_SERVICE_ACCOUNT'] == 'meeting-runner' && api_env['MEETING_SANDBOX_NAMESPACE'] == 'agentconnect-example-agents'
 abort('every process must name the same IdP URL') unless api_env['MEETING_IDP_URL'] == idp_url && idp_env['MEETING_IDP_URL'] == idp_url
 abort('no transcription key unless one is configured') if api_env.key?('MEETING_OPENAI_API_KEY_FILE')
+abort('no key server, token or gateway address unless configured') if
+  %w[MEETING_KEY_SERVER_URL MEETING_KEY_SERVER_TOKEN_FILE MEETING_OPENAI_BASE_URL].any? { |name| api_env.key?(name) } ||
+  meeting_pods['api'][0].fetch('volumes').any? { |item| item['name'] == 'key-server-token' }
+# Transcription through the key server and gateway (§7.2): meeting-api alone, with a token for the key server's own audience.
+key_server_command = meeting_command + ['--set', 'meetingService.keyServer.url=http://keys.example.test:8080',
+                                        '--set', 'meetingService.keyServer.tokenAudience=ac-keys-example',
+                                        '--set', 'meetingService.openaiBaseUrl=http://gateway.example.test:8082/v1']
+_, refused_gateway, refused_gateway_status = Open3.capture3(*key_server_command[0...-2])
+abort("a key server without a gateway address must be refused:\n#{refused_gateway}") if
+  refused_gateway_status.success? || !refused_gateway.include?('needs meetingService.openaiBaseUrl')
+keyed_rendered, keyed_error, keyed_status = Open3.capture3(*key_server_command)
+abort("helm template (meeting key server) failed:\n#{keyed_error}") unless keyed_status.success?
+keyed_docs = YAML.load_stream(keyed_rendered).compact
+keyed_pod = lambda do |role|
+  keyed_docs.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == "example-agentconnect-meeting-#{role}" }.dig('spec', 'template', 'spec')
+end
+keyed_api = keyed_pod.call('api')
+keyed_api_env = meeting_env.call(keyed_api.fetch('containers').first)
+abort("meeting-api must ask the key server and call the gateway: #{keyed_api_env}") unless
+  keyed_api_env.slice('MEETING_KEY_SERVER_URL', 'MEETING_KEY_SERVER_TOKEN_FILE', 'MEETING_OPENAI_BASE_URL') == {
+    'MEETING_KEY_SERVER_URL' => 'http://keys.example.test:8080',
+    'MEETING_KEY_SERVER_TOKEN_FILE' => '/var/run/meeting-service/key-server/token',
+    'MEETING_OPENAI_BASE_URL' => 'http://gateway.example.test:8082/v1'
+  }
+key_token = keyed_api.fetch('volumes').find { |item| item['name'] == 'key-server-token' }
+abort('meeting-api must present a projected token for the key server\'s own audience') unless
+  key_token&.dig('projected', 'sources', 0, 'serviceAccountToken', 'audience') == 'ac-keys-example' &&
+  keyed_api.fetch('containers').first.fetch('volumeMounts').include?('name' => 'key-server-token', 'mountPath' => '/var/run/meeting-service/key-server', 'readOnly' => true)
+abort('only meeting-api transcribes, so the IdP must hold no key-server token') if
+  keyed_pod.call('idp').fetch('volumes').any? { |item| item['name'] == 'key-server-token' } ||
+  meeting_env.call(keyed_pod.call('idp').fetch('containers').first).key?('MEETING_KEY_SERVER_URL')
 abort('meeting-api runs the scheduler, so it must claim against the meeting warm pool in the agents namespace') unless
   api_env['MEETING_WARM_POOL'] == 'example-agentconnect-meeting-pool'
 abort('meeting-api must know the runner image its template runs') unless

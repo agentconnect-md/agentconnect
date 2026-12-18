@@ -15,6 +15,7 @@
 {{- $slots := int $pool.browsersPerPod }}
 {{- if or (lt $slots 1) (gt $slots 32) }}{{ fail "meetingService.pool.browsersPerPod must be between 1 and 32" }}{{ end }}
 {{- if not $pool.egressTo }}{{ fail "meetingService.pool.egressTo must name at least one peer: an empty `to` matches every destination, the cluster included" }}{{ end }}
+{{- if and $ms.keyServer.url (not $ms.openaiBaseUrl) }}{{ fail "meetingService.keyServer.url needs meetingService.openaiBaseUrl: an issued credential is good only at the gateway" }}{{ end }}
 {{- if hasKey ($ms.config | default dict) "DATABASE_URL" }}{{ fail "meetingService.config.DATABASE_URL is refused: set meetingService.secrets.databaseUrlKey, a key of the service's Secret" }}{{ end }}
 {{- $fullname := include "agentconnect.fullname" . }}
 {{- $agentsNamespace := .Values.daemonPool.sandboxNamespace | default .Release.Namespace }}
@@ -79,6 +80,11 @@ spec:
 {{- with $ms.idp.googleSsoProfile }}{{ if or .acsUrl .entityId }}{{ $_ := set $env "MEETING_GOOGLE_SSO_ACS_URL" (required "meetingService.idp.googleSsoProfile needs both acsUrl and entityId" .acsUrl) }}{{ $_ := set $env "MEETING_GOOGLE_SSO_ENTITY_ID" (required "meetingService.idp.googleSsoProfile needs both acsUrl and entityId" .entityId) }}{{ end }}{{ end }}
 {{- end }}
 {{- if and $ms.secrets.openaiApiKeyKey (ne $role "idp") }}{{ $_ := set $env "MEETING_OPENAI_API_KEY_FILE" (printf "%s/openai-api-key" $secretDir) }}{{ end }}
+{{- /* meeting-api transcribes: its key server, the token it presents there, and the gateway it calls (§7.2). */}}
+{{- if eq $role "api" }}
+{{- with $ms.keyServer.url }}{{ $_ := set $env "MEETING_KEY_SERVER_URL" . }}{{ $_ := set $env "MEETING_KEY_SERVER_TOKEN_FILE" "/var/run/meeting-service/key-server/token" }}{{ end }}
+{{- with $ms.openaiBaseUrl }}{{ $_ := set $env "MEETING_OPENAI_BASE_URL" . }}{{ end }}
+{{- end }}
 {{- /* meetingService.config wins over every derived value. */}}
 {{- $env = merge (deepCopy ($ms.config | default dict)) $env }}
 {{- $port := ternary "https" "http" (eq $role "idp") }}
@@ -197,6 +203,11 @@ spec:
               mountPath: /var/run/meeting-service/cp-token
               readOnly: true
             {{- end }}
+            {{- if and (eq $role "api") $ms.keyServer.url }}
+            - name: key-server-token
+              mountPath: /var/run/meeting-service/key-server
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
@@ -222,6 +233,17 @@ spec:
               - serviceAccountToken:
                   path: token
                   audience: {{ $ms.controlPlane.tokenAudience | quote }}
+                  expirationSeconds: 3600
+        {{- end }}
+        {{- if and (eq $role "api") $ms.keyServer.url }}
+        # meeting-api's identity at the key server (§7.2), minted for that hop's own audience.
+        - name: key-server-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: {{ required "meetingService.keyServer.tokenAudience is required with keyServer.url" $ms.keyServer.tokenAudience | quote }}
                   expirationSeconds: 3600
         {{- end }}
 {{- if gt (int $settings.replicas) 1 }}
