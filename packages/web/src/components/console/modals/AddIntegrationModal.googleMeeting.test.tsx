@@ -16,6 +16,7 @@ const ADDED = {
 }
 const mocks = vi.hoisted(() => ({
   integration: null as unknown,
+  lookup: 'ok' as 'ok' | 'fail' | 'hang',
   put: vi.fn(async (_agentId: string, input: { joinMode?: string }) => ({
     integration: { joinMode: input.joinMode ?? 'account', noticeAcceptedAt: '', addedByUserId: null, addedAt: '' }
   }))
@@ -46,7 +47,11 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   fetchAgentInstallations: vi.fn(async () => []),
   fetchGithubInstallations: vi.fn(async () => ({ enabled: false, installations: [] })),
   fetchAgentApiEntries: vi.fn(async () => []),
-  fetchAgentMeetingIntegration: vi.fn(async () => ({ integration: mocks.integration })),
+  fetchAgentMeetingIntegration: vi.fn(async () => {
+    if (mocks.lookup === 'fail') throw new Error('lookup failed')
+    if (mocks.lookup === 'hang') await new Promise(() => {})
+    return { integration: mocks.integration }
+  }),
   putAgentMeetingIntegration: mocks.put
 }))
 
@@ -96,6 +101,7 @@ afterEach(async () => {
   root = undefined
   host = undefined
   mocks.integration = null
+  mocks.lookup = 'ok'
   mocks.put.mockClear()
   onClose.mockClear()
   setEnv({})
@@ -131,6 +137,19 @@ describe('AddIntegrationModal, Google Meeting', () => {
     mocks.integration = ADDED
     await render()
     expect(document.body.textContent).toContain('already has Google Meeting')
+    expect(document.querySelector('[data-google-meeting-add]')).toBeNull()
+    await act(async () => addButton().click())
+    expect(mocks.put).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['still loading', 'hang', 'Checking whether'],
+    ['failed', 'fail', 'Could not check']
+  ] as const)('adds nothing while the lookup is %s', async (_label, lookup, text) => {
+    setEnv({ MEETING_SERVICE: 'true' })
+    mocks.lookup = lookup
+    await render()
+    expect(document.body.textContent).toContain(text)
     expect(document.querySelector('[data-google-meeting-add]')).toBeNull()
     await act(async () => addButton().click())
     expect(mocks.put).not.toHaveBeenCalled()

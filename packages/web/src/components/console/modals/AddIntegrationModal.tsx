@@ -623,11 +623,23 @@ export default function AddIntegrationModal({
   // Google Meeting path: how the bot joins and the notice, confirmed in the pane before it is added.
   const [meetJoinMode, setMeetJoinMode] = useState<MeetingJoinMode>('account')
   const [meetAccepted, setMeetAccepted] = useState(false)
-  const { data: meetIntegration, mutate: mutateMeetIntegration } = useSWR(
+  const {
+    data: meetIntegration,
+    error: meetIntegrationError,
+    mutate: mutateMeetIntegration
+  } = useSWR(
     platform === GOOGLE_MEETING ? consoleKeys.agentMeetingIntegration(activeOrg?.id, agent.id) : null,
     ([, orgId, , agentId]) => fetchAgentMeetingIntegration(agentId, orgId)
   )
-  const meetAdded = meetIntegration?.integration != null
+  // Add only once the lookup has confirmed there is none: PUT would otherwise change an existing join mode.
+  const meetState: 'checking' | 'failed' | 'absent' | 'added' =
+    meetIntegration === undefined
+      ? meetIntegrationError
+        ? 'failed'
+        : 'checking'
+      : meetIntegration.integration === null
+        ? 'absent'
+        : 'added'
   // Until one is picked, the first available protocol the agent has not added yet is selected.
   const apiOffered = availableApiProtocols()
     .filter((p) => p.available)
@@ -1039,7 +1051,7 @@ export default function AddIntegrationModal({
 
   // Google Meeting path: the notice was confirmed in the pane, so the add sends it.
   const submitMeeting = async () => {
-    if (busyRef.current || meetAdded || !meetAccepted) return
+    if (busyRef.current || meetState !== 'absent' || !meetAccepted) return
     busyRef.current = true
     setSaving(true)
     setErr(null)
@@ -1681,7 +1693,7 @@ export default function AddIntegrationModal({
           ? {
               label: meetT('add'),
               act: () => void submitMeeting(),
-              enabled: meetIntegration !== undefined && !meetAdded && meetAccepted,
+              enabled: meetState === 'absent' && meetAccepted,
               hidden: false
             }
           : isCodeHostProvider(platform)
@@ -2005,7 +2017,7 @@ export default function AddIntegrationModal({
         )}
         {platform === GOOGLE_MEETING && (
           <GoogleMeetingAddPane
-            added={meetAdded}
+            state={meetState}
             joinMode={meetJoinMode}
             accepted={meetAccepted}
             onJoinMode={setMeetJoinMode}

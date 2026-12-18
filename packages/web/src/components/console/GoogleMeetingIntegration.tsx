@@ -92,24 +92,30 @@ export function JoinModeChoice({
 
 /** The Add integration dialog's Google Meeting pane: the notice to confirm and how the bot joins. */
 export function GoogleMeetingAddPane({
-  added,
+  state,
   joinMode,
   accepted,
   onJoinMode,
   onAccepted
 }: {
-  added: boolean
+  state: 'checking' | 'failed' | 'absent' | 'added'
   joinMode: MeetingJoinMode
   accepted: boolean
   onJoinMode: (mode: MeetingJoinMode) => void
   onAccepted: (accepted: boolean) => void
 }) {
   const t = useTranslations('Integrations.googleMeeting')
-  if (added)
+  if (state !== 'absent')
     return (
       <div className="mb-4 flex items-start gap-[10px] rounded-[9px] border border-(--border-subtle) bg-(--surface-app) p-[14px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary)">
-        <Icon name="info" size={15} className="mt-[1px] flex-none" />
-        <span>{t('alreadyAdded')}</span>
+        <Icon
+          name={state === 'checking' ? 'loader' : 'info'}
+          size={15}
+          className={state === 'checking' ? 'mt-[1px] flex-none animate-spin' : 'mt-[1px] flex-none'}
+        />
+        <span role={state === 'failed' ? 'alert' : undefined}>
+          {state === 'checking' ? t('checking') : state === 'failed' ? t('checkFailed') : t('alreadyAdded')}
+        </span>
       </div>
     )
   return (

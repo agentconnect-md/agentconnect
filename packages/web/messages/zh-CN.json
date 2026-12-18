@@ -2950,6 +2950,8 @@
     },
     "googleMeeting": {
       "title": "Google Meeting",
+      "checking": "正在检查这个 Agent 是否已添加 Google Meeting…",
+      "checkFailed": "无法确认这个 Agent 是否已添加 Google Meeting。请关闭对话框后重试。",
       "alreadyAdded": "这个 Agent 已经添加了 Google Meeting。可在它的“集成”标签中更改加入方式。",
       "add": "添加 Google Meeting",
       "adding": "正在添加…",

@@ -2950,6 +2950,8 @@
     },
     "googleMeeting": {
       "title": "Google Meeting",
+      "checking": "Checking whether this agent already has Google Meeting…",
+      "checkFailed": "Could not check whether this agent already has Google Meeting. Close this dialog and try again.",
       "alreadyAdded": "This agent already has Google Meeting. Change how it joins on its Integrations tab.",
       "add": "Add Google Meeting",
       "adding": "Adding…",
