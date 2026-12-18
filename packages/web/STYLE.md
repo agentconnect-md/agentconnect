@@ -364,7 +364,9 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     with a mouse or focusing the trigger shows the panel, a tap or click pins
     it, and Escape dismisses it until the pointer and focus have left. Radix
     Popover places the panel, portals it into `useOverlayRoot()`, and closes it
-    on Escape or a click outside.
+    on Escape or a click outside. A panel pinned by a touch or a pen sits over
+    a backdrop that takes the tap that closes it, so nothing under it fires; a
+    mouse click outside still reaches what it lands on.
     - Spread the trigger's props from the `trigger` render prop, and put the
       panel's content in `children`.
     - Pass `onEnter` to close a sibling header popover, so only one is open at
