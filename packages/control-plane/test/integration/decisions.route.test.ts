@@ -350,6 +350,7 @@ describe('Decision management and standalone preview', () => {
     const { app } = appAs()
     for (const input of [
       { ...draft, model: 'unknown' },
+      { ...draft, providerId: 'cloudflare' },
       { ...draft, providerId: 'openrouter' },
       { ...draft, visibility: 'restricted', sharedWith: ['missing-member'] }
     ]) {

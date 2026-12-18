@@ -64,7 +64,17 @@ describe('daemon Decision evaluator', () => {
             { id: 'jev-preview' }
           ]
         },
-        { id: 'openai', cloudAvailable: true, models: [{ id: 'gpt-6-luna' }] }
+        { id: 'openai', cloudAvailable: true, models: [{ id: 'gpt-6-luna' }] },
+        {
+          id: 'openrouter',
+          cloudAvailable: false,
+          models: [
+            { id: 'typesafe/jev-1.16' },
+            { id: 'typesafe/jev-1.14' },
+            { id: 'google/gemini-decision-2' },
+            { id: 'google/gemini-decision-1' }
+          ]
+        }
       ]
     })
     expect(credentials).not.toHaveBeenCalled()
@@ -165,7 +175,7 @@ describe('daemon Decision evaluator', () => {
     expect(providerFetch).not.toHaveBeenCalled()
   })
 
-  it('preserves Choice distributions and fractional Score values and rejects malformed domains', async () => {
+  it('preserves distributions and fractional Scores, computes confidence itself, and rejects malformed domains', async () => {
     const { evaluator, providerFetch } = setup()
     const cases: Array<{ question: DecisionQuestion; raw: unknown; normalized: unknown }> = [
       {
@@ -174,7 +184,7 @@ describe('daemon Decision evaluator', () => {
           instructions: 'Select a group',
           criteria: { billing: 'Payments', technical: 'Bugs' }
         },
-        raw: { type: 'choice', choice: 'billing', probabilities: { billing: 0.6, technical: 0.4 }, confidence: 0.2 },
+        raw: { type: 'choice', choice: 'billing', probabilities: { billing: 0.6, technical: 0.4 }, confidence: 0.9 },
         normalized: {
           type: 'choice',
           value: 'billing',
@@ -184,8 +194,8 @@ describe('daemon Decision evaluator', () => {
       },
       {
         question: { type: 'score', instructions: 'Rate frustration', criteria: ['Calm', 'Upset', 'Angry'] },
-        raw: { type: 'score', score: 1.25, probabilities: { '0': 0, '1': 0.75, '2': 0.25 }, confidence: 0.5 },
-        normalized: { type: 'score', value: 1.25, probabilities: [0, 0.75, 0.25], confidence: 0.5 }
+        raw: { type: 'score', score: 1.25, probabilities: { '0': 0, '1': 0.75, '2': 0.25 }, confidence: 0.9 },
+        normalized: { type: 'score', value: 1.25, probabilities: [0, 0.75, 0.25], confidence: 0.625 }
       }
     ]
     for (const example of cases) {
@@ -194,6 +204,10 @@ describe('daemon Decision evaluator', () => {
       expect(await evaluator.evaluate(candidate)).toMatchObject({ status: 'answered', answer: example.normalized })
       providerFetch.mockResolvedValueOnce(answer({ ...(example.raw as object), probabilities: { wrong: 1 } }))
       expect(await evaluator.evaluate(candidate)).toEqual({ status: 'unavailable', reason: 'invalid_response' })
+      providerFetch.mockResolvedValueOnce(answer({ ...(example.raw as object), probabilities: undefined }))
+      expect(await evaluator.evaluate(candidate)).toEqual({ status: 'unavailable', reason: 'invalid_response' })
+      providerFetch.mockResolvedValueOnce(answer({ ...(example.raw as object), confidence: undefined }))
+      expect(await evaluator.evaluate(candidate)).toMatchObject({ status: 'answered', answer: example.normalized })
     }
   })
 

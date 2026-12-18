@@ -84,7 +84,7 @@ describe('OpenAI Decisions provider', () => {
           type: 'choice',
           name: 'decision',
           choice: 'b',
-          confidence: 0.6,
+          confidence: 0.9,
           probabilities: [
             { value: 'b', probability: 0.8 },
             { value: 'a', probability: 0.2 }
@@ -105,7 +105,7 @@ describe('OpenAI Decisions provider', () => {
           type: 'score',
           name: 'decision',
           score: 1.1,
-          confidence: 0.55,
+          confidence: 0.9,
           probabilities: [
             { value: 2, label: '2', probability: 0.2 },
             { value: 0, label: '0', probability: 0.1 },
