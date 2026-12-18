@@ -9,6 +9,8 @@ const EMAIL = 'notetaker@bots.example.test'
 const IDP = 'https://idp.example.test'
 const TICKET = 'tkt_0123456789abcdefABCDEF-_'
 const SIGN_IN = { email: EMAIL, idpUrl: IDP, ticket: TICKET }
+// How long the confirmation shows before it turns into a security prompt: seen by a poll, gone by the press.
+const RACE_MS = 1200
 const SESSION = [
   { name: 'NID', domain: '.google.com' },
   { name: 'SID', domain: '.google.com' }
@@ -196,6 +198,45 @@ describe('a signed-in join', () => {
       detail:
         'no Google session after 20 s; stopped at https://accounts.google.com/speedbump/samlconfirmaccount ("Verify it’s you"); headings "Verify it’s you"; buttons "Continue", "Try another way"'
     })
+  })
+
+  it('never clicks through a confirmation page with a field that is not a textbox, such as a code', async () => {
+    const scenes = signedInScenes({
+      idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'code' } },
+      code: {
+        url: 'https://accounts.google.com/speedbump/samlconfirmaccount?continue=x',
+        headings: ['Verify it’s you'],
+        text: 'Enter the code',
+        entryField: true,
+        controls: [{ text: 'Continue', rect: box(), press: 'google' }]
+      }
+    })
+    const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 20_000 } })
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'sign_in_failed' })
+    expect(page().pressed).not.toContain('Continue')
+  })
+
+  it('checks the page again right before pressing, so one that turns into a security prompt is left alone', async () => {
+    const ask = {
+      url: 'https://accounts.google.com/speedbump/samlconfirmaccount?continue=y',
+      headings: ['Verify it’s you'],
+      text: 'Add a recovery phone number',
+      controls: [{ text: 'Continue', rect: box(), press: 'google' }]
+    }
+    const scenes = signedInScenes({
+      idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'confirm' } },
+      confirm: {
+        url: 'https://accounts.google.com/speedbump/samlconfirmaccount?continue=x',
+        headings: ['Verify it’s you'],
+        text: 'Verify it’s you',
+        controls: [{ text: 'Continue', rect: box(), press: 'google' }],
+        after: { ms: RACE_MS, next: 'ask' }
+      },
+      ask
+    })
+    const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 20_000 } })
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'sign_in_failed' })
+    expect(page().pressed).not.toContain('Continue')
   })
 
   it('tells an IdP the browser cannot reach apart from a failed sign-in', async () => {

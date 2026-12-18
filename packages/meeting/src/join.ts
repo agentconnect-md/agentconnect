@@ -214,7 +214,7 @@ export function confirmable(where: PageLocation | null, snapshot: PageSnapshot):
     new URL(where.url).pathname.startsWith('/speedbump/samlconfirmaccount') ||
     (snapshot.headings ?? []).some((heading) => SIGN_IN_WELCOME.test(heading))
   if (!known || SIGN_IN_SECURITY_ASK.test(snapshot.text)) return false
-  if (snapshot.controls.some((control) => control.role === 'textbox')) return false
+  if (snapshot.entryField || snapshot.controls.some((control) => control.role === 'textbox')) return false
   return snapshot.controls.filter((control) => !control.disabled && matches(SIGN_IN_CONFIRM, control)).length === 1
 }
 
@@ -571,7 +571,7 @@ class JoinRunner implements MeetingJoin {
       // Google's own steps after the IdP: one way on, nothing added to the account, a few at most.
       if (submitted && confirmed < SIGN_IN_CONFIRMS_MAX && confirmable(where, snapshot)) {
         await this.pauseBetween(400, 1000)
-        if (await this.click(SIGN_IN_CONFIRM)) {
+        if (await this.confirm()) {
           confirmed++
           this.log('sign-in-confirmed', { page: stoppedAt(where).replace(/^; stopped at /, '') })
           deadline = Math.max(deadline, this.clock.now() + SIGN_IN_CONFIRM_GRACE_MS)
@@ -805,6 +805,29 @@ class JoinRunner implements MeetingJoin {
       const at = await hand.moveInto(control.rect)
       const hit = await page.controlAt(at.x, at.y)
       if (hit && matches(matcher, hit)) {
+        await hand.press()
+        return true
+      }
+    }
+    return false
+  }
+
+  // Like click, but the page must still be one to click through right before each press, since it can change meanwhile.
+  private async confirm(): Promise<boolean> {
+    const page = this.page
+    const hand = this.hand
+    if (!page || !hand) return false
+    const still = async () => {
+      const snapshot = await page.snapshot()
+      return snapshot && confirmable(await page.location(), snapshot) ? snapshot : null
+    }
+    for (let i = 0; i < CLICK_TRIES; i++) {
+      const snapshot = await still()
+      const control = snapshot && find(snapshot, SIGN_IN_CONFIRM)
+      if (!control) return false
+      const at = await hand.moveInto(control.rect)
+      const hit = await page.controlAt(at.x, at.y)
+      if (hit && matches(SIGN_IN_CONFIRM, hit) && (await still())) {
         await hand.press()
         return true
       }

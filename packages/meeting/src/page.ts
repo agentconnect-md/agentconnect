@@ -22,6 +22,8 @@ export interface PageSnapshot {
   viewport: { width: number; height: number }
   // Visible headings, whitespace collapsed.
   headings?: string[]
+  // Whether a visible field takes input that is not listed as a textbox, such as a code, phone or password field.
+  entryField?: boolean
 }
 
 /** The control under a point, without its box. */
@@ -91,11 +93,15 @@ const describe = (el) => {
 
 export const SNAPSHOT_SCRIPT = `(() => {${HELPERS}
   const controls = [];
-  for (const el of document.querySelectorAll(CONTROL)) {
+  let entryField = false;
+  for (const el of document.querySelectorAll(CONTROL + ', select')) {
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
     const style = getComputedStyle(el);
     if (style.visibility === 'hidden' || style.display === 'none') continue;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'select' || (tag === 'input' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio'].includes((el.getAttribute('type') || '').toLowerCase()))) entryField = true;
+    if (tag === 'select') continue;
     const d = describe(el);
     if (d) controls.push({ ...d, rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
     if (controls.length >= 400) break;
@@ -106,7 +112,7 @@ export const SNAPSHOT_SCRIPT = `(() => {${HELPERS}
     if (t && el.getClientRects().length > 0 && !headings.includes(t)) headings.push(t);
     if (headings.length >= 6) break;
   }
-  return { text: (document.body ? document.body.innerText : '').slice(0, 20000), controls, viewport: { width: innerWidth, height: innerHeight }, headings };
+  return { text: (document.body ? document.body.innerText : '').slice(0, 20000), controls, viewport: { width: innerWidth, height: innerHeight }, headings, entryField };
 })()`
 
 export const controlAtScript = (x: number, y: number): string => `(() => {${HELPERS}
