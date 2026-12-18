@@ -753,8 +753,8 @@ export default function HomeView() {
               </MenuItem>
             </DropdownMenu>
           </div>
-          {/* Let the toolbar wrap and truncate a chip that is wider than the available space. */}
-          <div className="flex min-h-[30px] min-w-0 flex-1 flex-wrap items-center gap-[6px]">
+          {/* On a phone the toolbar scrolls sideways instead of wrapping, so the send button beside it stays in view; the 4px bleed keeps a chip's focus ring from being clipped. */}
+          <div className="flex min-h-[30px] min-w-0 flex-1 flex-wrap items-center gap-[6px] max-desktop:-m-1 max-desktop:min-h-[38px] max-desktop:flex-nowrap max-desktop:overflow-x-auto max-desktop:p-1 max-desktop:*:flex-none max-desktop:[scrollbar-width:none] max-desktop:[&::-webkit-scrollbar]:hidden">
             {agent ? (
               <>
                 <ChatWithPicker
