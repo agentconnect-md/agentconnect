@@ -240,9 +240,13 @@ A meeting pod holds no transcription credential and no object-store credential.
 
 `charts/agentconnect/templates/meeting-service.yaml`, rendered when `meetingService.enabled`. It
 renders, in the release namespace, the two Deployments, the migrate Job, the service accounts
-and Roles above, the admission policy of §4.3 and its binding, and, in the agents namespace as `computer-pool.yaml` does for Computers, the
-meeting SandboxTemplate, its SandboxWarmPool and their policies. It also sets the Control Plane's
-variables of §4.5 and requires `features.meetings`. Phase 1 has no Compose form.
+and Roles above, and, in the agents namespace as `computer-pool.yaml` does for Computers, the
+meeting SandboxTemplate, its SandboxWarmPool and their policies. Outside any namespace it renders
+the admission policy of §4.3 and its binding, which are cluster-scoped: they match SandboxClaim
+writes by `meeting-api`'s service account, which RBAC allows only in the agents namespace, so the
+claims they govern are that namespace's. Installing the chart therefore needs the right to create
+admission policies. It also sets the Control Plane's variables of §4.5 and requires
+`features.meetings`. Phase 1 has no Compose form.
 
 The pod's shape is chart values, because it is the template that fixes it:
 
