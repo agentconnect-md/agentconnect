@@ -6994,6 +6994,7 @@
         "retention": "详情保留 24 小时，或仅保留此 API 最近 20 条评估，过期后只保留摘要。"
       },
       "error": "无法加载最近评估。{message}",
+      "modelChanged": "模型已变更",
       "loadMore": "加载更多",
       "columns": {
         "answer": "答案",

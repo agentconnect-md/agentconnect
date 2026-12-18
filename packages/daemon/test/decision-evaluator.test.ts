@@ -56,7 +56,13 @@ describe('daemon Decision evaluator', () => {
         {
           id: 'typesafe',
           cloudAvailable: true,
-          models: [{ id: 'jev-1.13.0' }, { id: 'jev-latest' }, { id: 'jev-preview' }]
+          models: [
+            { id: 'jev-1.13.0' },
+            { id: 'jev-1.14.0' },
+            { id: 'jev-1.16.0' },
+            { id: 'jev-latest' },
+            { id: 'jev-preview' }
+          ]
         },
         { id: 'openai', cloudAvailable: true, models: [{ id: 'gpt-6-luna' }] }
       ]

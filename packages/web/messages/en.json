@@ -6994,6 +6994,7 @@
         "retention": "Details are kept for 24 hours or the 20 most recent evaluations of this API. Summaries remain after that."
       },
       "error": "Couldn't load recent evaluations. {message}",
+      "modelChanged": "model changed",
       "loadMore": "Load more",
       "columns": {
         "answer": "Answer",

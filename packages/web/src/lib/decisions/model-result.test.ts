@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { distributionRows, modelLine, prettyJson } from './model-result'
+import { distributionRows, modelChanges, modelLine, prettyJson } from './model-result'
 
 const words = { yes: 'Yes', no: 'No' }
 
@@ -95,4 +95,23 @@ describe('Model result projections', () => {
     expect(prettyJson('{"a":1}')).toBe('{\n  "a": 1\n}')
     expect(prettyJson('{"a":')).toBe('{"a":')
   })
+})
+
+it('marks an evaluation answered by another version than the previous one on the same alias', () => {
+  const record = (seq: number, actualModel: string | null, decisionId = 'd1', requestedModel = 'jev-latest') => ({
+    seq,
+    decisionId,
+    requestedModel,
+    actualModel
+  })
+  // Newest first, as the list shows them.
+  const records = [
+    record(5, 'jev-1.16.0'),
+    record(4, 'jev-1.14.0', 'd2'),
+    record(3, null),
+    record(2, 'jev-1.14.0'),
+    record(1, 'jev-1.14.0')
+  ]
+  expect([...modelChanges(records)]).toEqual([5])
+  expect(modelChanges([record(1, 'jev-1.14.0')]).size).toBe(0)
 })
