@@ -2953,7 +2953,7 @@ export class PermissionCoordinator {
     // Extraction stays silent: cancel everything but the daemon's own bound bridge tools, its only output path on a runtime that asks per MCP call (#2091).
     const extraction = this.host.memoryExtraction(pendingTurnKey(owner, sessionId))
     if (extraction) {
-      const allowed = isBuiltinSystemTool(params, extraction.builtinSystemToolCallIds)
+      const allowed = isBuiltinSystemTool(params, extraction.builtinSystemToolCallIds, this.host.evalHooks().toolNames)
         ? this.autoAllowSystemTool(agentId, sessionId, params, evaluationParams, 'memory_extraction_bound_tool')
         : undefined
       if (allowed) return allowed
@@ -2962,7 +2962,7 @@ export class PermissionCoordinator {
     }
     // This daemon's OWN MCP tools are always granted without a card; everything else takes the interactive policy.
     const p = this.host.pending().get(pendingTurnKey(owner, sessionId))
-    if (isBuiltinSystemTool(params, p?.builtinSystemToolCallIds)) {
+    if (isBuiltinSystemTool(params, p?.builtinSystemToolCallIds, this.host.evalHooks().toolNames)) {
       const allowed = this.autoAllowSystemTool(
         agentId,
         sessionId,

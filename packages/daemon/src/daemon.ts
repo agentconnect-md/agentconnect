@@ -30713,7 +30713,8 @@ export class Daemon {
   /** Ahead of the chain, not inside it: the runtime's approval request follows this notification at once, and a chain still writing earlier updates would answer it before the call was known (#2091). */
   private noteBuiltinSystemToolCall(owner: HostKey, sessionId: string, update: unknown): void {
     const toolCallId = (update as { toolCallId?: unknown } | undefined)?.toolCallId
-    if (typeof toolCallId !== 'string' || !toolCallId || !isBuiltinSystemToolCall(update)) return
+    if (typeof toolCallId !== 'string' || !toolCallId || !isBuiltinSystemToolCall(update, this.evalHooks.toolNames))
+      return
     const key = pendingTurnKey(owner, sessionId)
     ;(this.memoryExtractionCollectors.get(key) ?? this.pending.get(key))?.builtinSystemToolCallIds.add(toolCallId)
   }
@@ -30930,7 +30931,8 @@ export class Daemon {
     // GitHub collector and every platform renderer see the same repaired call.
     update = p.termOut.fold(update)
     const toolCallId = typeof update?.toolCallId === 'string' ? update.toolCallId : ''
-    if (toolCallId && isBuiltinSystemToolCall(update)) p.builtinSystemToolCallIds.add(toolCallId)
+    if (toolCallId && isBuiltinSystemToolCall(update, this.evalHooks.toolNames))
+      p.builtinSystemToolCallIds.add(toolCallId)
     if (toolCallId) {
       rememberToolCall((p.knownToolCalls ??= new Map()), update)
       noteOpenExec((p.openExecs ??= new Map()), update, this.clock.now())

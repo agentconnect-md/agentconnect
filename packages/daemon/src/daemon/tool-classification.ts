@@ -26,9 +26,30 @@ const BUILTIN_TOOL_CALL_ID_PREFIXES = ALL_TOOL_NAMES.flatMap((name) => [
   `mcp_${RESERVED_MCP_SERVER_NAME}_${name}__`
 ])
 
+// The flattened names one runtime-facing tool of this daemon's MCP server can arrive under.
+function toolFqns(name: string): string[] {
+  return [
+    `mcp__${RESERVED_MCP_SERVER_NAME}__${name}`,
+    `mcp.${RESERVED_MCP_SERVER_NAME}.${name}`,
+    `mcp_${RESERVED_MCP_SERVER_NAME}_${name}`
+  ]
+}
+
+// An evaluation daemon serves its game-owned tools on the same server, so they count as its own too.
+function isOwnFqn(value: string, extraToolNames: ReadonlySet<string>): boolean {
+  return BUILTIN_TOOL_FQNS.has(value) || [...extraToolNames].some((name) => toolFqns(name).includes(value))
+}
+
+const NO_EXTRA_TOOLS: ReadonlySet<string> = new Set()
+
 // A free-text field names one of our tools only as the whole string, never inside a longer one such as a shell command.
-function isBuiltinToolLabel(value: unknown): boolean {
-  return typeof value === 'string' && (BUILTIN_TOOL_FQNS.has(value) || BUILTIN_TOOL_DISPLAY_TITLES.has(value))
+function isBuiltinToolLabel(value: unknown, extraToolNames: ReadonlySet<string>): boolean {
+  return (
+    typeof value === 'string' &&
+    (isOwnFqn(value, extraToolNames) ||
+      BUILTIN_TOOL_DISPLAY_TITLES.has(value) ||
+      [...extraToolNames].some((name) => value === `${name} (${RESERVED_MCP_SERVER_NAME} MCP Server)`))
+  )
 }
 
 // qwen-code names a call only in `_meta.toolName`, its registered `mcp__<server>__<tool>` name rather than model text.
@@ -39,14 +60,17 @@ function metaToolName(value: unknown): string | undefined {
 }
 
 /** Identify a structured ACP tool event for one of this daemon's own MCP tools. */
-export function isBuiltinSystemToolCall(update: unknown): boolean {
+export function isBuiltinSystemToolCall(
+  update: unknown,
+  extraToolNames: ReadonlySet<string> = NO_EXTRA_TOOLS
+): boolean {
   if (!update || typeof update !== 'object') return false
   const u = update as { sessionUpdate?: unknown; name?: unknown; rawInput?: unknown; title?: unknown }
   if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return false
   // ACP's programmatic tool name outranks rawInput, which some runtimes fill with the model's own arguments.
-  if (typeof u.name === 'string' && u.name) return BUILTIN_TOOL_FQNS.has(u.name)
+  if (typeof u.name === 'string' && u.name) return isOwnFqn(u.name, extraToolNames)
   const metaName = metaToolName(u)
-  if (metaName) return BUILTIN_TOOL_FQNS.has(metaName)
+  if (metaName) return isOwnFqn(metaName, extraToolNames)
   const rawInput =
     u.rawInput && typeof u.rawInput === 'object' ? (u.rawInput as { server?: unknown; tool?: unknown }) : undefined
   // Structured server/tool identity outranks a friendly or misleading display title.
@@ -54,25 +78,26 @@ export function isBuiltinSystemToolCall(update: unknown): boolean {
     return (
       rawInput.server === RESERVED_MCP_SERVER_NAME &&
       typeof rawInput.tool === 'string' &&
-      BUILTIN_TOOL_NAMES.has(rawInput.tool)
+      (BUILTIN_TOOL_NAMES.has(rawInput.tool) || extraToolNames.has(rawInput.tool))
     )
   }
-  return typeof u.title === 'string' && BUILTIN_TOOL_FQNS.has(u.title)
+  return typeof u.title === 'string' && isOwnFqn(u.title, extraToolNames)
 }
 
 /** True when an ACP permission request is for one of this daemon's own MCP tools; anything unrecognized still gets a card. */
 export function isBuiltinSystemTool(
   params: RequestPermissionRequest,
-  correlatedToolCallIds?: ReadonlySet<string>
+  correlatedToolCallIds?: ReadonlySet<string>,
+  extraToolNames: ReadonlySet<string> = NO_EXTRA_TOOLS
 ): boolean {
   const tc = params.toolCall
   // ACP's programmatic tool name, when sent, outranks every free-text field and any correlated id.
-  if (typeof tc?.name === 'string' && tc.name) return BUILTIN_TOOL_FQNS.has(tc.name)
+  if (typeof tc?.name === 'string' && tc.name) return isOwnFqn(tc.name, extraToolNames)
   const metaName = metaToolName(tc)
-  if (metaName) return BUILTIN_TOOL_FQNS.has(metaName)
+  if (metaName) return isOwnFqn(metaName, extraToolNames)
   const id = tc?.toolCallId
   if (typeof id === 'string' && correlatedToolCallIds?.has(id)) return true
-  if (isBuiltinToolLabel(tc?.title) || isBuiltinToolLabel(tc?.kind)) return true
+  if (isBuiltinToolLabel(tc?.title, extraToolNames) || isBuiltinToolLabel(tc?.kind, extraToolNames)) return true
   return typeof id === 'string' && BUILTIN_TOOL_CALL_ID_PREFIXES.some((prefix) => id.startsWith(prefix))
 }
 
