@@ -245,7 +245,8 @@ meeting SandboxTemplate, its SandboxWarmPool and their policies. Outside any nam
 the admission policy of §4.3 and its binding, which are cluster-scoped: they match SandboxClaim
 writes by `meeting-api`'s service account, which RBAC allows only in the agents namespace, so the
 claims they govern are that namespace's. Installing the chart therefore needs the right to create
-admission policies. It also sets the Control Plane's variables of §4.5 and requires
+admission policies; an installer without it sets `meetingService.claimsPolicy.enabled` to false and
+has a cluster administrator apply the two objects instead. It also sets the Control Plane's variables of §4.5 and requires
 `features.meetings`. Phase 1 has no Compose form.
 
 The pod's shape is chart values, because it is the template that fixes it:
