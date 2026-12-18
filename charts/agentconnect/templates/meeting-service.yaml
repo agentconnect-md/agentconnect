@@ -3,6 +3,7 @@
 {{- $ms := .Values.meetingService }}
 {{- $pool := $ms.pool }}
 {{- if not .Values.daemonPool.enabled }}{{ fail "meetingService.enabled needs daemonPool.enabled: meeting pods are sandboxes in the agents namespace" }}{{ end }}
+{{- if not (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}{{ fail "meetingService.enabled needs Kubernetes 1.30 or later: a ValidatingAdmissionPolicy holds meeting-api to meeting claims" }}{{ end }}
 {{- if ne .Values.features.meetings true }}{{ fail "meetingService.enabled needs features.meetings: the service is the meetings feature's back end" }}{{ end }}
 {{- $publicUrl := include "agentconnect.meetingPublicUrl" . }}
 {{- $_ := required "meetingService.publicUrl or meetingService.host is required: MEETING_PUBLIC_URL is the origin daemons and agents reach" $publicUrl }}
@@ -394,7 +395,6 @@ roleRef:
   kind: Role
   name: {{ $fullname }}-meeting-api-pool
 ---
-{{- if $ms.claimsPolicy.enabled }}
 # RBAC cannot narrow claims by what they claim, so this holds meeting-api to claims on the meeting warm pool that it labelled (§4.3).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -418,12 +418,15 @@ spec:
       expression: "'agentconnect.md/meeting'"
     - name: meetingNew
       expression: {{ printf "request.operation != 'DELETE' && has(object.metadata.labels) && variables.label in object.metadata.labels && has(object.spec.warmPoolRef) && object.spec.warmPoolRef.name == '%s'" (include "agentconnect.meetingWarmPoolName" .) | quote }}
+    # The pod may carry the meeting label and nothing else the claim adds.
+    - name: podMetadata
+      expression: "!has(object.spec.additionalPodMetadata) || (!has(object.spec.additionalPodMetadata.annotations) && (!has(object.spec.additionalPodMetadata.labels) || object.spec.additionalPodMetadata.labels.all(k, k == variables.label)))"
     - name: meetingOld
       expression: "request.operation != 'CREATE' && has(oldObject.metadata.labels) && variables.label in oldObject.metadata.labels"
   validations:
-    - expression: "request.operation != 'CREATE' || variables.meetingNew"
+    - expression: "request.operation != 'CREATE' || (variables.meetingNew && variables.podMetadata)"
       message: 'meeting-api may create only claims on the meeting warm pool that carry the agentconnect.md/meeting label'
-    - expression: "request.operation != 'UPDATE' || (variables.meetingOld && variables.meetingNew)"
+    - expression: "request.operation != 'UPDATE' || (variables.meetingOld && variables.meetingNew && variables.podMetadata)"
       message: 'meeting-api may update only its own meeting claims, and they must stay meeting claims'
     - expression: "request.operation != 'DELETE' || variables.meetingOld"
       message: 'meeting-api may delete only claims that carry the agentconnect.md/meeting label'
@@ -438,7 +441,6 @@ spec:
   policyName: {{ $fullname }}-meeting-claims
   validationActions: ['Deny']
 ---
-{{- end }}
 # Meeting pods' identity: bound to no Role, used only for the projected token a runner shows meeting-api.
 apiVersion: v1
 kind: ServiceAccount

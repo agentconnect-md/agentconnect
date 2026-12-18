@@ -613,9 +613,7 @@ Job that migrates the service's own database, and, in the agents namespace, a me
 replica holding the `meeting-scheduler` Lease also runs the scheduler. A cluster-scoped
 `ValidatingAdmissionPolicy` and binding hold `meeting-api`'s ServiceAccount to claims on the meeting
 warm pool that carry the `agentconnect.md/meeting` label, so the installer needs rights to create
-admission policies. Where it has none, set `meetingService.claimsPolicy.enabled=false` and have a
-cluster administrator apply the two objects; without them nothing stops the service account from
-touching other claims in the agents namespace. With `meetingService.host` set, an HTTPRoute publishes `/mcp` and `/v1/files` on it; the
+admission policies. With `meetingService.host` set, an HTTPRoute publishes `/mcp` and `/v1/files` on it; the
 runner endpoints stay in-cluster.
 
 Create two Secrets in the release namespace first; the chart only names them.

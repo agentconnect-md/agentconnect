@@ -1431,7 +1431,8 @@ meeting_command = command + [
   [['--set', 'meetingService.s3.bucket='], 'meetingService.s3.bucket is required'],
   [['--set', 'meetingService.idp.keySecret=agentconnect-meeting-service'], 'mounted nowhere'],
   [['--set', 'meetingService.config.DATABASE_URL=postgres://example'], 'meetingService.config.DATABASE_URL is refused'],
-  [['--set-json', 'meetingService.pool.egressTo=[]'], 'meetingService.pool.egressTo must name at least one peer']
+  [['--set-json', 'meetingService.pool.egressTo=[]'], 'meetingService.pool.egressTo must name at least one peer'],
+  [['--kube-version', '1.29.0'], 'needs Kubernetes 1.30 or later']
 ].each do |extra, reason|
   refused, refused_status = Open3.capture2e(*meeting_command, *extra)
   abort("meeting render must refuse #{extra.join(' ')}: #{reason}\n#{refused}") if refused_status.success? || !refused.include?(reason)
@@ -1724,20 +1725,18 @@ abort("a created or updated claim must name the meeting warm pool and carry the 
   claims_vars['label'] == "'agentconnect.md/meeting'" &&
   claims_vars['meetingNew'].include?("object.spec.warmPoolRef.name == 'example-agentconnect-meeting-pool'") &&
   claims_vars['meetingNew'].include?('variables.label in object.metadata.labels') &&
-  claims_vars['meetingOld'].include?('variables.label in oldObject.metadata.labels')
+  claims_vars['meetingOld'].include?('variables.label in oldObject.metadata.labels') &&
+  claims_vars['podMetadata'].include?('object.spec.additionalPodMetadata.labels.all(k, k == variables.label)') &&
+  claims_vars['podMetadata'].include?('!has(object.spec.additionalPodMetadata.annotations)')
 abort('the claims policy must check creates, updates and deletes') unless
   claims_spec.fetch('validations').map { |item| item.fetch('expression') } == [
-    "request.operation != 'CREATE' || variables.meetingNew",
-    "request.operation != 'UPDATE' || (variables.meetingOld && variables.meetingNew)",
+    "request.operation != 'CREATE' || (variables.meetingNew && variables.podMetadata)",
+    "request.operation != 'UPDATE' || (variables.meetingOld && variables.meetingNew && variables.podMetadata)",
     "request.operation != 'DELETE' || variables.meetingOld"
   ]
 claims_binding = meeting_find.call('ValidatingAdmissionPolicyBinding', 'example-agentconnect-meeting-claims')
 abort('the claims policy binding must deny in every namespace') unless
   claims_binding['spec'] == { 'policyName' => 'example-agentconnect-meeting-claims', 'validationActions' => ['Deny'] }
-no_policy, no_policy_error, no_policy_status = Open3.capture3(*meeting_command, '--set', 'meetingService.claimsPolicy.enabled=false')
-abort("helm template (meeting without claims policy) failed:\n#{no_policy_error}") unless no_policy_status.success?
-abort('meetingService.claimsPolicy.enabled=false must render neither the policy nor its binding') if
-  YAML.load_stream(no_policy).compact.any? { |doc| doc['kind'].to_s.start_with?('ValidatingAdmissionPolicy') && doc.dig('metadata', 'name').to_s.include?('meeting') }
 runner_account = meeting_find.call('ServiceAccount', 'meeting-runner')
 abort('meeting-runner must live in the agents namespace without an API token') unless
   runner_account.dig('metadata', 'namespace') == 'agentconnect-example-agents' && runner_account['automountServiceAccountToken'] == false
