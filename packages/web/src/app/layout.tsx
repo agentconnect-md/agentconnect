@@ -1,4 +1,4 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { NextIntlClientProvider } from 'next-intl'
 import { getLocale, getMessages, getTranslations } from 'next-intl/server'
 import './globals.css'
@@ -18,6 +18,9 @@ export async function generateMetadata(): Promise<Metadata> {
     robots: { index: false, follow: false }
   }
 }
+
+// The on-screen keyboard shrinks the layout viewport, so the fixed shell ends at the keyboard instead of panning under it.
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, interactiveWidget: 'resizes-content' }
 
 // Render per request so runtime environment and locale preferences stay current.
 export const dynamic = 'force-dynamic'
