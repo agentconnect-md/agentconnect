@@ -50,6 +50,14 @@ export const CHAT_OFF =
 export const SIGN_IN_EMAIL: Matcher = { role: 'textbox', name: /^Email or phone$/i }
 export const SIGN_IN_NEXT = button(/^Next$/)
 
+/** The one way on from Google's SAML account confirmation and a new account's welcome or terms page. */
+export const SIGN_IN_CONFIRM = button(/^(Continue|Confirm|I understand|I agree|Accept)$/i)
+/** Pages that ask for a phone, a recovery address or a second factor: never clicked through. */
+export const SIGN_IN_SECURITY_ASK =
+  /phone number|recovery (email|phone|address)|2-Step|two-step|second factor|verification code|security key|authenticator|passkey/i
+/** A new account's first sign-in pages, by their heading or text. */
+export const SIGN_IN_WELCOME = /Welcome to your new account|Terms of Service|Google Workspace Terms/i
+
 /** Dialogs before the call; the controls under them are not touched until they are gone. */
 export const OVERLAYS = [
   /^Continue without (microphone|camera)/,

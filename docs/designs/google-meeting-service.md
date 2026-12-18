@@ -1672,6 +1672,14 @@ sequenceDiagram
     R->>B: open the rebuilt Meet URL
 ```
 
+Google may put a page of its own between the consumer URL and the session: the SAML account
+confirmation (`/speedbump/samlconfirmaccount`) or a new account's welcome and terms page. The
+runner clicks its one Continue, Confirm or I understand button, at most three times, with 15 more
+seconds after each click. It never clicks through a page that shows any entry field or asks for a
+phone number, a recovery address or a second factor, and it checks the page again right before
+each press. A sign-in that fails records the page it
+stopped on: origin and path without the query, title, headings and button labels.
+
 ### 12.4 Admitted, in the call, a mention, then `sendChat`
 
 ```mermaid

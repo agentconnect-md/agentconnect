@@ -19,7 +19,10 @@ import {
   OVERLAYS,
   PEOPLE,
   REFUSED,
+  SIGN_IN_CONFIRM,
   SIGN_IN_EMAIL,
+  SIGN_IN_SECURITY_ASK,
+  SIGN_IN_WELCOME,
   SIGN_IN_NEXT,
   WAITING,
   deniedReason,
@@ -151,6 +154,9 @@ export const ALONE_LEAVE_MS = 2 * 60_000
 export const SILENCE_LEAVE_MS = 10 * 60_000
 const DEVICE_TRIES = 4
 const CLICK_TRIES = 5
+/** Google's own pages a sign-in clicks through, and the time each click adds before giving up. */
+const SIGN_IN_CONFIRMS_MAX = 3
+const SIGN_IN_CONFIRM_GRACE_MS = 15_000
 const PANEL_SETTLE_MS = 500
 
 /** Meet shows its chat control or field disabled: the host turned chat off. */
@@ -173,8 +179,8 @@ const failed = (reason: JoinFailureReason, detail?: string): Final => ({
 })
 const ended = (detail?: string): Final => ({ kind: 'final', state: 'ended', ...(detail ? { detail } : {}) })
 
-/** Where a sign-in stopped, without the query or fragment that can carry a ticket or an address. */
-export function stoppedAt(where: PageLocation | null): string {
+/** Where a sign-in stopped, without the query or fragment that can carry a ticket or an address, and what the page offered. */
+export function stoppedAt(where: PageLocation | null, snapshot?: PageSnapshot | null): string {
   if (!where) return ''
   let page: string
   try {
@@ -184,7 +190,32 @@ export function stoppedAt(where: PageLocation | null): string {
     return ''
   }
   const title = where.title?.replace(/\s+/g, ' ').trim().slice(0, 120)
-  return `; stopped at ${page}${title ? ` ("${title}")` : ''}`
+  const quoted = (items: string[]) => items.map((item) => `"${item}"`).join(', ')
+  const headings = (snapshot?.headings ?? []).slice(0, 4)
+  const buttons = [
+    ...new Set(
+      (snapshot?.controls ?? [])
+        .filter((control) => control.role === 'button')
+        .map((control) => (control.text || control.label).slice(0, 40))
+        .filter(Boolean)
+    )
+  ].slice(0, 8)
+  return (
+    `; stopped at ${page}${title ? ` ("${title}")` : ''}` +
+    (headings.length ? `; headings ${quoted(headings)}` : '') +
+    (buttons.length ? `; buttons ${quoted(buttons)}` : '')
+  )
+}
+
+/** Whether a sign-in may click on: Google's SAML account confirmation or a new account's welcome, with one way on and nothing asked of the account. */
+export function confirmable(where: PageLocation | null, snapshot: PageSnapshot): boolean {
+  if (!where || hostOf(where.url) !== 'accounts.google.com') return false
+  const known =
+    new URL(where.url).pathname.startsWith('/speedbump/samlconfirmaccount') ||
+    (snapshot.headings ?? []).some((heading) => SIGN_IN_WELCOME.test(heading))
+  if (!known || SIGN_IN_SECURITY_ASK.test(snapshot.text)) return false
+  if (snapshot.entryField || snapshot.controls.some((control) => control.role === 'textbox')) return false
+  return snapshot.controls.filter((control) => !control.disabled && matches(SIGN_IN_CONFIRM, control)).length === 1
 }
 
 /** Starts joining a Google Meet, as a signed-out guest or signed in; returns at once with a handle to the running join. */
@@ -506,8 +537,9 @@ class JoinRunner implements MeetingJoin {
     if (opened) return opened
     this.log('sign-in-opened')
     const timeoutMs = signIn.timeoutMs ?? SIGN_IN_TIMEOUT_MS
-    const deadline = this.clock.now() + timeoutMs
+    let deadline = this.clock.now() + timeoutMs
     let submitted = false
+    let confirmed = 0
     for (;;) {
       await this.clock.sleep(TICK_MS, this.stopping.signal)
       if (this.leaving) return ended('left before joining')
@@ -525,12 +557,27 @@ class JoinRunner implements MeetingJoin {
       const where = await page.location()
       if (where?.unreachableUrl && hostOf(where.unreachableUrl) === idp.host)
         return failed('idp_unreachable', 'the browser could not reach the IdP')
-      if (this.clock.now() > deadline)
-        return failed('sign_in_failed', `no Google session after ${Math.round(timeoutMs / 1000)} s${stoppedAt(where)}`)
+      if (this.clock.now() > deadline) {
+        const seen = await page.snapshot()
+        return failed(
+          'sign_in_failed',
+          `no Google session after ${Math.round(timeoutMs / 1000)} s${stoppedAt(where, seen)}`
+        )
+      }
       const snapshot = await page.snapshot()
       if (!snapshot) continue
       if (where && hostOf(where.url) === idp.host && IDP_REFUSED.test(snapshot.text))
         return failed('sign_in_failed', `the IdP refused the sign-in${stoppedAt(where)}`)
+      // Google's own steps after the IdP: one way on, nothing added to the account, a few at most.
+      if (submitted && confirmed < SIGN_IN_CONFIRMS_MAX && confirmable(where, snapshot)) {
+        await this.pauseBetween(400, 1000)
+        if (await this.confirm()) {
+          confirmed++
+          this.log('sign-in-confirmed', { page: stoppedAt(where).replace(/^; stopped at /, '') })
+          deadline = Math.max(deadline, this.clock.now() + SIGN_IN_CONFIRM_GRACE_MS)
+        }
+        continue
+      }
       const field = find(snapshot, SIGN_IN_EMAIL)
       if (submitted || !field) continue
       await this.pauseBetween(400, 1000)
@@ -758,6 +805,29 @@ class JoinRunner implements MeetingJoin {
       const at = await hand.moveInto(control.rect)
       const hit = await page.controlAt(at.x, at.y)
       if (hit && matches(matcher, hit)) {
+        await hand.press()
+        return true
+      }
+    }
+    return false
+  }
+
+  // Like click, but the page must still be one to click through right before each press, since it can change meanwhile.
+  private async confirm(): Promise<boolean> {
+    const page = this.page
+    const hand = this.hand
+    if (!page || !hand) return false
+    const still = async () => {
+      const snapshot = await page.snapshot()
+      return snapshot && confirmable(await page.location(), snapshot) ? snapshot : null
+    }
+    for (let i = 0; i < CLICK_TRIES; i++) {
+      const snapshot = await still()
+      const control = snapshot && find(snapshot, SIGN_IN_CONFIRM)
+      if (!control) return false
+      const at = await hand.moveInto(control.rect)
+      const hit = await page.controlAt(at.x, at.y)
+      if (hit && matches(SIGN_IN_CONFIRM, hit) && (await still())) {
         await hand.press()
         return true
       }
