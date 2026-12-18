@@ -158,6 +158,9 @@ const CLICK_TRIES = 5
 /** The presses a sign-in makes on Google's own pages, scrolls included, and the time each adds before giving up. */
 const SIGN_IN_STEPS_MAX = 8
 const SIGN_IN_CONFIRM_GRACE_MS = 15_000
+/** How long a sign-in that holds a session waits to land on Meet, Google's continue URL, before opening the meeting anyway. */
+const SIGN_IN_LANDING_MS = 15_000
+const MEET_HOST = 'meet.google.com'
 const PANEL_SETTLE_MS = 500
 
 /** Meet shows its chat control or field disabled: the host turned chat off. */
@@ -545,21 +548,28 @@ class JoinRunner implements MeetingJoin {
     let deadline = this.clock.now() + timeoutMs
     let submitted = false
     let steps = 0
+    let sessionAt: number | undefined
     for (;;) {
       await this.clock.sleep(TICK_MS, this.stopping.signal)
       if (this.leaving) return ended('left before joining')
       if (page.closed) return failed('browser_lost', 'the browser closed while signing in')
+      const where = await page.location()
+      // Google carries the session over to Meet on its way to the continue URL, so the sign-in is done once the browser lands there.
       if (hasGoogleSession(await page.cookies(GOOGLE_COOKIE_URLS).catch(() => []))) {
-        this.log('signed-in')
-        try {
-          this.options.onSignedIn?.()
-        } catch {
-          // A listener's failure is its own.
+        sessionAt ??= this.clock.now()
+        // A session that drops before landing still fails, at the later of the deadline and the landing wait.
+        deadline = Math.max(deadline, sessionAt + SIGN_IN_LANDING_MS)
+        if (hostOf(where?.url ?? '') === MEET_HOST || this.clock.now() - sessionAt >= SIGN_IN_LANDING_MS) {
+          this.log('signed-in', hostOf(where?.url ?? '') === MEET_HOST ? {} : { landed: false })
+          try {
+            this.options.onSignedIn?.()
+          } catch {
+            // A listener's failure is its own.
+          }
+          return undefined
         }
-        return undefined
       }
       // Kept apart from a failed sign-in, so an IdP that is down never marks the account unhealthy (§15).
-      const where = await page.location()
       if (where?.unreachableUrl && hostOf(where.unreachableUrl) === idp.host)
         return failed('idp_unreachable', 'the browser could not reach the IdP')
       if (this.clock.now() > deadline) {

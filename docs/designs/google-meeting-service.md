@@ -1668,7 +1668,7 @@ sequenceDiagram
     I-->>B: page that posts SAMLResponse to Google
     B->>G: POST to Google's consumer URL
     G-->>B: Google session cookies
-    R->>B: read cookies, at most 30 seconds
+    R->>B: read cookies and wait to land on Meet, at most 30 seconds
     R->>B: open the rebuilt Meet URL
 ```
 
@@ -1680,6 +1680,11 @@ after each press. It never clicks through a page that shows any entry field or a
 phone number, a recovery address or a second factor, and it checks the page again right before
 each press. A sign-in that fails records the page it
 stopped on: origin and path without the query, title, headings and button labels.
+
+A session cookie on `accounts.google.com` is not yet a session Meet can use: Google carries it
+over on its way to the continue URL. So the runner opens the meeting once the browser has landed on
+`meet.google.com`, or 15 seconds after the session first appeared. A session lost before either
+still fails as `sign_in_failed`, no sooner than those 15 seconds.
 
 ### 12.4 Admitted, in the call, a mention, then `sendChat`
 

@@ -60,6 +60,8 @@ export interface FakeScene {
   entryField?: boolean
   // Cookies the browser holds from entering the scene on.
   cookies?: CookieSeen[]
+  // Drops every cookie the browser held when the scene is entered.
+  clearsCookies?: boolean
 }
 
 export type Scenes = Record<string, FakeScene>
@@ -120,6 +122,7 @@ export class FakePage implements MeetPage {
     if (!this.scenes[scene]) throw new Error(`no scene ${scene}`)
     this.scene = scene
     this.enteredAt = this.clock.now()
+    if (this.scenes[scene]!.clearsCookies) this.jar.length = 0
     this.jar.push(...(this.scenes[scene]!.cookies ?? []))
   }
 
