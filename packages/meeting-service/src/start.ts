@@ -8,7 +8,7 @@ import { createPrisma, type PrismaClient } from './persistence/prisma.js'
 import { K8sHttp, LeaseElector, loadInClusterConfig } from '@agentconnect.md/k8s-client'
 import { createObjectStore } from './files/object-store.js'
 import { tokenReviewer } from './k8s/token-review.js'
-import { API_LISTENER, pgNotifier } from './runner/notifier.js'
+import { pgNotifier } from './runner/notifier.js'
 import { k8sPoolCluster } from './scheduler/cluster.js'
 import {
   EVENTS_INTERVAL_MS,
@@ -36,13 +36,6 @@ function objectStore(config: MeetingServiceConfig) {
     credentialsFile: config.MEETING_S3_CREDENTIALS_FILE!,
     ...(config.MEETING_S3_TAGGING ? { tagging: config.MEETING_S3_TAGGING } : {})
   })
-}
-
-/** Whether a meeting-api replica holds its runner listener, read from the database both share. */
-async function apiListening(prisma: PrismaClient): Promise<boolean> {
-  const rows = await prisma.$queryRaw<{ n: bigint }[]>`
-    SELECT count(*)::bigint AS n FROM pg_stat_activity WHERE application_name = ${API_LISTENER} AND datname = current_database()`
-  return Number(rows[0]?.n ?? 0) > 0
 }
 
 /** Runs `work` every `ms` while the replica leads; a run never overlaps the one before. */
@@ -88,7 +81,6 @@ export async function startRole(role: Exclude<Role, 'cli'>): Promise<void> {
     deps.objectStore = objectStore(config)
     deps.notifier = pgNotifier(config.DATABASE_URL!)
     deps.cluster = k8sPoolCluster(k8s, config.MEETING_SANDBOX_NAMESPACE!, config.MEETING_WARM_POOL!)
-    deps.apiUp = () => apiListening(prisma)
   }
   const app = await buildApp(deps)
   await app.http.listen({ host: config.HOST, port: config.PORT })

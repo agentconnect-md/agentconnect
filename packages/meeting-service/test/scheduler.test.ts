@@ -54,7 +54,6 @@ const advance = (ms: number) => {
   t += ms
 }
 let cluster: FakeCluster
-let apiUp: boolean
 let app: MeetingServiceApp
 let scheduler: Scheduler
 let store: ReturnType<typeof memoryObjectStore>
@@ -115,7 +114,6 @@ async function inCall(meetingId: string) {
 beforeEach(async () => {
   t = Date.now()
   cluster = new FakeCluster()
-  apiUp = true
   store = memoryObjectStore()
   await prisma.botAccount.create({
     data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
@@ -126,8 +124,7 @@ beforeEach(async () => {
     clock,
     review: noRunners,
     cluster,
-    objectStore: store,
-    apiUp: async () => apiUp
+    objectStore: store
   })
   scheduler = app.scheduler!
   scheduler.startedLeading()
@@ -393,15 +390,10 @@ describe('lost pods and slots (§5.3, §5.5)', () => {
 })
 
 describe('the fence (§5.3)', () => {
-  it('releases a pod silent past the fence time only while meeting-api is up, and keeps its meeting reserved', async () => {
+  it('releases a pod silent past the fence time, and keeps its meeting reserved', async () => {
     const pod = await readyPod()
     const meeting = await join()
     await inCall(meeting.id)
-    advance(301_000)
-    apiUp = false
-    await scheduler.sweep()
-    expect(cluster.claims.has(claimName(pod))).toBe(true)
-    apiUp = true
     advance(299_000)
     await scheduler.sweep()
     expect(cluster.claims.has(claimName(pod))).toBe(true)

@@ -47,9 +47,8 @@ export interface BuildAppDeps {
   chatResultTimeoutMs?: number
   /** Replaces the transcription built from the configuration; `null` turns it off. */
   transcription?: Transcription | null
-  /** The api role's claims and pods for its scheduler, which is built only with them, and whether a replica listens. */
+  /** The api role's claims and pods for its scheduler, which is built only with them. */
   cluster?: PoolCluster
-  apiUp?: () => Promise<boolean>
 }
 
 export interface MeetingServiceApp {
@@ -227,7 +226,6 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
       ...(finalizer ? { finalizer } : {}),
       ...(retention ? { retention } : {}),
       events,
-      apiUp: deps.apiUp ?? (async () => true),
       log
     })
   }
