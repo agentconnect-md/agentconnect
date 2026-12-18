@@ -2,7 +2,7 @@
 
 **Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
 tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of
-§21 were made by the owner on 2026-12-17. No question is open; §22 lists what is decided later.
+§21 were made by the owner on 2026-12-17, the last on 2026-12-18. No question is open; §22 lists what is decided later.
 Parts that milestone 1 (§20) must prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -22,6 +22,18 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 (the feedback lane the event wake is shaped like, §8.3),
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
+
+**Changes in the ninth revision** (2026-12-18, the owner's decision on processes; designed here, built in the change that follows):
+
+- The service runs as two processes, not three. The scheduler's role moves into `meeting-api`:
+  its replicas elect one leader by the existing Lease, and the `meeting-scheduler` Deployment
+  and service account go away. `meeting-idp` stays a Deployment of its own, the only process
+  that can read the signing key (§4.2, decision 24).
+- `meeting-api`'s service account takes over the SandboxClaim Role and the Lease, and its
+  projected token is the one the Control Plane's relay route accepts (§4.3, §4.5, §9.1).
+- A ValidatingAdmissionPolicy holds that service account to claims on the meeting warm pool
+  and to deleting only claims it labelled, since RBAC alone let it delete agent sandboxes and
+  Computers (§4.3, §17).
 
 **Changes in the eighth revision** (2026-12-17, the owner's answer to the question raised in
 review):
@@ -139,7 +151,7 @@ service, which the deployment runs once for all organizations:
 
 | Package                            | Stack                       | Role                                                                                                                                        |
 | ---------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@agentconnect.md/meeting-service` | Fastify + Prisma (Postgres) | New, at `packages/meeting-service`. One image, three entry points: `api`, `scheduler` and `idp`.                                            |
+| `@agentconnect.md/meeting-service` | Fastify + Prisma (Postgres) | New, at `packages/meeting-service`. One image, two server entry points: `api`, which also runs the scheduler, and `idp`.                    |
 | `@agentconnect.md/meeting`         | TypeScript                  | Existing join library. Gains the sign-in step, the readers of §7.4, chat sending, and a `runner` entry point that the meeting image starts. |
 | `@agentconnect.md/protocol`        | zod                         | New `meeting-service.ts`: the tokens, tool schemas, the runner frames and the two internal bodies. Two new daemon frames (§9.1, §8.3).      |
 | `@agentconnect.md/control-plane`   | Fastify + Prisma            | The integration switch, the grant and the event relay route. No table for meetings (§10.2).                                                 |
@@ -158,12 +170,24 @@ telemetry `@agentconnect.md/observability`.
 The service is deployed in the same cluster, by the same chart and in the same namespace as the
 Control Plane and the relay. Its browser pods run in the agents namespace (§4.3).
 
-| Process             | Runs as                                           | Does                                                                                                                                   |
-| ------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `meeting-api`       | Deployment, two or more replicas, stateless       | The MCP endpoint, placement at a join (§5.2), the runner WebSocket and uploads, live transcription of arriving chunks, file downloads. |
-| `meeting-scheduler` | Deployment, two replicas, one leader by Lease     | Sandbox claims, lost-pod and timeout sweeps, the final transcript, the event outbox, retention (§10.4).                                |
-| `meeting-idp`       | Deployment, two replicas, ClusterIP only          | The SAML endpoints (§9.5). The only process that can read the signing key.                                                             |
-| runner              | One per browser container of a sandbox pod (§5.1) | Runs one slot: display, sink, Chrome, recorder, the join library, the readers and the leave rules (§7).                                |
+| Process       | Runs as                                               | Does                                                                                                                                                                                                                                                                                          |
+| ------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meeting-api` | Deployment, two or more replicas; one leader by Lease | Every replica: the MCP endpoint, placement at a join (§5.2), the runner WebSocket and uploads, live transcription of arriving chunks, file downloads. The leader only: the scheduler (sandbox claims, lost-pod and timeout sweeps, the final transcript, the event outbox, retention, §10.4). |
+| `meeting-idp` | Deployment, two replicas, ClusterIP only              | The SAML endpoints (§9.5). The only process that can read the signing key.                                                                                                                                                                                                                    |
+| runner        | One per browser container of a sandbox pod (§5.1)     | Runs one slot: display, sink, Chrome, recorder, the join library, the readers and the leave rules (§7).                                                                                                                                                                                       |
+
+There are two server processes, not three. The scheduler was first drawn as a third Deployment,
+`meeting-scheduler`; its role now runs inside `meeting-api`, whose replicas elect one leader by
+the `meeting-scheduler` Lease, and only the leader runs the loops of §5.3, §10.4 and §12.6. The
+other replicas serve requests and wait for the Lease. `meeting-idp` stays a Deployment of its own
+because it is the only process that can read the signing key (§6.1): folding it in would give
+that key to the pods that serve every public request.
+
+One process has costs. Every `meeting-api` rollout moves the Lease, so pool changes, final
+transcripts and event delivery pause for one Lease handoff per rollout. The final pass shares a
+replica's event loop with runner connections and the Lease renewal. Its synchronous work is
+parsing one recording part and cutting it into pieces; the rest is waiting on the object store and
+the transcription provider, piece by piece, which yields the loop between calls.
 
 ### 4.3 Namespaces and RBAC
 
@@ -171,7 +195,7 @@ Two namespaces the install already has, and no new one:
 
 | Namespace         | Holds                                                                                                                                                                                           |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Control namespace | `meeting-api`, `meeting-scheduler`, `meeting-idp` and their Secrets, beside the Control Plane and the relay.                                                                                    |
+| Control namespace | `meeting-api`, `meeting-idp` and their Secrets, beside the Control Plane and the relay.                                                                                                         |
 | Agents namespace  | The meeting SandboxTemplate, its warm pool, claims and pods, with agent sandboxes and managed Computers, under that namespace's `restricted` Pod Security level and default-deny NetworkPolicy. |
 
 The chart's control/agents split therefore holds: a browser that renders pages and media from
@@ -182,13 +206,22 @@ floor come with a separate agents namespace, which the chart renders only where 
 is on and that namespace differs from the release's. An install that uses one namespace for
 both sides gets neither for meeting pods, as it gets neither for agent sandboxes.
 
-| Subject                             | May                                                                                                                                                                                                                               |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `meeting-idp` service account       | `get` the signing-key Secret in the control namespace, through a Role whose one rule names that Secret in `resourceNames`. The IdP reads the key from the API when it starts.                                                     |
-| `meeting-scheduler` service account | In the agents namespace: create, get, list, watch and delete SandboxClaims, and read the meeting template, its warm pool, sandboxes and pods, the verbs the daemon pool holds for Computers. In the control namespace: its Lease. |
-| `meeting-api` service account       | Create TokenReviews, to check runners.                                                                                                                                                                                            |
-| Meeting pods                        | Nothing. Their service account is bound to no Role.                                                                                                                                                                               |
+| Subject                       | May                                                                                                                                                                                                                                                                                                 |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meeting-idp` service account | `get` the signing-key Secret in the control namespace, through a Role whose one rule names that Secret in `resourceNames`. The IdP reads the key from the API when it starts.                                                                                                                       |
+| `meeting-api` service account | Create TokenReviews, to check runners. In the agents namespace: create, get, list, watch and delete SandboxClaims, held to meeting claims by the admission policy below, and read the meeting template, its warm pool, sandboxes and pods. In the control namespace: the `meeting-scheduler` Lease. |
+| Meeting pods                  | Nothing. Their service account is bound to no Role.                                                                                                                                                                                                                                                 |
 
+- **Only meeting claims.** RBAC cannot narrow SandboxClaims by what they claim, so the Role
+  alone would let the service create and delete every claim in the agents namespace, agent
+  sandboxes and Computers included. A ValidatingAdmissionPolicy and its binding, rendered by the
+  chart and matched to the `meeting-api` service account, close that: a claim it creates must
+  name the meeting warm pool and carry the `agentconnect.md/meeting` label, a claim it updates
+  must stay so, and it may delete only a claim whose stored object (`oldObject`) carries that
+  label, and a claim may add only that label to its pod. The policy fails closed, and the chart
+  has no switch to leave it out: without it the Role would fail open. A chart test pins it.
+- **Reads are not narrowed.** The policy holds writes only. `meeting-api` can read every claim,
+  Sandbox and pod in the agents namespace, the reads the daemon pool already holds there.
 - **Only the IdP can get the key.** No Role or ClusterRole the chart renders grants `get` on
   Secrets without `resourceNames`, and none grants `list` or `watch` on Secrets, which
   `resourceNames` cannot narrow. A chart test pins both.
@@ -215,10 +248,16 @@ A meeting pod holds no transcription credential and no object-store credential.
 ### 4.4 Chart
 
 `charts/agentconnect/templates/meeting-service.yaml`, rendered when `meetingService.enabled`. It
-renders, in the release namespace, the three Deployments, the migrate Job, the service accounts
+renders, in the release namespace, the two Deployments, the migrate Job, the service accounts
 and Roles above, and, in the agents namespace as `computer-pool.yaml` does for Computers, the
-meeting SandboxTemplate, its SandboxWarmPool and their policies. It also sets the Control Plane's
-variables of §4.5 and requires `features.meetings`. Phase 1 has no Compose form.
+meeting SandboxTemplate, its SandboxWarmPool and their policies. Outside any namespace it renders
+the admission policy of §4.3 and its binding, which are cluster-scoped: they match SandboxClaim
+writes by `meeting-api`'s service account, which RBAC allows only in the agents namespace, so the
+claims they govern are that namespace's. Installing the meeting service therefore needs the right
+to create admission policies, as the daemon pool needs the cluster-scoped grants of
+`cluster-rbac.yaml`, and Kubernetes 1.30 or later, where the policy kind is served; the chart
+refuses to render it on an older cluster. It also sets the Control Plane's variables of §4.5 and requires
+`features.meetings`. Phase 1 has no Compose form.
 
 The pod's shape is chart values, because it is the template that fixes it:
 
@@ -315,7 +354,7 @@ browser trusts. Google only redirects the browser there and never calls it.
 | `MEETING_SERVICE_URL`             | unset   | The service's public origin, handed to daemons. Without it the integration does not exist. |
 | `MEETING_SERVICE_TOKEN_KEY_FILE`  | unset   | The key that signs session tokens.                                                         |
 | `MEETING_SERVICE_TOKEN_FILE`      | unset   | The shared secret the relay route accepts, where no projected token is used.               |
-| `MEETING_SERVICE_SERVICE_ACCOUNT` | unset   | The scheduler's ServiceAccount, whose projected token the relay route accepts.             |
+| `MEETING_SERVICE_SERVICE_ACCOUNT` | unset   | `meeting-api`'s ServiceAccount, whose projected token the relay route accepts.             |
 
 Bot accounts are rows the operator manages with the service's command line
 (`agentconnect-meeting-service accounts add|disable|list|check`), not configuration. The same
@@ -400,7 +439,7 @@ is placed for it, for the reason §5.3 gives.
 
 ### 5.3 Reconciling the pool
 
-The scheduler's leader runs every 10 seconds:
+The scheduler, on the `meeting-api` replica that holds the Lease, runs every 10 seconds:
 
 - **Target.** The number of pods with a live attempt plus `MEETING_POOL_WARM_PODS`, clamped
   between the minimum and the maximum.
@@ -422,8 +461,8 @@ The scheduler's leader runs every 10 seconds:
   reservations end when the cluster reports the pod gone, and only then do its meetings restart
   elsewhere
   (§5.5), except one that was told to leave meanwhile, which ends. The clock
-  counts only time in which the service could have heard the runner: it restarts when the
-  scheduler takes the Lease and while `meeting-api` has no ready replica, so an outage of the
+  counts only time in which the service could have heard the runner: it restarts when a
+  replica takes the Lease and while `meeting-api` has no ready replica, so an outage of the
   service itself releases nothing.
 - **Lost needs the cluster's word.** A slot is `lost` only when Kubernetes reports its
   container terminated or its pod gone. The scheduler watches the pods it claimed for that. A
@@ -910,7 +949,7 @@ Plane granted a join to.
 
 **The service's credential to the Control Plane**, sent as `Authorization: Bearer` on the relay
 route of §9.3. It takes the two forms the Control Plane's existing internal usage route takes
-(`http/routes/internal-usage.ts`): a projected ServiceAccount token of the scheduler's pod,
+(`http/routes/internal-usage.ts`): a projected ServiceAccount token of a `meeting-api` pod,
 checked by TokenReview and preferred wherever the Control Plane can review it, or a shared
 secret of at least 32 bytes compared in constant time. With neither configured the route is
 not registered.
@@ -1438,7 +1477,7 @@ this).
 
 ### 10.4 Retention and cleanup
 
-All run in the scheduler's leader.
+All run in the scheduler, on the `meeting-api` replica that holds the Lease.
 
 | Job               | Every      | Does                                                                                                                                             |
 | ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1643,7 +1682,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant J as meeting-scheduler
+    participant J as meeting-api (leader)
     participant O as Object store
     participant T as Transcription
     participant C as Control Plane
@@ -1766,17 +1805,17 @@ without the email integration has no such entry.
 
 The rules join [high-availability.md](high-availability.md) with milestone 2.
 
-| Part down                 | Effect                                                                                                                                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One `meeting-api` replica | None; runners reconnect to another, and the daemon retries a tool call once.                                                                                                                      |
-| All of `meeting-api`      | Tool calls answer `unavailable`. Meetings in pods go on and can end; their frames and uploads are sent later (§5.4). No meeting is replaced meanwhile, since silence is not loss (§5.3).          |
-| The scheduler's leader    | The other replica takes the Lease. Pool changes, final transcripts and event delivery pause until then.                                                                                           |
-| `meeting-idp`             | New sign-ins fail and their meetings fail as `no_account` once every account has failed; live meetings are unaffected, but a crashed browser cannot rejoin.                                       |
-| The service's database    | As all of `meeting-api`, plus runners buffer.                                                                                                                                                     |
-| The Control Plane         | No new join, and after five minutes no tool call, since a token cannot be renewed. Live meetings go on and end by the runner's rules, up to the 4-hour cap; events are delivered when it is back. |
-| The key server or gateway | A join grant fails closed while the key server cannot say whether the organization is suspended (§9.1). Live transcription is skipped and the final pass retried (§12.8).                         |
-| The object store          | The service answers uploads with 503 and runners keep recording to the pod's disk and retry; a pod whose disk fills ends its meetings as `failed`. Downloads fail.                                |
-| The sandbox controller    | No pod can be claimed or released; meetings on pods that exist go on.                                                                                                                             |
+| Part down                 | Effect                                                                                                                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One `meeting-api` replica | None; runners reconnect to another, and the daemon retries a tool call once.                                                                                                                                                |
+| All of `meeting-api`      | Tool calls answer `unavailable`, and the scheduler stops with them. Meetings in pods go on and can end; their frames and uploads are sent later (§5.4). No meeting is replaced meanwhile, since silence is not loss (§5.3). |
+| The leading `meeting-api` | Another replica takes the Lease. Pool changes, final transcripts and event delivery pause until then.                                                                                                                       |
+| `meeting-idp`             | New sign-ins fail and their meetings fail as `no_account` once every account has failed; live meetings are unaffected, but a crashed browser cannot rejoin.                                                                 |
+| The service's database    | As all of `meeting-api`, plus runners buffer.                                                                                                                                                                               |
+| The Control Plane         | No new join, and after five minutes no tool call, since a token cannot be renewed. Live meetings go on and end by the runner's rules, up to the 4-hour cap; events are delivered when it is back.                           |
+| The key server or gateway | A join grant fails closed while the key server cannot say whether the organization is suspended (§9.1). Live transcription is skipped and the final pass retried (§12.8).                                                   |
+| The object store          | The service answers uploads with 503 and runners keep recording to the pod's disk and retry; a pod whose disk fills ends its meetings as `failed`. Downloads fail.                                                          |
+| The sandbox controller    | No pod can be claimed or released; meetings on pods that exist go on.                                                                                                                                                       |
 
 A sign-in failure caused by the IdP being down must not mark accounts unhealthy: the runner
 reports `idp_unreachable` separately from a failed sign-in, and that attempt fails without
@@ -1836,6 +1875,9 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 
 - **The signing key** (§6.1): what it can do is bounded by the organizational unit, and it is
   read by one process no page ever reaches.
+- **A service that can claim pods** (§4.3): an admission policy holds `meeting-api` to
+  claims on the meeting warm pool and to deleting only claims it labelled, so it cannot change
+  agent sandboxes or Computers. It can still read them, and their pods (§4.3).
 - **A pod created to mount the key** (§4.3): an accepted risk for phase 1, since RBAC stops
   only API reads; closed when the key moves to a KMS.
 - **Untrusted pods** (§4.3): in the agents namespace with Computers, under its `restricted`
@@ -2032,7 +2074,7 @@ All made by the owner.
     artifact follows the artifact. A recording published that way is not held to the 200 MB
     revision limit, and in the artifact's document it is only a link to the stored file (§7.3).
 18. **Meeting pods run in the existing agents namespace**, with managed Computers, under its
-    `restricted` Pod Security level and default-deny network policy. The service's three
+    `restricted` Pod Security level and default-deny network policy. The service's
     Deployments stay beside the Control Plane. The pods are the existing sandbox with a
     dedicated meeting image, not a new pod controller (§4.3, §5.1).
 19. **A browser that crashes during a call is restarted and rejoins** the same meeting, under
@@ -2047,6 +2089,12 @@ All made by the owner.
     day.
 23. **Phase 1 records audio only; recording the screen is phase 2.** This changes the first
     request, which asked for both (§7.1).
+
+24. **Two processes, not three** (2026-12-18). The scheduler runs inside `meeting-api` under
+    the existing Lease, one leader among the api replicas, and the `meeting-scheduler`
+    Deployment and service account go away. `meeting-idp` stays separate, the only process
+    that can read the signing key. An admission policy holds the service account that now
+    claims pods to meeting claims (§4.2, §4.3).
 
 ## 22. Decided later
 
