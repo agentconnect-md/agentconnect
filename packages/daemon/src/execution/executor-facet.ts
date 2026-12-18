@@ -387,6 +387,9 @@ class Facet implements ExecutorFacet {
       if (env.shim && env.generation === generation && env.codehostDomains !== codehostDomains.join(','))
         await this.stopEnvironment(env)
       if (this.stopped) throw new Error('the executor facet is stopping')
+      // A warm shim keeps its HOME, so seed it again: a sign-in link an earlier launch on its own credential dropped comes back.
+      if (env.shim && env.generation === generation && !launcher.seedHome)
+        this.deps.seedHome(join(this.sessionsDir, env.leaf, 'home'))
       if (env.shim || env.generation !== generation) return
       const home = join(this.sessionsDir, env.leaf, 'home')
       const seed = launcher.seedHome ? await launcher.seedHome(home, this.deps.log) : this.deps.seedHome(home)

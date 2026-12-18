@@ -484,6 +484,18 @@ describe('executor facet', () => {
       expect(record()).toMatchObject({ generation: 2, launchId: LAUNCH(4) })
     })
 
+    it('seeds the HOME again for a new launch on a warm shim, so a sign-in link a launch on its own credential dropped comes back', async () => {
+      const { facet } = await start()
+      ready(await facet.prepare(req(3)))
+      ready(await facet.prepare(req(4)))
+      const home = join(root!, 'sessions', LEAF, 'home')
+      expect(seeded).toEqual([home, home])
+      expect(starts).toHaveLength(1)
+      // The same launch asked again rotates nothing, and seeds nothing.
+      ready(await facet.prepare(req(4)))
+      expect(seeded).toEqual([home, home])
+    })
+
     it('remembers the generation and the launch across a restart, and gives the interrupted launch no second key', async () => {
       const first = await start()
       const before = ready(await first.facet.prepare(req(5)))
