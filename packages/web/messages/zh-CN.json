@@ -6835,7 +6835,7 @@
       "intervalStart": "区间起点",
       "intervalEnd": "区间终点",
       "removedChoice": "该选项已不在此决策中。点击将其移除。",
-      "triggeringAnswers": "触发的答案"
+      "triggeringAnswers": "用于触发的答案"
     },
     "binding": {
       "decision": "决策",
@@ -6940,7 +6940,7 @@
         "provider": "提供方未能完成此次评估。",
         "invalid_response": "提供方返回了无效的答案。",
         "unsupported_input": "不支持此输入或模型，请缩短示例内容或检查模型。",
-        "unknown_model": "提供商无法识别此模型，请检查模型名称。"
+        "unknown_model": "提供方无法识别此模型，请检查模型名称。"
       }
     },
     "breaksChannels": "这些频道绑定将失去触发条件：{names}。保存后它们会被标记为“需要复核”，系统不会自动重新选择。",
