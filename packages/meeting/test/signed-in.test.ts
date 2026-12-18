@@ -175,6 +175,34 @@ describe('a signed-in join', () => {
     await join.leave()
   })
 
+  it("scrolls a new account's terms page until its accept button shows, then accepts", async () => {
+    const scenes = signedInScenes({
+      idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'terms' } },
+      terms: {
+        url: 'https://accounts.google.com/v3/signin/speedbump/workspacetermsofservice?continue=x',
+        headings: ['Welcome', 'Welcome to your new account'],
+        text: 'Welcome to your new account. Your account is compatible with many Google services.',
+        controls: [
+          {
+            id: 'scroll',
+            text: 'Scroll down',
+            rect: box(),
+            press: (page) => {
+              page.hidden.add('scroll')
+              page.hidden.delete('accept')
+            }
+          },
+          { id: 'accept', text: 'I understand', rect: box(), hidden: true, press: 'google' }
+        ]
+      }
+    })
+    const { join, admitted, page } = setup(scenes)
+    await admitted
+    expect(page().pressed).toEqual(expect.arrayContaining(['Scroll down', 'I understand']))
+    expect(page().pressed.indexOf('Scroll down')).toBeLessThan(page().pressed.indexOf('I understand'))
+    await join.leave()
+  })
+
   it('never clicks through a page that asks for a phone or a second factor, and records what it offered', async () => {
     const scenes = signedInScenes({
       idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'ask' } },

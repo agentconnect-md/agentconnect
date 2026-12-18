@@ -52,6 +52,8 @@ export const SIGN_IN_NEXT = button(/^Next$/)
 
 /** The one way on from Google's SAML account confirmation and a new account's welcome or terms page. */
 export const SIGN_IN_CONFIRM = button(/^(Continue|Confirm|I understand|I agree|Accept)$/i)
+/** A terms page shows its accept button only once scrolled to the end. */
+export const SIGN_IN_SCROLL = button(/^Scroll down$/i)
 /** Pages that ask for a phone, a recovery address or a second factor: never clicked through. */
 export const SIGN_IN_SECURITY_ASK =
   /phone number|recovery (email|phone|address)|2-Step|two-step|second factor|verification code|security key|authenticator|passkey/i
