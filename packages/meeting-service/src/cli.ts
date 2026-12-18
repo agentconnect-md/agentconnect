@@ -1,4 +1,4 @@
-// The service's command line (google-meeting-service.md §4.5): the three processes and the operator's account commands.
+// The service's command line (google-meeting-service.md §4.5): the two processes and the operator's account commands.
 import { Command, InvalidArgumentError } from 'commander'
 import { Accounts, AccountError } from './accounts/accounts.js'
 import { systemClock } from './clock.js'

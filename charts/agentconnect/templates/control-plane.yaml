@@ -285,7 +285,7 @@ spec:
             {{- if ne .Values.meetingService.controlPlane.tokenAudience "ac-control-plane" }}
             {{- fail "meetingService.controlPlane.tokenAudience must be ac-control-plane: the Control Plane's TokenReview accepts no other audience" }}
             {{- end }}
-            # The scheduler presents its projected token on the event relay route, reviewed here by TokenReview.
+            # meeting-api presents its projected token on the event relay route, reviewed here by TokenReview.
             - name: MEETING_SERVICE_SERVICE_ACCOUNT
               value: {{ printf "%s-meeting-api" (include "agentconnect.fullname" .) | quote }}
             {{- end }}

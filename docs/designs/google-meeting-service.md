@@ -462,8 +462,9 @@ The scheduler, on the `meeting-api` replica that holds the Lease, runs every 10 
   elsewhere
   (§5.5), except one that was told to leave meanwhile, which ends. The clock
   counts only time in which the service could have heard the runner: it restarts when a
-  replica takes the Lease and while `meeting-api` has no ready replica, so an outage of the
-  service itself releases nothing.
+  replica takes the Lease, and since the leader is itself a `meeting-api` replica, an outage of
+  every replica stops the scheduler too and restarts the clock when one returns, so an outage of
+  the service itself releases nothing.
 - **Lost needs the cluster's word.** A slot is `lost` only when Kubernetes reports its
   container terminated or its pod gone. The scheduler watches the pods it claimed for that. A
   runner that hangs is restarted by its container's liveness probe, which is such a report. Only

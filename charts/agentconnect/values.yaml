@@ -573,12 +573,13 @@ meetingService:
     replicas: 2
     # Peers besides meeting pods that may reach meeting-api (the Gateway's pods); empty renders no ingress policy, as for the Control Plane.
     ingressFrom: []
+    # Sized for the scheduler too: the final pass reads one recording part into memory.
     resources:
       requests:
-        cpu: 100m
-        memory: 256Mi
+        cpu: 150m
+        memory: 448Mi
       limits:
-        memory: 1Gi
+        memory: 1536Mi
   idp:
     replicas: 2
     # A kubernetes.io/tls Secret holding the SAML signing key; only the IdP may `get` it, from the API, and it is mounted nowhere (§6.1).

@@ -1,7 +1,7 @@
 // The service's settings (google-meeting-service.md §4.5): every one an environment variable, validated once at start, fail-fast.
 import { z } from 'zod'
 
-/** The three processes of one image, plus the operator command line. */
+/** The two processes of one image, plus the operator command line. */
 export const ROLES = ['api', 'idp', 'cli'] as const
 export type Role = (typeof ROLES)[number]
 

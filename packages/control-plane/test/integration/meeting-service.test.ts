@@ -39,7 +39,7 @@ const SERVICE_URL = 'https://meetings.example.test'
 // The path the service posts to, so a route moved under another prefix fails here.
 const EVENTS = MEETING_SERVICE_EVENTS_PATH
 const PROJECTED = 'eyJhbGciOiJSUzI1NiJ9.scheduler.sig'
-const SCHEDULER_SA = 'example-meeting-scheduler'
+const MEETING_API_SA = 'example-meeting-api'
 const MEETINGS_ON = { meetings: { enabled: true, location: null, notes: true } }
 
 function harness(
@@ -207,11 +207,11 @@ describe('POST /internal/meeting-service/events', () => {
     // A stand-in for the in-cluster review: accepts one token as the scheduler's pod, and only for its account.
     const cluster = {
       verify: async (token: string, serviceAccount: string) =>
-        token === PROJECTED && serviceAccount === SCHEDULER_SA ? { podUid: randomUUID() } : null
+        token === PROJECTED && serviceAccount === MEETING_API_SA ? { podUid: randomUUID() } : null
     }
     return buildHttpApp(
       prisma,
-      config.cluster ? { MEETING_SERVICE_SERVICE_ACCOUNT: SCHEDULER_SA } : {},
+      config.cluster ? { MEETING_SERVICE_SERVICE_ACCOUNT: MEETING_API_SA } : {},
       undefined,
       undefined,
       {
