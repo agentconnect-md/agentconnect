@@ -4312,6 +4312,13 @@ export class LocalStore {
       .all()) as unknown as SessionListRow[]
   }
 
+  /** The addressable sessions a display name labels, as their channel or their trigger. */
+  async listSessionsLabelledBy(id: string): Promise<SessionListRow[]> {
+    return (await this.db
+      .prepare('SELECT * FROM sessions WHERE acpSessionId IS NOT NULL AND (channel = ? OR triggeredBy = ?)')
+      .all(id, id)) as unknown as SessionListRow[]
+  }
+
   /**
    * Stop reporting these conversations for this integration — the bot left, or an
    * operator forgot the row.

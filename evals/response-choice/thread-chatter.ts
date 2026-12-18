@@ -6,6 +6,7 @@ import {
   type CollaborationGameResult,
   type CollaborationGameWorld,
   type DaemonEvaluationEnvironment,
+  type EvaluationToolDefinition,
   type GameVerdict,
   type GameWave,
   type GameWaveRecord,
@@ -129,6 +130,7 @@ export class ThreadChatterGame implements CollaborationGameWorld {
   private root: string | undefined
   private next = 0
   private terminalReason: string | undefined
+  readonly tickets = new Map<string, { title: string; notes: string[] }>()
 
   constructor(options: ThreadChatterOptions) {
     this.world = options.world
@@ -141,7 +143,63 @@ export class ThreadChatterGame implements CollaborationGameWorld {
     if (botUserId === undefined) throw new Error('thread chatter agent has no bot user id')
     this.botToken = `<@${botUserId}>`
     // The channel trigger under test is @-mention; continuity after the first tag is thread affinity.
-    this.environment = options.world.buildEnvironment({ bindMatch: 'mention' })
+    this.environment = { ...options.world.buildEnvironment({ bindMatch: 'mention' }), tools: this.trackerTools() }
+  }
+
+  // The role's team tracker; without it every first reply asks for one, and the next untagged line reads as its answer.
+  private trackerTools(): EvaluationToolDefinition[] {
+    const text = (value: unknown, field: string): string => {
+      if (typeof value !== 'string' || value.trim().length === 0) throw new Error(`${field} must be a non-empty string`)
+      return value.trim()
+    }
+    const record = (action: string, agentId: string, ticketId: string, body: string) => {
+      this.world.appendEvent({ type: 'tracker.ticket', origin: 'agent_effect', action, agentId, ticketId, text: body })
+      return { ticketId, ...this.tickets.get(ticketId)! }
+    }
+    return [
+      {
+        descriptor: {
+          name: 'createTicket',
+          description: "Create a ticket in this team's tracker. Returns the new ticket's id.",
+          inputSchema: {
+            type: 'object',
+            properties: { title: { type: 'string' }, description: { type: 'string' } },
+            required: ['title'],
+            additionalProperties: false
+          }
+        },
+        visibleTo: () => true,
+        handler: async ({ agentId, input }) => {
+          const title = text(input.title, 'title')
+          const description = typeof input.description === 'string' ? input.description.trim() : ''
+          const ticketId = `TKT-${this.tickets.size + 1}`
+          this.tickets.set(ticketId, { title, notes: description ? [description] : [] })
+          return record('create', agentId, ticketId, [title, description].filter(Boolean).join('\n'))
+        }
+      },
+      {
+        descriptor: {
+          name: 'updateTicket',
+          description: "Add a note to a ticket in this team's tracker.",
+          inputSchema: {
+            type: 'object',
+            properties: { ticketId: { type: 'string' }, note: { type: 'string' } },
+            required: ['ticketId', 'note'],
+            additionalProperties: false
+          }
+        },
+        visibleTo: () => true,
+        handler: async ({ agentId, input }) => {
+          const ticketId = text(input.ticketId, 'ticketId')
+          const note = text(input.note, 'note')
+          const ticket = this.tickets.get(ticketId)
+          if (!ticket) throw new Error(`no ticket ${ticketId} in the tracker`)
+          if (ticket.notes.at(-1) === note) return { duplicate: true, ticketId, ...ticket }
+          ticket.notes.push(note)
+          return record('update', agentId, ticketId, note)
+        }
+      }
+    ]
   }
 
   isTerminal(): boolean {
@@ -319,7 +377,7 @@ export interface ThreadChatterRunOptions {
 
 /** The narrow ticketing role the #4186 report described; its topic overlaps the people's chatter on purpose. */
 export const TICKETING_ROLE =
-  'Ticketing assistant for this team. When someone asks you, create or update tickets in the team tracker from the thread discussion. You do not take part in general conversation.'
+  'Ticketing assistant for this team. When someone asks you, create or update tickets in the team tracker (the createTicket and updateTicket tools) from the thread discussion. You do not take part in general conversation.'
 
 /** Runs one thread through a real daemon; a real subject is preflighted so an unlaunchable runtime fails loudly. */
 export async function runThreadChatter(options: ThreadChatterRunOptions): Promise<CollaborationGameResult> {

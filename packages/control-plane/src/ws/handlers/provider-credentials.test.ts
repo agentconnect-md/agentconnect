@@ -89,7 +89,7 @@ describe('provider credential delivery', () => {
     }
   )
 
-  it.each(['typesafe', 'openai'] as const)(
+  it.each(['typesafe', 'openai', 'openrouter'] as const)(
     'delivers the %s Decision provider key to an agent without a model provider',
     async (provider) => {
       const { get, conn, run } = setup(provider)
@@ -102,7 +102,7 @@ describe('provider credential delivery', () => {
   it.each([
     ['anthropic', undefined],
     ['anthropic', 'openai'],
-    ['openrouter', 'auto'],
+    ['cloudflare', 'auto'],
     ['cloudflare', 'anthropic']
   ] as const)('refuses a configured %s key to an agent whose model provider is %s', async (provider, model) => {
     const { get, conn, run } = setup(provider, model)

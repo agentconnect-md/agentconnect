@@ -2950,15 +2950,15 @@
     },
     "googleMeeting": {
       "title": "Google Meeting",
-      "checking": "正在检查这个 Agent 是否已添加 Google Meeting…",
-      "checkFailed": "无法确认这个 Agent 是否已添加 Google Meeting。请关闭对话框后重试。",
-      "alreadyAdded": "这个 Agent 已经添加了 Google Meeting。可在它的“集成”标签中更改加入方式。",
+      "checking": "正在检查此 Agent 是否已添加 Google Meeting…",
+      "checkFailed": "无法确认此 Agent 是否已添加 Google Meeting。请关闭对话框后重试。",
+      "alreadyAdded": "此 Agent 已添加 Google Meeting。可在其“集成”标签页中更改加入方式。",
       "add": "添加 Google Meeting",
       "adding": "正在添加…",
-      "readOnly": "只有这个 Agent 的编辑者可以更改此设置。",
+      "readOnly": "仅此 Agent 的编辑者可以修改。",
       "remove": "移除 Google Meeting",
       "removeTitle": "从 {name} 移除 Google Meeting？",
-      "removeBody": "{name} 将不能再加入 Google Meet 通话。进行中的会议会持续到结束，发起它的对话仍可读取会议内容并让它离开。",
+      "removeBody": "{name} 将无法再加入 Google Meet 会议。进行中的会议会持续到结束，发起该会议的对话仍可读取会议内容并退出会议。",
       "removeConfirm": "移除",
       "removing": "正在移除…",
       "joinMode": {
@@ -2974,24 +2974,24 @@
         },
         "own": {
           "title": "你自己的 Google 账号",
-          "description": "以发起会议请求的人的身份加入。"
+          "description": "以发起会议请求者的身份加入。"
         }
       },
       "notice": {
-        "title": "这个 Agent 加入会议之前",
-        "join": "记录员会加入这个 Agent 被要求参加的 Google Meet 通话，录制音频并转写，并告诉通话中的人这是谁的 Agent。",
-        "kept": "录音和转写会在 7 天后（或本部署设定的期限后）删除，除非 Agent 把它们保存为工件。删除组织不会让它们更早被删除。",
-        "readers": "能继续发起会议请求的那段对话的人，都能获取该会议的录音和转写。",
-        "off": "从 Agent 移除 Google Meeting 会阻止新的加入；进行中的会议会持续到结束。",
-        "terms": "使用须遵守 Google Meet 的条款。",
-        "confirm": "我已了解，并要为这个 Agent 添加 Google Meeting。"
+        "title": "此 Agent 加入会议之前",
+        "join": "当有人让此 Agent 加入 Google Meet 会议时，记录员会进入会议，录制并转写音频，同时向参会者说明这是谁的 Agent。",
+        "kept": "录音和转写会在 7 天后（或此部署设定的期限后）删除，除非 Agent 将其保存为工件。删除组织不会提前清除这些内容。",
+        "readers": "对于发起会议的对话，可以继续该对话的人都能获取会议的录音和转写。",
+        "off": "从此 Agent 移除 Google Meeting 后，它将无法再加入新会议；进行中的会议会持续到结束。",
+        "terms": "使用须遵守 Google Meet 的服务条款。",
+        "confirm": "我已了解，并确认为此 Agent 添加 Google Meeting。"
       },
       "quickJoin": {
         "label": "立即加入会议",
-        "hint": "以你的身份与 {name} 开始一段新对话，并让它加入会议。",
-        "invalid": "只支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
+        "hint": "以你的身份与 {name} 开启新对话，并让它加入会议。",
+        "invalid": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
         "submit": "加入",
-        "started": "{name} 正在一段新对话中加入会议。",
+        "started": "已开启新对话，{name} 正在加入会议。",
         "open": "打开对话",
         "prompt": "加入这个 Google Meet 并做记录：{link}"
       }
@@ -6835,7 +6835,7 @@
       "intervalStart": "区间起点",
       "intervalEnd": "区间终点",
       "removedChoice": "该选项已不在此决策中。点击将其移除。",
-      "triggeringAnswers": "触发的答案"
+      "triggeringAnswers": "用于触发的答案"
     },
     "binding": {
       "decision": "决策",
@@ -6940,7 +6940,7 @@
         "provider": "提供方未能完成此次评估。",
         "invalid_response": "提供方返回了无效的答案。",
         "unsupported_input": "不支持此输入或模型，请缩短示例内容或检查模型。",
-        "unknown_model": "提供商无法识别此模型，请检查模型名称。"
+        "unknown_model": "提供方无法识别此模型，请检查模型名称。"
       }
     },
     "breaksChannels": "这些频道绑定将失去触发条件：{names}。保存后它们会被标记为“需要复核”，系统不会自动重新选择。",
@@ -6994,6 +6994,7 @@
         "retention": "详情保留 24 小时，或仅保留此 API 最近 20 条评估，过期后只保留摘要。"
       },
       "error": "无法加载最近评估。{message}",
+      "modelChanged": "模型已变更",
       "loadMore": "加载更多",
       "columns": {
         "answer": "答案",

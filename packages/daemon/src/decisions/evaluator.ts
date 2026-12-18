@@ -6,14 +6,15 @@ import {
   type DecisionCatalogReply,
   PROVIDER_KEY_PROFILES,
   ProviderEndpoint,
+  type ProviderKeyProvider,
   type DecisionDraft,
   type DecisionEvaluation,
   type ProviderCredentialsReply,
   type ProviderCredentialsRequest
 } from '@agentconnect.md/protocol'
 import { KeyServerError, type KeyGrant, type KeyServerClient } from '../key-server/client.js'
-import { evaluateTypesafe } from './typesafe.js'
-import { DecisionProviderError } from './provider.js'
+import { evaluateOpenrouter, evaluateTypesafe } from './typesafe.js'
+import { DecisionProviderError, type DecisionProviderEvaluator } from './provider.js'
 import { evaluateOpenai, openaiQuestion } from './openai.js'
 import {
   decisionImageParts,
@@ -124,6 +125,14 @@ export class ChainRawBodies {
   }
 }
 
+// The adapter per provider; a new provider is one entry here plus its catalog profile.
+const EVALUATORS = {
+  typesafe: evaluateTypesafe,
+  openai: evaluateOpenai,
+  openrouter: evaluateOpenrouter
+} satisfies Partial<Record<ProviderKeyProvider, DecisionProviderEvaluator>>
+const isDecisionProvider = (id: string): id is keyof typeof EVALUATORS => Object.hasOwn(EVALUATORS, id)
+
 /** The provider's serialized input cap (decisions.md §7.3). */
 export const DECISION_REQUEST_MAX_BYTES = 32 * 1024
 
@@ -156,11 +165,14 @@ export class DecisionEvaluator {
     }
   }
 
-  private cloudEndpoint(provider: string): { issuer: KeyServerClient; endpoint: string } | undefined {
+  // OpenRouter has no managed gateway, so it always resolves the organization's own key.
+  private cloudEndpoint(
+    provider: string
+  ): { issuer: KeyServerClient; endpoint: string; provider: 'typesafe' | 'openai' } | undefined {
     if (provider !== 'typesafe' && provider !== 'openai') return undefined
     const endpoint = ProviderEndpoint.safeParse(this.deps.cloudEndpoints?.[provider])
     const issuer = endpoint.success ? this.deps.keyServer() : undefined
-    return issuer && endpoint.success ? { issuer, endpoint: endpoint.data } : undefined
+    return issuer && endpoint.success ? { issuer, endpoint: endpoint.data, provider } : undefined
   }
 
   close(): void {
@@ -192,7 +204,8 @@ export class DecisionEvaluator {
     const { agentId, evaluationId, decision } = input
     const orgId = this.deps.orgForAgent(agentId)
     if (!orgId) return unavailable('credentials')
-    const provider = decision.providerId === 'openai' ? 'openai' : 'typesafe'
+    if (!isDecisionProvider(decision.providerId)) return unavailable('unsupported_input')
+    const provider = decision.providerId
     let body: string
     let question: DecisionQuestion
     try {
@@ -215,7 +228,7 @@ export class DecisionEvaluator {
       if (cloud) {
         issuer = cloud.issuer
         grant = await issuer.issue(
-          { orgId, agentId, sessionId: `decision:${evaluationId}`, provider, ttlSeconds: 60 },
+          { orgId, agentId, sessionId: `decision:${evaluationId}`, provider: cloud.provider, ttlSeconds: 60 },
           signal
         )
         signal.throwIfAborted()
@@ -252,9 +265,8 @@ export class DecisionEvaluator {
       signal.throwIfAborted()
       if (this.deps.orgForAgent(agentId) !== orgId) return unavailable('credentials')
       input.onRawRequest?.(rawRequest)
-      const evaluate = provider === 'openai' ? evaluateOpenai : evaluateTypesafe
       // Image responses keep only the validated answer below; error bodies can echo image payloads.
-      const result = await evaluate(
+      const result = await EVALUATORS[provider](
         question,
         body,
         credentials,

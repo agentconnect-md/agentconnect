@@ -70,7 +70,11 @@ export const DECISION_PROVIDER_PROFILES = [
     name: 'TypeSafe',
     kind: 'typesafe',
     models: [
+      // The first model is the editor's default before any daemon reports its catalog, so it stays one every daemon serves.
       { id: 'jev-1.13.0', label: 'Jev 1.13', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'jev-1.14.0', label: 'Jev 1.14', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'jev-1.16.0', label: 'Jev 1.16 (LTS)', questionTypes: ['boolean', 'choice', 'score'] },
+      // Aliases move to newer releases without notice; an evaluation records the version that answered.
       { id: 'jev-latest', label: 'Jev latest', questionTypes: ['boolean', 'choice', 'score'] },
       { id: 'jev-preview', label: 'Jev preview', questionTypes: ['boolean', 'choice', 'score'] }
     ]
@@ -80,6 +84,17 @@ export const DECISION_PROVIDER_PROFILES = [
     name: 'OpenAI',
     kind: 'openai',
     models: [{ id: 'gpt-6-luna', label: 'GPT-6 Luna', questionTypes: ['boolean', 'choice', 'score'] }]
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    kind: 'openrouter',
+    models: [
+      { id: 'typesafe/jev-1.16', label: 'Jev 1.16', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'typesafe/jev-1.14', label: 'Jev 1.14', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'google/gemini-decision-2', label: 'Gemini Decision 2', questionTypes: ['boolean', 'choice', 'score'] },
+      { id: 'google/gemini-decision-1', label: 'Gemini Decision 1', questionTypes: ['boolean', 'choice', 'score'] }
+    ]
   }
 ] satisfies Array<{
   id: string

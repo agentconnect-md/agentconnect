@@ -9,6 +9,7 @@ import { Button, Icon } from '@/components/ui'
 import { useDecisionsPrototype } from '@/lib/decisions/provider'
 import { errorParts } from '@/lib/decisions/binding'
 import { answerText } from '@/lib/decisions/evaluations'
+import { modelChanges, modelLine } from '@/lib/decisions/model-result'
 import { conversationEvaluations, type DecisionEvaluationSource } from '@/lib/decisions/evaluation-source'
 import type { DecisionEvaluationRecord } from '@agentconnect.md/protocol/decision'
 import type { DecisionConversationRef } from '@agentconnect.md/protocol/decision-api'
@@ -143,7 +144,8 @@ export function DecisionEvaluationsDrawer({
               }
             )
   } else if (items.length === 0 && nextCursor === null) body = note('info', t(`${copy}.empty`))
-  else
+  else {
+    const changed = modelChanges(items)
     body = (
       <>
         <ul ref={listRef} className="m-0 list-none p-0">
@@ -162,7 +164,10 @@ export function DecisionEvaluationsDrawer({
                   detail={record.detail}
                   meta={
                     <span className="truncate">
-                      {decisionName(record.decisionId)} · {record.actualModel ?? record.requestedModel}
+                      {decisionName(record.decisionId)} · {modelLine(record.requestedModel, record.actualModel)}
+                      {changed.has(record.seq) && (
+                        <span className="text-(--status-paused)"> · {t('evaluations.modelChanged')}</span>
+                      )}
                     </span>
                   }
                   at={record.at}
@@ -201,6 +206,7 @@ export function DecisionEvaluationsDrawer({
         </div>
       </>
     )
+  }
 
   const subtitle = [channelName, agentName].filter(Boolean).join(' · ')
   return (

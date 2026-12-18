@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { parseDecisionAnswer, type DecisionQuestion } from '@agentconnect.md/protocol'
+import { choiceConfidence, scoreConfidence } from './confidence.js'
 import { DecisionProviderError, requestDecision, type DecisionProviderEvaluator } from './provider.js'
 
 const Probability = z.number().min(0).max(1)
@@ -13,14 +14,12 @@ const ResponseBody = z.object({
           type: z.literal('choice'),
           name: z.literal('decision'),
           choice: z.string(),
-          confidence: Probability,
           probabilities: z.array(z.object({ value: z.string(), probability: Probability }))
         }),
         z.object({
           type: z.literal('score'),
           name: z.literal('decision'),
           score: z.number(),
-          confidence: Probability,
           probabilities: z.array(
             z.object({ value: z.number().int().nonnegative(), label: z.string(), probability: Probability })
           )
@@ -76,7 +75,7 @@ export const evaluateOpenai: DecisionProviderEvaluator = async (
         normalized = {
           type: 'choice',
           value: answer.choice,
-          confidence: answer.confidence,
+          confidence: choiceConfidence(answer.probabilities.map(({ probability }) => probability)),
           probabilities: Object.fromEntries(answer.probabilities.map(({ value, probability }) => [value, probability]))
         }
       } else {
@@ -85,14 +84,10 @@ export const evaluateOpenai: DecisionProviderEvaluator = async (
           answer.probabilities.some(({ value, label }) => value >= question.criteria.length || label !== String(value))
         )
           throw new DecisionProviderError('invalid_response')
-        normalized = {
-          type: 'score',
-          value: answer.score,
-          confidence: answer.confidence,
-          probabilities: [...answer.probabilities]
-            .sort((a, b) => a.value - b.value)
-            .map(({ probability }) => probability)
-        }
+        const probabilities = [...answer.probabilities]
+          .sort((a, b) => a.value - b.value)
+          .map(({ probability }) => probability)
+        normalized = { type: 'score', value: answer.score, confidence: scoreConfidence(probabilities), probabilities }
       }
     }
     return {

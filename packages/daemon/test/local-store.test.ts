@@ -1461,6 +1461,39 @@ describe('LocalStore session/transcript read-back (session/list, session/history
     await s.close()
   })
 
+  it('listSessionsLabelledBy reads only the addressable sessions a name labels, as channel or trigger', async () => {
+    const s = await store()
+    await seed(s, 'k1', 'bot-a', 'acp-1', 100)
+    await seed(s, 'k2', 'bot-a', null, 200)
+    await s.upsertSession({
+      key: 'k3',
+      agentId: 'bot-a',
+      platform: 'slack',
+      channel: 'C2',
+      thread: 'k3',
+      acpSessionId: 'acp-3',
+      state: 'idle',
+      lastDeliveredTs: null,
+      updatedAt: 300,
+      triggeredBy: 'U1'
+    })
+    await s.upsertSession({
+      key: 'k4',
+      agentId: 'bot-a',
+      platform: 'slack',
+      channel: 'C3',
+      thread: 'k4',
+      acpSessionId: 'acp-4',
+      state: 'idle',
+      lastDeliveredTs: null,
+      updatedAt: 400
+    })
+    expect((await s.listSessionsLabelledBy('C1')).map((r) => r.acpSessionId)).toEqual(['acp-1'])
+    expect((await s.listSessionsLabelledBy('U1')).map((r) => r.acpSessionId)).toEqual(['acp-3'])
+    expect(await s.listSessionsLabelledBy('C9')).toEqual([])
+    await s.close()
+  })
+
   it('getSessionByAcpId returns the row on hit and undefined on miss', async () => {
     const s = await store()
     await seed(s, 'k1', 'bot-a', 'acp-1', 100)

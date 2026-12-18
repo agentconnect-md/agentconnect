@@ -208,6 +208,11 @@ describe('repository selector evaluator (multi-repository-workspaces.md decision
 
   it('reads the question type alone, so a saved Decision keeps its check', () => {
     expect(supportsDecision({ providerId: 'typesafe', model: 'jev-latest', question: choice })).toBe(true)
+    // OpenRouter models are addressed by slug; a bare TypeSafe id is not one of them.
+    expect(supportsDecision({ providerId: 'openrouter', model: 'google/gemini-decision-2', question: choice })).toBe(
+      true
+    )
+    expect(supportsDecision({ providerId: 'openrouter', model: 'jev-latest', question: choice })).toBe(false)
     const boolean = { providerId: 'example-provider', model: 'example-boolean', question: { type: 'boolean' as const } }
     expect(supportsDecision(boolean, catalog)).toBe(true)
     expect(supportsDecision({ ...boolean, question: { type: 'choice' } }, catalog)).toBe(false)

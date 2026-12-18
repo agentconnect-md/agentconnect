@@ -86,6 +86,22 @@ export function modelLine(requested: string, actual: string | null | undefined):
   return actual && actual !== requested ? `${requested} → ${actual}` : requested
 }
 
+/** Seqs of evaluations (newest first) answered by another version than the previous one for the same Decision and model. */
+export function modelChanges(
+  records: ReadonlyArray<{ seq: number; decisionId: string; requestedModel: string; actualModel: string | null }>
+): Set<number> {
+  const changed = new Set<number>()
+  const older = new Map<string, string>()
+  for (const record of [...records].reverse()) {
+    if (!record.actualModel) continue
+    const key = `${record.decisionId}\u0000${record.requestedModel}`
+    const previous = older.get(key)
+    if (previous !== undefined && previous !== record.actualModel) changed.add(record.seq)
+    older.set(key, record.actualModel)
+  }
+  return changed
+}
+
 /** Raw provider JSON indented for reading; a body that does not parse is shown as it arrived. */
 export function prettyJson(text: string): string {
   try {
