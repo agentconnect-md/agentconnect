@@ -394,6 +394,7 @@ roleRef:
   kind: Role
   name: {{ $fullname }}-meeting-api-pool
 ---
+{{- if $ms.claimsPolicy.enabled }}
 # RBAC cannot narrow claims by what they claim, so this holds meeting-api to claims on the meeting warm pool that it labelled (§4.3).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -437,6 +438,7 @@ spec:
   policyName: {{ $fullname }}-meeting-claims
   validationActions: ['Deny']
 ---
+{{- end }}
 # Meeting pods' identity: bound to no Role, used only for the projected token a runner shows meeting-api.
 apiVersion: v1
 kind: ServiceAccount

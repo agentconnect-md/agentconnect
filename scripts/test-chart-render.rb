@@ -1734,6 +1734,10 @@ abort('the claims policy must check creates, updates and deletes') unless
 claims_binding = meeting_find.call('ValidatingAdmissionPolicyBinding', 'example-agentconnect-meeting-claims')
 abort('the claims policy binding must deny in every namespace') unless
   claims_binding['spec'] == { 'policyName' => 'example-agentconnect-meeting-claims', 'validationActions' => ['Deny'] }
+no_policy, no_policy_error, no_policy_status = Open3.capture3(*meeting_command, '--set', 'meetingService.claimsPolicy.enabled=false')
+abort("helm template (meeting without claims policy) failed:\n#{no_policy_error}") unless no_policy_status.success?
+abort('meetingService.claimsPolicy.enabled=false must render neither the policy nor its binding') if
+  YAML.load_stream(no_policy).compact.any? { |doc| doc['kind'].to_s.start_with?('ValidatingAdmissionPolicy') && doc.dig('metadata', 'name').to_s.include?('meeting') }
 runner_account = meeting_find.call('ServiceAccount', 'meeting-runner')
 abort('meeting-runner must live in the agents namespace without an API token') unless
   runner_account.dig('metadata', 'namespace') == 'agentconnect-example-agents' && runner_account['automountServiceAccountToken'] == false

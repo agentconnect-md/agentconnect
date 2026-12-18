@@ -568,6 +568,9 @@ meetingService:
     tokenAudience: ac-control-plane
     # A shared secret instead: this key of meetingService.secrets.existingSecret; empty uses the projected token.
     tokenSecretKey: ''
+  # A cluster-scoped admission policy holding meeting-api to meeting claims (§4.3); off only where the installer cannot create policies and applies it itself.
+  claimsPolicy:
+    enabled: true
   # Every replica serves; the one holding the `meeting-scheduler` Lease also runs the scheduler (§4.2).
   api:
     replicas: 2
