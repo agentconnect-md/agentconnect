@@ -11,7 +11,7 @@ import {
   type ServiceToRunner as Frame
 } from '@agentconnect.md/protocol'
 import { buildApp, type MeetingServiceApp } from '../src/app.js'
-import { loadConfig } from '../src/config/env.js'
+import { apiConfig } from './config.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
 import { memoryNotifier } from '../src/runner/notifier.js'
 import { prisma } from './setup.db.js'
@@ -23,17 +23,7 @@ const DAEMON = '4c1a7e2b-9d3f-4a6b-8e5c-7f2d1b0a9c33'
 const MEET = 'https://meet.google.com/abc-defg-hij'
 const [KEY] = parseMeetingTokenKeys('t'.repeat(40))
 const DOWNLOAD_KEY = Buffer.from('d'.repeat(32))
-const config = loadConfig('api', {
-  DATABASE_URL: process.env.DATABASE_URL,
-  MEETING_PUBLIC_URL: 'https://meetings.example.test',
-  MEETING_TOKEN_KEY_FILE: '/dev/null',
-  MEETING_IDP_URL: 'https://meeting-idp.example.test',
-  MEETING_SANDBOX_NAMESPACE: 'agents',
-  MEETING_S3_ENDPOINT: 'https://s3.example.test',
-  MEETING_S3_BUCKET: 'meetings',
-  MEETING_S3_CREDENTIALS_FILE: '/dev/null',
-  MEETING_DOWNLOAD_KEY_FILE: '/dev/null'
-})
+const config = apiConfig()
 
 let app: MeetingServiceApp
 let base: string

@@ -607,10 +607,13 @@ is the line the console shows about the deployment's own egress.
 
 `meetingService.enabled` (off by default; it needs `daemonPool.enabled` and `features.meetings`)
 renders the Google Meeting service ([design](../../docs/designs/google-meeting-service.md#4-service-definition)):
-`meeting-api`, `meeting-scheduler` and `meeting-idp` Deployments from the `meeting-service` image,
-a pre-install/pre-upgrade Job that migrates the service's own database, and, in the agents
-namespace, a meeting `SandboxTemplate` with `pool.browsersPerPod` browser containers and its warm
-pool. With `meetingService.host` set, an HTTPRoute publishes `/mcp` and `/v1/files` on it; the
+`meeting-api` and `meeting-idp` Deployments from the `meeting-service` image, a pre-install/pre-upgrade
+Job that migrates the service's own database, and, in the agents namespace, a meeting
+`SandboxTemplate` with `pool.browsersPerPod` browser containers and its warm pool. The `meeting-api`
+replica holding the `meeting-scheduler` Lease also runs the scheduler. A cluster-scoped
+`ValidatingAdmissionPolicy` and binding hold `meeting-api`'s ServiceAccount to claims on the meeting
+warm pool that carry the `agentconnect.md/meeting` label, so the installer needs rights to create
+admission policies. With `meetingService.host` set, an HTTPRoute publishes `/mcp` and `/v1/files` on it; the
 runner endpoints stay in-cluster.
 
 Create two Secrets in the release namespace first; the chart only names them.
@@ -623,7 +626,7 @@ per-profile SAML profile for the bots' unit and set `meetingService.idp.googleSs
 and `.entityId` to the values the Admin console shows for it.
 
 The Control Plane mounts the token key from `meetingService.secrets.existingSecret` too, signs
-daemons' session tokens with it and hands them the service's public origin. The scheduler reaches
+daemons' session tokens with it and hands them the service's public origin. `meeting-api` reaches
 the Control Plane's event route with its projected token, or with the shared secret under
 `meetingService.controlPlane.tokenSecretKey` of the same Secret when that is set.
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, type MeetingServiceApp } from '../src/app.js'
 import { buildCli } from '../src/cli.js'
-import { loadConfig } from '../src/config/env.js'
+import { apiConfig, noRunners } from './config.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
 import { Recordings } from '../src/files/recordings.js'
 import { countTranscription } from '../src/meetings/usage.js'
@@ -11,17 +11,7 @@ import { prisma } from './setup.db.js'
 
 // Retention and the meter (google-meeting-service.md §10.4, §14) on a fake clock.
 
-const config = loadConfig('scheduler', {
-  DATABASE_URL: process.env.DATABASE_URL,
-  CP_INTERNAL_URL: 'http://control-plane.example.test',
-  MEETING_CP_TOKEN_FILE: '/dev/null',
-  MEETING_SANDBOX_NAMESPACE: 'agents',
-  MEETING_WARM_POOL: 'meeting-pool',
-  POD_NAMESPACE: 'control',
-  MEETING_S3_ENDPOINT: 'https://s3.example.test',
-  MEETING_S3_BUCKET: 'meetings',
-  MEETING_S3_CREDENTIALS_FILE: '/dev/null'
-})
+const config = apiConfig()
 
 const HOUR = 3_600_000
 const DAY = 86_400_000
@@ -140,7 +130,7 @@ beforeEach(async () => {
   await prisma.botAccount.create({
     data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
   })
-  app = await buildApp({ config, prisma, clock, cluster: new FakeCluster(), objectStore: store })
+  app = await buildApp({ config, prisma, clock, review: noRunners, cluster: new FakeCluster(), objectStore: store })
   scheduler = app.scheduler!
   scheduler.startedLeading()
   await readyPod()

@@ -562,12 +562,13 @@ meetingService:
     region: us-east-1
     # MEETING_S3_TAGGING: `key=value` pairs joined by `&` put on every object, so a shared bucket's tag-filtered rule is the backstop; test only.
     tagging: ''
-  # The scheduler's credential on the Control Plane's event route (§9.1, §9.3).
+  # meeting-api's credential on the Control Plane's event route (§9.1, §9.3).
   controlPlane:
-    # Audience of the scheduler's projected ServiceAccount token.
+    # Audience of meeting-api's projected ServiceAccount token.
     tokenAudience: ac-control-plane
     # A shared secret instead: this key of meetingService.secrets.existingSecret; empty uses the projected token.
     tokenSecretKey: ''
+  # Every replica serves; the one holding the `meeting-scheduler` Lease also runs the scheduler (§4.2).
   api:
     replicas: 2
     # Peers besides meeting pods that may reach meeting-api (the Gateway's pods); empty renders no ingress policy, as for the Control Plane.
@@ -578,15 +579,6 @@ meetingService:
         memory: 256Mi
       limits:
         memory: 1Gi
-  # One leader by the `meeting-scheduler` Lease; the other replica waits.
-  scheduler:
-    replicas: 2
-    resources:
-      requests:
-        cpu: 50m
-        memory: 192Mi
-      limits:
-        memory: 512Mi
   idp:
     replicas: 2
     # A kubernetes.io/tls Secret holding the SAML signing key; only the IdP may `get` it, from the API, and it is mounted nowhere (§6.1).
@@ -608,7 +600,7 @@ meetingService:
   # Service settings of §4.5 as env for every process, overriding what the chart derives; never a secret.
   config:
     NODE_ENV: production
-  # Meeting pods (§5.1): sandboxes from the meeting template, claimed by the scheduler from its warm pool.
+  # Meeting pods (§5.1): sandboxes from the meeting template, claimed by meeting-api's scheduler from its warm pool.
   pool:
     # Where meeting pods run; empty ⇒ daemonPool.sandboxNamespace. A name of its own renders the namespace and its default-deny policy.
     namespace: ''
@@ -635,7 +627,7 @@ meetingService:
       shmSize: 1Gi
       # Each container's own /tmp: the display, the sink, the Chrome profile and the recording before upload.
       tmpSize: 4Gi
-    # Scheduler settings for the pool (§4.5), rendered on meeting-scheduler only.
+    # Scheduler settings for the pool (§4.5), rendered on meeting-api only.
     minPods: 1
     warmPods: 1
     maxPods: 3

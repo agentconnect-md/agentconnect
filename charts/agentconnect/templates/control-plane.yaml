@@ -287,7 +287,7 @@ spec:
             {{- end }}
             # The scheduler presents its projected token on the event relay route, reviewed here by TokenReview.
             - name: MEETING_SERVICE_SERVICE_ACCOUNT
-              value: {{ printf "%s-meeting-scheduler" (include "agentconnect.fullname" .) | quote }}
+              value: {{ printf "%s-meeting-api" (include "agentconnect.fullname" .) | quote }}
             {{- end }}
             {{- end }}
             {{- if hasKey $.Values.controlPlane.extraEnv "AC_COMPUTER_PLAN" }}

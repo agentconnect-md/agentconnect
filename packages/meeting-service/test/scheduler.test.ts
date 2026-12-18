@@ -1,21 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, type MeetingServiceApp } from '../src/app.js'
-import { loadConfig } from '../src/config/env.js'
+import { apiConfig, noRunners } from './config.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
 import { claimName, type ClusterClaim, type ClusterPod, type PoolCluster } from '../src/scheduler/cluster.js'
 import type { Scheduler } from '../src/scheduler/scheduler.js'
 import { prisma } from './setup.db.js'
 
-const config = loadConfig('scheduler', {
-  DATABASE_URL: process.env.DATABASE_URL,
-  CP_INTERNAL_URL: 'http://control-plane.example.test',
-  MEETING_CP_TOKEN_FILE: '/dev/null',
-  MEETING_SANDBOX_NAMESPACE: 'agents',
-  MEETING_WARM_POOL: 'meeting-pool',
-  POD_NAMESPACE: 'control',
-  MEETING_S3_ENDPOINT: 'https://s3.example.test',
-  MEETING_S3_BUCKET: 'meetings',
-  MEETING_S3_CREDENTIALS_FILE: '/dev/null',
+const config = apiConfig({
   MEETING_POOL_MIN_PODS: '1',
   MEETING_POOL_WARM_PODS: '1',
   MEETING_POOL_MAX_PODS: '3'
@@ -129,7 +120,15 @@ beforeEach(async () => {
   await prisma.botAccount.create({
     data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
   })
-  app = await buildApp({ config, prisma, clock, cluster, objectStore: store, apiUp: async () => apiUp })
+  app = await buildApp({
+    config,
+    prisma,
+    clock,
+    review: noRunners,
+    cluster,
+    objectStore: store,
+    apiUp: async () => apiUp
+  })
   scheduler = app.scheduler!
   scheduler.startedLeading()
 })

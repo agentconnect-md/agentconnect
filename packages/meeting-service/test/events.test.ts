@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, type MeetingServiceApp } from '../src/app.js'
-import { loadConfig } from '../src/config/env.js'
+import { apiConfig, noRunners } from './config.js'
 import type { EventKind } from '../src/generated/prisma/client.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
 import type { PoolCluster } from '../src/scheduler/cluster.js'
@@ -38,19 +38,12 @@ beforeEach(async () => {
   writeFileSync(tokenFile, 'cp-service-token\n')
   answer = all('delivered')
   cp = await fakeControlPlane((call) => answer(call))
-  const config = loadConfig('scheduler', {
-    DATABASE_URL: process.env.DATABASE_URL,
+  const config = apiConfig({
     CP_INTERNAL_URL: cp.url,
     MEETING_CP_TOKEN_FILE: tokenFile,
-    MEETING_SANDBOX_NAMESPACE: 'agents',
-    MEETING_WARM_POOL: 'meeting-pool',
-    POD_NAMESPACE: 'control',
-    MEETING_S3_ENDPOINT: 'https://s3.example.test',
-    MEETING_S3_BUCKET: 'meetings',
-    MEETING_S3_CREDENTIALS_FILE: '/dev/null',
     MEETING_OUTBOX_MAX_AGE_SEC: '3600'
   })
-  app = await buildApp({ config, prisma, clock, cluster, objectStore: memoryObjectStore() })
+  app = await buildApp({ config, prisma, clock, review: noRunners, cluster, objectStore: memoryObjectStore() })
   app.scheduler!.startedLeading()
 })
 

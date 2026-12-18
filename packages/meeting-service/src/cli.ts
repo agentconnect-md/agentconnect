@@ -45,7 +45,7 @@ export function buildCli(out: Out = (line) => console.log(line)): Command {
   const program = new Command('agentconnect-meeting-service').description('AgentConnect meeting service')
   program.exitOverride()
 
-  for (const role of ['api', 'scheduler', 'idp'] as const) {
+  for (const role of ['api', 'idp'] as const) {
     program
       .command(role)
       .description(`run the ${role} process`)
