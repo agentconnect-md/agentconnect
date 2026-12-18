@@ -2148,7 +2148,6 @@
     "repository": "仓库",
     "messagingApps": "消息应用",
     "workflow": "工作流",
-    "meetings": "会议",
     "workspaceUnavailable": "工作区不可用",
     "botPlatform": "机器人平台",
     "showInUse": "仅显示使用中",
@@ -2951,20 +2950,48 @@
     },
     "googleMeeting": {
       "title": "Google Meeting",
-      "description": "让你的 Agent 加入 Google Meet 通话，录制音频并转写。",
-      "offHint": "先在这里开启，再在每个 Agent 的“工具”标签中开启。",
-      "agentsHint": "在每个 Agent 的“工具”标签中为它开启。",
-      "ownerOnly": "只有组织所有者可以更改此设置。",
-      "saving": "正在保存…",
+      "alreadyAdded": "这个 Agent 已经添加了 Google Meeting。可在它的“集成”标签中更改加入方式。",
+      "add": "添加 Google Meeting",
+      "adding": "正在添加…",
+      "readOnly": "只有这个 Agent 的编辑者可以更改此设置。",
+      "remove": "移除 Google Meeting",
+      "removeTitle": "从 {name} 移除 Google Meeting？",
+      "removeBody": "{name} 将不能再加入 Google Meet 通话。进行中的会议会持续到结束，发起它的对话仍可读取会议内容并让它离开。",
+      "removeConfirm": "移除",
+      "removing": "正在移除…",
+      "joinMode": {
+        "label": "记录员的加入方式",
+        "later": "即将推出",
+        "account": {
+          "title": "AgentConnect Google 账号",
+          "description": "先用 AgentConnect 记录员账号登录再加入。这是默认方式。"
+        },
+        "anonymous": {
+          "title": "匿名",
+          "description": "不登录，以名为 AgentConnect Notetaker 的访客身份加入。需要主持人准入，Google 也可能拒绝访客。"
+        },
+        "own": {
+          "title": "你自己的 Google 账号",
+          "description": "以发起会议请求的人的身份加入。"
+        }
+      },
       "notice": {
-        "title": "Agent 加入会议之前",
-        "join": "一个已登录的记录员会加入 Agent 被要求参加的 Google Meet 通话，录制音频并转写，并告诉通话中的人这是谁的 Agent。",
+        "title": "这个 Agent 加入会议之前",
+        "join": "记录员会加入这个 Agent 被要求参加的 Google Meet 通话，录制音频并转写，并告诉通话中的人这是谁的 Agent。",
         "kept": "录音和转写会在 7 天后（或本部署设定的期限后）删除，除非 Agent 把它们保存为工件。删除组织不会让它们更早被删除。",
         "readers": "能继续发起会议请求的那段对话的人，都能获取该会议的录音和转写。",
-        "off": "关闭 Google Meeting 会阻止新的加入；进行中的会议会持续到结束。",
+        "off": "从 Agent 移除 Google Meeting 会阻止新的加入；进行中的会议会持续到结束。",
         "terms": "使用须遵守 Google Meet 的条款。",
-        "onceOrganization": "你只需为组织确认一次。",
-        "confirm": "开启 Google Meeting"
+        "confirm": "我已了解，并要为这个 Agent 添加 Google Meeting。"
+      },
+      "quickJoin": {
+        "label": "立即加入会议",
+        "hint": "以你的身份与 {name} 开始一段新对话，并让它加入会议。",
+        "invalid": "只支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
+        "submit": "加入",
+        "started": "{name} 正在一段新对话中加入会议。",
+        "open": "打开对话",
+        "prompt": "加入这个 Google Meet 并做记录：{link}"
       }
     }
   },
@@ -4352,17 +4379,6 @@
           "invalid": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
           "submit": "打开会话",
           "prompt": "加入这个会议：{link}"
-        },
-        "service": {
-          "title": "Google Meeting",
-          "description": "让 {name} 加入 Google Meet 通话，录制音频并转写。",
-          "orgOff": "你的组织已关闭 Google Meeting。",
-          "orgOffOn": "你的组织已关闭 Google Meeting，{name} 无法加入新的会议。",
-          "integrations": "在“集成”中开启",
-          "askOwner": "组织所有者可以在“集成”中开启。",
-          "noticeTitle": "{name} 加入会议之前",
-          "once": "你只需为这个 Agent 确认一次。",
-          "confirm": "开启 Google Meeting"
         }
       },
       "toolPermissions": {

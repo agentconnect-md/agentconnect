@@ -6,6 +6,7 @@ import { larkFeishuBrand, type LarkFeishuTarget } from '@/components/LarkFeishuS
 import type { BotDto } from '@/lib/api'
 import { CODE_HOST_PROJECTION, TRIGGER_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { featureFlagEnabled } from '@/lib/feature-flags'
+import { GOOGLE_MEETING, meetingServiceEnabled } from '@/lib/meeting-integration'
 import { platformLabel } from '@/lib/platform-labels'
 import { platformRegistry } from './registry'
 
@@ -77,7 +78,9 @@ export const PLATFORMS: readonly PlatformTile[] = pickerOrder([
   // The generic trigger follows the named products.
   { key: 'webhook', label: 'Webhook' },
   // The agent's chat APIs, one entry per protocol; not a trigger, but it lives in the same Workflow group.
-  { key: 'api', label: 'API' }
+  { key: 'api', label: 'API' },
+  // Makes the agent a notetaker in Google Meet calls (google-meeting-service.md §14); offered only with a meeting service.
+  { key: GOOGLE_MEETING, label: 'Google Meeting' }
 ])
 
 /** The core trigger kinds — every picker choice that is NOT a registry platform.
@@ -90,6 +93,7 @@ export function isCoreTriggerKind(key: string): boolean {
 
 /** Whether this deployment offers installing a picker choice: on unless its module `requires` a flag that is off. */
 export function platformOffered(key: string): boolean {
+  if (key === GOOGLE_MEETING) return meetingServiceEnabled()
   const flag = platformRegistry.get(key)?.requires
   return !flag || featureFlagEnabled(flag)
 }
@@ -126,7 +130,8 @@ export const INTEGRATION_BLURB: Record<string, string> = {
   // One row per code host the picker offers, read from the total table above.
   ...Object.fromEntries(TRIGGER_CODE_HOST_PROVIDERS.map((provider) => [provider, CODE_HOST_BLURB[provider]])),
   webhook: 'Trigger by posting a URL',
-  api: 'Chat over an API'
+  api: 'Chat over an API',
+  [GOOGLE_MEETING]: 'Take notes in Google Meet'
 }
 
 /** One tab of the Settings → Bots card: a platform, or one cloud of a platform

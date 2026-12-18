@@ -37,8 +37,8 @@ const ALIASES = ['lark']
 
 /** Not modules and never will be: picking one mints an inbound trigger, not a
  *  bot identity (contract, registry doc). The picker still offers them. */
-// The code hosts follow the chat platforms, then the generic webhook, then the agent's chat API (no daemon adapter either).
-const CORE_TRIGGER_KINDS = ['github', 'gitlab', 'azure-devops', 'gitea', 'webhook', 'api']
+// The code hosts follow the chat platforms, then the generic webhook, the agent's chat API and Google Meeting (no daemon adapter either).
+const CORE_TRIGGER_KINDS = ['github', 'gitlab', 'azure-devops', 'gitea', 'webhook', 'api', 'google-meeting']
 
 describe('platform set', () => {
   it('gives every registered module a mark and a label', () => {
@@ -97,7 +97,7 @@ describe('platform set', () => {
       if (!module.pickerBefore) continue
       expect(keys.indexOf(module.platformId), module.platformId).toBe(keys.indexOf(module.pickerBefore) - 1)
     }
-    expect(keys.slice(-3)).toEqual(['email', 'webhook', 'api'])
+    expect(keys.slice(-4)).toEqual(['email', 'webhook', 'api', 'google-meeting'])
   })
 
   it('labels every picker tile from the display-name table and blurbs every choice', () => {
@@ -168,6 +168,13 @@ describe('platform set', () => {
       expect(platformOffered('email')).toBe(false)
       vi.stubEnv('FEATURE_FLAGS', 'email')
       expect(platformOffered('email')).toBe(true)
+    })
+
+    it('offers Google Meeting only where the deployment has a meeting service', () => {
+      vi.stubEnv('MEETING_SERVICE', '')
+      expect(platformOffered('google-meeting')).toBe(false)
+      vi.stubEnv('MEETING_SERVICE', 'true')
+      expect(platformOffered('google-meeting')).toBe(true)
     })
 
     it('keeps its Bots tab for an org that already has a bot there, flag or not', () => {

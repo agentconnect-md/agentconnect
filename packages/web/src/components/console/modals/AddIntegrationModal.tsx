@@ -19,6 +19,8 @@ import { GiteaReviewSettings } from '@/components/console/GiteaReviewSettings'
 import { GitlabReviewSettings } from '@/components/console/GitlabReviewSettings'
 import { AzureDevOpsReviewSettings } from '@/components/console/AzureDevOpsReviewSettings'
 import { IntegrationPlatformGroups, PLATFORM_TILE_WIDTH } from '@/components/console/IntegrationPlatformGroups'
+import { GoogleMeetingAddPane } from '@/components/console/GoogleMeetingIntegration'
+import { GOOGLE_MEETING } from '@/lib/meeting-integration'
 import {
   AzureDevOpsNoRepositoriesNotice,
   AzureDevOpsRepositoryField,
@@ -59,6 +61,9 @@ import { useProfile } from '@/lib/profile'
 import { consoleKeys } from '@/lib/swr-keys'
 import {
   addAgentApi,
+  fetchAgentMeetingIntegration,
+  putAgentMeetingIntegration,
+  type MeetingJoinMode,
   creatorLabel,
   fetchAgentApiEntries,
   fetchAgentHooks,
@@ -510,6 +515,7 @@ export default function AddIntegrationModal({
 }) {
   const fid = useId()
   const t = useTranslations('Integrations.dialog')
+  const meetT = useTranslations('Integrations.googleMeeting')
   const tWorkspaceEdit = useTranslations('Agents.workspaceEdit')
   // The platform-module hints name their key in full (`Integrations.dialog.platformHints.*`),
   // so they resolve through an unscoped translator rather than the one above.
@@ -614,6 +620,14 @@ export default function AddIntegrationModal({
     ([, orgId, , agentId]) => fetchAgentApiEntries(agentId, orgId)
   )
   const apiAdded = new Set<string>((apiEntries ?? []).map((e) => e.protocol))
+  // Google Meeting path: how the bot joins and the notice, confirmed in the pane before it is added.
+  const [meetJoinMode, setMeetJoinMode] = useState<MeetingJoinMode>('account')
+  const [meetAccepted, setMeetAccepted] = useState(false)
+  const { data: meetIntegration, mutate: mutateMeetIntegration } = useSWR(
+    platform === GOOGLE_MEETING ? consoleKeys.agentMeetingIntegration(activeOrg?.id, agent.id) : null,
+    ([, orgId, , agentId]) => fetchAgentMeetingIntegration(agentId, orgId)
+  )
+  const meetAdded = meetIntegration?.integration != null
   // Until one is picked, the first available protocol the agent has not added yet is selected.
   const apiOffered = availableApiProtocols()
     .filter((p) => p.available)
@@ -1014,6 +1028,28 @@ export default function AddIntegrationModal({
       await mutateApiEntries()
       void refresh()
       onCompleted?.(`Added the ${apiProtocolLabel(apiProtocol)} API to ${agent.name}.`)
+      onClose()
+    } catch (e) {
+      failSubmit(e)
+    } finally {
+      setSaving(false)
+      busyRef.current = false
+    }
+  }
+
+  // Google Meeting path: the notice was confirmed in the pane, so the add sends it.
+  const submitMeeting = async () => {
+    if (busyRef.current || meetAdded || !meetAccepted) return
+    busyRef.current = true
+    setSaving(true)
+    setErr(null)
+    try {
+      await mutateMeetIntegration(
+        await putAgentMeetingIntegration(agent.id, { joinMode: meetJoinMode, acceptNotice: true }),
+        { revalidate: false }
+      )
+      void refresh()
+      onCompleted?.(`Added Google Meeting to ${agent.name}.`)
       onClose()
     } catch (e) {
       failSubmit(e)
@@ -1641,22 +1677,29 @@ export default function AddIntegrationModal({
             enabled: apiEntries !== undefined && !apiAdded.has(apiProtocol),
             hidden: false
           }
-        : isCodeHostProvider(platform)
-          ? codeHostFooter[platform]
-          : mode === 'existing'
-            ? {
-                label: 'Connect & authorize',
-                act: () => void submitReuse(),
-                enabled: selectedBotId !== null,
-                hidden: false
-              }
-            : {
-                label: footerView?.label ?? 'Connect & authorize',
-                act: () => footerRef.current?.onSubmit(),
-                enabled: footerView?.enabled === true,
-                hidden: footerView?.hidden === true,
-                done: footerView?.done === true
-              }
+        : platform === GOOGLE_MEETING
+          ? {
+              label: meetT('add'),
+              act: () => void submitMeeting(),
+              enabled: meetIntegration !== undefined && !meetAdded && meetAccepted,
+              hidden: false
+            }
+          : isCodeHostProvider(platform)
+            ? codeHostFooter[platform]
+            : mode === 'existing'
+              ? {
+                  label: 'Connect & authorize',
+                  act: () => void submitReuse(),
+                  enabled: selectedBotId !== null,
+                  hidden: false
+                }
+              : {
+                  label: footerView?.label ?? 'Connect & authorize',
+                  act: () => footerRef.current?.onSubmit(),
+                  enabled: footerView?.enabled === true,
+                  hidden: footerView?.hidden === true,
+                  done: footerView?.done === true
+                }
   // A module's pane that has finished its own work: the footer closes the dialog and offers no Cancel.
   const footerDone = 'done' in footer && footer.done
 
@@ -1959,6 +2002,15 @@ export default function AddIntegrationModal({
               })}
             </RadioGroup>
           </div>
+        )}
+        {platform === GOOGLE_MEETING && (
+          <GoogleMeetingAddPane
+            added={meetAdded}
+            joinMode={meetJoinMode}
+            accepted={meetAccepted}
+            onJoinMode={setMeetJoinMode}
+            onAccepted={setMeetAccepted}
+          />
         )}
         {platform === 'github' && (
           <>
@@ -2932,7 +2984,7 @@ export default function AddIntegrationModal({
             sub-form resets by construction on a platform switch. */}
         {wizard && <wizard.Body key={platform} agent={agent} host={host} />}
         <div
-          className={`flex items-start gap-2 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary) ${platform === 'api' ? 'hidden' : ''}`}
+          className={`flex items-start gap-2 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary) ${platform === 'api' || platform === GOOGLE_MEETING ? 'hidden' : ''}`}
         >
           <Icon name="hash" size={14} className="mt-[1px] flex-none" />
           <span>
@@ -2997,11 +3049,21 @@ export default function AddIntegrationModal({
           <Button onClick={footer.act} className={footer.enabled && !saving ? undefined : 'cursor-default opacity-50'}>
             <Icon
               name={
-                (platform === 'webhook' && createdHook) || footerDone ? 'check' : platform === 'api' ? 'plus' : 'plug'
+                (platform === 'webhook' && createdHook) || footerDone
+                  ? 'check'
+                  : platform === 'api' || platform === GOOGLE_MEETING
+                    ? 'plus'
+                    : 'plug'
               }
               size={15}
             />
-            {saving ? (platform === 'api' ? t('api.adding') : 'Connecting…') : footer.label}
+            {saving
+              ? platform === 'api'
+                ? t('api.adding')
+                : platform === GOOGLE_MEETING
+                  ? meetT('adding')
+                  : 'Connecting…'
+              : footer.label}
           </Button>
         )}
       </div>
