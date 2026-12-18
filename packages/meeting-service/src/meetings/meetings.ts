@@ -3,6 +3,7 @@ import {
   MEETING_LIVE_STATES,
   parseMeetCode,
   type AttemptReason,
+  type MeetingJoinMode,
   type MeetingEndReason
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
@@ -20,6 +21,8 @@ export interface JoinRequest {
   routeTicket: string
   url: string
   idempotencyKey?: string
+  /** Absent reads as `account`; an anonymous join takes no account (§14). */
+  joinMode?: MeetingJoinMode
 }
 
 export type JoinAnswer =
@@ -84,7 +87,8 @@ export class Meetings {
         ? { ok: true, meeting: live, created: false }
         : { ok: false, code: 'already_joined' }
     }
-    const account = await this.pickAccount(tx, code, [])
+    const joinMode = request.joinMode ?? 'account'
+    const account = joinMode === 'anonymous' ? null : await this.pickAccount(tx, code, [])
     if (typeof account === 'string') return { ok: false, code: account }
     const slot = await this.pickSlot(tx)
     if (!slot) return { ok: false, code: 'busy' }
@@ -94,6 +98,7 @@ export class Meetings {
         agentId: request.agentId,
         sessionId: request.sessionId,
         requesterUserId: request.requesterUserId,
+        joinMode,
         agentName: request.agentName,
         routeTicket: request.routeTicket,
         meetingCode: code,
@@ -109,7 +114,7 @@ export class Meetings {
         meetingCode: code,
         podId: slot.podId,
         slot: slot.slot,
-        accountId: account.id,
+        accountId: account?.id ?? null,
         state: 'assigned',
         createdAt: this.clock.now()
       }
@@ -201,7 +206,7 @@ export class Meetings {
           await this.moveMeeting(tx, meeting, next.to, next.reason ?? null, next.event, actor, attempt.id, now)
           return null
         case 'retry':
-          if (next.markAccount)
+          if (next.markAccount && attempt.accountId)
             await this.markAccountUnhealthy(tx, attempt.accountId, report.reason ?? 'sign_in_failed', now)
           return this.retryWithNextAccount(tx, meeting, attempt, now)
         case 'restart':
@@ -238,7 +243,7 @@ export class Meetings {
     })
     if (report.state === 'in_call' && !attempt.inCallAt)
       await tx.pod.update({ where: { id: attempt.podId }, data: { consecutiveCrashes: 0 } })
-    if (report.state === 'joining' && !attempt.signedInAt)
+    if (report.state === 'joining' && !attempt.signedInAt && attempt.accountId)
       await tx.botAccount.update({
         where: { id: attempt.accountId },
         data: { lastSignInAt: now, consecutiveFailures: 0 }
@@ -310,13 +315,14 @@ export class Meetings {
     now: Date
   ): Promise<string | null> {
     const tried = await tx.meetingAttempt.findMany({ where: { meetingId: meeting.id }, select: { accountId: true } })
+    // A guest has no account to try next.
     const account =
-      tried.length >= 2
+      tried.length >= 2 || meeting.joinMode === 'anonymous'
         ? 'no_account'
         : await this.pickAccount(
             tx,
             meeting.meetingCode,
-            tried.map((t) => t.accountId)
+            tried.flatMap((t) => (t.accountId ? [t.accountId] : []))
           )
     const slot = typeof account === 'string' ? null : await this.pickSlot(tx)
     if (typeof account === 'string' || !slot) {
@@ -351,8 +357,8 @@ export class Meetings {
     const slot = elsewhere
       ? await this.pickSlot(tx, { podId: attempt.podId, slot: attempt.slot })
       : { podId: attempt.podId, slot: attempt.slot }
-    const account = await tx.botAccount.findUnique({ where: { id: attempt.accountId } })
-    if (!slot || account?.state !== 'healthy') {
+    const account = attempt.accountId ? await tx.botAccount.findUnique({ where: { id: attempt.accountId } }) : null
+    if (!slot || (attempt.accountId && account?.state !== 'healthy')) {
       await this.moveMeeting(
         tx,
         meeting,

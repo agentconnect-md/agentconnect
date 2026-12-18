@@ -231,8 +231,19 @@ export class SlotRunner {
   private async attemptRun(attempt: Attempt): Promise<void> {
     const { start } = attempt
     const limits = start.limits
-    this.log('start', { attempt: attempt.id, part: start.part })
-    this.report(attempt, 'signing_in')
+    this.log('start', { attempt: attempt.id, part: start.part, anonymous: !start.account })
+    // An anonymous start has no account, so the bot joins as a guest without signing in (§9.4).
+    const signIn =
+      start.account && start.idpUrl && start.ticket && start.idpSpki
+        ? {
+            email: start.account.email,
+            idpUrl: start.idpUrl,
+            ticket: start.ticket,
+            idpSpki: start.idpSpki,
+            timeoutMs: limits.signInTimeoutMs
+          }
+        : undefined
+    this.report(attempt, signIn ? 'signing_in' : 'joining')
     try {
       attempt.media = await this.options.media(attempt.id)
     } catch (error) {
@@ -247,13 +258,7 @@ export class SlotRunner {
       const join = this.options.join({
         code: start.meetingUrl,
         displayName: NOTETAKER_NAME,
-        signIn: {
-          email: start.account.email,
-          idpUrl: start.idpUrl,
-          ticket: start.ticket,
-          idpSpki: start.idpSpki,
-          timeoutMs: limits.signInTimeoutMs
-        },
+        ...(signIn ? { signIn } : { attempts: 1 }),
         devtools: 'pipe',
         size: limits.display,
         env: attempt.media.env,

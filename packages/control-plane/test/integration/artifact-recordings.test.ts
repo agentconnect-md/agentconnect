@@ -35,15 +35,23 @@ function begin(h: ReturnType<typeof harness>, agent: AgentRecord, sessionId: str
   })
 }
 
+const asked: string[] = []
 const withSwitch = (on: boolean, extra: Partial<ArtifactServiceDeps> = {}) =>
-  harness(undefined, undefined, { meetingIntegration: async () => on, ...extra })
+  harness(undefined, undefined, {
+    meetingIntegration: async (agentId) => {
+      asked.push(agentId)
+      return on
+    },
+    ...extra
+  })
 
 describe('recordings beside an artifact document', () => {
-  it('takes several outside the revision limit while Google Meeting is on, and counts them as files and toward the total', async () => {
+  it('takes several outside the revision limit while the agent has Google Meeting, and counts them as files and toward the total', async () => {
     const h = withSwitch(true)
     const { agent, sessionId } = await agentAndSession()
     const manifest = withRecordings(recording(), recording('part-2.ogg', 'audio/ogg'))
     const published = await publish(h, agent, sessionId, { manifest })
+    expect(asked.at(-1)).toBe(agent.id)
     const revision = await prisma.artifactRevision.findFirstOrThrow({ where: { artifactId: published.artifactId } })
     expect(revision).toMatchObject({ manifest, fileCount: 3, totalBytes: doc.bytes + 2 * (ARTIFACT_MAX_BYTES + 1) })
     // An HTML page may carry them too.
@@ -65,7 +73,7 @@ describe('recordings beside an artifact document', () => {
     expect(await reasonOf(begin(h, agent, sessionId, withRecordings(unmarked)))).toBe('revision-limit')
   })
 
-  it('is refused while Google Meeting is off, without a meeting service, without a document, and for anything but audio', async () => {
+  it('is refused while the agent does not have Google Meeting, without a meeting service, without a document, and for anything but audio', async () => {
     const { agent, sessionId } = await agentAndSession()
     expect(await reasonOf(begin(withSwitch(false), agent, sessionId, withRecordings(recording())))).toBe('notes-format')
     expect(await reasonOf(begin(harness(), agent, sessionId, withRecordings(recording())))).toBe('notes-format')

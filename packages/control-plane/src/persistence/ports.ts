@@ -74,7 +74,8 @@ import type {
   CapabilityAskers,
   CapabilityDecider,
   CapabilityKind,
-  CapabilityRequestStatus
+  CapabilityRequestStatus,
+  MeetingJoinMode
 } from '@agentconnect.md/protocol'
 import type {
   CodeHostReviewLockReason,
@@ -3978,28 +3979,27 @@ export type OrgSessionAdmission =
 /** A maintenance purpose the caller verified against the agent's own configuration, which the admission may exempt from the count. */
 export type OrgSessionMaintenance = 'memory-dream'
 
-/** The organization's Google Meeting switch (google-meeting-service.md §10.2); absent row ⇒ off, notice never accepted. */
-export interface MeetingIntegrationRecord {
+/** An agent's Google Meeting integration (google-meeting-service.md §10.2, §14); no row ⇒ the agent may not join. */
+export interface AgentMeetingIntegrationRecord {
+  agentId: string
   orgId: string
-  enabled: boolean
-  enabledAt: Date | null
-  enabledByUserId: string | null
-  noticeAcceptedAt: Date | null
+  joinMode: MeetingJoinMode
+  noticeAcceptedAt: Date
+  addedByUserId: string | null
+  addedAt: Date
+  updatedAt: Date
 }
 
-/** A switch write: the row after it, and the agents whose config revision it bumped because their spec follows the switch. */
-export interface MeetingIntegrationChange {
-  record: MeetingIntegrationRecord
-  agentIds: string[]
-}
-
-export interface MeetingIntegrationRepo {
-  get(orgId: string): Promise<MeetingIntegrationRecord | null>
-  /** Turn the switch; turning it on needs the notice accepted before or by this write, else `notice_required` and nothing changes. */
-  set(
+export interface AgentMeetingIntegrationRepo {
+  get(agentId: string): Promise<AgentMeetingIntegrationRecord | null>
+  /** Adds or updates the agent's integration and bumps its config revision; adding needs the notice confirmed, else `notice_required`. */
+  put(
     orgId: string,
-    input: { enabled: boolean; userId: string; acceptNotice: boolean; now: Date }
-  ): Promise<MeetingIntegrationChange | 'notice_required'>
+    agentId: string,
+    input: { joinMode?: MeetingJoinMode; acceptNotice: boolean; userId: string | null; now: Date }
+  ): Promise<{ record: AgentMeetingIntegrationRecord; created: boolean } | 'notice_required' | 'not_found'>
+  /** Removes it and bumps the agent's config revision; false when the agent had none. */
+  remove(orgId: string, agentId: string): Promise<boolean>
 }
 
 export interface OrgSessionPolicyRepo {

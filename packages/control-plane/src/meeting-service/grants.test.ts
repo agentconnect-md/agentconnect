@@ -5,7 +5,8 @@ import {
   meetingRouteTicket,
   meetingSessionToken,
   meetingTokenKeyId,
-  type MeetingGrantRequest
+  type MeetingGrantRequest,
+  type MeetingJoinMode
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../domain/clock.js'
 import { OrgId } from '../domain/ids.js'
@@ -40,14 +41,13 @@ function standingOf(verdict: OrgStandingVerdict): OrgStanding & { asked: string[
   }
 }
 
-const agent = (enabled: boolean): MeetingGrantAgent => ({
+const agent: MeetingGrantAgent = {
   id: AGENT as MeetingGrantAgent['id'],
   name: 'helper',
-  displayName: 'Helper\nBot',
-  meetings: { enabled, location: null, notes: true }
-})
+  displayName: 'Helper\nBot'
+}
 
-function build(opts: { standing?: OrgStanding; orgEnabled?: boolean; keyText?: () => string } = {}) {
+function build(opts: { standing?: OrgStanding; integration?: MeetingJoinMode | null; keyText?: () => string } = {}) {
   const clock = clockAt(1_800_000_000_000)
   const reads: string[] = []
   const keys = new MeetingServiceKeys({
@@ -64,7 +64,10 @@ function build(opts: { standing?: OrgStanding; orgEnabled?: boolean; keyText?: (
     keys,
     clock,
     ...(opts.standing ? { standing: opts.standing } : {}),
-    ...(opts.orgEnabled !== undefined ? { orgEnabled: async () => opts.orgEnabled! } : {})
+    integration: async (agentId) => {
+      const joinMode = opts.integration === undefined ? 'account' : opts.integration
+      return agentId === AGENT && joinMode ? { joinMode } : null
+    }
   })
   return { grants, keys, clock, reads }
 }
@@ -76,7 +79,7 @@ const key = Buffer.from(KEY)
 describe('meeting grants', () => {
   it('signs a five-minute join token with the shared key, its kid, the requester, the agent name and a ticket', async () => {
     const { grants, keys, clock } = build()
-    const result = await grants.grant(ORG, agent(true), DAEMON, join)
+    const result = await grants.grant(ORG, agent, DAEMON, join)
     if (!result.ok) throw new Error(result.message)
     expect(result.serviceUrl).toBe(SERVICE_URL)
     expect(Date.parse(result.expiresAt)).toBe(clock.now() + MEETING_SESSION_TOKEN_MAX_TTL_MS)
@@ -93,7 +96,8 @@ describe('meeting grants', () => {
       ses: 'session-1',
       dmn: DAEMON,
       usr: 'user-1',
-      agn: 'Helper Bot'
+      agn: 'Helper Bot',
+      jm: 'account'
     })
     // The ticket only the CP can read routes back to this session and requester for 48 hours.
     const ticket = grants.readTicket(claims!.rte!)
@@ -105,7 +109,7 @@ describe('meeting grants', () => {
 
   it('refuses a forged, foreign or expired ticket', async () => {
     const { grants, clock } = build()
-    const result = await grants.grant(ORG, agent(true), DAEMON, join)
+    const result = await grants.grant(ORG, agent, DAEMON, join)
     if (!result.ok) throw new Error(result.message)
     const rte = meetingSessionToken.read(result.token)!.rte!
     const [prefix, body] = rte.split('.')
@@ -114,7 +118,8 @@ describe('meeting grants', () => {
     const other = new MeetingGrants({
       serviceUrl: SERVICE_URL,
       keys: new MeetingServiceKeys({ tokenKeyFile: '/k', signingRoot: 'another-root-0123456789abcdefghij', clock }),
-      clock
+      clock,
+      integration: async () => null
     })
     expect(other.readTicket(rte)).toBeNull()
     clock.set(clock.now() + MEETING_ROUTE_TICKET_MAX_TTL_MS)
@@ -123,8 +128,8 @@ describe('meeting grants', () => {
 
   it('gives a use token only the session claims and asks no standing', async () => {
     const standing = standingOf({ allowed: false, reason: 'suspended', status: 402, message: 'suspended' })
-    const { grants, clock } = build({ standing, orgEnabled: false })
-    const result = await grants.grant(ORG, agent(false), DAEMON, use)
+    const { grants, clock } = build({ standing, integration: null })
+    const result = await grants.grant(ORG, agent, DAEMON, use)
     if (!result.ok) throw new Error(result.message)
     const claims = meetingSessionToken.verify(result.token, () => key, clock.now())
     expect(claims).toMatchObject({ scp: 'use', ses: 'session-1', dmn: DAEMON })
@@ -132,43 +137,46 @@ describe('meeting grants', () => {
     expect(standing.asked).toEqual([])
   })
 
-  it('refuses a join while the organization or the agent has the integration off, or with no person', async () => {
-    expect(await build({ orgEnabled: false }).grants.grant(ORG, agent(true), DAEMON, join)).toMatchObject({
-      ok: false,
-      code: 'not_enabled'
-    })
-    expect(await build().grants.grant(ORG, agent(false), DAEMON, join)).toMatchObject({
+  it('refuses a join while the agent does not have the integration, or with no person', async () => {
+    expect(await build({ integration: null }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({
       ok: false,
       code: 'not_enabled'
     })
     const { requesterUserId: _person, ...nobody } = join
-    expect(await build().grants.grant(ORG, agent(true), DAEMON, nobody)).toMatchObject({
+    expect(await build().grants.grant(ORG, agent, DAEMON, nobody)).toMatchObject({
       ok: false,
       code: 'no_requester'
     })
   })
 
+  it("copies the agent's join mode into the join token", async () => {
+    const { grants, clock } = build({ integration: 'anonymous' })
+    const result = await grants.grant(ORG, agent, DAEMON, join)
+    if (!result.ok) throw new Error(result.message)
+    expect(meetingSessionToken.verify(result.token, () => key, clock.now())).toMatchObject({ jm: 'anonymous' })
+  })
+
   it('asks the key server once per join: suspended refuses in its words, no answer fails closed', async () => {
     const suspended = standingOf({ allowed: false, reason: 'suspended', status: 402, message: 'Add credit first.' })
-    expect(await build({ standing: suspended }).grants.grant(ORG, agent(true), DAEMON, join)).toEqual({
+    expect(await build({ standing: suspended }).grants.grant(ORG, agent, DAEMON, join)).toEqual({
       ok: false,
       code: 'org_suspended',
       message: 'Add credit first.'
     })
     expect(suspended.asked).toEqual([ORG])
     const silent = standingOf({ allowed: false, reason: 'unavailable', message: 'fetch failed' })
-    expect(await build({ standing: silent }).grants.grant(ORG, agent(true), DAEMON, join)).toMatchObject({
+    expect(await build({ standing: silent }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({
       ok: false,
       code: 'standing_unavailable'
     })
     const allowed = standingOf({ allowed: true })
-    expect(await build({ standing: allowed }).grants.grant(ORG, agent(true), DAEMON, join)).toMatchObject({ ok: true })
+    expect(await build({ standing: allowed }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({ ok: true })
   })
 
   it('signs with the first key of the file while a second one rotates in', async () => {
     const next = 'next-meeting-token-key-0123456789abcdefghij'
     const { grants, clock } = build({ keyText: () => `${KEY}\n${next}\n` })
-    const result = await grants.grant(ORG, agent(true), DAEMON, use)
+    const result = await grants.grant(ORG, agent, DAEMON, use)
     if (!result.ok) throw new Error(result.message)
     expect(meetingSessionToken.read(result.token)?.kid).toBe(meetingTokenKeyId(key))
     expect(meetingSessionToken.verify(result.token, () => Buffer.from(next), clock.now())).toBeNull()
@@ -177,12 +185,12 @@ describe('meeting grants', () => {
   it('re-reads the key file once a minute and refuses a key under 32 bytes', async () => {
     let text = KEY
     const { grants, clock, reads } = build({ keyText: () => text })
-    await grants.grant(ORG, agent(true), DAEMON, use)
-    await grants.grant(ORG, agent(true), DAEMON, use)
+    await grants.grant(ORG, agent, DAEMON, use)
+    await grants.grant(ORG, agent, DAEMON, use)
     expect(reads).toHaveLength(1)
     text = 'short'
     clock.set(clock.now() + MEETING_TOKEN_KEY_REREAD_MS)
-    await expect(grants.grant(ORG, agent(true), DAEMON, use)).rejects.toThrow(/32 bytes/)
+    await expect(grants.grant(ORG, agent, DAEMON, use)).rejects.toThrow(/32 bytes/)
     expect(reads).toHaveLength(2)
   })
 })

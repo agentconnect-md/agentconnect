@@ -141,7 +141,7 @@ import {
   PgCapabilityRequestRepo,
   PgSessionUsageRepo,
   PgOrgSessionPolicyRepo,
-  PgMeetingIntegrationRepo,
+  PgAgentMeetingIntegrationRepo,
   PgAgentApiEntryRepo,
   PgWebchatConversationRepo,
   PgAhpSessionBindingRepo,
@@ -721,7 +721,7 @@ export function buildContainer(
     capabilityRequest: new PgCapabilityRequestRepo(prisma, pushTriggers),
     sessionUsage: new PgSessionUsageRepo(prisma),
     orgSessionPolicy: new PgOrgSessionPolicyRepo(prisma, sessionPolicyOptions),
-    meetingIntegration: new PgMeetingIntegrationRepo(prisma),
+    agentMeetingIntegration: new PgAgentMeetingIntegrationRepo(prisma),
     agentApiEntry: new PgAgentApiEntryRepo(prisma),
     webchatConversation: new PgWebchatConversationRepo(prisma),
     ahpSessionBinding: new PgAhpSessionBindingRepo(prisma),
@@ -1012,12 +1012,12 @@ export function buildContainer(
   // The Gitea instance axis (gitea-integration.md §3): always resolved — an unset address is gitea.com.
   const giteaCfg = resolveGiteaInstanceConfig(config)
 
-  // The meeting service is configured (google-meeting-service.md §4.5): the organization switch then gates joins and the spec.
+  // The meeting service is configured (google-meeting-service.md §4.5): the agent's integration then gates joins and the spec.
   const meetingServiceConfigured = Boolean(
     config.MEETINGS_ENABLED && config.MEETING_SERVICE_URL && config.MEETING_SERVICE_TOKEN_KEY_FILE
   )
-  const orgMeetingIntegration = async (orgId: string): Promise<boolean> =>
-    (await repos.meetingIntegration.get(orgId))?.enabled === true
+  const agentHasMeetingIntegration = async (agentId: string): Promise<boolean> =>
+    (await repos.agentMeetingIntegration.get(agentId)) !== null
   // The ONE assembler of CP→daemon AgentSpecs — owns secret loading (the only
   // AgentSecretStore VALUE reader) + icon bases, shared by every emission path:
   // reconcile roster, agent/upsert replicate, icon refresh, move activation.
@@ -1063,7 +1063,7 @@ export function buildContainer(
     // The MCP providers each agent is restricted on, dropped from the spec an older daemon receives.
     repos.agentMcpToolPolicy,
     config.MEETINGS_ENABLED,
-    meetingServiceConfigured ? { enabled: orgMeetingIntegration } : undefined
+    meetingServiceConfigured ? { has: agentHasMeetingIntegration } : undefined
   )
 
   // Browser webchat token mint/verify (§10, A4): a short-lived HS256 JWT bound to
@@ -1318,7 +1318,7 @@ export function buildContainer(
           folders: repos.artifactFolder,
           // The total a deployment-level service delivers with the org's session policy (org-session-policy.md).
           orgBytesLimit: (orgId) => repos.orgSessionPolicy.artifactBytesLimit(orgId),
-          ...(meetingServiceConfigured ? { meetingIntegration: orgMeetingIntegration } : {}),
+          ...(meetingServiceConfigured ? { meetingIntegration: agentHasMeetingIntegration } : {}),
           // Lazy over `httpDeps` (assigned below): a share uses the member's identities as the console resolves them.
           memberAccess: async (orgId, principal, subjects) => {
             const oidcSubject = await repos.user.getOidcSubject(principal.userId)
@@ -1596,7 +1596,7 @@ export function buildContainer(
           ...(config.KEY_SERVER_TOKEN_PATH ? { tokenPath: config.KEY_SERVER_TOKEN_PATH } : {})
         })
       : undefined)
-  // The meeting service (google-meeting-service.md §9.1, §9.3): tokens and the event relay, only when configured and the switch is on.
+  // The meeting service (google-meeting-service.md §9.1, §9.3): tokens and the event relay, only when configured.
   const meetingGrants =
     meetingServiceConfigured && config.MEETING_SERVICE_URL && config.MEETING_SERVICE_TOKEN_KEY_FILE
       ? new MeetingGrants({
@@ -1604,7 +1604,7 @@ export function buildContainer(
           keys: new MeetingServiceKeys({ tokenKeyFile: config.MEETING_SERVICE_TOKEN_KEY_FILE, signingRoot, clock }),
           clock,
           ...(orgStanding ? { standing: orgStanding } : {}),
-          orgEnabled: orgMeetingIntegration,
+          integration: (agentId) => repos.agentMeetingIntegration.get(agentId),
           log: { warn: (o, m) => http.log.warn(o, m) }
         })
       : undefined
@@ -3254,7 +3254,7 @@ export function buildContainer(
     usageWriter,
     ...(clusterWorkloadIdentity ? { clusterWorkloadIdentity } : {}),
     ...(meetingEventRelay ? { meetingEventRelay } : {}),
-    ...(meetingGrants ? { meetingIntegration: repos.meetingIntegration } : {}),
+    ...(meetingGrants ? { agentMeetingIntegration: repos.agentMeetingIntegration } : {}),
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
     events,
     mcpRateLimit: new McpRateLimiter(clock),

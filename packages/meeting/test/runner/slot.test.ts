@@ -63,6 +63,20 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     expect(h.slot.attempt()).toEqual({ attemptId: A1, state: 'ended' })
   })
 
+  it('joins as a guest without signing in when the start carries no account (§9.4)', async () => {
+    const h = slotHarness()
+    const { account: _a, ticket: _t, idpUrl: _u, idpSpki: _s, ...rest } = startFrame()
+    h.slot.handle(rest)
+    await flush()
+    const join = h.joins[0]!
+    expect(join.options.signIn).toBeUndefined()
+    expect(join.options).toMatchObject({ displayName: 'AgentConnect Notetaker', attempts: 1 })
+    join.move('waiting')
+    join.move('in_call')
+    await flush()
+    expect(h.states()).toEqual(['joining', 'waiting', 'in_call'])
+  })
+
   it.each([
     [{ state: 'ended' as const, detail: "You've been removed from the meeting" }, 'ended:removed'],
     [{ state: 'ended' as const, detail: 'The call ended' }, 'ended:meeting_ended'],

@@ -101,7 +101,8 @@ import {
   MeetingState,
   MeetingTranscriptSegment,
   NotesSourceMeetingReq,
-  PersonRemarkName
+  PersonRemarkName,
+  MeetingJoinMode
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
@@ -5311,23 +5312,26 @@ export const LivezDto = z.object({ status: z.literal('ok') })
 /** Readiness (`/readyz`): `ok` when serving; `shutting_down`/`db_unreachable`
  *  accompany a 503 so K8s drops the pod from the Service during a rolling update. */
 export const ReadyzDto = z.object({ status: z.enum(['ok', 'shutting_down', 'db_unreachable']) })
-/** The organization's Google Meeting integration (google-meeting-service.md §14). */
-export const MeetingIntegrationDto = z.object({
-  enabled: z.boolean(),
-  /** When it was last turned on, and by which member; null until then. */
-  enabledAt: z.string().nullable(),
-  enabledByUserId: z.string().nullable(),
-  /** When an owner confirmed the one-time notice; null until then, and turning it on first asks for it. */
-  noticeAcceptedAt: z.string().nullable(),
-  /** Whether the caller may turn it on or off: organization owners only. */
-  canEdit: z.boolean()
+/** An agent's Google Meeting integration (google-meeting-service.md §14); null when the agent does not have it. */
+export const AgentMeetingIntegrationDto = z.object({
+  integration: z
+    .object({
+      /** How the bot joins: signed in with an AgentConnect Google account, or anonymously as a guest. */
+      joinMode: MeetingJoinMode,
+      /** When whoever added it confirmed the one-time notice. */
+      noticeAcceptedAt: z.string(),
+      addedByUserId: z.string().nullable(),
+      addedAt: z.string()
+    })
+    .nullable()
 })
-export type MeetingIntegrationDtoT = z.infer<typeof MeetingIntegrationDto>
+export type AgentMeetingIntegrationDtoT = z.infer<typeof AgentMeetingIntegrationDto>
 
-export const SetMeetingIntegrationBody = z
+export const PutAgentMeetingIntegrationBody = z
   .object({
-    enabled: z.boolean(),
-    /** Confirms the one-time notice; needed only the first time it is turned on. */
+    /** Absent keeps the stored mode, or `account` when adding. */
+    joinMode: MeetingJoinMode.optional(),
+    /** Confirms the one-time notice; needed when adding. */
     acceptNotice: z.boolean().optional()
   })
   .strict()
