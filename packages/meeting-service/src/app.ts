@@ -8,7 +8,7 @@ import { registerIdpRoutes } from './http/idp-routes.js'
 import { Idp } from './idp/idp.js'
 import type { SamlSigner } from './idp/signer.js'
 import type { PrismaClient } from './persistence/prisma.js'
-import type { ObjectStore } from './files/object-store.js'
+import { taggingTags, type ObjectStore } from './files/object-store.js'
 import { Recordings } from './files/recordings.js'
 import { registerRunnerRoutes } from './http/runner-routes.js'
 import { registerAgentRoutes } from './http/agent-routes.js'
@@ -196,7 +196,8 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
         options: {
           retentionDays: config.MEETING_RETENTION_DAYS,
           auditRetentionDays: config.MEETING_AUDIT_RETENTION_DAYS,
-          prefix: config.MEETING_S3_PREFIX
+          prefix: config.MEETING_S3_PREFIX,
+          tags: taggingTags(config.MEETING_S3_TAGGING)
         },
         log
       })

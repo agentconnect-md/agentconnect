@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutoffs, due, judgeLifecycle } from './retention.js'
+import { backstopDays, cutoffs, due, judgeLifecycle } from './retention.js'
 
 const DAY = 86_400_000
 const now = new Date('2026-12-17T12:00:00Z')
@@ -21,6 +21,32 @@ describe('the retention cut-offs (§10.4)', () => {
     expect(due(undefined, DAY, now)).toBe(true)
     expect(due(now.getTime() - DAY + 1, DAY, now)).toBe(false)
     expect(due(now.getTime() - DAY, DAY, now)).toBe(true)
+  })
+})
+
+const tagged = (prefix: string, value: string, d: number) =>
+  `<LifecycleConfiguration><Rule><ID>t</ID><Filter><And><Prefix>${prefix}</Prefix><Tag><Key>ac-cache</Key><Value>${value}</Value></Tag></And></Filter><Status>Enabled</Status><Expiration><Days>${d}</Days></Expiration></Rule></LifecycleConfiguration>`
+const TAGS = [{ key: 'ac-cache', value: 'unreferenced' }]
+
+describe('the bucket lifecycle check with tagged objects (§10.4)', () => {
+  it('accepts a rule on their tag at retention alone, a test-only trade', () => {
+    expect(backstopDays(7, TAGS)).toBe(7)
+    expect(backstopDays(7)).toBe(8)
+    expect(judgeLifecycle(tagged('agentconnect/src/', 'unreferenced', 7), 'agentconnect/src/m/', 7, TAGS)).toEqual({
+      ok: true,
+      days: 7
+    })
+  })
+
+  it('ignores a rule on another tag value, and the tag rule when objects are untagged', () => {
+    expect(judgeLifecycle(tagged('agentconnect/src/', 'pending', 2), 'agentconnect/src/m/', 7, TAGS)).toMatchObject({
+      problem: 'missing',
+      want: 7
+    })
+    expect(judgeLifecycle(tagged('agentconnect/src/', 'unreferenced', 7), 'agentconnect/src/m/', 7)).toMatchObject({
+      problem: 'missing',
+      want: 8
+    })
   })
 })
 

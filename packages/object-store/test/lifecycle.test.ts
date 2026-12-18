@@ -246,6 +246,16 @@ describe('a prefix expiration (google-meeting-service.md §10.4)', () => {
     expect(evaluatePrefixExpiration(xml, 'meetings/')).toEqual({ days: undefined, shortestDays: undefined })
   })
 
+  it('counts a tag-filtered rule only for objects carrying every tag it filters on', () => {
+    const xml = config(tagRule('unreferenced', 7), tagRule('pending', 2))
+    const unreferenced = [{ key: 'ac-cache', value: 'unreferenced' }]
+    expect(evaluatePrefixExpiration(xml, 'meetings/', unreferenced)).toEqual({ days: 7, shortestDays: 7 })
+    expect(evaluatePrefixExpiration(xml, 'meetings/', [{ key: 'ac-cache', value: 'other' }])).toEqual({
+      days: undefined,
+      shortestDays: undefined
+    })
+  })
+
   it('reports a narrower or size-filtered rule only as the shortest', () => {
     const xml = config(plain({ prefix: 'meetings/org/', days: 3 }), plain({ prefix: 'meetings/', days: 2, size: true }))
     expect(evaluatePrefixExpiration(xml, 'meetings/')).toEqual({ days: undefined, shortestDays: 2 })

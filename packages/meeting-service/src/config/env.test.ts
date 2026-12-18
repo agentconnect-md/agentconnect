@@ -65,4 +65,14 @@ describe('loadConfig', () => {
       })
     ).toThrow(ConfigError)
   })
+
+  it('takes object tagging as key=value pairs joined by &, and nothing else', () => {
+    const cli = { DATABASE_URL: 'postgresql://x' }
+    expect(loadConfig('cli', { ...cli, MEETING_S3_TAGGING: 'ac-cache=unreferenced' }).MEETING_S3_TAGGING).toBe(
+      'ac-cache=unreferenced'
+    )
+    expect(loadConfig('cli', { ...cli, MEETING_S3_TAGGING: 'a=1&b=' }).MEETING_S3_TAGGING).toBe('a=1&b=')
+    for (const bad of ['ac-cache', 'a=1&', 'a b=1', 'a=x%20y'])
+      expect(() => loadConfig('cli', { ...cli, MEETING_S3_TAGGING: bad })).toThrow(/MEETING_S3_TAGGING/)
+  })
 })

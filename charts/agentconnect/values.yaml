@@ -560,6 +560,8 @@ meetingService:
     bucket: ''
     prefix: meetings/
     region: us-east-1
+    # MEETING_S3_TAGGING: `key=value` pairs joined by `&` put on every object, so a shared bucket's tag-filtered rule is the backstop; test only.
+    tagging: ''
   # The scheduler's credential on the Control Plane's event route (§9.1, §9.3).
   controlPlane:
     # Audience of the scheduler's projected ServiceAccount token.

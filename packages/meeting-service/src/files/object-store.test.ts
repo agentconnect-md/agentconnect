@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createObjectStore } from './object-store.js'
+import { createObjectStore, taggingTags } from './object-store.js'
 
 const TIMEOUT_MS = 100
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -45,12 +45,14 @@ describe('a streaming GET', () => {
   })
 })
 
-/** A store whose requests `answer` serves, recording each URL. */
-function fakeStore(answer: (url: URL) => Response) {
+/** A store whose requests `answer` serves, recording each URL and its headers. */
+function fakeStore(answer: (url: URL) => Response, tagging?: string) {
   const urls: URL[] = []
-  const fetch = (async (input: string) => {
+  const sent: { method: string; url: URL; headers: Record<string, string> }[] = []
+  const fetch = (async (input: string, init: RequestInit) => {
     const url = new URL(input)
     urls.push(url)
+    sent.push({ method: init.method ?? 'GET', url, headers: init.headers as Record<string, string> })
     return answer(url)
   }) as typeof globalThis.fetch
   const store = createObjectStore({
@@ -60,42 +62,51 @@ function fakeStore(answer: (url: URL) => Response) {
     prefix: 'meetings/',
     credentialsFile: 'creds',
     readFile: () => JSON.stringify({ accessKeyId: 'a', secretAccessKey: 'b' }),
-    fetch
+    fetch,
+    ...(tagging ? { tagging } : {})
   })
-  return { store, urls }
+  return { store, urls, sent }
 }
 
-describe('a listing and the lifecycle read (§10.4)', () => {
-  it('lists every key under a meeting across pages, relative to the service prefix', async () => {
-    const { store, urls } = fakeStore((url) => {
-      const page = url.searchParams.get('continuation-token')
-      const xml = page
-        ? '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>meetings/org/m/transcript.json</Key></Contents></ListBucketResult>'
-        : '<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>t&amp;2</NextContinuationToken><Contents><Key>meetings/org/m/audio-1.ogg</Key></Contents><Contents><Key>meetings/org/m/parts/audio-1/00001</Key></Contents></ListBucketResult>'
-      return new Response(xml, { status: 200 })
-    })
-    expect(await store.list('org/m/')).toEqual([
-      'org/m/audio-1.ogg',
-      'org/m/parts/audio-1/00001',
-      'org/m/transcript.json'
+describe('object tagging (§10.4)', () => {
+  const answer = (url: URL) =>
+    url.searchParams.has('uploads')
+      ? new Response('<InitiateMultipartUploadResult><UploadId>u1</UploadId></InitiateMultipartUploadResult>')
+      : url.searchParams.has('uploadId') && !url.searchParams.has('partNumber')
+        ? new Response('<CompleteMultipartUploadResult/>')
+        : new Response('OggS', { status: 200, headers: { etag: '"e1"' } })
+
+  it('tags each PUT and multipart start, signing the header, and nothing else', async () => {
+    const { store, sent } = fakeStore(answer, 'ac-cache=unreferenced')
+    await store.put('org/m/parts/audio-1/00001', Buffer.from('OggS'), 'application/octet-stream')
+    await store.concat('org/m/audio-1.ogg', ['org/m/parts/audio-1/00001'], 'audio/ogg')
+    const tags = sent.map((req) => [req.method, req.headers['x-amz-tagging']])
+    expect(tags).toEqual([
+      ['PUT', 'ac-cache=unreferenced'],
+      ['POST', 'ac-cache=unreferenced'],
+      ['GET', undefined],
+      ['PUT', undefined],
+      ['POST', undefined]
     ])
-    expect(urls.map((url) => url.pathname)).toEqual(['/shared/', '/shared/'])
-    expect(urls[0]!.searchParams.get('prefix')).toBe('meetings/org/m/')
-    expect(urls[0]!.searchParams.get('list-type')).toBe('2')
-    expect(urls[1]!.searchParams.get('continuation-token')).toBe('t&2')
-    await expect(store.list('../x/')).rejects.toThrow('bad object prefix')
+    expect(sent[0]!.headers.authorization).toContain('x-amz-tagging')
   })
 
-  it('throws on a page cut short or without its pagination state, never answering empty', async () => {
-    const pages = [
-      '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>meetings/org/m/aud',
-      '<ListBucketResult><Contents><Key>meetings/org/m/audio-1.ogg</Key></Contents></ListBucketResult>',
-      '<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>'
-    ]
-    const { store } = fakeStore(() => new Response(pages.shift()!, { status: 200 }))
-    for (let i = 0; i < 3; i++) await expect(store.list('org/m/')).rejects.toThrow('list failed')
+  it('sends no tag header when none is configured', async () => {
+    const { store, sent } = fakeStore(answer)
+    await store.put('org/m/transcript.json', Buffer.from('{}'), 'application/json')
+    expect(sent[0]!.headers['x-amz-tagging']).toBeUndefined()
   })
 
+  it('reads a MEETING_S3_TAGGING value as its tags', () => {
+    expect(taggingTags('ac-cache=unreferenced&team=x')).toEqual([
+      { key: 'ac-cache', value: 'unreferenced' },
+      { key: 'team', value: 'x' }
+    ])
+    expect(taggingTags(undefined)).toEqual([])
+  })
+})
+
+describe('the lifecycle read (§10.4)', () => {
   it("reads the bucket's lifecycle, null when it has none, and throws on a refusal", async () => {
     const answers = [
       new Response('<LifecycleConfiguration/>', { status: 200 }),

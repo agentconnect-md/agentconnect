@@ -74,6 +74,11 @@ const Env = z.object({
     .default('meetings/')
     .transform((value) => (value.endsWith('/') ? value : `${value}/`)),
   MEETING_S3_REGION: z.string().min(1).default('us-east-1'),
+  // Tags every object written, `key=value` pairs joined by `&`, so a tag-filtered bucket rule can be the backstop.
+  MEETING_S3_TAGGING: z
+    .string()
+    .regex(/^[\w.-]+=[\w.-]*(&[\w.-]+=[\w.-]*)*$/, 'must be key=value pairs joined by &')
+    .optional(),
   MEETING_S3_CREDENTIALS_FILE: path.optional(),
   MEETING_RETENTION_DAYS: int(7, 1),
   MEETING_AUDIT_RETENTION_DAYS: int(365, 1),

@@ -1,5 +1,5 @@
 // Retention and cleanup (google-meeting-service.md §10.4): content past its expiry, old tickets, audit, history and usage.
-import { evaluatePrefixExpiration } from '@agentconnect.md/object-store'
+import { evaluatePrefixExpiration, type ObjectTag } from '@agentconnect.md/object-store'
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import type { ObjectStore } from '../files/object-store.js'
@@ -31,6 +31,8 @@ export interface RetentionOptions {
   auditRetentionDays: number
   /** MEETING_S3_PREFIX, for the bucket lifecycle check. */
   prefix: string
+  /** The tags MEETING_S3_TAGGING puts on every object, which a tag-filtered rule may match. */
+  tags?: readonly ObjectTag[]
 }
 
 /** The cut-off times of each job at `now`: rows older than a cut-off go. */
@@ -59,11 +61,21 @@ export type LifecycleVerdict =
       want: number
     }
 
-/** Judges the bucket's rules against the backstop of retention plus one day (§10.4); `xml` null means the bucket has none. */
-export function judgeLifecycle(xml: string | null, prefix: string, retentionDays: number): LifecycleVerdict {
-  const want = retentionDays + 1
+/** The backstop the bucket's rules must give: retention plus one day, or retention alone for tagged objects, a test-only trade (§10.4). */
+export function backstopDays(retentionDays: number, tags: readonly ObjectTag[] = []): number {
+  return tags.length > 0 ? retentionDays : retentionDays + 1
+}
+
+/** Judges the bucket's rules for objects carrying `tags` against the backstop (§10.4); `xml` null means the bucket has none. */
+export function judgeLifecycle(
+  xml: string | null,
+  prefix: string,
+  retentionDays: number,
+  tags: readonly ObjectTag[] = []
+): LifecycleVerdict {
+  const want = backstopDays(retentionDays, tags)
   const { days, shortestDays } =
-    xml === null ? { days: undefined, shortestDays: undefined } : evaluatePrefixExpiration(xml, prefix)
+    xml === null ? { days: undefined, shortestDays: undefined } : evaluatePrefixExpiration(xml, prefix, tags)
   // A rule shorter than the backstop deletes content agents may still read.
   if (shortestDays !== undefined && shortestDays < want)
     return { ok: false, level: 'error', problem: 'too_short', days: shortestDays, want }
@@ -114,7 +126,7 @@ export class Retention {
     return purged
   }
 
-  /** All under the meeting's lock, which the finalizer's writes take too: a failed delete rolls back and leaves the meeting to the next run. */
+  /** All under the meeting's lock, which the finalizer's writes take too: a failed delete rolls back and leaves the meeting to the next run; keys come from the rows, never a listing. */
   private async purgeMeeting(meetingId: string, orgId: string): Promise<void> {
     const { prisma, store, clock } = this.deps
     await prisma.$transaction(
@@ -122,8 +134,11 @@ export class Retention {
         await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
         const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId }, select: { purgedAt: true } })
         if (meeting.purgedAt) return
-        const keys = await store.list(Recordings.meetingPrefix(orgId, meetingId))
-        for (const key of keys) await store.delete(key)
+        const files = await tx.recordingFile.findMany({
+          where: { meetingId },
+          select: { kind: true, part: true, objectKey: true, parts: true }
+        })
+        for (const key of Recordings.objectKeys(orgId, meetingId, files)) await store.delete(key)
         await tx.transcriptSegment.deleteMany({ where: { meetingId } })
         await tx.meetingParticipant.deleteMany({ where: { meetingId } })
         await tx.chatMessage.deleteMany({ where: { meetingId } })
@@ -176,11 +191,12 @@ export class Retention {
 
   /** The bucket's lifecycle backstop at scheduler start; never throws, the caller reports the verdict. */
   async checkBucketLifecycle(): Promise<LifecycleVerdict & { error?: string }> {
-    const { retentionDays, prefix } = this.deps.options
+    const { retentionDays, prefix, tags = [] } = this.deps.options
     try {
-      return judgeLifecycle(await this.deps.store.bucketLifecycle(), prefix, retentionDays)
+      return judgeLifecycle(await this.deps.store.bucketLifecycle(), prefix, retentionDays, tags)
     } catch (error) {
-      return { ok: false, level: 'error', problem: 'unreadable', want: retentionDays + 1, error: errorName(error) }
+      const want = backstopDays(retentionDays, tags)
+      return { ok: false, level: 'error', problem: 'unreadable', want, error: errorName(error) }
     }
   }
 

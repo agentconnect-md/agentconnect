@@ -46,6 +46,7 @@ export {
   SOURCE_CACHE_LIFECYCLE_DAYS,
   sourceCacheLifecycleRules,
   sourceCacheSrcPrefix,
+  type ObjectTag,
   type PrefixExpiration,
   type SourceCacheLifecycleDocument,
   type SourceCacheLifecycleEvaluation,
