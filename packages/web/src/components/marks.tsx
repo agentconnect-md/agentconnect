@@ -15,7 +15,16 @@ import slackIcon from '@iconify-icons/logos/slack-icon'
 import webhooksLogoFillIcon from '@iconify-icons/ph/webhooks-logo-fill'
 import { Icon as IconifyIcon } from '@iconify/react'
 import { FcGoogle } from 'react-icons/fc'
-import { SiDiscord, SiForgejo, SiGitea, SiGithub, SiMattermost, SiTelegram, SiVercel } from 'react-icons/si'
+import {
+  SiDiscord,
+  SiForgejo,
+  SiGitea,
+  SiGithub,
+  SiGooglemeet,
+  SiMattermost,
+  SiTelegram,
+  SiVercel
+} from 'react-icons/si'
 import { VscAzureDevops } from 'react-icons/vsc'
 import { acpRuntime, useAcpRegistry } from '@/lib/acp-registry'
 import { useGiteaProduct } from '@/lib/gitea-product'
@@ -250,6 +259,8 @@ export function GiteaMark({ color, fillPct = 60 }: { color?: string; fillPct?: n
 
 // Azure DevOps mark — the codicon glyph of its logo in the brand blue; `color` overrides it for a monochrome surface.
 export const AZURE_DEVOPS_BRAND_COLOR = '#0078D4'
+// Google Meet's own green, on both themes.
+export const GOOGLE_MEET_BRAND_COLOR = '#00897B'
 export function AzureDevOpsMark({
   color = AZURE_DEVOPS_BRAND_COLOR,
   fillPct = 60
@@ -346,6 +357,10 @@ export function PlatformMark({ platform, fillPct = 60 }: { platform: string; fil
   }
   if (x.includes('hook')) {
     return <IconifyIcon icon={webhooksLogoFillIcon} style={sq} color="var(--brand)" aria-hidden />
+  }
+  // The agent's Google Meeting integration, a workflow integration rather than a chat platform.
+  if (x === 'google-meeting') {
+    return <SiGooglemeet style={sq} color={GOOGLE_MEET_BRAND_COLOR} aria-hidden />
   }
   // The agent's chat API tile, a protocol rather than a platform.
   if (x === 'api') {

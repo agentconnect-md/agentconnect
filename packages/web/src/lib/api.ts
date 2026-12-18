@@ -9778,25 +9778,36 @@ export function deleteAgentMemoryEntry(
   )
 }
 
-/** The organization's Google Meeting integration (google-meeting-service.md §14). */
-export interface MeetingIntegrationDto {
-  enabled: boolean
-  enabledAt: string | null
-  enabledByUserId: string | null
-  noticeAcceptedAt: string | null
-  canEdit: boolean
+/** How an agent's Google Meeting bot joins (google-meeting-service.md §14). */
+export type MeetingJoinMode = 'account' | 'anonymous'
+
+/** An agent's Google Meeting integration; `integration` is null when the agent does not have it. */
+export interface AgentMeetingIntegrationDto {
+  integration: {
+    joinMode: MeetingJoinMode
+    noticeAcceptedAt: string
+    addedByUserId: string | null
+    addedAt: string
+  } | null
 }
 
-export function fetchMeetingIntegration(orgId: string): Promise<MeetingIntegrationDto> {
-  return apiGet<MeetingIntegrationDto>(`${orgBase(orgId)}/meeting-integration`)
+const agentMeetingIntegrationPath = (agentId: string, orgId?: string) =>
+  `${orgBase(orgId)}/agents/${encodeURIComponent(agentId)}/meeting-integration`
+
+export function fetchAgentMeetingIntegration(agentId: string, orgId?: string): Promise<AgentMeetingIntegrationDto> {
+  return apiGet<AgentMeetingIntegrationDto>(agentMeetingIntegrationPath(agentId, orgId))
 }
 
-/** Owners only; the first turn-on needs `acceptNotice: true` or answers 409 `MEETING_NOTICE_REQUIRED`. */
-export function setMeetingIntegration(
-  orgId: string,
-  input: { enabled: boolean; acceptNotice?: boolean }
-): Promise<MeetingIntegrationDto> {
-  return apiPut<MeetingIntegrationDto>(`${orgBase(orgId)}/meeting-integration`, input)
+/** Editors only; adding needs `acceptNotice: true` or answers 409 `MEETING_NOTICE_REQUIRED`. */
+export function putAgentMeetingIntegration(
+  agentId: string,
+  input: { joinMode?: MeetingJoinMode; acceptNotice?: boolean }
+): Promise<AgentMeetingIntegrationDto> {
+  return apiPut<AgentMeetingIntegrationDto>(agentMeetingIntegrationPath(agentId), input)
+}
+
+export async function removeAgentMeetingIntegration(agentId: string): Promise<void> {
+  await apiDelete<void>(agentMeetingIntegrationPath(agentId))
 }
 
 // Provider key requests capture the organization explicitly, including mutations.

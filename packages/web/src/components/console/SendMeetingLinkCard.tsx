@@ -8,22 +8,16 @@ import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { writeComposerDraft } from '@/lib/composer-draft'
 import { agentLabel, type Agent } from '@/lib/data'
 import { featureFlagEnabled } from '@/lib/feature-flags'
-import { meetingServiceEnabled, useMeetingIntegration } from '@/lib/meeting-integration'
+import { meetingServiceEnabled } from '@/lib/meeting-integration'
 import { meetingLink } from '@/lib/meetings'
 import { useOrgs } from '@/lib/org-context'
 import { Button, Icon } from '@/components/ui'
 
-/** Shown while the agent may join: Google Meeting on for it and its organization, or the first build's Meetings with a place to join from. */
+/** The first build's Meetings with a place to join from; with a meeting service, the Google Meeting integration's quick join takes its place. */
 export function SendMeetingLinkCard({ agent }: { agent: Agent }) {
-  if (agent.meetings?.enabled !== true) return null
-  if (meetingServiceEnabled()) return <ServiceMeetingLink agent={agent} />
+  if (meetingServiceEnabled() || agent.meetings?.enabled !== true) return null
   if (!featureFlagEnabled('meetings') || !agent.meetings.location) return null
   return <SendMeetingLink agent={agent} />
-}
-
-function ServiceMeetingLink({ agent }: { agent: Agent }) {
-  const { data } = useMeetingIntegration()
-  return data?.enabled ? <SendMeetingLink agent={agent} /> : null
 }
 
 function SendMeetingLink({ agent }: { agent: Agent }) {

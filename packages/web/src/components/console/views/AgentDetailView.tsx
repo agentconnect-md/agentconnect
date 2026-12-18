@@ -92,6 +92,8 @@ import { ApprovalRequestsCard } from '@/components/console/ApprovalRequestsCard'
 import { displayRow, IntegrationChannelList, roomGlyph, rowLabel } from '@/components/console/IntegrationChannelList'
 import { useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
 import { AgentApiCard } from '@/components/console/AgentApiCard'
+import { AgentGoogleMeetingCard } from '@/components/console/GoogleMeetingIntegration'
+import { GOOGLE_MEETING, useAgentMeetingIntegration } from '@/lib/meeting-integration'
 import { RecentSessionsCard } from '@/components/console/RecentSessionsCard'
 import { TriggerSelect } from '@/components/console/TriggerSelect'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
@@ -477,6 +479,8 @@ function AgentDetail() {
     ([, orgId, , agentId]) => fetchAgentApiEntries(agentId, orgId)
   )
   const apiEntries = apiEntriesData ?? []
+  const { data: meetingData, mutate: mutateMeeting } = useAgentMeetingIntegration(id)
+  const meetingIntegration = meetingData?.integration ?? null
   // Each code host renders as ONE group with a row per watched repository or
   // project (design); webhooks stay flat rows.
   const webhookHooks = agentHooks.filter((h) => h.kind === 'webhook')
@@ -1235,7 +1239,12 @@ function AgentDetail() {
   // Webhook triggers share the Integrations card (the Add modal offers both);
   // `agentHooks` is fetched per-agent above.
   // A connect still waiting counts too, so its entry never sits above the empty state's "No integration yet".
-  const hasInt = agentInts.length > 0 || agentHooks.length > 0 || apiEntries.length > 0 || agentPending.length > 0
+  const hasInt =
+    agentInts.length > 0 ||
+    agentHooks.length > 0 ||
+    apiEntries.length > 0 ||
+    meetingIntegration !== null ||
+    agentPending.length > 0
   // Match the list's enabled, distinct hook-kind summary. Use the agent snapshot
   // only until this page's live hook query resolves; hook mutations revalidate
   // that query immediately, keeping the header and Integrations card in sync.
@@ -1247,6 +1256,7 @@ function AgentDetail() {
   const markIntegrations = [
     ...agentInts,
     ...(apiEntries.length > 0 ? [{ id: 'api', platform: 'api', revoked: false }] : []),
+    ...(meetingIntegration ? [{ id: GOOGLE_MEETING, platform: GOOGLE_MEETING, revoked: false }] : []),
     // A waiting connect's mark is faded, and keeps the header from saying there is no integration.
     ...agentPending.map(({ platformId }) => ({
       id: `pending:${platformId}`,
@@ -2553,6 +2563,15 @@ function AgentDetail() {
                       }}
                     />
                   )}
+                  {meetingIntegration && (
+                    <AgentGoogleMeetingCard
+                      agent={da}
+                      integration={meetingIntegration}
+                      mobile
+                      divided={agentInts.length + agentHooks.length + apiEntries.length > 0}
+                      onChanged={(next) => void mutateMeeting(next, { revalidate: false })}
+                    />
+                  )}
                 </div>
                 <div className="hidden flex-col gap-3 px-4 py-[14px] desktop:flex">
                   {agentInts.map((g, i) => {
@@ -3332,6 +3351,14 @@ function AgentDetail() {
                         void mutateApiEntries()
                         void refresh()
                       }}
+                    />
+                  )}
+                  {meetingIntegration && (
+                    <AgentGoogleMeetingCard
+                      agent={da}
+                      integration={meetingIntegration}
+                      mobile={false}
+                      onChanged={(next) => void mutateMeeting(next, { revalidate: false })}
                     />
                   )}
                 </div>
