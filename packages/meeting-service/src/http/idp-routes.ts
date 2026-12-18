@@ -34,7 +34,7 @@ export function registerIdpRoutes(http: FastifyInstance, idp: Idp, log: (event: 
     return reply
       .header(
         'content-security-policy',
-        `default-src 'none'; script-src 'nonce-${answer.nonce}'; form-action https://www.google.com; base-uri 'none'`
+        `default-src 'none'; script-src 'nonce-${answer.nonce}'; form-action ${answer.formAction}; base-uri 'none'`
       )
       .type('text/html; charset=utf-8')
       .send(answer.html)

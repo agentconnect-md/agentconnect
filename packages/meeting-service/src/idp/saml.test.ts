@@ -4,7 +4,7 @@ import { SignedXml } from 'xml-crypto'
 import { describe, expect, it } from 'vitest'
 import { encodeAuthnRequest } from '../../test/saml-fixtures.js'
 import { cookieValue } from '../http/idp-routes.js'
-import { googleAcsUrl, googleIssuers } from './google.js'
+import { googleAcsUrl, googleIssuers, googleServiceProvider } from './google.js'
 import { buildResponse } from './response.js'
 import { SamlRequestError, parseAuthnRequest } from './saml-request.js'
 import { pemSigner } from './signer.js'
@@ -38,6 +38,21 @@ describe("Google's pinned values", () => {
   it('derive from the account domain alone', () => {
     expect(googleAcsUrl('bots.example.test')).toBe('https://www.google.com/a/bots.example.test/acs')
     expect(googleIssuers('bots.example.test')).toEqual(['google.com', 'google.com/a/bots.example.test'])
+  })
+
+  it("are a per-profile profile's own values when one is configured, whatever the domain", () => {
+    const profile = {
+      acsUrl: 'https://accounts.google.com/samlrp/C01example/acs',
+      entityId: 'https://accounts.google.com/samlrp/metadata?rpid=C01example'
+    }
+    expect(googleServiceProvider('bots.example.test', profile)).toEqual({
+      acsUrl: profile.acsUrl,
+      issuers: [profile.entityId]
+    })
+    expect(googleServiceProvider('bots.example.test')).toEqual({
+      acsUrl: googleAcsUrl('bots.example.test'),
+      issuers: googleIssuers('bots.example.test')
+    })
   })
 })
 

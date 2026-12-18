@@ -618,7 +618,9 @@ Create two Secrets in the release namespace first; the chart only names them.
 token key, the download key, the object-store key as JSON `{"accessKeyId","secretAccessKey"}`, and
 optionally a static transcription key). `meetingService.idp.keySecret` is a `kubernetes.io/tls`
 Secret with the SAML signing key: only the IdP's ServiceAccount may `get` it, by name, and no pod
-mounts it.
+mounts it. If the bots' Workspace organization already uses its legacy SSO profile, create a
+per-profile SAML profile for the bots' unit and set `meetingService.idp.googleSsoProfile.acsUrl`
+and `.entityId` to the values the Admin console shows for it.
 
 The Control Plane mounts the token key from `meetingService.secrets.existingSecret` too, signs
 daemons' session tokens with it and hands them the service's public origin. The scheduler reaches

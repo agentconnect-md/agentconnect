@@ -11,6 +11,15 @@ const url = z
   .url()
   .transform((value) => value.replace(/\/+$/, ''))
 const path = z.string().min(1)
+/** A Google service-provider value, kept verbatim since requests must match it exactly. */
+const googleUrl = z.string().refine((value) => {
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'https:' && parsed.hostname === 'accounts.google.com'
+  } catch {
+    return false
+  }
+}, 'must be an https://accounts.google.com URL')
 
 const Size = z
   .string()
@@ -79,6 +88,9 @@ const Env = z.object({
   MEETING_IDP_URL: url.optional(),
   MEETING_IDP_ENTITY_ID: z.string().min(1).optional(),
   MEETING_IDP_KEY_SECRET: z.string().min(1).optional(),
+  // A per-profile Google SSO profile in place of the legacy one; only Google may receive the assertion.
+  MEETING_GOOGLE_SSO_ACS_URL: googleUrl.optional(),
+  MEETING_GOOGLE_SSO_ENTITY_ID: googleUrl.optional(),
   MEETING_TICKET_TTL_SEC: int(120, 10),
   MEETING_ASSERTION_TTL_SEC: int(120, 10),
   // Process topology, not in §4.5: where each process listens.
@@ -133,6 +145,8 @@ export function loadConfig(role: Role, env: NodeJS.ProcessEnv = process.env): Me
       problems.push('MEETING_POOL_MIN_PODS: above MEETING_POOL_MAX_PODS')
     if (parsed.data.MEETING_KEY_SERVER_URL && !parsed.data.MEETING_KEY_SERVER_TOKEN_FILE)
       problems.push('MEETING_KEY_SERVER_TOKEN_FILE: required with MEETING_KEY_SERVER_URL')
+    if (!parsed.data.MEETING_GOOGLE_SSO_ACS_URL !== !parsed.data.MEETING_GOOGLE_SSO_ENTITY_ID)
+      problems.push('MEETING_GOOGLE_SSO_ACS_URL, MEETING_GOOGLE_SSO_ENTITY_ID: set both or neither')
   }
   if (problems.length > 0 || !parsed.success)
     throw new ConfigError(`invalid configuration:\n  ${problems.join('\n  ')}`)

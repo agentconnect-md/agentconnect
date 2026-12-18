@@ -76,6 +76,7 @@ spec:
 {{- else }}
 {{- $env = merge $env (dict "MEETING_IDP_URL" $idpUrl "MEETING_IDP_KEY_SECRET" $keySecret) }}
 {{- with $ms.idp.entityId }}{{ $_ := set $env "MEETING_IDP_ENTITY_ID" . }}{{ end }}
+{{- with $ms.idp.googleSsoProfile }}{{ if or .acsUrl .entityId }}{{ $_ := set $env "MEETING_GOOGLE_SSO_ACS_URL" (required "meetingService.idp.googleSsoProfile needs both acsUrl and entityId" .acsUrl) }}{{ $_ := set $env "MEETING_GOOGLE_SSO_ENTITY_ID" (required "meetingService.idp.googleSsoProfile needs both acsUrl and entityId" .entityId) }}{{ end }}{{ end }}
 {{- end }}
 {{- if and $ms.secrets.openaiApiKeyKey (ne $role "idp") }}{{ $_ := set $env "MEETING_OPENAI_API_KEY_FILE" (printf "%s/openai-api-key" $secretDir) }}{{ end }}
 {{- /* meetingService.config wins over every derived value. */}}
