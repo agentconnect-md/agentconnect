@@ -21,6 +21,7 @@ import {
   REFUSED,
   SIGN_IN_CONFIRM,
   SIGN_IN_EMAIL,
+  SIGN_IN_SCROLL,
   SIGN_IN_SECURITY_ASK,
   SIGN_IN_WELCOME,
   SIGN_IN_NEXT,
@@ -154,8 +155,8 @@ export const ALONE_LEAVE_MS = 2 * 60_000
 export const SILENCE_LEAVE_MS = 10 * 60_000
 const DEVICE_TRIES = 4
 const CLICK_TRIES = 5
-/** Google's own pages a sign-in clicks through, and the time each click adds before giving up. */
-const SIGN_IN_CONFIRMS_MAX = 3
+/** The presses a sign-in makes on Google's own pages, scrolls included, and the time each adds before giving up. */
+const SIGN_IN_STEPS_MAX = 8
 const SIGN_IN_CONFIRM_GRACE_MS = 15_000
 const PANEL_SETTLE_MS = 500
 
@@ -207,15 +208,19 @@ export function stoppedAt(where: PageLocation | null, snapshot?: PageSnapshot | 
   )
 }
 
-/** Whether a sign-in may click on: Google's SAML account confirmation or a new account's welcome, with one way on and nothing asked of the account. */
-export function confirmable(where: PageLocation | null, snapshot: PageSnapshot): boolean {
-  if (!where || hostOf(where.url) !== 'accounts.google.com') return false
+/** The button a sign-in may press on Google's SAML account confirmation or a new account's welcome: the one way on, or Scroll down to reach it; never when anything is asked of the account. */
+export function confirmStep(where: PageLocation | null, snapshot: PageSnapshot): Matcher | undefined {
+  if (!where || hostOf(where.url) !== 'accounts.google.com') return undefined
   const known =
     new URL(where.url).pathname.startsWith('/speedbump/samlconfirmaccount') ||
     (snapshot.headings ?? []).some((heading) => SIGN_IN_WELCOME.test(heading))
-  if (!known || SIGN_IN_SECURITY_ASK.test(snapshot.text)) return false
-  if (snapshot.entryField || snapshot.controls.some((control) => control.role === 'textbox')) return false
-  return snapshot.controls.filter((control) => !control.disabled && matches(SIGN_IN_CONFIRM, control)).length === 1
+  if (!known || SIGN_IN_SECURITY_ASK.test(snapshot.text)) return undefined
+  if (snapshot.entryField || snapshot.controls.some((control) => control.role === 'textbox')) return undefined
+  const count = (matcher: Matcher) =>
+    snapshot.controls.filter((control) => !control.disabled && matches(matcher, control)).length
+  const confirms = count(SIGN_IN_CONFIRM)
+  if (confirms === 1) return SIGN_IN_CONFIRM
+  return confirms === 0 && count(SIGN_IN_SCROLL) === 1 ? SIGN_IN_SCROLL : undefined
 }
 
 /** Starts joining a Google Meet, as a signed-out guest or signed in; returns at once with a handle to the running join. */
@@ -539,7 +544,7 @@ class JoinRunner implements MeetingJoin {
     const timeoutMs = signIn.timeoutMs ?? SIGN_IN_TIMEOUT_MS
     let deadline = this.clock.now() + timeoutMs
     let submitted = false
-    let confirmed = 0
+    let steps = 0
     for (;;) {
       await this.clock.sleep(TICK_MS, this.stopping.signal)
       if (this.leaving) return ended('left before joining')
@@ -569,11 +574,15 @@ class JoinRunner implements MeetingJoin {
       if (where && hostOf(where.url) === idp.host && IDP_REFUSED.test(snapshot.text))
         return failed('sign_in_failed', `the IdP refused the sign-in${stoppedAt(where)}`)
       // Google's own steps after the IdP: one way on, nothing added to the account, a few at most.
-      if (submitted && confirmed < SIGN_IN_CONFIRMS_MAX && confirmable(where, snapshot)) {
+      const step = submitted && steps < SIGN_IN_STEPS_MAX ? confirmStep(where, snapshot) : undefined
+      if (step) {
         await this.pauseBetween(400, 1000)
-        if (await this.confirm()) {
-          confirmed++
-          this.log('sign-in-confirmed', { page: stoppedAt(where).replace(/^; stopped at /, '') })
+        if (await this.confirm(step)) {
+          steps++
+          this.log('sign-in-confirmed', {
+            page: stoppedAt(where).replace(/^; stopped at /, ''),
+            button: step === SIGN_IN_SCROLL ? 'scroll' : 'confirm'
+          })
           deadline = Math.max(deadline, this.clock.now() + SIGN_IN_CONFIRM_GRACE_MS)
         }
         continue
@@ -813,21 +822,21 @@ class JoinRunner implements MeetingJoin {
   }
 
   // Like click, but the page must still be one to click through right before each press, since it can change meanwhile.
-  private async confirm(): Promise<boolean> {
+  private async confirm(step: Matcher): Promise<boolean> {
     const page = this.page
     const hand = this.hand
     if (!page || !hand) return false
     const still = async () => {
       const snapshot = await page.snapshot()
-      return snapshot && confirmable(await page.location(), snapshot) ? snapshot : null
+      return snapshot && confirmStep(await page.location(), snapshot) === step ? snapshot : null
     }
     for (let i = 0; i < CLICK_TRIES; i++) {
       const snapshot = await still()
-      const control = snapshot && find(snapshot, SIGN_IN_CONFIRM)
+      const control = snapshot && find(snapshot, step)
       if (!control) return false
       const at = await hand.moveInto(control.rect)
       const hit = await page.controlAt(at.x, at.y)
-      if (hit && matches(SIGN_IN_CONFIRM, hit) && (await still())) {
+      if (hit && matches(step, hit) && (await still())) {
         await hand.press()
         return true
       }
