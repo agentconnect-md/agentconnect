@@ -113,6 +113,11 @@ it('puts a backdrop under a panel pinned by touch, which takes the tap that clos
   expect(trigger.getAttribute('aria-expanded')).toBe('false')
   expect(backdrop()).toBeNull()
   expect(behind).not.toHaveBeenCalled()
+
+  // A keyboard's click sends no press, so the touch before it does not count for it.
+  act(() => trigger.click())
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  expect(backdrop()).toBeNull()
 })
 
 it('leaves a panel pinned by a mouse click without a backdrop', () => {

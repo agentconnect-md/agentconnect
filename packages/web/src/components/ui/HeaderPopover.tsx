@@ -82,6 +82,8 @@ export function HeaderPopover({
   const overlayRoot = useOverlayRoot()
   // A touch or a pen pinned it: Radix closes on the click outside without taking it from what is under the tap.
   const [touch, setTouch] = useState(false)
+  // The press behind the next click on the trigger; a keyboard's click has none.
+  const pointer = useRef<string | null>(null)
   useEffect(() => () => clearTimeout(leave.current), [])
   const within = (node: EventTarget | null) =>
     node instanceof Node && (!!wrap.current?.contains(node) || !!panel.current?.contains(node))
@@ -116,9 +118,14 @@ export function HeaderPopover({
     <div
       ref={wrap}
       className={`flex flex-none items-center ${className}`}
-      // React carries the portaled panel's and backdrop's presses here too; only one on the trigger says how it was pinned.
+      // React carries the portaled panel's and backdrop's events here too; only those on the trigger say how it was pinned.
       onPointerDownCapture={(event) => {
-        if (wrap.current?.contains(event.target as Node)) setTouch(event.pointerType !== 'mouse')
+        if (wrap.current?.contains(event.target as Node)) pointer.current = event.pointerType
+      }}
+      onClickCapture={(event) => {
+        if (!wrap.current?.contains(event.target as Node)) return
+        setTouch(pointer.current !== null && pointer.current !== 'mouse')
+        pointer.current = null
       }}
       onPointerEnter={(event) => {
         if (event.pointerType !== 'mouse') return
