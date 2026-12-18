@@ -533,6 +533,7 @@ export class CpClient {
       sessionRead: deps.sessionRead,
       childSessionStatusProbe: deps.childSessionStatusProbe && ((probe) => deps.childSessionStatusProbe!(probe)),
       pullRequestFeedback: deps.pullRequestFeedback && ((req) => deps.pullRequestFeedback!(req)),
+      meetingEvent: deps.meetingEvent && ((req) => deps.meetingEvent!(req)),
       sharedImageResolve: deps.sharedImageResolve && ((req, orgId) => deps.sharedImageResolve!(req, orgId)),
       connectionForIntegration: deps.connectionForIntegration,
       meetingTranscriptSource: deps.meetingTranscriptSource,

@@ -134,9 +134,15 @@ export const sessionPullRequestFeedback: ControlHandler<SessionControlDeps> = as
 export const sessionMeetingEvent: ControlHandler<SessionControlDeps> = async (frame: AnyFrame, deps, wire) => {
   const req = frame.payload as SessionMeetingEvent
   try {
+    if (!deps.meetingEvent) wire.log.warn(`cp: session/meeting-event ${req.eventId} has no handler here`)
     const result = (await deps.meetingEvent?.(req)) ?? { eventId: req.eventId, ok: false, code: 'unavailable' as const }
+    if (!result.ok)
+      wire.log.info(
+        `cp: meeting event ${req.kind} ${req.seq} of meeting ${req.meetingId} not delivered: ${result.code}`
+      )
     wire.reply(frame, 'session/meeting-event/result', result)
   } catch (err) {
+    wire.log.warn(`cp: session/meeting-event ${req.eventId} failed: ${(err as Error).message}`)
     wire.sendError(frame.id, 'INTERNAL', `session/meeting-event failed: ${(err as Error).message}`, true)
   }
 }

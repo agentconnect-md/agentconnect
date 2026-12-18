@@ -75,7 +75,7 @@ function build(overrides: Partial<MeetingEventRelayDeps> = {}) {
       return answer(req)
     },
     clock: manualClock().clock,
-    log: { debug: () => undefined, warn: () => undefined },
+    log: { info: () => undefined, warn: () => undefined },
     ...overrides
   }
   return {
@@ -179,5 +179,41 @@ describe('meeting event relay', () => {
       throw new Error('no live connection')
     })
     expect(await failing.relay.relay([event(1)])).toEqual([{ id: event(1).id, status: 'retry' }])
+  })
+
+  it('logs every outcome at info with the reason one was not delivered', async () => {
+    const logged: Array<{ obj: Record<string, unknown>; msg?: string }> = []
+    const log = {
+      info: (obj: unknown, msg?: string) => void logged.push({ obj: obj as never, msg }),
+      warn: () => undefined
+    }
+    const { relay, answer } = build({ log })
+    await relay.relay([event(1)])
+    answer(async (req) => ({ eventId: req.eventId, ok: false, code: 'unavailable' }))
+    await relay.relay([event(2), event(3)])
+    await build({ log, daemon: () => ({ state: 'READY', capabilities: { features: [] } }) }).relay.relay([event(4)])
+    await build({ log }).relay.relay([event(5, 'forged')])
+    expect(
+      logged.map(({ obj, msg }) => ({ msg, seq: obj.seq, status: obj.status, reason: obj.reason, code: obj.code }))
+    ).toEqual([
+      { msg: 'meeting event relay: delivered', seq: 1, status: 'delivered', reason: undefined, code: undefined },
+      {
+        msg: 'meeting event relay: retry',
+        seq: 2,
+        status: 'retry',
+        reason: 'daemon_refused:unavailable',
+        code: undefined
+      },
+      {
+        msg: 'meeting event relay: retry',
+        seq: 3,
+        status: 'retry',
+        reason: 'waiting_on_seq:2',
+        code: undefined
+      },
+      { msg: 'meeting event relay: retry', seq: 4, status: 'retry', reason: 'no_meeting_feature', code: undefined },
+      { msg: 'meeting event relay: rejected', seq: 5, status: 'rejected', reason: undefined, code: 'bad_route' }
+    ])
+    expect(logged[0]!.obj).toMatchObject({ meetingId: MEETING, kind: 'admitted', daemonId: DAEMON })
   })
 })

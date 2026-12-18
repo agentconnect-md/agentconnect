@@ -205,7 +205,7 @@ describe('POST /internal/meeting-service/events', () => {
         new ControlSender(h.deps.connReg, new PgLaunchRepo(prisma)).sessionMeetingEvent(daemonId, orgId, event, 1_000),
       clock: systemClock,
       waitMs: 300,
-      log: { debug: () => undefined, warn: () => undefined }
+      log: { info: () => undefined, warn: () => undefined }
     })
     // A stand-in for the in-cluster review: accepts one token as the scheduler's pod, and only for its account.
     const cluster = {
