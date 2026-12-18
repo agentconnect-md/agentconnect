@@ -208,7 +208,7 @@ describe('meeting event relay', () => {
         msg: 'meeting event relay: retry',
         seq: 3,
         status: 'retry',
-        reason: 'daemon_refused:unavailable',
+        reason: 'waiting_on_seq:2',
         code: undefined
       },
       { msg: 'meeting event relay: retry', seq: 4, status: 'retry', reason: 'no_meeting_feature', code: undefined },

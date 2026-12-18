@@ -42,6 +42,7 @@ type RetryReason =
   | 'timeout'
   | 'send_failed'
   | `daemon_refused:${string}`
+  | `waiting_on_seq:${number}`
 
 // `synced` is false while the CP has no row for the session, so only the agent's holder can tell whether it exists.
 type Target =
@@ -77,16 +78,19 @@ export class MeetingEventRelay {
     })
     const daemonId = typeof target === 'object' && 'daemonId' in target ? target.daemonId : undefined
     const settled: Settled[] = []
-    let rest: Settled | undefined
+    let rest: { settled: Settled; seq: number } | undefined
     for (const event of ordered) {
+      // A later event held behind an undelivered one was never sent, so its reason names the event it waits on.
       const next: Settled = rest
-        ? { ...rest, outcome: { ...rest.outcome, id: event.id } }
+        ? rest.settled.outcome.status === 'retry'
+          ? { outcome: { id: event.id, status: 'retry' }, reason: `waiting_on_seq:${rest.seq}` }
+          : { outcome: { ...rest.settled.outcome, id: event.id } }
         : target === 'bad_route' || target === 'session_gone'
           ? { outcome: { id: event.id, status: 'rejected', code: target } }
           : 'retry' in target
             ? { outcome: { id: event.id, status: 'retry' }, reason: target.retry }
             : await this.deliver(target, event)
-      if (next.outcome.status !== 'delivered') rest = next
+      if (daemonId && !rest && next.outcome.status !== 'delivered') rest = { settled: next, seq: event.seq }
       settled.push(next)
       // Info on purpose: a meeting that never tells its session anything is otherwise invisible (#5038).
       this.deps.log.info(
