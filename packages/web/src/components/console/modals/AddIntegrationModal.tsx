@@ -632,11 +632,10 @@ export default function AddIntegrationModal({
     ([, orgId, , agentId]) => fetchAgentMeetingIntegration(agentId, orgId)
   )
   // Add only once the lookup has confirmed there is none: PUT would otherwise change an existing join mode.
-  const meetState: 'checking' | 'failed' | 'absent' | 'added' =
-    meetIntegration === undefined
-      ? meetIntegrationError
-        ? 'failed'
-        : 'checking'
+  const meetState: 'checking' | 'failed' | 'absent' | 'added' = meetIntegrationError
+    ? 'failed'
+    : meetIntegration === undefined
+      ? 'checking'
       : meetIntegration.integration === null
         ? 'absent'
         : 'added'
