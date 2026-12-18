@@ -186,10 +186,20 @@ describe('joinMeeting', () => {
   })
 
   it('fails when the join page never offers a way in', async () => {
-    const { join } = setup(() => ({ scenes: { blank: { text: 'Loading' } }, start: 'blank' }), {
-      loadTimeoutMs: 10_000
+    const blank = {
+      url: 'https://meet.google.com/abc-defg-hij?hl=en&authuser=0',
+      title: 'Meet',
+      headings: ['Something Meet showed'],
+      text: 'Someone else in the call',
+      controls: [{ text: 'Return to home screen', rect: box() }]
+    }
+    const { join } = setup(() => ({ scenes: { blank }, start: 'blank' }), { loadTimeoutMs: 10_000 })
+    expect(await join.ended).toMatchObject({
+      state: 'failed',
+      reason: 'internal',
+      detail:
+        'the join page offered no way in; stopped at https://meet.google.com/abc-defg-hij ("Meet"); headings "Something Meet showed"; buttons "Return to home screen"'
     })
-    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'internal' })
   })
 
   it('fails as browser_lost when the browser goes away in the call', async () => {

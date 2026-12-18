@@ -649,8 +649,10 @@ class JoinRunner implements MeetingJoin {
         }
         continue
       }
-      if (now > deadline)
-        return failed('internal', asked ? 'no waiting room after asking to join' : 'the join page offered no way in')
+      if (now > deadline) {
+        const why = asked ? 'no waiting room after asking to join' : 'the join page offered no way in'
+        return failed('internal', `${why}${stoppedAt(await page.location(), snapshot)}`)
+      }
       const overlay = firstShown(snapshot, OVERLAYS)
       if (overlay) {
         await this.pauseBetween(800, 2200)
