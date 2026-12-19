@@ -9665,6 +9665,12 @@ export interface HandbookFactRecord {
   line: number
 }
 
+/** A fact a search found, with the page revision it was found in and what decided, in that same read, who reads the page. */
+export interface HandbookFactHit extends HandbookFactRecord {
+  revision: number
+  page: HandbookPageRow
+}
+
 export interface HandbookTopicInput {
   slug: string
   title: string
@@ -9688,17 +9694,17 @@ export interface HandbookRepo {
   listTopics(orgId: OrgId, input: { since: Date; agentId?: string }): Promise<HandbookTopicRow[]>
   /** The core entries and topic pages that are not archived. */
   listPages(orgId: OrgId): Promise<HandbookPageRow[]>
-  /** Org-fenced: one topic page that is not archived, by id or by name. */
+  /** Org-fenced: one topic page that is not archived, by id or by name, with the text of the revision its row names. */
   getTopic(orgId: OrgId, ref: { id: string } | { slug: string }): Promise<OrganizationKnowledgeRecord | null>
-  /** Org-fenced: the facts of a page's current revision, in line order; a retired fact has no line in it. */
-  listFacts(orgId: OrgId, pageId: string): Promise<HandbookFactRecord[]>
-  /** Facts of the given pages' current revisions whose text holds any of the `ILIKE` patterns, newest first. */
+  /** Org-fenced: the facts of one revision of a page, in line order: the current one without its retired facts, or a named one with every fact that stands in it, as each is now. */
+  listFacts(orgId: OrgId, pageId: string, revision?: number): Promise<HandbookFactRecord[]>
+  /** Facts of the given pages' current revisions whose text holds any of the `ILIKE` patterns, newest first; each row's revision and page come from the one statement that found it. */
   searchFacts(
     orgId: OrgId,
     input: { pageIds: readonly string[]; patterns: readonly string[]; limit: number }
-  ): Promise<HandbookFactRecord[]>
-  /** Org-fenced: the current text of the given pages, by id. */
-  pageContents(orgId: OrgId, pageIds: readonly string[]): Promise<Map<string, string>>
+  ): Promise<HandbookFactHit[]>
+  /** Org-fenced: the text of the named revisions, by `handbookRevisionKey`. */
+  revisionContents(orgId: OrgId, refs: readonly { pageId: string; revision: number }[]): Promise<Map<string, string>>
   /** Count one read of a page by an agent on `day`; both must belong to the organization. */
   recordRead(orgId: OrgId, pageId: string, agentId: string, day: Date): Promise<void>
   /** Derive a page's locations again from its revisions, or every page's of the organization; no fact changes its id. */

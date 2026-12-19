@@ -5,6 +5,7 @@ import { Prisma } from '../../generated/prisma/client.js'
 import type { OrgId } from '../../domain/ids.js'
 import {
   HANDBOOK_PAGE_KINDS,
+  handbookRevisionKey,
   parseFactLines,
   planFactIndex,
   planFactRebuild,
@@ -14,6 +15,7 @@ import {
   type IndexedFact
 } from '../../organization-knowledge/handbook-facts.js'
 import type {
+  HandbookFactHit,
   HandbookFactRecord,
   HandbookPageRow,
   HandbookRepo,
@@ -158,18 +160,36 @@ type FactRow = {
   line: number
 }
 
+type HitRow = FactRow &
+  Pick<HandbookPageRow, 'kind' | 'title' | 'slug' | 'visibility' | 'readers'> & { revision: number }
+
 function toFact(row: FactRow): HandbookFactRecord {
-  return { ...row, date: day(row.date) }
+  return {
+    id: row.id,
+    pageId: row.pageId,
+    subject: row.subject,
+    text: row.text,
+    source: row.source,
+    date: day(row.date),
+    status: row.status,
+    takesEvidence: row.takesEvidence,
+    protectedBy: row.protectedBy,
+    firstSeenAt: row.firstSeenAt,
+    lastConfirmedAt: row.lastConfirmedAt,
+    line: row.line
+  }
 }
 
-// A fact is read through its place in the page's current revision, so a revision the index has not caught up with shows no line rather than an old one.
-const CURRENT_FACTS = Prisma.sql`
-  SELECT f."id", f."pageId", f."subject", f."text", f."source", f."date", f."status"::text AS "status",
-         f."takesEvidence", f."protectedBy", f."firstSeenAt", f."lastConfirmedAt", min(l."line")::int AS "line"
+const FACT_COLUMNS = Prisma.sql`f."id", f."pageId", f."subject", f."text", f."source", f."date", f."status"::text AS "status",
+         f."takesEvidence", f."protectedBy", f."firstSeenAt", f."lastConfirmedAt", min(l."line")::int AS "line"`
+
+// A fact is read through its place in one revision of its page, the current one unless another is named, so a revision the index has not caught up with shows no line rather than an old one.
+const factsAt = (revision: Prisma.Sql, columns = FACT_COLUMNS) => Prisma.sql`
+  SELECT ${columns}
   FROM "handbook_fact" f
   JOIN "organization_knowledge" k ON k."id" = f."pageId"
-  JOIN "handbook_fact_location" l ON l."factId" = f."id" AND l."revision" = k."currentRevision"`
-const FACT_GROUP = Prisma.sql`GROUP BY f."id"`
+  JOIN "handbook_fact_location" l ON l."factId" = f."id" AND l."revision" = ${revision}`
+const CURRENT_REVISION = Prisma.sql`k."currentRevision"`
 
 export class PgHandbookRepo implements HandbookRepo {
   constructor(private readonly db: PrismaLike) {}
@@ -275,18 +295,23 @@ export class PgHandbookRepo implements HandbookRepo {
   }
 
   async getTopic(orgId: OrgId, ref: { id: string } | { slug: string }): Promise<OrganizationKnowledgeRecord | null> {
-    const row = await this.db.organizationKnowledge.findFirst({
-      where: { orgId, kind: 'topic', archivedAt: null, ...ref },
-      include: currentKnowledgeInclude
+    const page = await this.db.organizationKnowledge.findFirst({
+      where: { orgId, kind: 'topic', archivedAt: null, ...ref }
     })
-    return row ? toKnowledge(row) : null
+    if (!page) return null
+    // The text is the revision this row names, never the latest: an edit that lands between the two reads may also have changed who reads the page.
+    const revision = await this.db.organizationKnowledgeRevision.findUnique({
+      where: { knowledgeId_revision: { knowledgeId: page.id, revision: page.currentRevision } }
+    })
+    return revision ? toKnowledge({ ...page, revisions: [revision] }) : null
   }
 
-  async listFacts(orgId: OrgId, pageId: string): Promise<HandbookFactRecord[]> {
+  async listFacts(orgId: OrgId, pageId: string, revision?: number): Promise<HandbookFactRecord[]> {
     const rows = await this.db.$queryRaw<FactRow[]>(Prisma.sql`
-      ${CURRENT_FACTS}
-      WHERE k."orgId" = ${orgId} AND f."pageId" = ${pageId}::uuid AND f."status" <> 'retired'
-      ${FACT_GROUP}
+      ${factsAt(revision === undefined ? CURRENT_REVISION : Prisma.sql`${revision}`)}
+      WHERE k."orgId" = ${orgId} AND f."pageId" = ${pageId}::uuid
+        ${revision === undefined ? Prisma.sql`AND f."status" <> 'retired'` : Prisma.empty}
+      GROUP BY f."id"
       ORDER BY "line"`)
     return rows.map(toFact)
   }
@@ -294,27 +319,49 @@ export class PgHandbookRepo implements HandbookRepo {
   async searchFacts(
     orgId: OrgId,
     input: { pageIds: readonly string[]; patterns: readonly string[]; limit: number }
-  ): Promise<HandbookFactRecord[]> {
+  ): Promise<HandbookFactHit[]> {
     if (input.pageIds.length === 0 || input.patterns.length === 0) return []
-    const rows = await this.db.$queryRaw<FactRow[]>(Prisma.sql`
-      ${CURRENT_FACTS}
+    // One statement, so each line comes with the revision it stands in and the reader rule that revision's page row carries.
+    const rows = await this.db.$queryRaw<HitRow[]>(Prisma.sql`
+      ${factsAt(
+        CURRENT_REVISION,
+        Prisma.sql`${FACT_COLUMNS}, k."currentRevision" AS "revision", k."kind"::text AS "kind", k."title", k."slug",
+         k."visibility"::text AS "visibility", k."readers"`
+      )}
       WHERE k."orgId" = ${orgId} AND k."archivedAt" IS NULL
         AND f."pageId" = ANY(${[...input.pageIds]}::uuid[])
         AND f."status" <> 'retired'
         AND f."text" ILIKE ANY(${[...input.patterns]}::text[])
-      ${FACT_GROUP}
+      GROUP BY f."id", k."id"
       ORDER BY f."date" DESC, f."id"
       LIMIT ${input.limit}`)
-    return rows.map(toFact)
+    return rows.map((row) => ({
+      ...toFact(row),
+      revision: row.revision,
+      page: {
+        id: row.pageId,
+        kind: row.kind,
+        title: row.title,
+        slug: row.slug,
+        visibility: row.visibility,
+        readers: row.readers
+      }
+    }))
   }
 
-  async pageContents(orgId: OrgId, pageIds: readonly string[]): Promise<Map<string, string>> {
-    if (pageIds.length === 0) return new Map()
-    const rows = await this.db.organizationKnowledge.findMany({
-      where: { orgId, id: { in: [...pageIds] } },
-      include: currentKnowledgeInclude
+  async revisionContents(
+    orgId: OrgId,
+    refs: readonly { pageId: string; revision: number }[]
+  ): Promise<Map<string, string>> {
+    if (refs.length === 0) return new Map()
+    const rows = await this.db.organizationKnowledgeRevision.findMany({
+      where: {
+        knowledge: { orgId },
+        OR: refs.map((ref) => ({ knowledgeId: ref.pageId, revision: ref.revision }))
+      },
+      select: { knowledgeId: true, revision: true, content: true }
     })
-    return new Map(rows.map((row) => [row.id, row.revisions[0]?.content ?? '']))
+    return new Map(rows.map((row) => [handbookRevisionKey(row.knowledgeId, row.revision), row.content]))
   }
 
   async recordRead(orgId: OrgId, pageId: string, agentId: string, at: Date): Promise<void> {

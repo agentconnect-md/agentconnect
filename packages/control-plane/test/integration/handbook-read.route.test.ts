@@ -1,11 +1,14 @@
 // The Handbook's read side (organization-handbook.md §5, §7, §9): the fact index beside every revision, its rebuild, line search, reads by day, and the console's three reads.
 import { createHash, randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
+import { PrismaPg } from '@prisma/adapter-pg'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { FakeClock } from '../fakes/fake-clock.js'
 import { OrgId } from '../../src/domain/ids.js'
+import { PrismaClient } from '../../src/generated/prisma/client.js'
+import type { HandbookRepo } from '../../src/persistence/ports.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 import { HandbookReads } from '../../src/organization-knowledge/handbook.js'
 import { HandbookIndexSweeper } from '../../src/organization-knowledge/handbook-index-sweeper.js'
@@ -430,6 +433,149 @@ describe('line search over the fact index', () => {
       limit: 5
     })
     expect(found.map((row) => [row.id, row.kind, row.content])).toEqual([[page.id, 'topic', RELEASES]])
+  })
+})
+
+/** The repository with one write landing right after the named read returns, as a concurrent edit does. */
+function withEditAfter(method: 'listPages' | 'searchFacts', edit: () => Promise<unknown>): HandbookRepo {
+  let pending: (() => Promise<unknown>) | undefined = edit
+  return new Proxy(repo, {
+    get(target, prop) {
+      const value: unknown = Reflect.get(target, prop, target)
+      if (typeof value !== 'function') return value
+      return async (...args: unknown[]) => {
+        const out: unknown = await (value as (...a: unknown[]) => Promise<unknown>).apply(target, args)
+        if (prop === method && pending) {
+          const run = pending
+          pending = undefined
+          await run()
+        }
+        return out
+      }
+    }
+  })
+}
+
+/** A client whose next read of a knowledge row is followed by a write before its next statement, which is where a concurrent edit can land. */
+function clientWithEditAfterPageRow(edit: () => Promise<unknown>): PrismaClient {
+  const base = new PrismaPg({ connectionString: process.env.DATABASE_URL! })
+  let pending: (() => Promise<unknown>) | undefined = edit
+  return new PrismaClient({
+    adapter: {
+      provider: base.provider,
+      adapterName: base.adapterName,
+      connect: async () => {
+        const adapter = await base.connect()
+        return new Proxy(adapter, {
+          get(target, prop) {
+            const value: unknown = Reflect.get(target, prop, target)
+            if (typeof value !== 'function') return value
+            if (prop !== 'queryRaw') return value.bind(target)
+            return async (query: { sql: string }) => {
+              const out: unknown = await (value as (q: unknown) => Promise<unknown>).call(target, query)
+              if (pending && /FROM "public"\."organization_knowledge" /.test(query.sql)) {
+                const run = pending
+                pending = undefined
+                await run()
+              }
+              return out
+            }
+          }
+        })
+      }
+    }
+  })
+}
+
+describe('an edit that lands in the middle of a read', () => {
+  it('leaves a People line under its own person when another card moves up into its place', async () => {
+    await writeRecord('people', PEOPLE)
+    const reader = await peopleReader()
+    // Alice's card goes, so Bob's heading now stands above the line number her fact had.
+    const racing = new HandbookReads(
+      withEditAfter('searchFacts', () =>
+        writeRecord('people', PEOPLE.slice(0, PEOPLE.indexOf('## Alice')) + PEOPLE.slice(PEOPLE.indexOf('## Bob')))
+      )
+    )
+    const hits = await racing.search(DEF_ORG, 'train', { agentId: reader }, 'members', 10)
+    expect(hits.map((hit) => [hit.text, hit.section])).toEqual([
+      ['Works on: the release train', 'Alice (@alice on Slack)']
+    ])
+    // The next search reads the entry as it now stands.
+    expect(await search('train', reader)).toEqual([])
+  })
+
+  it('gives no line of a page whose readers were narrowed, and its text changed, after the reader was let in', async () => {
+    const page = await topic('releases')
+    const reader = await agent()
+    const other = await agent()
+    const racing = new HandbookReads(
+      withEditAfter('listPages', () =>
+        repo.putTopicPage(
+          DEF_ORG,
+          {
+            slug: 'releases',
+            title: 'releases',
+            content: `${RELEASES}- The acquisition closes in March (#leadership, 2026-12-18)\n`,
+            visibility: { visibility: 'selected', readers: [other] }
+          },
+          PROMOTION
+        )
+      )
+    )
+    expect(await racing.search(DEF_ORG, 'acquisition closes', { agentId: reader }, 'members', 10)).toEqual([])
+    expect(await racing.search(DEF_ORG, 'staging database', { agentId: reader }, 'members', 10)).toEqual([])
+    expect((await search('acquisition closes', other)).map((hit) => hit.page.id)).toEqual([page.id])
+  })
+
+  it('reads a topic page whole from the revision its reader list belongs to', async () => {
+    const page = await topic('releases')
+    const reader = await agent()
+    const other = await agent()
+    const secret = `${RELEASES}- The acquisition closes in March (#leadership, 2026-12-18)\n`
+    const client = clientWithEditAfterPageRow(() =>
+      repo.putTopicPage(
+        DEF_ORG,
+        {
+          slug: 'releases',
+          title: 'releases',
+          content: secret,
+          visibility: { visibility: 'selected', readers: [other] }
+        },
+        PROMOTION
+      )
+    )
+    try {
+      const racing = new HandbookReads(new PgHandbookRepo(client))
+      const read = await racing.topic(DEF_ORG, 'releases', { agentId: reader }, 'members')
+      // The reader was let in by revision 1's reader list, so revision 1 is what it gets.
+      expect(read).toMatchObject({ status: 'ok', page: { id: page.id, currentRevision: 1, content: RELEASES } })
+      expect(await racing.topic(DEF_ORG, 'releases', { agentId: reader }, 'members')).toEqual({ status: 'not_found' })
+      expect(await racing.topic(DEF_ORG, 'releases', { agentId: other }, 'members')).toMatchObject({
+        status: 'ok',
+        page: { currentRevision: 2, content: secret }
+      })
+    } finally {
+      await client.$disconnect()
+    }
+  })
+
+  it('lists a topic page\u2019s facts at the revision whose text it shows', async () => {
+    const page = await topic('releases')
+    const moved = `# Releases\n\n## Environments\n${STAGING}\n\n## Cadence\n${TUESDAY}\n`
+    const before = await repo.getTopic(DEF_ORG, { id: page.id })
+    await topic('releases', moved)
+    // Moving a line to another section retires its fact; the revision it stood in still lists it, as it is now.
+    expect(
+      (await repo.listFacts(DEF_ORG, page.id, before!.currentRevision)).map((fact) => [fact.line, fact.status])
+    ).toEqual([
+      [3, 'retired'],
+      [6, 'active']
+    ])
+    expect((await repo.listFacts(DEF_ORG, page.id)).map((fact) => [fact.line, fact.text])).toEqual([
+      [4, 'The staging database is reset every night'],
+      [7, 'Production releases are cut on Tuesdays']
+    ])
   })
 })
 

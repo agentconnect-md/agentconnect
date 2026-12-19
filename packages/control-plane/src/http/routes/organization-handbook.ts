@@ -78,7 +78,8 @@ export function organizationHandbookRoutes(deps: HttpDeps) {
         if (!reads || !deps.repos.handbook) return unavailable(reply)
         const page = await reads.topicById(orgOf(req), req.params.id)
         if (!page) return missing(reply, 'Handbook topic not found')
-        const facts = await reads.facts(orgOf(req), page.id)
+        // The facts are those of the revision whose text is returned, so each line number points into it.
+        const facts = await reads.facts(orgOf(req), page.id, page.currentRevision)
         const count = (status: string) => facts.filter((fact) => fact.status === status).length
         return {
           id: page.id,

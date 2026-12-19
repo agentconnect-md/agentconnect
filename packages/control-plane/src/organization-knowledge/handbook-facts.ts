@@ -9,6 +9,9 @@ export type HandbookFactStatus = 'active' | 'disputed' | 'stale' | 'retired'
 /** A topic page's size cap, the one `organization.md` has (§4.4). */
 export const TOPIC_PAGE_MAX_BYTES = 16 * 1024
 
+/** How one revision of a page is named where texts are filed by revision. */
+export const handbookRevisionKey = (pageId: string, revision: number) => `${pageId}:${revision}`
+
 /** One fact line of a page revision; `line` counts from 1 in the whole text. */
 export interface ParsedFactLine {
   line: number

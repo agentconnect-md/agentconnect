@@ -1,8 +1,8 @@
 // What a reader gets from the Handbook (organization-handbook.md §5): the topic map, a topic page by name, and fact lines by search.
 import type { OrgId } from '../domain/ids.js'
 import type {
+  HandbookFactHit,
   HandbookFactRecord,
-  HandbookPageRow,
   HandbookRepo,
   HandbookTopicRow,
   OrganizationKnowledgeRecord
@@ -15,6 +15,7 @@ import {
   type HandbookReader,
   type RenderedTopicMap
 } from './handbook-map.js'
+import { handbookRevisionKey } from './handbook-facts.js'
 import { rankFactLines, searchLikePatterns, searchTerms } from './handbook-search.js'
 
 /** How many candidate lines the database hands to the ranking. */
@@ -23,9 +24,8 @@ const SEARCH_CANDIDATES = 500
 export type HandbookTopicRead =
   { status: 'ok'; page: OrganizationKnowledgeRecord } | { status: 'not_found' } | { status: 'withheld' }
 
-/** One line a search found, with its page and the heading it stands under. */
-export interface HandbookLineHit extends HandbookFactRecord {
-  page: HandbookPageRow
+/** One line a search found, with its page and the heading it stands under in the revision it was found in. */
+export interface HandbookLineHit extends HandbookFactHit {
   section: string | null
   score: number
 }
@@ -92,24 +92,30 @@ export class HandbookReads {
     audience: HandbookAudience,
     limit: number
   ): Promise<HandbookLineHit[]> {
+    // This list only narrows the statement below; who reads a line is decided on what that statement returns.
     const pages = (await this.repo.listPages(orgId)).filter((page) => handbookPageReadable(page, reader, audience))
-    const byId = new Map(pages.map((page) => [page.id, page]))
-    const candidates = await this.repo.searchFacts(orgId, {
-      pageIds: [...byId.keys()],
+    const found = await this.repo.searchFacts(orgId, {
+      pageIds: pages.map((page) => page.id),
       patterns: searchLikePatterns(searchTerms(query)),
       limit: SEARCH_CANDIDATES
     })
+    // A page edited since the list was read may have new text and fewer readers: each line answers to the page row it came with.
+    const candidates = found.filter((line) => handbookPageReadable(line.page, reader, audience))
     const ranked = rankFactLines(query, candidates, limit)
-    const contents = await this.repo.pageContents(orgId, [...new Set(ranked.map((line) => line.pageId))])
+    const contents = await this.repo.revisionContents(
+      orgId,
+      ranked.map((line) => ({ pageId: line.pageId, revision: line.revision }))
+    )
     return ranked.flatMap((line) => {
-      const page = byId.get(line.pageId)
-      return page ? [{ ...line, page, section: sectionAt(contents.get(line.pageId) ?? '', line.line) }] : []
+      // Headings come from the revision the line's place was read in, so a later edit cannot move it under another heading.
+      const content = contents.get(handbookRevisionKey(line.pageId, line.revision))
+      return content === undefined ? [] : [{ ...line, section: sectionAt(content, line.line) }]
     })
   }
 
-  /** The facts of a topic page's current revision, for the console. */
-  facts(orgId: OrgId, pageId: string): Promise<HandbookFactRecord[]> {
-    return this.repo.listFacts(orgId, pageId)
+  /** The facts of one revision of a topic page, for the console to show beside that revision's text. */
+  facts(orgId: OrgId, pageId: string, revision: number): Promise<HandbookFactRecord[]> {
+    return this.repo.listFacts(orgId, pageId, revision)
   }
 
   topicById(orgId: OrgId, id: string): Promise<OrganizationKnowledgeRecord | null> {
