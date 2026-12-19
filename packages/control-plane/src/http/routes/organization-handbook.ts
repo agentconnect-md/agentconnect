@@ -208,7 +208,7 @@ export function organizationHandbookRoutes(deps: HttpDeps) {
           orgOf(req),
           req.body.enabled,
           ctxOf(req).userId,
-          new Date()
+          new Date(deps.clock.now())
         )
         return learning ? learningDto(learning) : missing(reply, 'organization not found')
       }
