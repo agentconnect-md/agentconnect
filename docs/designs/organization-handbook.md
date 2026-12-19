@@ -73,6 +73,8 @@ Five further gaps, found by reading the code:
   has been made to anyone that content derived from conversations stays on a daemon.
 - The data model is rebuilt around the two page tables, which are kept and extended, not renamed
   (§7).
+- An existing organization starts with Handbook learning off until an owner turns it on; a new
+  organization starts with it on (§6.4).
 
 **Proposed here, for the owner to confirm:**
 
@@ -83,7 +85,6 @@ Five further gaps, found by reading the code:
   message a person posted in a members-only public channel (§6.4).
 - A Dream reads the pool in a separate pass that writes no memory (§6.2).
 - Topic pages and the map are withheld in conversations with people from outside (§5.1).
-- An existing organization starts with Handbook learning off until an owner turns it on (§6.4).
 - Which turns may submit an observation, and which of them count as a person stating a fact
   (§6.3). This is stricter than the rules `suggestKnowledge` has today.
 - A fact promoted from an agent's memory is linked from that memory, which keeps its copy (§4.3).
@@ -997,8 +998,8 @@ table or staged body is removed.
    short terms. Literal substring matching stays (§5.3).
 8. Can a Dream cite a message, and can the daemon prove its author and place? Answered in
    review: not with today's Dream input. Phase 1 adds the data (§6.2).
-9. Should an existing organization start with Handbook learning off? Proposed: yes (§6.4). The
-   owner may still choose on with a notice.
+9. Should an existing organization start with Handbook learning off? Decided by the product
+   owner (2026-12-19): yes (§6.4).
 10. Should an owner be able to mark a topic page as fit for conversations with people from
     outside (§5.1)?
 11. Are the existing organizations few enough to check one by one, so that the rollout of §13
