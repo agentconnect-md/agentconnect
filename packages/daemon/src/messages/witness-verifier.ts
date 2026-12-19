@@ -54,6 +54,8 @@ export interface WitnessVerifierDeps {
   ): Promise<{ sender: string; ref: string; authorClass: AuthorClass; audience?: MessageAudience } | undefined>
   /** Whether sessions on this platform are conversations at all: never a code host's or a hook's. */
   conversation(platform: string): boolean
+  /** Whether the session's place is known now to hold people from outside the organization, whatever its rows recorded. */
+  external(agentId: string, session: CitedSession): Promise<boolean>
   /** Whether an id names an agent this daemon knows, whatever a row recorded. */
   agent(id: string): boolean
 }
@@ -97,6 +99,9 @@ export class WitnessVerifier {
       if (authorClass !== 'person') return refused('author', found)
       const supports = evidenceSupport({ ref: message.ref, authorClass, audience: message.audience })
       if (!supports) return refused('audience', found)
+      // A row records what was known when it was written; outside sharing found since wins, so a stale answer never proves a witness.
+      if (await this.deps.external(citation.agentId, session))
+        return refused('audience', { ...found, audience: 'external' })
       // A private share is evidence of its own class, never a witness.
       return { ...found, witness: supports === 'witness', supports }
     } catch {

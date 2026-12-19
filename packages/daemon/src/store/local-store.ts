@@ -832,6 +832,10 @@ const TRANSCRIPT_PROVENANCE_FLOOR_SQL = `CREATE TABLE IF NOT EXISTS transcript_p
 // Whether a row was written after message provenance existed, so a later delivery of the same message may stamp it once.
 const PAST_PROVENANCE_FLOOR_SQL = `seq > COALESCE((SELECT f.seq FROM transcript_provenance_floor f WHERE f.id = 1), 0)`
 
+/** Which rows may take an audience: one with none recorded, and for outside sharing any row, since a place found external wins over what was recorded. */
+const audienceOpenSql = (audience: MessageAudience): string =>
+  audience === 'external' ? "(audience IS NULL OR audience <> 'external')" : 'audience IS NULL'
+
 // isCaptureExcluded's verdict says open for the `sessions` row in scope: the CP-confirmed bit wins, then the local verdict; no gate row ⇒ excluded.
 const CAPTURE_OPEN_SQL = `COALESCE((
         SELECT COALESCE(g.cpPrivate, g.localExcluded) FROM session_gates g
@@ -7224,7 +7228,7 @@ export class LocalStore {
     }
   }
 
-  /** Add the audience a message's place had at ingestion, resolved after its row was written; never to a row without a reference, never over one already set. */
+  /** Add the audience a message's place had at ingestion, resolved after its row was written; never to a row without a reference, and over one already set only when it is outside sharing. */
   async stampTranscriptAudience(input: {
     transcriptChannel: string
     ref: string
@@ -7236,7 +7240,7 @@ export class LocalStore {
     await this.db
       .prepare(
         `UPDATE transcript SET audience = ?
-         WHERE orgId = ? AND channel = ? AND messageRef = ? AND kind = 'text' AND audience IS NULL`
+         WHERE orgId = ? AND channel = ? AND messageRef = ? AND kind = 'text' AND ${audienceOpenSql(input.audience)}`
       )
       .run(input.audience, orgId, input.transcriptChannel, input.ref)
   }
@@ -7594,12 +7598,13 @@ export class LocalStore {
              AND ${PAST_PROVENANCE_FLOOR_SQL}`
         )
         .run(provenance.ref, provenance.authorClass ?? null, provenance.audience ?? null, orgId, e.channel, e.ts)
-      // The audience can be resolved after the first write; it is added to the same message once and never changed.
+      // The audience can be resolved after the first write; it is added to the same message once, and only outside sharing replaces it.
       if (provenance.audience)
         await this.lockedDb
           .prepare(
             `UPDATE transcript SET audience = ?
-             WHERE orgId = ? AND channel = ? AND ts = ? AND kind = 'text' AND messageRef = ? AND audience IS NULL`
+             WHERE orgId = ? AND channel = ? AND ts = ? AND kind = 'text' AND messageRef = ?
+               AND ${audienceOpenSql(provenance.audience)}`
           )
           .run(provenance.audience, orgId, e.channel, e.ts, provenance.ref)
     }

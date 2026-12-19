@@ -489,7 +489,7 @@ describe('transcript rows', () => {
     await store.close()
   })
 
-  it('add an audience resolved after the row was written, never over one and never to an unstamped row', async () => {
+  it('add an audience resolved after the row was written, never a narrower one over it and never to an unstamped row', async () => {
     const store = await openTestStore()
     const late = person('10.1')
     await store.appendTranscript(row('10.1', 'U0PERSON', late))
@@ -498,7 +498,7 @@ describe('transcript rows', () => {
     const stamp = async (ref: string, audience: MessageAudience) =>
       await store.stampTranscriptAudience({ transcriptChannel: CHANNEL, ref, audience, agentId: AGENT })
     await stamp(late.ref, 'members')
-    await stamp(late.ref, 'external')
+    await stamp(late.ref, 'private')
     await stamp(person('10.2').ref, 'members')
     await stamp(person('10.3').ref, 'members')
     expect((await store.dreamTranscriptText(scope(), 50)).map((r) => r.audience)).toEqual([
@@ -510,6 +510,25 @@ describe('transcript rows', () => {
     await store.appendTranscript(row('10.4', 'U0PERSON', person('10.4')))
     await store.appendTranscript(row('10.4', 'U0PERSON', person('10.4', 'members')))
     expect((await store.dreamTranscriptText(scope(), 50)).at(-1)?.audience).toBe('members')
+    await store.close()
+  })
+
+  it('let outside sharing replace a recorded audience, and nothing replace outside sharing', async () => {
+    const store = await openTestStore()
+    const stamp = async (ref: string, audience: MessageAudience) =>
+      await store.stampTranscriptAudience({ transcriptChannel: CHANNEL, ref, audience, agentId: AGENT })
+    const audiences = async () => (await store.dreamTranscriptText(scope(), 50)).map((r) => r.audience)
+    await store.appendTranscript(row('10.1', 'U0PERSON', person('10.1', 'members')))
+    await store.appendTranscript(row('10.2', 'U0PERSON', person('10.2', 'private')))
+    await store.appendTranscript(row('10.3', 'U0PERSON', person('10.3', 'members')))
+    // A lookup that ended after the place turned external, and a later delivery of the same message that knew it.
+    await stamp(person('10.1').ref, 'external')
+    await store.appendTranscript(row('10.2', 'U0PERSON', person('10.2', 'external')))
+    expect(await audiences()).toEqual(['external', 'external', 'members'])
+    await stamp(person('10.1').ref, 'members')
+    await store.appendTranscript(row('10.2', 'U0PERSON', person('10.2', 'members')))
+    await stamp(person('10.3').ref, 'private')
+    expect(await audiences()).toEqual(['external', 'external', 'members'])
     await store.close()
   })
 
@@ -622,13 +641,14 @@ describe('witness verifier', () => {
     },
     'session-peer': { agentId: PEER, key: scope(PEER).sessionKey, platform: 'slack', channel: CHANNEL, thread: THREAD }
   }
-  const verifierOver = (store: LocalStore, agents: string[] = [AGENT, PEER]) =>
+  const verifierOver = (store: LocalStore, agents: string[] = [AGENT, PEER], external: string[] = []) =>
     new WitnessVerifier({
       session: async (agentId, sessionId) =>
         sessions[sessionId]?.agentId === agentId ? sessions[sessionId] : undefined,
       transcriptChannel: (session) => session.channel,
       message: async (s, ref) => await store.transcriptMessageByRef(s, ref),
       conversation: (platform) => ['slack', 'telegram', 'webchat'].includes(platform),
+      external: async (_agentId, session) => external.includes(session.channel),
       agent: (id) => agents.includes(id)
     })
   const stamped = (
@@ -783,10 +803,57 @@ describe('witness verifier', () => {
         throw new Error('store unavailable')
       },
       conversation: () => true,
+      external: async () => false,
       agent: () => false
     })
     const ref = messageReference({ platform: 'slack', channel: CHANNEL, messageId: '10.1' })
     expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref })).toMatchObject({ witness: false })
+  })
+
+  it('refuses a row recorded as members-only once its place is known to hold people from outside', async () => {
+    const store = await openTestStore()
+    const witness = stamped(CHANNEL, '10.1', 'person', 'members')
+    const share = stamped('D0DM', '10.2', 'person', 'private')
+    await store.appendTranscript(row('10.1', 'U0PERSON', witness))
+    await store.appendTranscript(row('10.2', 'U0PERSON', share, { channel: 'D0DM', thread: 'D0DM' }))
+    const citation = { agentId: AGENT, sessionId: SESSION, ref: witness.ref }
+    expect(await verifierOver(store).verify(citation)).toMatchObject({ witness: true, supports: 'witness' })
+    // The stored audience is what was known at ingestion; what is known now wins.
+    const now = verifierOver(store, [AGENT, PEER], [CHANNEL, 'D0DM'])
+    expect(await now.verify(citation)).toEqual({
+      witness: false,
+      refusal: 'audience',
+      sessionId: SESSION,
+      reference: witness.ref,
+      authorClass: 'person',
+      audience: 'external'
+    })
+    expect(await now.verify({ agentId: AGENT, sessionId: 'session-dm', ref: share.ref })).toMatchObject({
+      witness: false,
+      refusal: 'audience',
+      audience: 'external'
+    })
+    await store.close()
+  })
+
+  it('refuses when the check for outside sharing fails', async () => {
+    const store = await openTestStore()
+    const witness = stamped(CHANNEL, '10.1', 'person', 'members')
+    await store.appendTranscript(row('10.1', 'U0PERSON', witness))
+    const verifier = new WitnessVerifier({
+      session: async () => sessions[SESSION],
+      transcriptChannel: (session) => session.channel,
+      message: async (s, ref) => await store.transcriptMessageByRef(s, ref),
+      conversation: () => true,
+      external: async () => {
+        throw new Error('place state unavailable')
+      },
+      agent: () => false
+    })
+    expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref: witness.ref })).toMatchObject({
+      witness: false
+    })
+    await store.close()
   })
 
   it('names the class a message supports by one rule, and cites only what a person posted', () => {

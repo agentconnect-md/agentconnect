@@ -242,6 +242,92 @@ describe('daemon message provenance', () => {
     }
   })
 
+  it('lets a sign of outside sharing win over a members-only answer cached a moment ago', async () => {
+    const { daemon, d, release } = await boot({ layer: 'shared', external: false })
+    try {
+      const first = '1720000000.000200'
+      await d.onInboundOutcome(post(first), ['int-bot-a'])
+      const { scope } = await rowOf(d, 'bot-a', first)
+      const key = sessionKey('slack', 'C1', THREAD, 'bot-a', scope)
+      let sessionId: string | undefined
+      await settled(async () => (sessionId = await d.store.outwardSessionIdFor(key, 'bot-a')) !== undefined)
+      const scopeOf = {
+        transcriptChannel: transcriptChannelKey('C1', scope),
+        coordinate: THREAD,
+        sessionKey: key,
+        agentId: 'bot-a'
+      }
+      const rowSaying = async (text: string) =>
+        (await d.store.dreamTranscriptText(scopeOf, 50)).find((r: any) => r.text === text)
+      const verify = async (ref: string) =>
+        await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessionId!, ref })
+      await settled(async () => (await rowSaying('releases go out on Tuesdays'))?.audience === 'members')
+      const earlier = (await rowSaying('releases go out on Tuesdays')).ref
+      expect(await verify(earlier)).toMatchObject({ witness: true, supports: 'witness' })
+
+      // Inside the cache's minute the platform delivers a message from the channel as one shared with another organization.
+      await d.onInboundOutcome(post('1720000000.000300', { text: 'welcome, partners', externallyShared: true }), [
+        'int-bot-a'
+      ])
+      // A later message carries no flag of its own; what the daemon now knows of the place still wins.
+      await d.onInboundOutcome(post('1720000000.000400', { text: 'and deploys are on Fridays' }), ['int-bot-a'])
+      for (const text of ['welcome, partners', 'and deploys are on Fridays']) {
+        await settled(async () => (await rowSaying(text)) !== undefined)
+        const row = await rowSaying(text)
+        expect(row).toMatchObject({ authorClass: 'person', audience: 'external' })
+        const verdict = await verify(row.ref)
+        expect(verdict).toMatchObject({ witness: false, refusal: 'audience', audience: 'external' })
+        expect(verdict.supports).toBeUndefined()
+      }
+      // The message recorded as members-only before the share was known is no witness now either.
+      expect(await verify(earlier)).toEqual({
+        witness: false,
+        refusal: 'audience',
+        sessionId,
+        reference: earlier,
+        authorClass: 'person',
+        audience: 'external'
+      })
+    } finally {
+      release()
+      await daemon.stop()
+    }
+  })
+
+  it('asks the platform at verification, so a share no message has shown yet still refuses the witness', async () => {
+    const { daemon, d, release } = await boot({ layer: 'shared', external: false })
+    try {
+      const ts = '1720000000.000200'
+      await d.onInboundOutcome(post(ts), ['int-bot-a'])
+      const { scope } = await rowOf(d, 'bot-a', ts)
+      const key = sessionKey('slack', 'C1', THREAD, 'bot-a', scope)
+      let sessionId: string | undefined
+      await settled(async () => (sessionId = await d.store.outwardSessionIdFor(key, 'bot-a')) !== undefined)
+      const scopeOf = {
+        transcriptChannel: transcriptChannelKey('C1', scope),
+        coordinate: THREAD,
+        sessionKey: key,
+        agentId: 'bot-a'
+      }
+      const mine = async () =>
+        (await d.store.dreamTranscriptText(scopeOf, 50)).find((r: any) => r.sender === 'U0PERSON')
+      await settled(async () => (await mine())?.audience === 'members')
+      const lookup = vi
+        .spyOn(d.connForIntegration('int-bot-a'), 'getChannelInfo')
+        .mockResolvedValue({ externalReason: 'externallyShared' })
+      const ref = (await mine()).ref
+      expect(await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessionId!, ref })).toMatchObject({
+        witness: false,
+        refusal: 'audience',
+        audience: 'external'
+      })
+      expect(lookup).toHaveBeenCalledWith('C1')
+    } finally {
+      release()
+      await daemon.stop()
+    }
+  })
+
   it('never holds a message back when the audience lookup fails, and leaves it unproven', async () => {
     const { daemon, d, release } = await boot(new Error('platform lookup failed'))
     try {

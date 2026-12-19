@@ -11681,8 +11681,31 @@ export class Daemon {
     transcriptChannel: (session) => transcriptChannelKey(session.channel, session.transportScope),
     message: async (scope, ref) => await this.store.transcriptMessageByRef(scope, ref),
     conversation: (platform) => this.placePlatforms().includes(platform),
+    external: async (agentId, session) => await this.placeExternalNow(agentId, session),
     agent: (id) => this.agents.has(id)
   })
+
+  /** Whether this daemon already knows a conversation holds people from outside; no lookup, and never for webchat or a session that is no conversation. */
+  private conversationKnownExternal(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): boolean {
+    if (place.platform === 'webchat' || !this.placePlatforms().includes(place.platform)) return false
+    const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
+    return this.memoryPlaceExternal(agentId, integrationId, place.channel)
+  }
+
+  /** Whether a conversation holds people from outside now: what this daemon has detected, then the platform's own word on a share. */
+  private async placeExternalNow(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): Promise<boolean> {
+    if (this.conversationKnownExternal(agentId, place)) return true
+    const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
+    // Webchat and a session that is no conversation have no share to ask a platform about.
+    if (!integrationId || place.platform === 'webchat' || !this.placePlatforms().includes(place.platform)) return false
+    return (await this.placeTrust.confirm(integrationId, place.channel)) === 'external'
+  }
 
   /** A message's provenance for its transcript row; `recorded` is called once the row is written and adds an audience resolved later. */
   private messageProvenance(
@@ -11691,7 +11714,9 @@ export class Daemon {
     ts: string
   ): { provenance: MessageProvenance; recorded: () => void } {
     const place = this.memoryPlaceOf(agentId, msg, undefined, msg)
-    const audience = this.messageAudiences.recent(place)
+    // A sign of outside sharing, on the message or already detected for its place, wins over an answer kept from before it.
+    const outside = (): boolean => msg.externallyShared === true || this.conversationKnownExternal(agentId, msg)
+    const audience = outside() ? 'external' : this.messageAudiences.recent(place)
     const provenance = provenanceOf(msg, ts, {
       agent: this.agents.has(msg.sender.id) || this.isTrustedAgentBotPost(msg),
       ...(audience ? { audience } : {})
@@ -11702,11 +11727,13 @@ export class Daemon {
       void this.messageAudiences
         .resolve(place)
         .then(async (resolved) => {
-          if (resolved)
+          // The place may have turned external while the lookup ran.
+          const settled = outside() ? 'external' : resolved
+          if (settled)
             await this.store.stampTranscriptAudience({
               transcriptChannel: transcriptChannelKey(msg.channel, msg.transportScope),
               ref: provenance.ref,
-              audience: resolved,
+              audience: settled,
               agentId
             })
         })
