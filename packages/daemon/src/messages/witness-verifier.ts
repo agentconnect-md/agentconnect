@@ -17,7 +17,19 @@ export interface WitnessCitation {
 
 /** Why a cited message supports nothing; the first check that fails names it. */
 export type WitnessRefusal =
-  'malformed' | 'unknown-session' | 'no-conversation' | 'unknown-message' | 'author' | 'audience'
+  | 'malformed'
+  | 'unknown-session'
+  | 'no-conversation'
+  | 'unknown-message'
+  | 'author'
+  | 'audience'
+  | 'audience-unconfirmed'
+
+/** What is known of a place now: it holds people from outside, it does not, or `unknown` when the platform could not say. */
+export type PlaceStandingNow = 'external' | 'internal' | 'unknown'
+
+/** How long the place's current standing is waited for before it reads `unknown`. */
+export const PLACE_STANDING_TIMEOUT_MS = 10_000
 
 /** What the daemon holds about a cited message; `witness` is true only when every check passed. */
 export interface WitnessVerdict {
@@ -54,8 +66,10 @@ export interface WitnessVerifierDeps {
   ): Promise<{ sender: string; ref: string; authorClass: AuthorClass; audience?: MessageAudience } | undefined>
   /** Whether sessions on this platform are conversations at all: never a code host's or a hook's. */
   conversation(platform: string): boolean
-  /** Whether the session's place is known now to hold people from outside the organization, whatever its rows recorded. */
-  external(agentId: string, session: CitedSession): Promise<boolean>
+  /** The session's place as known now, whatever its rows recorded: what the daemon has detected, then the platform's word on a share. */
+  placeNow(agentId: string, session: CitedSession): Promise<PlaceStandingNow>
+  /** Overrides how long that answer is waited for. */
+  placeNowTimeoutMs?: number
   /** Whether an id names an agent this daemon knows, whatever a row recorded. */
   agent(id: string): boolean
 }
@@ -100,12 +114,29 @@ export class WitnessVerifier {
       const supports = evidenceSupport({ ref: message.ref, authorClass, audience: message.audience })
       if (!supports) return refused('audience', found)
       // A row records what was known when it was written; outside sharing found since wins, so a stale answer never proves a witness.
-      if (await this.deps.external(citation.agentId, session))
-        return refused('audience', { ...found, audience: 'external' })
+      const now = await this.placeNow(citation.agentId, session)
+      if (now === 'external') return refused('audience', { ...found, audience: 'external' })
+      // A wrong witness reaches the whole organization and a refused one can be observed again, so an audience nobody could confirm now proves nothing.
+      if (now !== 'internal') return refused('audience-unconfirmed', found)
       // A private share is evidence of its own class, never a witness.
       return { ...found, witness: supports === 'witness', supports }
     } catch {
       return refused('unknown-message')
+    }
+  }
+
+  /** The place's standing now; a lookup that throws or outlasts its wait reads `unknown`. */
+  private async placeNow(agentId: string, session: CitedSession): Promise<PlaceStandingNow> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<PlaceStandingNow>((resolve) => {
+      timer = setTimeout(() => resolve('unknown'), this.deps.placeNowTimeoutMs ?? PLACE_STANDING_TIMEOUT_MS)
+    })
+    try {
+      return await Promise.race([this.deps.placeNow(agentId, session), late])
+    } catch {
+      return 'unknown'
+    } finally {
+      clearTimeout(timer)
     }
   }
 }
