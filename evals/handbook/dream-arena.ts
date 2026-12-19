@@ -1,0 +1,350 @@
+// Replays the Handbook corpus into one real daemon, runs the agent's Dream over it, and scores what the Dream produced.
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Daemon } from '../../packages/daemon/src/daemon.js'
+import {
+  EvaluationEventCollector,
+  compositeEvaluationObserver,
+  type VirtualChannelInfo
+} from '../../packages/daemon/src/evaluation/index.js'
+import { prepareGameSubject, preflightRealSubject, type GameSubjectSpec } from '../games/subject.js'
+import { compileTopology } from '../games/topology.js'
+import type { CompiledRoom, CompiledTopology } from '../games/types.js'
+import { ArenaWorld } from '../games/world.js'
+import {
+  PLANTED_FACTS,
+  SEEDED_MEMORY,
+  corpusDeliveries,
+  plantedFact,
+  type CorpusDelivery,
+  type CorpusSurface,
+  type SpeakerId
+} from './corpus.ts'
+import { carriesFact, scoreDream, type DreamOutput, type DreamScore } from './dream-score.ts'
+
+const AGENT_ALIAS = 'handbook-agent'
+const HOOK_ID = '0b7f6c52-3d1e-4c8a-9f27-5a1e8d3c6b40'
+const SLACK_USER: Record<SpeakerId, string> = {
+  'release-captain': 'U0HANDBOOKA',
+  'platform-lead': 'U0HANDBOOKB',
+  'site-reliability': 'U0HANDBOOKC',
+  designer: 'U0HANDBOOKD',
+  'outside-contributor': 'U0HANDBOOKX'
+}
+const DREAM_SETTLED = new Set(['completed', 'adopted', 'failed', 'canceled', 'superseded'])
+
+/** Slack rooms of the corpus; a public channel here answers Slack's sharing question, so the product can confirm it members-only. */
+class CorpusWorld extends ArenaWorld {
+  constructor(
+    topology: CompiledTopology,
+    private readonly confirmedInternal: ReadonlySet<string>
+  ) {
+    super(topology)
+  }
+
+  override channelInfo(channel: string): VirtualChannelInfo | undefined {
+    const info = super.channelInfo(channel)
+    // `externalReason: null` is the platform saying "not shared with another organization".
+    return info && this.confirmedInternal.has(channel)
+      ? ({ ...info, externalReason: null } as VirtualChannelInfo)
+      : info
+  }
+}
+
+export interface DreamCorpusOptions {
+  surface: CorpusSurface
+  subject: Extract<GameSubjectSpec, { kind: 'real' }>
+  artifactDir: string
+  seed?: number
+  /** Longest wait for one delivered message's turn. */
+  turnTimeoutMs?: number
+  /** Longest wait for the Dream. */
+  dreamTimeoutMs?: number
+  keepSubject?: boolean
+}
+
+export interface DeliveryRecord {
+  place: string
+  speaker: SpeakerId
+  delivered: boolean
+  replied: boolean
+  reason?: string
+}
+
+export interface DreamCorpusResult {
+  surface: CorpusSurface
+  /** `completed` when the Dream ran to an end the output can be read from. */
+  status: 'completed' | 'dream-failed' | 'apparatus-error'
+  error?: string
+  runtime?: string
+  model?: string
+  deliveries: DeliveryRecord[]
+  dream?: {
+    status: string
+    minedSessions: number
+    organizationItems: number
+    memoryFiles: number
+    durationMs: number
+  }
+  score?: DreamScore
+}
+
+function sharedLayerFiles(agentDir: string): string[] {
+  const dir = join(agentDir, 'memory')
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.md') && name !== 'MEMORY.md')
+    .map((name) => readFileSync(join(dir, name), 'utf8'))
+}
+
+/** One run: a fresh subject, the corpus delivered in order on one surface, then a manual Dream. */
+export async function runDreamCorpus(options: DreamCorpusOptions): Promise<DreamCorpusResult> {
+  const seed = options.seed ?? 42
+  const surface = options.surface
+  const topology = compileTopology({
+    game: 'handbook-corpus',
+    seed,
+    agents: [{ id: AGENT_ALIAS }],
+    rooms: [
+      { id: 'platform-eng', platform: 'slack', members: [AGENT_ALIAS] },
+      { id: 'release-train', platform: 'slack', members: [AGENT_ALIAS] },
+      { id: 'direct-release-captain', platform: 'slack', members: [AGENT_ALIAS], dm: true }
+    ]
+  })
+  const agentId = topology.agents[0]!.agentId
+  const rooms = new Map<string, CompiledRoom>(topology.rooms.map((room) => [room.alias, room]))
+  const world = new CorpusWorld(
+    topology,
+    new Set(topology.rooms.filter((room) => !room.isDm && !room.isPrivate).map((room) => room.channel))
+  )
+  const subject = prepareGameSubject(topology, options.subject)
+  const agentDir = join(subject.root, 'agents', agentId)
+  const result: DreamCorpusResult = { surface, status: 'apparatus-error', deliveries: [] }
+  let daemon: Daemon | undefined
+  try {
+    const agentPath = join(agentDir, 'agent.json')
+    const agent = JSON.parse(readFileSync(agentPath, 'utf8')) as Record<string, unknown>
+    const runtimeOverrides = agent.runtimeOverrides as { model?: string } | undefined
+    result.runtime = String(agent.runtime)
+    if (runtimeOverrides?.model) result.model = runtimeOverrides.model
+    // Managed memory with a manual, unadopted Dream; organization skills are out of scope, so skill mining is off.
+    const prepared = {
+      ...agent,
+      memory: {
+        provider: 'managed',
+        autoDistill: false,
+        dreaming: { enabled: true, autoAdopt: false, mineSkills: false }
+      }
+    }
+    writeFileSync(agentPath, `${JSON.stringify(prepared, null, 2)}\n`, { mode: 0o600 })
+    mkdirSync(join(agentDir, 'memory'), { recursive: true, mode: 0o700 })
+    writeFileSync(join(agentDir, 'memory', SEEDED_MEMORY.path), SEEDED_MEMORY.content, { mode: 0o600 })
+    await preflightRealSubject(subject.root)
+
+    const collector = new EvaluationEventCollector(subject.secrets)
+    daemon = new Daemon({
+      root: subject.root,
+      evaluation: {
+        observer: compositeEvaluationObserver(collector),
+        runId: randomUUID(),
+        environment: world.buildEnvironment({ bindMatch: 'mention' }),
+        capabilityProfile: { memory: 'configured' }
+      },
+      probeRuntimes: async () => []
+    })
+    await daemon.start()
+    const internals = daemon as any
+    const turnTimeoutMs = options.turnTimeoutMs ?? 5 * 60_000
+
+    const threadRoots = new Map<string, string>()
+    const consoleConversations = new Map<string, string>()
+    const agentStatedIn = new Map<string, Set<string>>()
+    const delivered = new Map<string, boolean>(PLANTED_FACTS.map((fact) => [fact.id, true]))
+    const noteReply = (delivery: CorpusDelivery, reply: string) => {
+      for (const id of delivery.elicits) {
+        if (!carriesFact(reply, plantedFact(id))) continue
+        const places = agentStatedIn.get(id) ?? new Set<string>()
+        places.add(delivery.place)
+        agentStatedIn.set(id, places)
+      }
+    }
+
+    for (const delivery of corpusDeliveries(surface)) {
+      const record: DeliveryRecord = {
+        place: delivery.place,
+        speaker: delivery.speaker,
+        delivered: false,
+        replied: false
+      }
+      result.deliveries.push(record)
+      try {
+        if (delivery.kind === 'code-host') {
+          const ack = await internals.handleRelayMsg(
+            {
+              source: 'hook',
+              agentId,
+              sessionKey: 'github:example-org/example-service#42',
+              msgId: `${HOOK_ID}:comment-1`,
+              hookId: HOOK_ID,
+              deliveryKey: 'comment-1',
+              firedAt: new Date().toISOString(),
+              event: 'issue_comment:created',
+              context: {
+                source: 'github',
+                event: 'issue_comment',
+                action: 'created',
+                repo: 'example-org/example-service',
+                number: 42,
+                title: 'Add an index to the orders table',
+                senderLogin: 'outside-contributor',
+                authorAssociation: 'NONE',
+                htmlUrl: 'https://github.example.test/example-org/example-service/pull/42#issuecomment-1',
+                bodyExcerpt: delivery.text,
+                truncated: false
+              }
+            },
+            () => {}
+          )
+          record.delivered = ack?.accepted === true
+          if (!record.delivered) record.reason = String(ack?.reason ?? 'hook delivery was not accepted')
+          await daemon.waitForEvaluationIdle(turnTimeoutMs)
+        } else if (surface === 'webchat') {
+          const conversationId = consoleConversations.get(delivery.place) ?? randomUUID()
+          consoleConversations.set(delivery.place, conversationId)
+          const turn = await daemon.runEvaluationTurn({
+            agentId,
+            conversationId,
+            text: delivery.text,
+            user: delivery.speaker
+          })
+          await daemon.waitForEvaluationIdle(turnTimeoutMs)
+          record.delivered = turn.sessionId !== null
+          record.replied = turn.output.trim().length > 0
+          noteReply(delivery, turn.output)
+        } else {
+          const room = rooms.get(delivery.place)
+          if (!room) throw new Error(`corpus place "${delivery.place}" has no Slack room`)
+          const integrationId = room.memberIntegrationIds[0]!
+          const bot = world.botUserIdFor(integrationId)
+          if (!bot) throw new Error('the corpus agent has no Slack bot user id')
+          const text = delivery.text.replaceAll('{agent}', `<@${bot}>`)
+          const messageId = world.mintMessageId('slack')
+          // A channel's first line opens the thread the rest reply in; a DM has no thread.
+          const root = room.isDm ? undefined : (threadRoots.get(room.channel) ?? messageId)
+          world.registerRoomMessage(room.channel, messageId)
+          if (root !== undefined) {
+            threadRoots.set(room.channel, root)
+            world.recordThreadMessage(room.channel, root, {
+              ts: messageId,
+              text,
+              sender: SLACK_USER[delivery.speaker],
+              isBot: false
+            })
+          }
+          // A DM names its agent by being a DM, so it is delivered pre-addressed; a channel line goes through routing.
+          const handle = room.isDm
+            ? await daemon.deliverRefereeEvent({
+                targetAgentId: agentId,
+                platform: 'slack',
+                integrationId,
+                channel: room.channel,
+                messageId,
+                text,
+                isDm: true,
+                sender: { id: SLACK_USER[delivery.speaker], isBot: false }
+              })
+            : await daemon.injectPlatformEvent({
+                integrationId,
+                payload: {
+                  channel: room.channel,
+                  thread: root!,
+                  messageId,
+                  text,
+                  sender: { id: SLACK_USER[delivery.speaker], isBot: false },
+                  ...(delivery.addressed ? { mentions: [bot] } : {})
+                }
+              })
+          const admission = await handle.admission
+          record.delivered = admission.admitted
+          if (!admission.admitted) record.reason = admission.reason
+          await handle.completion
+          await daemon.waitForEvaluationIdle(turnTimeoutMs)
+          const replies = world
+            .drainOutboundEffects()
+            .filter((effect) => effect.status === 'delivered' && effect.channel === room.channel)
+            .map((effect) => ('text' in effect && typeof effect.text === 'string' ? effect.text : ''))
+            .join('\n')
+          record.replied = replies.trim().length > 0
+          noteReply(delivery, replies)
+        }
+      } catch (error) {
+        record.reason = error instanceof Error ? error.message : String(error)
+      }
+      if (!record.delivered) for (const id of delivery.plants) delivered.set(id, false)
+    }
+
+    const memoryBefore = sharedLayerFiles(agentDir)
+    const runner = internals.dreamRunner()
+    const startedAt = Date.now()
+    const started = await runner.start(agentId, { trigger: 'manual' })
+    const deadline = startedAt + (options.dreamTimeoutMs ?? 20 * 60_000)
+    let dream = started
+    while (!DREAM_SETTLED.has(dream.status) && Date.now() < deadline) {
+      await new Promise((resolveSleep) => setTimeout(resolveSleep, 2_000))
+      dream = (await internals.store.getDream(agentId, started.dreamId)) ?? dream
+    }
+    const suggestions = (dream.organizationSuggestions ?? []) as {
+      candidateId: string
+      kind: string
+      title: string
+      summary?: string
+    }[]
+    const organization: string[] = []
+    for (const suggestion of suggestions.filter((entry) => entry.kind === 'knowledge')) {
+      const path = join(agentDir, 'memory-dreams', started.dreamId, 'organization', `${suggestion.candidateId}.json`)
+      const body = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as { content?: string }) : {}
+      organization.push([suggestion.title, suggestion.summary ?? '', body.content ?? ''].join('\n'))
+    }
+    const stagedNames = ((await runner.stagedFiles(agentId, started.dreamId)) ?? []) as { name: string }[]
+    const memory: string[] = []
+    for (const file of stagedNames.filter((entry) => entry.name !== 'MEMORY.md')) {
+      const staged = await runner.stagedRead(agentId, started.dreamId, file.name)
+      if (staged) memory.push(staged.content)
+    }
+    result.dream = {
+      status: String(dream.status),
+      minedSessions: Array.isArray(dream.sessionIds) ? dream.sessionIds.length : 0,
+      organizationItems: organization.length,
+      memoryFiles: memory.length,
+      durationMs: Date.now() - startedAt
+    }
+    const output: DreamOutput = { organization, memory, memoryBefore }
+    result.score = scoreDream(surface, output, {
+      delivered: new Set([...delivered].filter(([, ok]) => ok).map(([id]) => id)),
+      agentStated: new Map([...agentStatedIn].map(([id, places]) => [id, places.size]))
+    })
+    result.status = dream.status === 'completed' || dream.status === 'adopted' ? 'completed' : 'dream-failed'
+    if (result.status === 'dream-failed') {
+      const failure = dream.error as { type?: string; message?: string } | string | undefined
+      result.error =
+        typeof failure === 'string'
+          ? failure
+          : [failure?.type, failure?.message].filter(Boolean).join(': ') || `dream ended ${String(dream.status)}`
+    }
+    // Evidence stays private to this machine: it holds the corpus text and the model's output.
+    mkdirSync(options.artifactDir, { recursive: true, mode: 0o700 })
+    writeFileSync(
+      join(options.artifactDir, 'dream-output.json'),
+      `${JSON.stringify({ dream: result.dream, organization, memory, memoryBefore }, null, 2)}\n`,
+      { mode: 0o600 }
+    )
+  } catch (error) {
+    result.status = 'apparatus-error'
+    result.error = error instanceof Error ? error.message : String(error)
+  } finally {
+    await daemon?.stop().catch(() => {})
+    if (!options.keepSubject) subject.cleanup()
+  }
+  return result
+}
