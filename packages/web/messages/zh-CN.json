@@ -5584,6 +5584,21 @@
     },
     "handbook": {
       "title": "手册",
+      "disputed": "有争议",
+      "emptyTopic": "暂无事实",
+      "topics": {
+        "title": "主题",
+        "facts": "{count} 条事实",
+        "disputed": "{count} 条有争议",
+        "reader": "以 Agent 的视角查看",
+        "allAgents": "所有 Agent",
+        "searchAgents": "搜索 Agent",
+        "viewText": "查看文本",
+        "textTitle": "{name} 收到的内容",
+        "inContext": "在该 Agent 的上下文中 · {used} / {budget} KB",
+        "searchOnly": "仅可通过搜索找到",
+        "noneReadable": "该 Agent 不读取任何主题。"
+      },
       "names": {
         "organization": "关于",
         "channels": "频道",

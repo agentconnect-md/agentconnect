@@ -1,6 +1,6 @@
 'use client'
 
-// Knowledge (`/knowledge`): the Handbook, the organization record's three entries, above the Library and its Suggestions (organization-knowledge.md §2, §15.5).
+// Knowledge (`/knowledge`): the Handbook, the organization record's three entries and its topic pages, above the Library and its Suggestions (organization-knowledge.md §2, §15.5; organization-handbook.md §9).
 
 import { Segmented } from '@/components/ui/Segmented'
 import Link from 'next/link'
@@ -28,6 +28,7 @@ import {
   useResearchStatus,
   type RecordKind
 } from '@/components/console/handbook'
+import { HandbookTopics } from '@/components/console/HandbookTopics'
 import { AgentVisibilityCell } from '@/components/console/VisibilityField'
 import { MemoryConnectionsCard } from '@/components/console/MemoryConnectionsCard'
 import { SuggestionRow } from '@/components/console/SuggestionRow'
@@ -225,6 +226,7 @@ function Handbook() {
           ))}
         </div>
       )}
+      <HandbookTopics />
     </section>
   )
 }
@@ -264,7 +266,11 @@ export default function KnowledgeView() {
     await Promise.all([suggestions.mutate(), pending.mutate(), knowledge.mutate()])
   }
   const changeTab = (next: 'library' | 'suggestions') => {
-    router.replace(orgPath(`/knowledge${next === 'suggestions' ? '?tab=suggestions' : ''}`))
+    // The Topics group's reader stays picked across a tab switch.
+    const query = new URLSearchParams(search.toString())
+    if (next === 'suggestions') query.set('tab', 'suggestions')
+    else query.delete('tab')
+    router.replace(orgPath(`/knowledge${query.size ? `?${query}` : ''}`))
   }
   const pendingCount = pending.data?.length ?? 0
   // Every listed pending suggestion, an offline agent's too: a rejection does not wait for it (organization-knowledge.md §7.4).

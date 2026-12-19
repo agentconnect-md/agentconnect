@@ -5584,6 +5584,21 @@
     },
     "handbook": {
       "title": "Handbook",
+      "disputed": "Disputed",
+      "emptyTopic": "No facts yet",
+      "topics": {
+        "title": "Topics",
+        "facts": "{count, plural, one {# fact} other {# facts}}",
+        "disputed": "{count} disputed",
+        "reader": "As an agent sees it",
+        "allAgents": "All agents",
+        "searchAgents": "Search agents",
+        "viewText": "View text",
+        "textTitle": "What {name} receives",
+        "inContext": "In this agent's context · {used} of {budget} KB",
+        "searchOnly": "Found by search only",
+        "noneReadable": "This agent reads no topic."
+      },
       "names": {
         "organization": "About",
         "channels": "Channels",
