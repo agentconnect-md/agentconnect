@@ -1,0 +1,263 @@
+// The daemon's own inbound path records what a witness check needs (organization-handbook.md §6.2, §6.3).
+import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Daemon } from '../src/daemon.js'
+import { isMessageReference } from '../src/messages/provenance.js'
+import { sessionKey, transcriptChannelKey } from '../src/store/local-store.js'
+import { fakeSlackAppFactory } from './fakes/slack-app.js'
+
+const TEST_ORG = 'org_test0000000000000000000'
+const AGENTS = ['bot-a', 'bot-b']
+const THREAD = '1720000000.000100'
+
+/** Two agents in one channel, each behind its own Slack app, so each has its own transport scope. */
+function scaffold(): string {
+  const root = mkdtempSync(join(tmpdir(), 'ac-provenance-'))
+  writeFileSync(
+    join(root, 'config.json'),
+    JSON.stringify({
+      version: 1,
+      controlPlane: { enabled: false },
+      runtimes: { claude: { command: 'node', args: ['unused'] } }
+    })
+  )
+  for (const id of AGENTS) {
+    const dir = join(root, 'agents', id)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'agent.json'),
+      JSON.stringify({
+        id,
+        name: id,
+        status: 'active',
+        runtime: 'claude',
+        workspace: { mode: 'from-scratch', path: join(dir, 'workspace') },
+        integrations: [
+          {
+            id: `int-${id}`,
+            platform: 'slack',
+            core: { bindRules: [{ match: { kind: 'auto' }, channel: 'C1' }] },
+            config: { botToken: `xoxb-${id}`, appToken: `xapp-${id}` }
+          }
+        ],
+        output: { mode: 'low' }
+      })
+    )
+  }
+  return root
+}
+
+async function boot(audience: { layer: 'shared' | 'person' | 'place'; external: boolean } | Error) {
+  let release: () => void = () => {}
+  const turn = new Promise<void>((resolve) => (release = resolve))
+  const daemon = new Daemon({
+    root: scaffold(),
+    hostFactory: () =>
+      ({
+        __started: true,
+        start: vi.fn(async () => {}),
+        newSession: vi.fn(async () => 'acp-1'),
+        // The turn stays live until the test lets it end.
+        prompt: vi.fn(async () => {
+          await turn
+          return 'end_turn'
+        }),
+        cancel: vi.fn(),
+        stop: vi.fn()
+      }) as any,
+    // A well-formed workspace id: the session source gate binds a channel session to its workspace.
+    slackAppFactory: fakeSlackAppFactory({ teamId: 'T0EXAMPLE' })
+  })
+  await daemon.start()
+  const d = daemon as any
+  const placements = AGENTS.map((agentId) => ({
+    agentId,
+    daemonId: 'local-daemon',
+    integrationId: `int-${agentId}`,
+    name: agentId,
+    botAppId: `A-${agentId}`,
+    callPolicy: 'all' as const,
+    allowedCallerAgentIds: [],
+    outboundPolicy: 'all' as const,
+    allowedTargetAgentIds: []
+  }))
+  d.cpCollab.replace({
+    generation: 1,
+    channels: [{ orgId: TEST_ORG, platform: 'slack', channelId: 'C1', agents: placements }],
+    agents: placements.map((p) => ({ ...p, orgId: TEST_ORG }))
+  })
+  const answer = audience instanceof Error ? { layer: 'shared' as const, external: false } : audience
+  d.memoryLayers.audienceOf = async () => ({ ...answer, confirmed: answer.layer === 'shared' })
+  // Only the lookup ingestion makes fails: the turn's own memory layer keeps its answer.
+  if (audience instanceof Error)
+    d.messageAudiences.deps.resolve = async () => {
+      throw audience
+    }
+  return { daemon, d, release }
+}
+
+const post = (ts: string, over: Record<string, unknown> = {}) => ({
+  msgId: `slack:C1:${ts}`,
+  traceId: 't',
+  source: 'user' as const,
+  platform: 'slack' as const,
+  channel: 'C1',
+  thread: THREAD,
+  sender: { id: 'U0PERSON', isBot: false, authoredBy: 'person' as const },
+  text: 'releases go out on Tuesdays',
+  mentionedBots: [] as string[],
+  isDm: false,
+  ...over
+})
+
+/** The one transcript row a message left in an agent's scope. */
+async function rowOf(d: any, agentId: string, ts: string) {
+  const scope = d.transportScopeForIntegrationIds([`int-${agentId}`])
+  const record = await d.store.channelRecordRef(transcriptChannelKey('C1', scope), ts, agentId)
+  return { scope, record }
+}
+
+const settled = async (check: () => Promise<boolean>): Promise<void> => {
+  for (let i = 0; i < 200; i++) {
+    if (await check()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('condition never held')
+}
+
+describe('daemon message provenance', () => {
+  it('gives one message the same reference on two agents’ bots and on a redelivery, and proves it a witness', async () => {
+    const { daemon, d, release } = await boot({ layer: 'shared', external: false })
+    try {
+      const ts = '1720000000.000200'
+      await d.onInboundOutcome(post(ts), ['int-bot-a'])
+      await d.onInboundOutcome(post(ts), ['int-bot-b'])
+      await d.onInboundOutcome(post(ts, { traceId: 'retry' }), ['int-bot-a'])
+      const scopes = AGENTS.map((id) => d.transportScopeForIntegrationIds([`int-${id}`]))
+      expect(scopes[0]).not.toBe(scopes[1])
+
+      const sessions: Record<string, string> = {}
+      await settled(async () => {
+        for (const [i, agentId] of AGENTS.entries()) {
+          const id = await d.store.outwardSessionIdFor(sessionKey('slack', 'C1', THREAD, agentId, scopes[i]), agentId)
+          if (!id) return false
+          sessions[agentId] = id
+        }
+        return true
+      })
+      const refs: string[] = []
+      for (const [i, agentId] of AGENTS.entries()) {
+        const rows = await d.store.dreamTranscriptText(
+          {
+            transcriptChannel: transcriptChannelKey('C1', scopes[i]),
+            coordinate: THREAD,
+            sessionKey: sessionKey('slack', 'C1', THREAD, agentId, scopes[i]),
+            agentId
+          },
+          50
+        )
+        const mine = rows.filter((r: any) => r.sender === 'U0PERSON')
+        expect(mine).toHaveLength(1)
+        expect(mine[0].authorClass).toBe('person')
+        expect(isMessageReference(mine[0].ref)).toBe(true)
+        refs.push(mine[0].ref)
+      }
+      expect(refs[0]).toBe(refs[1])
+
+      // The audience is resolved off the ingress path and stamped once the row exists.
+      await settled(
+        async () =>
+          (await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessions['bot-a']!, ref: refs[0]! })).witness
+      )
+      for (const agentId of AGENTS)
+        expect(await daemon.witnesses.verify({ agentId, sessionId: sessions[agentId]!, ref: refs[0]! })).toEqual({
+          witness: true,
+          sessionId: sessions[agentId],
+          reference: refs[0],
+          authorClass: 'person',
+          audience: 'members'
+        })
+      // One agent cannot cite through another's session.
+      expect(
+        await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessions['bot-b']!, ref: refs[0]! })
+      ).toMatchObject({ witness: false, refusal: 'unknown-session' })
+
+      // The message that started the live turn passes the same check (§6.3).
+      const ctx = { agentId: 'bot-a', platform: 'slack', channel: 'C1', thread: THREAD, transportScope: scopes[0] }
+      expect(await daemon.turnStartWitness(ctx as any)).toMatchObject({ witness: true, reference: refs[0] })
+      release()
+      await settled(async () => !d.activeGateEntries.has(sessionKey('slack', 'C1', THREAD, 'bot-a', scopes[0])))
+      expect(await daemon.turnStartWitness(ctx as any)).toMatchObject({ witness: false, refusal: 'unknown-session' })
+    } finally {
+      release()
+      await daemon.stop()
+    }
+  })
+
+  it('proves nothing for a bot’s post, a sender the platform did not vouch for, or a place it could not confirm', async () => {
+    const { daemon, d, release } = await boot({ layer: 'place', external: false })
+    try {
+      const person = '1720000000.000200'
+      const bot = '1720000000.000300'
+      const unvouched = '1720000000.000400'
+      await d.onInboundOutcome(post(person), ['int-bot-a'])
+      await d.onInboundOutcome(post(bot, { sender: { id: 'B0WEBHOOK', isBot: true, authoredBy: 'integration' } }), [
+        'int-bot-a'
+      ])
+      await d.onInboundOutcome(post(unvouched, { sender: { id: 'U0OTHER', isBot: false } }), ['int-bot-a'])
+      const { scope } = await rowOf(d, 'bot-a', person)
+      const key = sessionKey('slack', 'C1', THREAD, 'bot-a', scope)
+      let sessionId: string | undefined
+      await settled(async () => (sessionId = await d.store.outwardSessionIdFor(key, 'bot-a')) !== undefined)
+      const scopeOf = {
+        transcriptChannel: transcriptChannelKey('C1', scope),
+        coordinate: THREAD,
+        sessionKey: key,
+        agentId: 'bot-a'
+      }
+      await settled(async () =>
+        (await d.store.dreamTranscriptText(scopeOf, 50)).some((r: any) => r.audience === 'unconfirmed')
+      )
+      const rows = await d.store.dreamTranscriptText(scopeOf, 50)
+      const classes = Object.fromEntries(rows.map((r: any) => [r.sender, r.authorClass]))
+      expect(classes).toMatchObject({ U0PERSON: 'person', B0WEBHOOK: 'integration' })
+      expect(classes.U0OTHER).toBeUndefined()
+      for (const row of rows.filter((r: any) => r.ref))
+        expect((await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessionId!, ref: row.ref })).witness).toBe(
+          false
+        )
+    } finally {
+      release()
+      await daemon.stop()
+    }
+  })
+
+  it('never holds a message back when the audience lookup fails, and leaves it unproven', async () => {
+    const { daemon, d, release } = await boot(new Error('platform lookup failed'))
+    try {
+      const ts = '1720000000.000200'
+      await d.onInboundOutcome(post(ts), ['int-bot-a'])
+      const { scope, record } = await rowOf(d, 'bot-a', ts)
+      expect(record).toBeDefined()
+      const key = sessionKey('slack', 'C1', THREAD, 'bot-a', scope)
+      let sessionId: string | undefined
+      await settled(async () => (sessionId = await d.store.outwardSessionIdFor(key, 'bot-a')) !== undefined)
+      const rows = await d.store.dreamTranscriptText(
+        { transcriptChannel: transcriptChannelKey('C1', scope), coordinate: THREAD, sessionKey: key, agentId: 'bot-a' },
+        50
+      )
+      const mine = rows.find((r: any) => r.sender === 'U0PERSON')
+      expect(mine).toMatchObject({ authorClass: 'person' })
+      expect(mine.audience).toBeUndefined()
+      expect(await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessionId!, ref: mine.ref })).toMatchObject({
+        witness: false,
+        refusal: 'audience'
+      })
+    } finally {
+      release()
+      await daemon.stop()
+    }
+  })
+})
