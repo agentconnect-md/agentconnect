@@ -1400,7 +1400,7 @@ import {
   provenanceOf,
   type MessageProvenance
 } from './messages/provenance.js'
-import { WitnessVerifier, type WitnessVerdict } from './messages/witness-verifier.js'
+import { WitnessVerifier, type PlaceStandingNow, type WitnessVerdict } from './messages/witness-verifier.js'
 import {
   appendCoordinate,
   isAppendCoordinate,
@@ -11681,7 +11681,7 @@ export class Daemon {
     transcriptChannel: (session) => transcriptChannelKey(session.channel, session.transportScope),
     message: async (scope, ref) => await this.store.transcriptMessageByRef(scope, ref),
     conversation: (platform) => this.placePlatforms().includes(platform),
-    external: async (agentId, session) => await this.placeExternalNow(agentId, session),
+    placeNow: async (agentId, session) => await this.conversationStandingNow(agentId, session),
     agent: (id) => this.agents.has(id)
   })
 
@@ -11695,16 +11695,17 @@ export class Daemon {
     return this.memoryPlaceExternal(agentId, integrationId, place.channel)
   }
 
-  /** Whether a conversation holds people from outside now: what this daemon has detected, then the platform's own word on a share. */
-  private async placeExternalNow(
+  /** Whether a conversation holds people from outside now: what this daemon has detected, then the platform's own word on a share, `unknown` when it could not say. */
+  private async conversationStandingNow(
     agentId: string,
     place: { platform: string; channel: string; transportScope?: string | null }
-  ): Promise<boolean> {
-    if (this.conversationKnownExternal(agentId, place)) return true
+  ): Promise<PlaceStandingNow> {
+    if (this.conversationKnownExternal(agentId, place)) return 'external'
     const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
     // Webchat and a session that is no conversation have no share to ask a platform about.
-    if (!integrationId || place.platform === 'webchat' || !this.placePlatforms().includes(place.platform)) return false
-    return (await this.placeTrust.confirm(integrationId, place.channel)) === 'external'
+    if (!integrationId || place.platform === 'webchat' || !this.placePlatforms().includes(place.platform))
+      return 'internal'
+    return await this.placeTrust.confirm(integrationId, place.channel)
   }
 
   /** A message's provenance for its transcript row; `recorded` is called once the row is written and adds an audience resolved later. */
