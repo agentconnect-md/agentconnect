@@ -40,6 +40,7 @@ import { splitIntoSections } from './formatter.js'
 import { TURN_NOTICE_TEXT, turnNoticeSettledText } from '../platforms/approval-card.js'
 import { isNoResponseBody, isNoResponsePrefix } from '../session/no-response.js'
 import { extractToolOutput } from '../session/tool-output.js'
+import { mcpArgumentLines, mcpCallArguments } from '../permissions/mcp-arguments.js'
 
 /**
  * The mode-aware ACP→Slack intermediate representation (§9.1). The daemon's
@@ -551,9 +552,18 @@ export function permToolCommand(params: RequestPermissionRequest): string {
 /** How much of a permission request's command a card shows. */
 export const PERMISSION_COMMAND_CAP = 1500
 
-/** {@link permToolCommand} clamped for a card, '' when there is none. */
+/** How much of one MCP argument's value a card shows. */
+export const PERMISSION_ARGUMENT_VALUE_CAP = 300
+
+/** An MCP call's arguments as `key=value` lines, so the card says what the call acts on; '' for any other call. */
+export function permArgumentsText(params: RequestPermissionRequest): string {
+  const args = mcpCallArguments(params.toolCall)
+  return args ? mcpArgumentLines(args, PERMISSION_ARGUMENT_VALUE_CAP).join('\n') : ''
+}
+
+/** {@link permToolCommand}, else an MCP call's arguments, clamped for a card; '' when there is neither. */
 export function permCommandText(params: RequestPermissionRequest): string {
-  const command = permToolCommand(params)
+  const command = permToolCommand(params) || permArgumentsText(params)
   return command ? clampTo(command, PERMISSION_COMMAND_CAP) : ''
 }
 
@@ -567,7 +577,7 @@ export function appendPermCommand(
   return command ? `${text}\n${format(command)}` : text
 }
 
-/** A described request's command as its own code-block section (backtick runs split, since mrkdwn fences cannot grow); none otherwise. */
+/** A described request's command, or an MCP call's arguments, as its own code-block section (backtick runs split, since mrkdwn fences cannot grow); none otherwise. */
 function permCommandBlocks(params: RequestPermissionRequest): unknown[] {
   const command = permCommandText(params)
   if (!command) return []
