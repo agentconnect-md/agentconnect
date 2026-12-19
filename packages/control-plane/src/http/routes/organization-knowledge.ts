@@ -22,6 +22,7 @@ import { OptedOutError } from '../../persistence/repositories/organization-recor
 import {
   changedPeopleKeys,
   isRecordKind,
+  isTopicKind,
   recordShapeRefusal,
   removedPeopleKeys
 } from '../../organization-knowledge/record.js'
@@ -172,6 +173,15 @@ function skillRevisionDto(row: ManagedSkillRevisionRecord) {
 
 function missing(reply: FastifyReply, message = 'organization artifact not found') {
   return reply.code(404).send({ error: 'Not Found', statusCode: 404, message })
+}
+
+/** A topic page is written by no route of this release (organization-handbook.md §7). */
+function topicReadOnly(reply: FastifyReply) {
+  return reply.code(409).send({
+    error: 'Conflict',
+    statusCode: 409,
+    message: 'a Handbook topic page is read-only in this release'
+  })
 }
 
 function unavailable(reply: FastifyReply) {
@@ -368,7 +378,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
           tags: [Tag.Knowledge],
           summary: 'Publish a new immutable knowledge revision',
           description:
-            'Publishes an owner-authored revision using optimistic revision fencing. An organization record entry (About, Channels, People) keeps its title and must fit its shape; 400 names the line that failed. Removing a person from People keeps them out of it until they write their entry themselves, and a person who did so cannot be written back (409); owner changes to People are audited without content.',
+            'Publishes an owner-authored revision using optimistic revision fencing. An organization record entry (About, Channels, People) keeps its title and must fit its shape; 400 names the line that failed. Removing a person from People keeps them out of it until they write their entry themselves, and a person who did so cannot be written back (409); owner changes to People are audited without content. A Handbook topic page is read-only here (409).',
           operationId: 'updateOrganizationKnowledge',
           params: IdParam,
           body: UpdateOrganizationKnowledgeBody,
@@ -390,6 +400,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         const { expectedRevision, ...body } = req.body
         if (isRecordKind(existing.kind))
           return updateRecordEntry(req, reply, existing, existing.kind, expectedRevision, body.content)
+        if (isTopicKind(existing.kind)) return topicReadOnly(reply)
         const row = await repo.updateKnowledge(orgOf(req), req.params.id, expectedRevision, body, {
           source: 'manual',
           createdByUserId: ctxOf(req).userId
@@ -432,7 +443,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
           tags: [Tag.Knowledge],
           summary: 'Archive or restore organization knowledge',
           description:
-            "Archives or restores an organization knowledge entry without deleting its revisions. The organization record's entries refuse it (409).",
+            "Archives or restores an organization knowledge entry without deleting its revisions. The organization record's entries and a Handbook topic page refuse it (409).",
           operationId: 'archiveOrganizationKnowledge',
           params: IdParam,
           body: SetOrganizationArtifactArchivedBody,
@@ -451,6 +462,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
             statusCode: 409,
             message: 'the organization record is not archived; clear an entry instead'
           })
+        if (isTopicKind(existing.kind)) return topicReadOnly(reply)
         const row = await repo.setKnowledgeArchived(orgOf(req), req.params.id, req.body.archived, ctxOf(req).userId)
         return knowledgeDto(row, true)
       }

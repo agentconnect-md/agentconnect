@@ -1668,11 +1668,11 @@ export const OrganizationEnvironmentAgentParam = z.object({
 
 // ── organization Knowledge + managed Agent Skills ─────────────────────────
 
-export const OrganizationArtifactSourceDto = z.enum(['manual', 'dream', 'agent', 'migration'])
+export const OrganizationArtifactSourceDto = z.enum(['manual', 'dream', 'agent', 'migration', 'promotion'])
 export const OrganizationKnowledgeKindDto = z
-  .enum(['entry', 'organization', 'channels', 'people'])
+  .enum(['entry', 'organization', 'channels', 'people', 'topic'])
   .describe(
-    '`entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record (About, Channels, People).'
+    '`entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record (About, Channels, People); `topic` is a Handbook topic page, which is read-only here.'
   )
 export const OrganizationKnowledgeVisibilityDto = z
   .enum(['all', 'selected'])
