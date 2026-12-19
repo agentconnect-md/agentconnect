@@ -579,7 +579,14 @@ mix lines a person edited with lines automation appended. So:
   reworded line matches nothing: it is a new fact and starts with no evidence;
 - `handbook_fact_location` is the only derived part. Rebuilding it from the revisions changes
   no id, no protection and no evidence;
-- a retired fact keeps its row, with who or what retired it;
+- a retired fact on a topic page keeps its row, with who or what retired it. A core entry is
+  different. Its rows exist for search only, so they follow the current revision and a row is
+  deleted when its line leaves it; a line a person removed from their own People card does not
+  live on as a retired row. Line search over these rows applies the page's reader rule and
+  People's rule for conversations with people from outside (§5.1);
+- protection comes from an edit or a restore in the console and from nothing else. A fact a
+  person stated at once in a conversation (§6.3) is protected by nobody, so evidence can
+  dispute and retire it like any other;
 - restoring a revision, or undoing an automatic change, is a person's act. A line that returns
   is matched to its old fact, which becomes active again and is protected as that person's; its
   old evidence stays as history and is not counted again. A fact a person retired is not added
@@ -750,11 +757,18 @@ per-agent switch. The shutdown in phase 3 has an order:
 
 1. the Control Plane stops advertising `knowledge-suggest-v1`, so an older daemon refuses the
    tool call with a reason and stages nothing new;
-2. every remaining staged or pending item gets a terminal decision in the sync reply, also for
-   a daemon that reconnects later, and the daemon deletes the body;
-3. only then is the inventory ignored and the table dropped (§7.1).
+2. the Control Plane closes the rows it holds itself, with a terminal decision for each. It
+   cannot wait for the daemon here: an older daemon sends its turn suggestions only while the
+   feature is advertised (the same gate covers its inventory), so a body it staged while
+   offline never arrives after step 1;
+3. an older daemon's Dream candidates travel under `organization-knowledge-v1` and keep
+   arriving after step 1. Each gets a terminal decision in the sync reply, also for a daemon
+   that reconnects later, and the daemon deletes the body;
+4. a body that never reached the Control Plane stays on its daemon until that daemon is
+   upgraded, and the upgrade deletes it;
+5. only then is the inventory ignored and the table dropped (§7.1).
 
-That an older daemon refuses the call once the feature is no longer advertised is assumed from
+That an older daemon refuses the call once the feature is no longer advertised is read from
 its gate and is one of the cases §12 tests.
 
 ## 9. Console
@@ -983,7 +997,9 @@ table or staged body is removed.
 
 1. How many ordinary entries exist today, and how many are procedures or readable by chosen
    agents only? This sets whether the import (§7.1) is worth building or a handful of documents
-   can be converted by hand, and whether Documents deserves a place on the page.
+   can be converted by hand, and whether Documents deserves a place on the page. Review of this
+   proposal recommended converting the existing documents by hand for the first version and
+   building the import only if their number calls for it.
 2. Are agent-local skill drafts being accepted? If not, they have the Suggestions problem and
    belong in a later revision of [memory-dreaming.md](memory-dreaming.md) §7.
 3. Should managed skills get an upload route (§10)?
