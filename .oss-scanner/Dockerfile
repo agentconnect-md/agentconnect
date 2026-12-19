@@ -1,6 +1,6 @@
 # Build for Anthropic's OSS Scanner (https://github.com/anthropics/oss-scanner): built online, scanned with no network.
 # Node 26.0 is the floor in .nvmrc and package.json#engines; pnpm 11.19.0 is the packageManager pin.
-FROM node:26.13.0-bookworm
+FROM node:26.15.1-bookworm
 ENV CI=true \
   DEBIAN_FRONTEND=noninteractive \
   NEXT_TELEMETRY_DISABLED=1 \
