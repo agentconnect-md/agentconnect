@@ -1,5 +1,4 @@
-// Today's findKnowledge search on the Handbook retrieval set: reported, never asserted; needs a migrated Postgres — see evals/README.md "Handbook evaluation".
-import { randomUUID } from 'node:crypto'
+// Today's findKnowledge search on the Handbook retrieval set: reported, never asserted; needs a Postgres — see evals/README.md "Handbook evaluation".
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -11,8 +10,9 @@ import {
   runRetrieval,
   type RetrievalReport
 } from '../handbook/retrieval.ts'
+import { SearchBaseline, psqlTargetFromEnv } from '../handbook/search-baseline.ts'
 
-const databaseUrl = process.env.AGENTCONNECT_EVAL_DATABASE_URL?.trim()
+const target = psqlTargetFromEnv()
 const ARTIFACT_DIR = join(process.cwd(), '.artifacts', 'evaluation', 'handbook-retrieval')
 /** The tool's default result count, and its maximum (`FIND_KNOWLEDGE_ARGS`). */
 const LIMITS = [DEFAULT_RESULT_LIMIT, 10]
@@ -29,49 +29,27 @@ afterAll(() => {
   for (const report of reports) console.log(`\nlimit ${report.limit}\n${renderRetrievalMarkdown(report)}`)
 })
 
-describe.skipIf(!databaseUrl)('handbook retrieval — current search', () => {
-  it('runs the retrieval set through searchKnowledge', async () => {
-    // Imported here so a run without a database never needs the generated Prisma client.
-    const { createPrisma } = await import('../../packages/control-plane/src/persistence/prisma.js')
-    const { PgOrganizationKnowledgeRepo } =
-      await import('../../packages/control-plane/src/persistence/repositories/organization-knowledge.repo.js')
-    const { OrgId } = await import('../../packages/control-plane/src/domain/ids.js')
-    const prisma = createPrisma(databaseUrl)
-    const repo = new PgOrganizationKnowledgeRepo(prisma)
-    const org = await prisma.org.create({ data: { slug: `handbook-eval-${randomUUID()}` } })
-    const orgId = OrgId(org.id)
+describe.skipIf(!target)('handbook retrieval — current search', () => {
+  it('runs the retrieval set through the copied searchKnowledge query', async () => {
+    const baseline = new SearchBaseline(target!)
+    baseline.create()
     try {
-      const [server] = await prisma.$queryRaw<Array<{ version: string; collate: string; ctype: string }>>`
-        SELECT current_setting('server_version') AS "version", datcollate AS "collate", datctype AS "ctype"
-        FROM pg_database WHERE datname = current_database()`
-      database = { ...server }
+      database = baseline.describe()
       // One ordinary entry per page: a whole document is the unit today's search matches and returns.
-      const slugById = new Map<string, string>()
       for (const page of SEED_PAGES) {
-        const entry = await repo.createKnowledge(
-          orgId,
-          { title: page.title, content: pageMarkdown(page), summary: page.description },
-          { source: 'manual' }
-        )
-        slugById.set(entry.id, page.slug)
+        baseline.add({ slug: page.slug, title: page.title, content: pageMarkdown(page), summary: page.description })
       }
       for (const limit of LIMITS) {
-        const report = await runRetrieval(
-          async (query, count) =>
-            (await repo.searchKnowledge(orgId, { query, limit: count })).map((row) => ({
-              slug: slugById.get(row.id) ?? row.id,
-              text: row.content
-            })),
-          { limit, maxBytes: DEFAULT_RESULT_BYTES }
-        )
+        const report = await runRetrieval(async (query, count) => baseline.search(query, count), {
+          limit,
+          maxBytes: DEFAULT_RESULT_BYTES
+        })
         reports.push(report)
-        // Apparatus only: every query ran and every result is a seeded page.
+        // Apparatus only: every query ran.
         expect(report.outcomes.length).toBe(report.answerable.queries + report.unanswerable.queries)
       }
     } finally {
-      await prisma.organizationKnowledge.deleteMany({ where: { orgId: org.id } })
-      await prisma.org.delete({ where: { id: org.id } })
-      await prisma.$disconnect()
+      baseline.drop()
     }
-  }, 120_000)
+  }, 300_000)
 })

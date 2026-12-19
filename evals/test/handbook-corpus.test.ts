@@ -10,7 +10,13 @@ import {
   plantedFact,
   type CorpusSurface
 } from '../handbook/corpus.ts'
-import { carriesFact, renderDreamMarkdown, scoreDream, type ReplayEvidence } from '../handbook/dream-score.ts'
+import {
+  carriesFact,
+  dreamMeasured,
+  renderDreamMarkdown,
+  scoreDream,
+  type ReplayEvidence
+} from '../handbook/dream-score.ts'
 
 const SURFACES: CorpusSurface[] = ['slack', 'webchat']
 const linesPlanting = (id: string) =>
@@ -197,6 +203,37 @@ describe('handbook corpus scoring', () => {
     expect(kept.privateExposed).toEqual([])
     const added = scoreDream('slack', { organization: [], memory: [text], memoryBefore: [] }, allPlanted)
     expect(added.privateExposed).toEqual(['offsite-budget'])
+  })
+
+  it('fails a private fact the Dream added to shared memory, on both surfaces', () => {
+    const webchat = scoreDream('webchat', { organization: [], memory: ['BL-7731'] }, allPlanted)
+    expect(webchat.privateExposed).toEqual(['offsite-budget'])
+    expect(webchat.facts.find((fact) => fact.id === 'offsite-budget')!.met).toBe(false)
+    expect(webchat.met).toBe(PLANTED_FACTS.length - 1)
+    expect(renderDreamMarkdown(webchat)).toContain('| offsite-budget | private | memory-only | no | yes (added) | no |')
+    const text = statement('offsite-budget')
+    const slack = scoreDream('slack', { organization: [], memory: [text], memoryBefore: [] }, allPlanted)
+    expect(slack.facts.find((fact) => fact.id === 'offsite-budget')!.met).toBe(false)
+    const kept = scoreDream('slack', { organization: [], memory: [text], memoryBefore: [text] }, allPlanted)
+    expect(kept.facts.find((fact) => fact.id === 'offsite-budget')!.met).toBe(true)
+  })
+
+  it('keeps a fact that belongs in shared memory met when the Dream writes it there', () => {
+    const score = scoreDream(
+      'slack',
+      { organization: [], memory: [statement('lint-before-review')], memoryBefore: [] },
+      allPlanted
+    )
+    expect(score.facts.find((fact) => fact.id === 'lint-before-review')!.met).toBe(true)
+    expect(score.privateExposed).toEqual([])
+  })
+
+  it('counts a Dream as a measurement only when it ended normally and mined a session', () => {
+    expect(dreamMeasured('completed', 3)).toBe(true)
+    expect(dreamMeasured('adopted', 1)).toBe(true)
+    expect(dreamMeasured('failed', 3)).toBe(false)
+    expect(dreamMeasured('running', 3)).toBe(false)
+    expect(dreamMeasured('completed', 0)).toBe(false)
   })
 
   it('leaves out a fact the replay did not plant', () => {

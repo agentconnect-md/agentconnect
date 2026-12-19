@@ -1,4 +1,6 @@
 // Contract for the Handbook retrieval set: every query is the kind of query its class says it is; no search runs here.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   RETRIEVAL_QUERIES,
@@ -17,6 +19,7 @@ import {
   scoreQuery,
   type RetrievalHit
 } from '../handbook/retrieval.ts'
+import { SEARCH_MATCH, SEARCH_ORDER, SEARCH_SOURCE, SEARCH_SQL, normalizeSql } from '../handbook/search-baseline.ts'
 
 const FACTS: SeedFact[] = SEED_PAGES.flatMap((page) => page.facts)
 const lower = (text: string) => text.toLowerCase()
@@ -181,5 +184,21 @@ describe('handbook retrieval scoring', () => {
     const markdown = renderRetrievalMarkdown(nothing)
     expect(markdown).toContain('| all | all with an answer |')
     for (const entry of RETRIEVAL_QUERIES) expect(markdown).not.toContain(entry.query)
+  })
+})
+
+describe('handbook search baseline copy', () => {
+  it('still matches the query the repository runs', () => {
+    const source = normalizeSql(readFileSync(join(process.cwd(), SEARCH_SOURCE), 'utf8'))
+    // A failure here means searchKnowledge changed: update the copy in evals/handbook/search-baseline.ts and measure again.
+    expect(source).toContain(normalizeSql(SEARCH_MATCH))
+    expect(source).toContain(normalizeSql(SEARCH_ORDER))
+  })
+
+  it('binds every parameter of the copy to a psql variable', () => {
+    expect(SEARCH_SQL).not.toContain('${')
+    expect(SEARCH_SQL).toContain(`k."title" ILIKE ('%' || :'q' || '%')`)
+    expect(SEARCH_SQL).toContain(`WHEN k."title" ILIKE (:'q' || '%') THEN 1`)
+    expect(SEARCH_SQL).toContain(`websearch_to_tsquery('simple', :'q')`)
   })
 })

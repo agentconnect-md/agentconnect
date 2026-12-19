@@ -3,14 +3,14 @@ import { randomBytes } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// Runs the Handbook retrieval set through the current knowledge search on a disposable Postgres.
+// Runs the Handbook retrieval set through a copy of the current knowledge search on a disposable Postgres.
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const TEST = 'evals/test/handbook-retrieval-baseline.test.ts'
 
 function usage(message) {
   console.error(
     `${message ? `${message}\n\n` : ''}Usage: node evals/run-handbook-retrieval.mjs [--image <postgres image>]\n` +
-      'Set AGENTCONNECT_EVAL_DATABASE_URL to use a migrated, disposable database instead of starting one with Docker.'
+      'Set AGENTCONNECT_EVAL_DATABASE_URL to use a database you already have, through the local psql, instead of starting one with Docker.'
   )
   process.exit(message ? 64 : 0)
 }
@@ -34,7 +34,7 @@ const fail = (message) => {
 }
 
 let container
-let databaseUrl = process.env.AGENTCONNECT_EVAL_DATABASE_URL?.trim()
+const databaseUrl = process.env.AGENTCONNECT_EVAL_DATABASE_URL?.trim()
 try {
   if (!databaseUrl) {
     const password = randomBytes(18).toString('hex')
@@ -48,8 +48,6 @@ try {
         `POSTGRES_PASSWORD=${password}`,
         '--env',
         'POSTGRES_DB=handbook_eval',
-        '--publish',
-        '127.0.0.1::5432',
         image
       ],
       process.env,
@@ -57,10 +55,6 @@ try {
     )
     if (started.status !== 0) throw new Error('Docker could not start Postgres; is Docker running?')
     container = started.stdout.trim()
-    const port = run('docker', ['port', container, '5432/tcp'], process.env, ['ignore', 'pipe', 'inherit'])
-      .stdout.trim()
-      .split(':')
-      .pop()
     // The image restarts the server once during initialization, so ask over TCP, which only the final server answers.
     let ready = false
     for (let attempt = 0; attempt < 60 && !ready; attempt += 1) {
@@ -73,19 +67,11 @@ try {
         ).status === 0
       if (!ready) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500)
     }
-    if (!ready || !port) throw new Error('Postgres did not become ready')
-    databaseUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/handbook_eval?schema=public`
-    const control = ['--filter', '@agentconnect.md/control-plane']
-    if (run('pnpm', [...control, 'prisma:generate']).status !== 0) throw new Error('prisma generate failed')
-    const migrated = run('pnpm', [...control, 'exec', 'prisma', 'migrate', 'deploy'], {
-      ...process.env,
-      DATABASE_URL: databaseUrl
-    })
-    if (migrated.status !== 0) throw new Error('prisma migrate deploy failed')
+    if (!ready) throw new Error('Postgres did not become ready')
   }
   const status = run('pnpm', ['exec', 'vitest', 'run', TEST], {
     ...process.env,
-    AGENTCONNECT_EVAL_DATABASE_URL: databaseUrl
+    ...(container ? { AGENTCONNECT_EVAL_POSTGRES_CONTAINER: container } : {})
   }).status
   if (status !== 0) fail('the run failed; no baseline was measured')
 } catch (error) {

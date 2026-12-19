@@ -21,7 +21,7 @@ import {
   type CorpusSurface,
   type SpeakerId
 } from './corpus.ts'
-import { carriesFact, scoreDream, type DreamOutput, type DreamScore } from './dream-score.ts'
+import { carriesFact, dreamMeasured, scoreDream, type DreamOutput, type DreamScore } from './dream-score.ts'
 
 const AGENT_ALIAS = 'handbook-agent'
 const HOOK_ID = '0b7f6c52-3d1e-4c8a-9f27-5a1e8d3c6b40'
@@ -74,8 +74,8 @@ export interface DeliveryRecord {
 
 export interface DreamCorpusResult {
   surface: CorpusSurface
-  /** `completed` when the Dream ran to an end the output can be read from. */
-  status: 'completed' | 'dream-failed' | 'apparatus-error'
+  /** Only `completed` is a measurement and carries a score: the Dream ended normally and mined at least one session. */
+  status: 'completed' | 'dream-failed' | 'nothing-mined' | 'apparatus-error'
   error?: string
   runtime?: string
   model?: string
@@ -322,11 +322,22 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
     // A subject that pins no model still reports the one its Dream ran on.
     if (!result.model && typeof dream.model === 'string') result.model = dream.model
     const output: DreamOutput = { organization, memory, memoryBefore }
-    result.score = scoreDream(surface, output, {
-      delivered: new Set([...delivered].filter(([, ok]) => ok).map(([id]) => id)),
-      agentStated: new Map([...agentStatedIn].map(([id, places]) => [id, places.size]))
-    })
-    result.status = dream.status === 'completed' || dream.status === 'adopted' ? 'completed' : 'dream-failed'
+    const evidence = {
+      delivered: [...delivered].filter(([, ok]) => ok).map(([id]) => id),
+      agentStated: [...agentStatedIn].map(([id, places]): [string, number] => [id, places.size])
+    }
+    const ended = dream.status === 'completed' || dream.status === 'adopted'
+    // A failed, unsettled or empty Dream reports its status and no score: its empty output is not a measurement.
+    if (dreamMeasured(String(dream.status), result.dream.minedSessions)) {
+      result.status = 'completed'
+      result.score = scoreDream(surface, output, {
+        delivered: new Set(evidence.delivered),
+        agentStated: new Map(evidence.agentStated)
+      })
+    } else {
+      result.status = ended ? 'nothing-mined' : 'dream-failed'
+      if (ended) result.error = 'the Dream mined no session'
+    }
     if (result.status === 'dream-failed') {
       const failure = dream.error as { type?: string; message?: string } | string | undefined
       result.error =
@@ -338,7 +349,7 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
     mkdirSync(options.artifactDir, { recursive: true, mode: 0o700 })
     writeFileSync(
       join(options.artifactDir, 'dream-output.json'),
-      `${JSON.stringify({ dream: result.dream, organization, memory, memoryBefore }, null, 2)}\n`,
+      `${JSON.stringify({ dream: result.dream, evidence, organization, memory, memoryBefore }, null, 2)}\n`,
       { mode: 0o600 }
     )
   } catch (error) {

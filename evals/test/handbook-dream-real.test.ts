@@ -31,7 +31,7 @@ afterAll(() => {
     console.log(
       `\n${result.surface} · trial ${result.trial} · ${result.status}${result.error ? ` (${result.error})` : ''}`
     )
-    if (result.score) console.log(renderDreamMarkdown(result.score))
+    console.log(result.score ? renderDreamMarkdown(result.score) : 'Not measured: the Dream produced no score.')
   }
 })
 
