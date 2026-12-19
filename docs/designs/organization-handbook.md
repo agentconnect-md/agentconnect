@@ -363,7 +363,7 @@ turn count as a person stating the fact?
 | A run with no person behind it: a schedule that records none, a hook's run, a task's report round, another agent       | No                              |                                                                                     |
 | A follow-up's check                                                                                                    | No                              |                                                                                     |
 
-Three things follow from the table.
+Four things follow from the table.
 
 - **Immediate effect needs a live person and a shared audience.** Both are checked by the
   product: who started the turn, and that the place is a confirmed members-only public channel.
