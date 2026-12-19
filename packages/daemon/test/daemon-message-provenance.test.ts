@@ -328,6 +328,42 @@ describe('daemon message provenance', () => {
     }
   })
 
+  it('refuses a witness when the platform cannot say at verification whether the channel is shared', async () => {
+    const { daemon, d, release } = await boot({ layer: 'shared', external: false })
+    try {
+      const ts = '1720000000.000200'
+      await d.onInboundOutcome(post(ts), ['int-bot-a'])
+      const { scope } = await rowOf(d, 'bot-a', ts)
+      const key = sessionKey('slack', 'C1', THREAD, 'bot-a', scope)
+      let sessionId: string | undefined
+      await settled(async () => (sessionId = await d.store.outwardSessionIdFor(key, 'bot-a')) !== undefined)
+      const scopeOf = {
+        transcriptChannel: transcriptChannelKey('C1', scope),
+        coordinate: THREAD,
+        sessionKey: key,
+        agentId: 'bot-a'
+      }
+      const mine = async () =>
+        (await d.store.dreamTranscriptText(scopeOf, 50)).find((r: any) => r.sender === 'U0PERSON')
+      await settled(async () => (await mine())?.audience === 'members')
+      vi.spyOn(d.connForIntegration('int-bot-a'), 'getChannelInfo').mockRejectedValue(new Error('platform unavailable'))
+      const ref = (await mine()).ref
+      expect(await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessionId!, ref })).toEqual({
+        witness: false,
+        refusal: 'audience-unconfirmed',
+        sessionId,
+        reference: ref,
+        authorClass: 'person',
+        audience: 'members'
+      })
+      // A webchat conversation has no share to ask a platform about, so the failed lookup never reaches it.
+      expect(await d.conversationStandingNow('bot-a', { platform: 'webchat', channel: 'conv-1' })).toBe('internal')
+    } finally {
+      release()
+      await daemon.stop()
+    }
+  })
+
   it('never holds a message back when the audience lookup fails, and leaves it unproven', async () => {
     const { daemon, d, release } = await boot(new Error('platform lookup failed'))
     try {

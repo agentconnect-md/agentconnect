@@ -1,6 +1,6 @@
 'use client'
 
-// The Handbook, the organization record's three entries (assistant-mode.md §5.16): names, summaries, the research status and the file views.
+// The Handbook: the organization record's three entries (assistant-mode.md §5.16) with their names, summaries, research status and file views, and a topic page's facts (organization-handbook.md §9.2).
 
 import { useState } from 'react'
 import Link from 'next/link'
@@ -17,6 +17,7 @@ import {
   fmtDate,
   getOrganizationRecord,
   listOrganizationKnowledge,
+  type HandbookFactDto,
   type KnowledgeKind,
   type OrganizationRecordDto
 } from '@/lib/api'
@@ -29,7 +30,7 @@ import { PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
-export type RecordKind = Exclude<KnowledgeKind, 'entry'>
+export type RecordKind = 'organization' | 'channels' | 'people'
 export const RECORD_KINDS: RecordKind[] = ['organization', 'channels', 'people']
 const FILES: Record<RecordKind, 'organization.md' | 'channels.md' | 'members.md'> = {
   organization: 'organization.md',
@@ -42,8 +43,9 @@ export const HANDBOOK_ICONS: Record<RecordKind, string> = {
   people: 'users'
 }
 
+/** Whether a kind is About, Channels or People; an ordinary entry and a topic page are neither. */
 export function isRecordKind(kind: KnowledgeKind): kind is RecordKind {
-  return kind !== 'entry'
+  return (RECORD_KINDS as KnowledgeKind[]).includes(kind)
 }
 
 /** The entry's name as the console shows it: About, Channels, People. */
@@ -146,11 +148,13 @@ function Fact({ fact, text }: { fact: FactLine; text?: string }) {
   )
 }
 
-/** One About line as the document shows it: its text and its source's footnote number. */
+/** One line as a document shows it: its text and its source's footnote number; a topic's line also carries its date and whether it is disputed. */
 export interface AboutLine {
   line: number
   text: string
   note: number
+  date?: string
+  disputed?: boolean
 }
 
 /** One distinct source of About, numbered by first appearance, with how many lines cite it. */
@@ -192,18 +196,74 @@ export function aboutDocument(content: string): AboutDocument | null {
     else sections.set(section, [...(sections.get(section) ?? []), fact])
   }
   // Footnotes count up in reading order: the summary, the sections, then the lines not confirmed yet.
-  const notes = new Map<string, AboutSource>()
-  const toLine = (fact: FactLine): AboutLine => {
-    const key = sourceKey(fact.source)
-    const known = notes.get(key) ?? { note: notes.size + 1, source: fact.source, lines: 0 }
-    known.lines++
-    notes.set(key, known)
-    return { line: fact.line, text: fact.text.replace(/^\s*[-*]\s+/, ''), note: known.note }
-  }
+  const notes = footnotes()
+  const toLine = (fact: FactLine): AboutLine => ({
+    line: fact.line,
+    text: fact.text.replace(/^\s*[-*]\s+/, ''),
+    note: notes.of(fact.source)
+  })
   const summaryLines = summary.map(toLine)
   const sectionLines = [...sections].map(([name, facts]) => ({ name, lines: facts.map(toLine) }))
   const unconfirmedLines = unconfirmed.map(toLine)
-  return { summary: summaryLines, sections: sectionLines, unconfirmed: unconfirmedLines, sources: [...notes.values()] }
+  return { summary: summaryLines, sections: sectionLines, unconfirmed: unconfirmedLines, sources: notes.sources() }
+}
+
+/** Numbers each distinct source by first appearance and counts the lines that cite it. */
+function footnotes() {
+  const notes = new Map<string, AboutSource>()
+  return {
+    of(source: FactSource): number {
+      const key = sourceKey(source)
+      const known = notes.get(key) ?? { note: notes.size + 1, source, lines: 0 }
+      known.lines++
+      notes.set(key, known)
+      return known.note
+    },
+    sources: (): AboutSource[] => [...notes.values()]
+  }
+}
+
+/** A topic page as a document: its lines by section in page order, and the sources they cite. */
+export interface TopicDocument {
+  sections: { name: string; lines: AboutLine[] }[]
+  sources: AboutSource[]
+}
+
+/** A topic page's facts as a document; a retired line is no longer part of the page. */
+export function topicDocument(facts: readonly HandbookFactDto[]): TopicDocument {
+  const notes = footnotes()
+  const sections: TopicDocument['sections'] = []
+  for (const fact of [...facts].sort((a, b) => a.line - b.line)) {
+    if (fact.status === 'retired') continue
+    const last = sections[sections.length - 1]
+    const section = last && last.name === fact.section ? last : { name: fact.section, lines: [] }
+    if (section !== last) sections.push(section)
+    section.lines.push({
+      line: fact.line,
+      text: fact.text,
+      note: notes.of(factSourceOf(fact.source)),
+      date: fact.date,
+      disputed: fact.status === 'disputed'
+    })
+  }
+  return { sections, sources: notes.sources() }
+}
+
+const CHANNEL_SOURCE = /^#[^\s,#][^,]*$/
+const REPOSITORY_SOURCE = /^([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)(?: ([A-Za-z0-9_.-]+))?$/
+const WEB_SOURCE = /^https?:\/\/\S+$/
+
+/** A fact line's source as written, read the way the organization files read theirs; anything else is shown as a title. */
+export function factSourceOf(raw: string): FactSource {
+  const value = raw.trim()
+  if (value === 'self') return { kind: 'self' }
+  if (value.length > 2 && value.startsWith('"') && value.endsWith('"'))
+    return { kind: 'knowledge', title: value.slice(1, -1) }
+  if (CHANNEL_SOURCE.test(value)) return { kind: 'channel', name: value.slice(1).trim() }
+  if (WEB_SOURCE.test(value)) return { kind: 'web', url: value }
+  const repository = REPOSITORY_SOURCE.exec(value)
+  if (repository) return { kind: 'repository', path: repository[1]!, ...(repository[2] ? { part: repository[2] } : {}) }
+  return { kind: 'knowledge', title: value }
 }
 
 // Two lines rest on one source when they name the same place, entry, repository or page.
@@ -251,6 +311,7 @@ function Footnote({ note, focus }: { note: number; focus: SourceFocus }) {
 }
 
 function AboutBullets({ lines, focus, quiet }: { lines: AboutLine[]; focus: SourceFocus; quiet?: boolean }) {
+  const t = useTranslations('Knowledge.handbook')
   return (
     <ul className="m-0 flex list-disc flex-col gap-[5px] pl-5">
       {lines.map((line) => (
@@ -264,9 +325,39 @@ function AboutBullets({ lines, focus, quiet }: { lines: AboutLine[]; focus: Sour
         >
           {line.text}
           <Footnote note={line.note} focus={focus} />
+          {line.date && (
+            <span className="ml-2 whitespace-nowrap font-mono text-[10.5px] font-normal text-(--text-tertiary)">
+              {line.date}
+            </span>
+          )}
+          {line.disputed && (
+            <span className="badge ml-2 bg-(--status-paused-soft) align-[1px] text-[10px] text-(--status-paused)">
+              {t('disputed')}
+            </span>
+          )}
         </li>
       ))}
     </ul>
+  )
+}
+
+/** A topic page's facts, reusing About's presentation: bullets by section, each with its source's footnote, its date and a marker when disputed. */
+export function TopicFactsView({ doc, focus }: { doc: TopicDocument; focus: SourceFocus }) {
+  const t = useTranslations('Knowledge.handbook')
+  if (doc.sources.length === 0) return <Empty text={t('emptyTopic')} />
+  return (
+    <div className="flex flex-col gap-5">
+      {doc.sections.map((section) => (
+        <section key={section.lines[0]!.line}>
+          {section.name && (
+            <h3 className="m-0 mb-2 font-sans text-[15px] font-semibold leading-normal text-(--text-primary)">
+              {section.name}
+            </h3>
+          )}
+          <AboutBullets lines={section.lines} focus={focus} />
+        </section>
+      ))}
+    </div>
   )
 }
 
@@ -311,8 +402,8 @@ export function AboutView({ doc, focus }: { doc: AboutDocument; focus: SourceFoc
 type SourceGroup = 'channel' | 'repository' | 'web' | 'knowledge' | 'self'
 const SOURCE_GROUPS: SourceGroup[] = ['channel', 'repository', 'web', 'knowledge', 'self']
 
-/** The sources rail beside About: each group with its count, each source with its footnote and how many lines cite it. */
-export function AboutSourcesRail({ doc, focus }: { doc: AboutDocument; focus: SourceFocus }) {
+/** The sources rail beside About or a topic page: each group with its count, each source with its footnote and how many lines cite it. */
+export function AboutSourcesRail({ doc, focus }: { doc: Pick<AboutDocument, 'sources'>; focus: SourceFocus }) {
   const t = useTranslations('Knowledge.handbook')
   const { activeOrg, orgPath } = useOrgs()
   const record = useSWR(consoleKeys.organizationRecord(activeOrg?.id), () => getOrganizationRecord())

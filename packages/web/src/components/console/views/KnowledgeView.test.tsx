@@ -701,5 +701,41 @@ describe('organization knowledge surface', () => {
     // The record's entries are the Handbook's rows, never the Library's.
     expect(host.querySelectorAll('a[href="/knowledge/organization-id"]')).toHaveLength(1)
     expect(content).not.toContain('Research again')
+    // An organization with no topic page has no Topics group.
+    expect(host.querySelector('[data-handbook-topics]')).toBeNull()
+    expect(content).not.toContain('Topics')
+  })
+
+  it('lists topic pages in a Topics group between the core entries and the Library, never as Library rows', async () => {
+    const topicRow = {
+      id: 'topic-id',
+      slug: 'release-train',
+      title: 'Release train',
+      description: 'When production releases are cut.',
+      visibility: 'all',
+      readers: [],
+      currentRevision: 1,
+      changedAt: '2026-12-18T09:30:00.000Z',
+      factCount: 6,
+      disputedCount: 0,
+      staleCount: 0,
+      reads: 4
+    }
+    const asEntry = { ...KNOWLEDGE, id: 'topic-id', kind: 'topic', title: 'Release train', summary: null }
+    const fetchMock = withRecord((url) =>
+      json(url.includes('/handbook/topics') ? [topicRow] : url.includes('/knowledge?') ? [KNOWLEDGE, asEntry] : [])
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await renderView()
+    await settleUntil(() => host.querySelector('[data-handbook-topics]') !== null)
+    await settleUntil(() => host.textContent?.includes('Release policy') === true)
+
+    const content = host.textContent ?? ''
+    expect(content.indexOf('Handbook')).toBeLessThan(content.indexOf('Topics'))
+    expect(content.indexOf('Topics')).toBeLessThan(content.indexOf('Library'))
+    const links = [...host.querySelectorAll('a[href="/knowledge/topic-id"]')]
+    expect(links).toHaveLength(1)
+    expect(links[0]!.closest('[data-handbook-topics]')).not.toBeNull()
+    expect(links[0]!.textContent).toContain('6 facts')
   })
 })

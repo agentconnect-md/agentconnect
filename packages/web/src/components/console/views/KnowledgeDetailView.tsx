@@ -1,6 +1,6 @@
 'use client'
 
-// One knowledge entry: current revision, history, owner actions and its readers; the record's entries render as file views (organization-knowledge.md §2, §15.5).
+// One knowledge entry: current revision, history, owner actions and its readers; the record's entries render as file views (organization-knowledge.md §2, §15.5) and a topic page as its own read-only view.
 
 import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
@@ -51,6 +51,7 @@ import {
   type AgentVisibilityValue
 } from '@/components/console/VisibilityField'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
+import HandbookTopicView from '@/components/console/views/HandbookTopicView'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -158,8 +159,9 @@ export default function KnowledgeDetailView() {
   )
   const record = entry.data
   const kind = record && isRecordKind(record.kind) ? record.kind : null
+  const isTopic = record?.kind === 'topic'
   const history = useSWR(
-    record
+    record && !isTopic
       ? consoleKeys.organizationKnowledgeRevisions(activeOrg?.id, record.id, String(record.currentRevision))
       : null,
     ([, , , entryId]) => listOrganizationKnowledgeRevisions(entryId)
@@ -218,6 +220,9 @@ export default function KnowledgeDetailView() {
       </div>
     )
   }
+
+  // A topic page is no entry to edit or archive: it has its own view, and those routes answer 409.
+  if (isTopic) return <HandbookTopicView id={record.id} />
 
   const viewing = selectedRevision ?? record.currentRevision
   const isCurrent = viewing === record.currentRevision

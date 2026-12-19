@@ -33,6 +33,7 @@ import { sessionInitiatedBy } from '../workspace/session-branch.js'
 import { memoryKindOf, type MemoryProvider, type MemoryScope } from '../memory/provider.js'
 import { MemoryHomeUnavailableError } from '../memory/fs.js'
 import type { MemoryStandingIndex } from '../memory/types.js'
+import type { HandbookStanding } from '../handbook/reads.js'
 import { agentChildEnv } from '../agents/agent-env.js'
 import { planConfigFiles } from '../shim/config-file-env.js'
 import { recallQueryFromBlocks } from '../memory/recall.js'
@@ -289,6 +290,13 @@ export class SessionManager {
         integrationId?: string,
         rec?: SessionRecord
       ) => Promise<string>
+      /** The Handbook's part of this conversation's standing context (organization-handbook.md §5.1); undefined adds nothing. It never waits long and a failure adds nothing. */
+      handbookStandingFor?: (
+        agentId: string,
+        msg: NormalizedMessage,
+        integrationId?: string,
+        rec?: SessionRecord
+      ) => Promise<HandbookStanding | undefined>
       /** Fail-open recall diagnostics. Must never include query/record/plugin body text. */
       onMemoryRecallError?: (agentId: string, error: unknown) => void
       /** The agent's memory home was out of reach at session start: the session opened without standing context, and this is the warning. */
@@ -814,8 +822,10 @@ export class SessionManager {
         : undefined)
     let standing: Promise<StandingContext> | undefined
     const standingContext = (): Promise<StandingContext> =>
-      (standing ??= (async () =>
-        buildStandingContext({
+      (standing ??= (async () => {
+        // Read only where the context is built: a new session or a resume, never a warm turn.
+        const handbook = await this.deps.handbookStandingFor?.(agentId, msg, integrationId, rec).catch(() => undefined)
+        return buildStandingContext({
           agentName: agent.name,
           agentId: agent.id,
           agentDescription: agent.description,
@@ -851,8 +861,10 @@ export class SessionManager {
           // The platform's session-stable block (Linear's issue coordinates and working convention):
           // standing, so it never lands as a leading user block or a transcript row.
           ...(platformStanding ? { platformStanding } : {}),
+          ...(handbook ? { handbook } : {}),
           botPlatforms: [...new Set(agent.integrations.map((i) => i.platform))]
-        }))())
+        })
+      })())
 
     // Born titled: the ingress title when the platform minted one (GitHub/GitLab hooks), else
     // the console's first-message rule — a later runtime title stays authoritative.

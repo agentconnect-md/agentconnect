@@ -76,6 +76,9 @@ export const consoleKeys = {
     consoleKey(orgId, 'session-artifacts', sessionId, cursor),
   /** The Handbook: research's status and the organization record's three entries. */
   organizationRecord: (orgId: string | null | undefined) => consoleKey(orgId, 'organization-record'),
+  handbookTopics: (orgId: string | null | undefined) => consoleKey(orgId, 'handbook-topics'),
+  handbookTopic: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'handbook-topic', id),
+  handbookMap: (orgId: string | null | undefined, agentId: string) => consoleKey(orgId, 'handbook-map', agentId),
   /** One capability request, as its page shows it. */
   capabilityRequest: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'capability-request', id),
   /** An agent's open capability requests. */
