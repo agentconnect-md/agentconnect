@@ -1,7 +1,12 @@
-// The record frames and the agents' knowledge reads (assistant-mode.md §5.16): placement, assistant mode, the revision check, visibility and `withOutsiders`.
+// The record frames and the agents' knowledge reads (assistant-mode.md §5.16): placement, assistant mode, the revision check, visibility, `withOutsiders`, and the Handbook's read of About and Channels.
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { isFrame, KNOWLEDGE_RECORD_FEATURE, ORGANIZATION_KNOWLEDGE_FEATURE } from '@agentconnect.md/protocol'
+import {
+  HANDBOOK_FEATURE,
+  isFrame,
+  KNOWLEDGE_RECORD_FEATURE,
+  ORGANIZATION_KNOWLEDGE_FEATURE
+} from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { buildWsHarness } from '../fakes/build-ws.js'
 import type { InMemoryDaemonStub } from '../fakes/daemon-stub.js'
@@ -174,16 +179,22 @@ describe('the organization record over the daemon connection', () => {
     expect((await ask('knowledge/record/read', { agentId, file: 'channels.md' })).type).toBe('knowledge/record/ok')
   })
 
-  it('refuses an agent outside assistant mode', async () => {
+  it('refuses an agent outside assistant mode, on a daemon that did not advertise the Handbook', async () => {
     const h = buildWsHarness(prisma)
     const { stub } = await ready(h, FEATURES)
     const plain = await seedAgent(false)
-    const refused = await settle(
-      stub,
-      stub.inject('knowledge/record/read', { agentId: plain, file: 'organization.md' }, { orgId: DEFAULT_ORG_ID })
-    )
-    if (!isFrame('error')(refused)) throw new Error('expected a refusal')
-    expect(refused.payload.code).toBe('SCOPE_DENIED')
+    const read = async (agentId: string, file: string) =>
+      settle(stub, stub.inject('knowledge/record/read', { agentId, file }, { orgId: DEFAULT_ORG_ID }))
+    await read(await seedAgent(true), 'organization.md')
+    for (const [file, message] of [
+      ['organization.md', 'daemon did not advertise the Handbook'],
+      ['channels.md', 'daemon did not advertise the Handbook'],
+      ['members.md', 'only an assistant-mode agent reads People and writes the organization record']
+    ] as const) {
+      const refused = await read(plain, file)
+      if (!isFrame('error')(refused)) throw new Error('expected a refusal')
+      expect(refused.payload).toMatchObject({ code: 'SCOPE_DENIED', message })
+    }
   })
 
   it('refuses a daemon that did not advertise the record', async () => {
@@ -267,5 +278,147 @@ describe('the organization record over the daemon connection', () => {
 
     await prisma.agent.update({ where: { id: agentId }, data: { assistantMode: { enabled: true } } })
     expect(await titles('knowledge/list')).toEqual(['FAQ', 'Internal', 'Mine'])
+  })
+})
+
+describe("the Handbook's read of About and Channels (organization-handbook.md §5.1)", () => {
+  const HANDBOOK_FEATURES = [...FEATURES, HANDBOOK_FEATURE]
+  const ABOUT = '# About\n- Builds release tooling (#general, 2026-10-17)\n'
+  const CHANNELS = '# Channels\n- [slack] release: release trains and freezes (#release, 2026-10-17)\n'
+
+  /** A record an assistant-mode agent wrote, and the asker every case uses. */
+  async function written() {
+    const h = buildWsHarness(prisma)
+    const { stub } = await ready(h, HANDBOOK_FEATURES)
+    const ask = async (type: 'knowledge/record/read' | 'knowledge/record/write', payload: object) =>
+      settle(stub, stub.inject(type, payload, { orgId: DEFAULT_ORG_ID }))
+    const assistant = await seedAgent(true)
+    for (const [file, content] of [
+      ['organization.md', ABOUT],
+      ['channels.md', CHANNELS]
+    ] as const) {
+      const wrote = await ask('knowledge/record/write', {
+        agentId: assistant,
+        file,
+        baseRevision: 1,
+        content,
+        writerKind: 'getting-to-know'
+      })
+      expect(wrote.type).toBe('knowledge/record/ok')
+    }
+    return { ask, assistant }
+  }
+
+  const refusal = (reply: Awaited<ReturnType<typeof settle>>) => {
+    if (!isFrame('error')(reply)) throw new Error('expected a refusal')
+    return reply.payload
+  }
+  const entryId = async (kind: 'organization' | 'channels' | 'people') =>
+    (await prisma.organizationKnowledge.findFirstOrThrow({ where: { orgId: DEFAULT_ORG_ID, kind } })).id
+
+  it('serves About and Channels to an ordinary agent, without the opt-out keys', async () => {
+    const { ask, assistant } = await written()
+    await ask('knowledge/record/write', {
+      agentId: assistant,
+      file: 'members.md',
+      baseRevision: 1,
+      content: '# People',
+      writerKind: 'person',
+      optOut: { mark: ['slack:T0EXAMPLE:U0BOB'], lift: [] }
+    })
+    const plain = await seedAgent(false)
+    const about = await ask('knowledge/record/read', { agentId: plain, file: 'organization.md' })
+    expect(about.type).toBe('knowledge/record/ok')
+    expect(about.payload).toMatchObject({ id: await entryId('organization'), revision: 2, content: ABOUT })
+    expect(about.payload).not.toHaveProperty('optOut')
+    const channels = await ask('knowledge/record/read', { agentId: plain, file: 'channels.md' })
+    expect(channels.payload).toMatchObject({ id: await entryId('channels'), revision: 2, content: CHANNELS })
+    expect(channels.payload).not.toHaveProperty('optOut')
+    // The record's own agent still gets the keys.
+    expect((await ask('knowledge/record/read', { agentId: assistant, file: 'channels.md' })).payload).toMatchObject({
+      optOut: ['slack:T0EXAMPLE:U0BOB']
+    })
+  })
+
+  it('refuses an ordinary agent People, whoever its readers are, and every write', async () => {
+    const { ask } = await written()
+    const plain = await seedAgent(false)
+    await prisma.organizationKnowledge.updateMany({
+      where: { orgId: DEFAULT_ORG_ID, kind: 'people' },
+      data: { visibility: 'all', readers: [plain], readersFollowAssistantMode: false }
+    })
+    expect(refusal(await ask('knowledge/record/read', { agentId: plain, file: 'members.md' })).code).toBe(
+      'SCOPE_DENIED'
+    )
+    const before = await prisma.organizationKnowledgeRevision.count()
+    for (const [file, content, baseRevision] of [
+      ['organization.md', `${ABOUT}- Ships on Tuesdays (#general, 2026-10-18)\n`, 2],
+      ['channels.md', `${CHANNELS}- [slack] ops: incidents (#ops, 2026-10-18)\n`, 2],
+      ['members.md', '# People', 1]
+    ] as const) {
+      const refused = refusal(
+        await ask('knowledge/record/write', {
+          agentId: plain,
+          file,
+          baseRevision,
+          content,
+          writerKind: 'conversation'
+        })
+      )
+      expect(refused.code).toBe('SCOPE_DENIED')
+      expect(refused.message).not.toContain('release')
+    }
+    expect(await prisma.organizationKnowledgeRevision.count()).toBe(before)
+  })
+
+  it('keeps an entry from an agent narrowed away from it, or one its readers leave out', async () => {
+    const { ask } = await written()
+    const narrowed = await seedAgent(false)
+    await prisma.agent.update({
+      where: { id: narrowed },
+      data: { knowledgeScope: 'selected', knowledgeEntryIds: [await entryId('channels')] }
+    })
+    const about = refusal(await ask('knowledge/record/read', { agentId: narrowed, file: 'organization.md' }))
+    expect(about).toMatchObject({ code: 'SCOPE_DENIED', message: 'About is not among the entries this agent reads' })
+    expect((await ask('knowledge/record/read', { agentId: narrowed, file: 'channels.md' })).payload).toMatchObject({
+      content: CHANNELS
+    })
+
+    const plain = await seedAgent(false)
+    await prisma.organizationKnowledge.updateMany({
+      where: { orgId: DEFAULT_ORG_ID, kind: 'channels' },
+      data: { visibility: 'selected', readers: [narrowed] }
+    })
+    expect(refusal(await ask('knowledge/record/read', { agentId: plain, file: 'channels.md' })).code).toBe(
+      'SCOPE_DENIED'
+    )
+    expect((await ask('knowledge/record/read', { agentId: narrowed, file: 'channels.md' })).type).toBe(
+      'knowledge/record/ok'
+    )
+    expect((await ask('knowledge/record/read', { agentId: plain, file: 'organization.md' })).type).toBe(
+      'knowledge/record/ok'
+    )
+  })
+
+  it('creates no record for an ordinary agent', async () => {
+    const h = buildWsHarness(prisma)
+    const { stub } = await ready(h, HANDBOOK_FEATURES)
+    const plain = await seedAgent(false)
+    const read = (via: InMemoryDaemonStub, file: string) =>
+      settle(via, via.inject('knowledge/record/read', { agentId: plain, file }, { orgId: DEFAULT_ORG_ID }))
+    for (const file of ['organization.md', 'channels.md'])
+      expect(refusal(await read(stub, file))).toMatchObject({
+        code: 'SCOPE_DENIED',
+        message: 'the organization has no record yet'
+      })
+    expect(await prisma.organizationKnowledge.count({ where: { orgId: DEFAULT_ORG_ID } })).toBe(0)
+    expect(await prisma.organizationRecord.count({ where: { orgId: DEFAULT_ORG_ID } })).toBe(0)
+
+    const assistant = await seedAgent(true)
+    await settle(
+      stub,
+      stub.inject('knowledge/record/read', { agentId: assistant, file: 'organization.md' }, { orgId: DEFAULT_ORG_ID })
+    )
+    expect((await read(stub, 'organization.md')).type).toBe('knowledge/record/ok')
   })
 })
