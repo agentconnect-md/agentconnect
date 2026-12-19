@@ -4778,6 +4778,15 @@ enum OrganizationArtifactSource {
   dream
   agent // a record entry written by an assistant-mode agent (assistant-mode.md §5.16)
   migration // a record entry moved from agents' memory once
+  promotion // a topic page revision the witness rule wrote (organization-handbook.md §7); readable, written by no release yet
+}
+
+// Who stood behind a knowledge revision (organization-handbook.md §7.1); `unknown` is the column default, so a replica that predates it writes that.
+enum OrganizationKnowledgePublication {
+  manual
+  reviewed
+  automatic
+  unknown
 }
 
 // Which agents read a knowledge entry (organization-knowledge.md §15.1); `all` is every agent of the organization.
@@ -4786,12 +4795,13 @@ enum OrganizationKnowledgeVisibility {
   selected
 }
 
-// `entry` is an ordinary entry; the other three are the organization record, one each per organization (§15.2).
+// `entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record, one each per organization (§15.2).
 enum OrganizationKnowledgeKind {
   entry
   organization
   channels
   people
+  topic // a Handbook topic page (organization-handbook.md §7); readable, written by no release yet
 }
 
 // What kind of writer an agent's record write came from (§15.2).
@@ -4824,7 +4834,7 @@ enum OrganizationSuggestionSource {
   agent
 }
 
-// One record entry per non-`entry` kind per organization: the partial unique index `organization_knowledge_record_kind_key` (migration-only; Prisma cannot express it).
+// Two migration-only partial unique indexes Prisma cannot express: `organization_knowledge_core_kind_key` (one row per record kind per organization) and `organization_knowledge_topic_slug_key` (a topic's slug per organization).
 model OrganizationKnowledge {
   id                         String                          @id @default(uuid()) @db.Uuid
   orgId                      String
@@ -4838,6 +4848,8 @@ model OrganizationKnowledge {
   visibility                 OrganizationKnowledgeVisibility @default(all)
   readers                    String[]                        @default([]) // agent ids under `selected`; empty under `all`
   readersFollowAssistantMode Boolean                         @default(false) // People's readers follow assistant mode until a hand edit
+  slug                       String? // a topic page's name; null on every other kind
+  description                String? // the line the topic map shows; null on every other kind
 
   org       Org                             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   revisions OrganizationKnowledgeRevision[]
@@ -4862,6 +4874,7 @@ model OrganizationKnowledgeRevision {
   reviewedByUserId  String?
   createdAt         DateTime                         @default(now()) @db.Timestamptz(6)
   writerKind        OrganizationKnowledgeWriterKind? // set on `source: agent`
+  publication       OrganizationKnowledgePublication @default(unknown)
 
   knowledge OrganizationKnowledge @relation(fields: [knowledgeId], references: [id], onDelete: Cascade)
 

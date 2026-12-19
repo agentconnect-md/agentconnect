@@ -9414,9 +9414,13 @@ export interface AgentSkillSourceStatusRepo {
 // (docs/designs/organization-knowledge.md)
 // ───────────────────────────────────────────────────────────────────────────
 
-export type OrganizationArtifactSource = 'manual' | 'dream' | 'agent' | 'migration'
-export type OrganizationKnowledgeKind = 'entry' | 'organization' | 'channels' | 'people'
-export type OrganizationRecordKind = Exclude<OrganizationKnowledgeKind, 'entry'>
+/** `promotion` is a topic page revision the witness rule wrote (organization-handbook.md §7); readable, written by no release yet. */
+export type OrganizationArtifactSource = 'manual' | 'dream' | 'agent' | 'migration' | 'promotion'
+/** `topic` is a Handbook topic page (organization-handbook.md §7); readable, written by no release yet. */
+export type OrganizationKnowledgeKind = 'entry' | 'organization' | 'channels' | 'people' | 'topic'
+export type OrganizationRecordKind = 'organization' | 'channels' | 'people'
+/** Who stood behind a revision (organization-handbook.md §7.1); `unknown` where no suggestion matches or the sources disagree. */
+export type OrganizationKnowledgePublication = 'manual' | 'reviewed' | 'automatic' | 'unknown'
 export type OrganizationKnowledgeVisibility = 'all' | 'selected'
 export type OrganizationKnowledgeWriterKind = 'research' | 'getting-to-know' | 'conversation' | 'person'
 /** The agent an organization read is served for, and whether its conversation holds outsiders (§15.3). */
@@ -9449,11 +9453,15 @@ export interface OrganizationKnowledgeRecord {
   visibility: OrganizationKnowledgeVisibility
   readers: string[]
   readersFollowAssistantMode: boolean
+  /** A topic page's name and the line the topic map shows; null on every other kind. */
+  slug: string | null
+  description: string | null
   content: string
   summary: string | null
   tags: string[]
   digest: string
   source: OrganizationArtifactSource
+  publication: OrganizationKnowledgePublication
   sourceAgentId: string | null
   sourceDreamId: string | null
   sourceCandidateId: string | null
@@ -9474,6 +9482,7 @@ export interface OrganizationKnowledgeRevisionRecord {
   tags: string[]
   digest: string
   source: OrganizationArtifactSource
+  publication: OrganizationKnowledgePublication
   sourceAgentId: string | null
   sourceDreamId: string | null
   sourceCandidateId: string | null

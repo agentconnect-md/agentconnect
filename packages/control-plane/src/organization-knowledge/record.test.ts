@@ -2,12 +2,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   changedPeopleKeys,
+  isRecordKind,
+  isTopicKind,
   parsePeopleBlock,
   peopleEntries,
   recordShapeRefusal,
   removedPeopleKeys,
   replacePeopleEntries
 } from './record.js'
+import type { OrganizationKnowledgeKind } from '../persistence/ports.js'
 
 const alice = '## Alice (@alice on Slack) `user:user-alice`\nRole: release manager (self, 2026-10-02)'
 const bob = '## Bob (@bob on Slack) `slack:T0EXAMPLE:U0BOB`\nRole: on-call lead (#ops, 2026-10-03)'
@@ -45,5 +48,19 @@ describe('People entries', () => {
 
   it('refuses a shape that does not fit, naming the line', () => {
     expect(recordShapeRefusal('channels', '# Channels\n#release: trains')).toMatch(/channels\.md line 2/)
+  })
+})
+
+describe('record kinds (organization-handbook.md §7)', () => {
+  it('counts About, Channels and People alone as the record', () => {
+    expect((['organization', 'channels', 'people'] as const).map(isRecordKind)).toEqual([true, true, true])
+    expect(isRecordKind('entry')).toBe(false)
+  })
+
+  it('reads a topic page, and a kind this release does not know, as no record entry', () => {
+    expect(isRecordKind('topic')).toBe(false)
+    expect(isTopicKind('topic')).toBe(true)
+    expect(isTopicKind('entry')).toBe(false)
+    expect(isRecordKind('a-later-kind' as OrganizationKnowledgeKind)).toBe(false)
   })
 })
