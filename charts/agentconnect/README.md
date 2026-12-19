@@ -631,6 +631,14 @@ daemons' session tokens with it and hands them the service's public origin. `mee
 the Control Plane's event route with its projected token, or with the shared secret under
 `meetingService.controlPlane.tokenSecretKey` of the same Secret when that is set.
 
+Transcription is billed when it goes through the deployment's key server and AI gateway
+([design](../../docs/designs/google-meeting-service.md#72-transcription-and-who-pays-for-it)). Set
+`meetingService.keyServer.url` and `meetingService.openaiBaseUrl` together: `meeting-api` then asks
+the key server for a per-meeting credential, presenting a projected token for
+`meetingService.keyServer.tokenAudience`, and sends every transcription call to the gateway. The
+key server must admit `meeting-api`'s ServiceAccount as a caller of `IssueKey` and `RevokeKey`.
+Without a key server the service uses the static key, and without either it does not transcribe.
+
 The object-store key must put, get and delete under the service's prefix (`meetings/` by default)
 and read the bucket's lifecycle configuration; it never lists, since retention deletes the keys
 the service's own rows name. Give the bucket a rule that expires that prefix after
@@ -642,16 +650,19 @@ every object the service writes so such a rule reaches them; the check then acce
 `MEETING_RETENTION_DAYS` alone, which can expire an earlier browser start's audio before the
 meeting's retention ends, so use it only on test.
 
-| Value                                   | Default              | Meaning                                                |
-| --------------------------------------- | -------------------- | ------------------------------------------------------ |
-| `meetingService.pool.image` / `tag`     | `<registry>/meeting` | The meeting image, tagged like the release by default  |
-| `meetingService.pool.browsersPerPod`    | `4`                  | Browser containers per meeting pod, one meeting each   |
-| `meetingService.pool.warmReplicas`      | `1`                  | Unclaimed meeting pods kept prewarmed                  |
-| `meetingService.pool.browser.resources` | 1 CPU, 2Gi           | Requests and limits of each browser container          |
-| `meetingService.pool.namespace`         | the agents namespace | Where meeting pods run                                 |
-| `meetingService.pool.nodeSelector`      | `{}`                 | Where meeting pods may run                             |
-| `meetingService.s3.endpoint`, `bucket`  | required             | The deployment's object store, reached by the service  |
-| `meetingService.config`                 | `NODE_ENV`           | Settings of the design's §4.5, overriding chart values |
+| Value                                    | Default              | Meaning                                                  |
+| ---------------------------------------- | -------------------- | -------------------------------------------------------- |
+| `meetingService.pool.image` / `tag`      | `<registry>/meeting` | The meeting image, tagged like the release by default    |
+| `meetingService.pool.browsersPerPod`     | `4`                  | Browser containers per meeting pod, one meeting each     |
+| `meetingService.pool.warmReplicas`       | `1`                  | Unclaimed meeting pods kept prewarmed                    |
+| `meetingService.pool.browser.resources`  | 1 CPU, 2Gi           | Requests and limits of each browser container            |
+| `meetingService.pool.namespace`          | the agents namespace | Where meeting pods run                                   |
+| `meetingService.pool.nodeSelector`       | `{}`                 | Where meeting pods may run                               |
+| `meetingService.s3.endpoint`, `bucket`   | required             | The deployment's object store, reached by the service    |
+| `meetingService.keyServer.url`           | empty                | The key server that issues transcription credentials     |
+| `meetingService.keyServer.tokenAudience` | `ac-key-server`      | Audience of `meeting-api`'s token at the key server      |
+| `meetingService.openaiBaseUrl`           | the provider         | Where transcription calls go; required with a key server |
+| `meetingService.config`                  | `NODE_ENV`           | Settings of the design's §4.5, overriding chart values   |
 
 A meeting pod may reach DNS, public addresses on TCP 443 and Meet's media ports (UDP and TCP 3478,
 UDP 19302–19309), and the IdP and `meeting-api` in the release namespace; nothing else in the
