@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:26-bookworm-slim AS build
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS build
 WORKDIR /app
 RUN npm install --global corepack@0.36.0 && corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json .npmrc .pnpmfile.mjs ./
@@ -10,7 +10,7 @@ COPY packages/memory-plugin-mem0/src ./packages/memory-plugin-mem0/src
 RUN pnpm install --frozen-lockfile --ignore-scripts --filter @agentconnect.md/memory-plugin-mem0...
 RUN pnpm --filter @agentconnect.md/memory-plugin-mem0 build
 
-FROM node:26-bookworm-slim AS runtime
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8788 MEM0_DIALECT=cloud MCP_TRANSPORT=http
 WORKDIR /app
 RUN npm install --global corepack@0.36.0 && corepack enable
