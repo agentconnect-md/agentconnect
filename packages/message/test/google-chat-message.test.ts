@@ -80,7 +80,7 @@ describe('Google Chat event normalization', () => {
     expect(NormalizedPlatformMessageSchema.parse(msg)).toEqual(msg)
     expect(msg).toMatchObject({ platform: 'googlechat', channel: SPACE, thread: `${SPACE}/threads/EXAMPLE_THREAD` })
     expect(nativeMessageCoordinates(msg)).toEqual({ channel: SPACE, messageId: messageIn(spaceMention).name })
-    expect(msg.sender).toEqual({ id: PERSON, isBot: false, name: 'Example Person' })
+    expect(msg.sender).toEqual({ id: PERSON, isBot: false, authoredBy: 'person', name: 'Example Person' })
   })
 
   it('fails closed on Space types it cannot classify and admits no group DM', () => {

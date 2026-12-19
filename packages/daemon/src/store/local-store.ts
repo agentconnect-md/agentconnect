@@ -72,6 +72,13 @@ import {
 import type { NoteProjectionOutcome, NoteProjectionPhase, NoteProjectionRow } from '../gitlab/note-projection.js'
 import type { ReviewIntentRow } from '../gitlab/review-adapter.js'
 import { SESSION_TITLE_TOOL_TITLES } from '../mcp/session-title-tool.js'
+import {
+  readAudience,
+  readAuthorClass,
+  type AuthorClass,
+  type MessageAudience,
+  type MessageProvenance
+} from '../messages/provenance.js'
 import type { ScheduleRun } from '../scheduler/scheduler.js'
 import { isControlCommandText, queuePromptText } from '../commands/commands.js'
 import { AsyncMutex } from './async-mutex.js'
@@ -577,6 +584,8 @@ export interface TranscriptEntry {
   /** True only when the daemon verified that this Slack history row came from an
    *  AgentConnect-managed bot identity. Legacy rows and all other platforms omit it. */
   trustedAgentBot?: boolean
+  /** The message's reference, author class and audience at ingestion, text rows only; a row written without it reads back unknown. */
+  provenance?: MessageProvenance
   /** This arrival carries the message's FINAL text and may overwrite an earlier row on
    *  the same coordinates.
    *
@@ -607,6 +616,48 @@ export interface TranscriptEntry {
    *  an inbound observed before routing picks one. Attribution only: never a column, and
    *  never a delivery, so it cannot widen any agent's scoped view. */
   orgAgentId?: string
+}
+
+/** The provenance columns as stored; NULL on every row written without them. */
+interface StoredProvenance {
+  messageRef?: string | null
+  authorClass?: string | null
+  audience?: string | null
+  trustedAgentBot?: number | boolean | null
+}
+
+/** A row's provenance as read: the agent's own and verified agent posts are an agent's; anything unproven is left out. */
+function provenanceRead(
+  row: StoredProvenance & { sender: string },
+  agentId: string
+): { ref?: string; authorClass?: Exclude<AuthorClass, 'unknown'>; audience?: MessageAudience } {
+  const stored = readAuthorClass(row.authorClass)
+  const authorClass = row.sender === agentId || row.trustedAgentBot ? 'agent' : stored
+  const audience = readAudience(row.audience)
+  return {
+    ...(row.messageRef ? { ref: row.messageRef } : {}),
+    ...(authorClass !== 'unknown' ? { authorClass } : {}),
+    ...(audience ? { audience } : {})
+  }
+}
+
+/** One mined transcript row for a Dream: text rows carry the provenance their ingestion recorded. */
+export interface DreamTranscriptRow {
+  sender: string
+  text: string
+  kind?: string
+  input?: string
+  ref?: string
+  authorClass?: Exclude<AuthorClass, 'unknown'>
+  audience?: MessageAudience
+}
+
+/** The message a citation names, as the daemon holds it. */
+export interface CitedTranscriptMessage {
+  sender: string
+  ref: string
+  authorClass: AuthorClass
+  audience?: MessageAudience
 }
 
 /** A transcript row as read back (raw `SELECT *`), including its insertion-order sequence.
@@ -772,6 +823,14 @@ const SESSION_ROW_SCOPE_SQL = `(transcript.thread = ? OR EXISTS (
 const AGENT_DELIVERY_SCOPE_SQL = `(sender = ? OR EXISTS (
         SELECT 1 FROM transcript_recipient tr_a
         WHERE tr_a.seq = transcript.seq AND tr_a.agentId = ?))`
+
+// The one-row floor a v97 upgrade leaves: rows at or under it predate message provenance. A fresh store has no row, so no floor.
+const TRANSCRIPT_PROVENANCE_FLOOR_SQL = `CREATE TABLE IF NOT EXISTS transcript_provenance_floor (
+        id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL
+      )`
+
+// Whether a row was written after message provenance existed, so a later delivery of the same message may stamp it once.
+const PAST_PROVENANCE_FLOOR_SQL = `seq > COALESCE((SELECT f.seq FROM transcript_provenance_floor f WHERE f.id = 1), 0)`
 
 // isCaptureExcluded's verdict says open for the `sessions` row in scope: the CP-confirmed bit wins, then the local verdict; no gate row ⇒ excluded.
 const CAPTURE_OPEN_SQL = `COALESCE((
@@ -1486,7 +1545,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 96
+export const SCHEMA_VERSION = 97
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2359,8 +2418,21 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     if (await tableExists(db, store.postgres, 'notes_watch')) await db.exec('UPDATE notes_watch SET lookedAt = 0')
     if (await tableExists(db, store.postgres, 'notes_conversation'))
       await db.exec('UPDATE notes_conversation SET coveredAt = 0, attempts = 0 WHERE artifactId IS NULL')
-  }
+  },
+  // v97 gives a message its reference, author class and audience; every earlier row stays unknown for good (organization-handbook.md §6.2).
+  async (db, store) => await migrateMessageProvenance(db, store.postgres)
 ]
+
+/** The provenance columns, and the newest row that predates them: a row at or under that floor is never stamped, so never a witness. */
+async function migrateMessageProvenance(db: StoreTx, postgres: boolean): Promise<void> {
+  if (!(await tableExists(db, postgres, 'transcript'))) return
+  for (const column of ['messageRef', 'authorClass', 'audience'])
+    await addColumn(db, postgres, 'transcript', column, 'TEXT')
+  await db.exec(TRANSCRIPT_PROVENANCE_FLOOR_SQL)
+  await db.exec(
+    'INSERT OR IGNORE INTO transcript_provenance_floor (id, seq) SELECT 1, COALESCE(MAX(seq), 0) FROM transcript'
+  )
+}
 
 /** Pending reminders of the table that held them become follow-up rows of the session that set each, and the table goes. */
 async function migrateReminders(db: StoreTx, postgres: boolean): Promise<void> {
@@ -3544,9 +3616,14 @@ export class LocalStore {
         postId TEXT,
         sessionScope TEXT NOT NULL DEFAULT '',
         sharedImageJson TEXT,
-        handedTo TEXT
+        handedTo TEXT,
+        messageRef TEXT, authorClass TEXT, audience TEXT
       );
       CREATE INDEX IF NOT EXISTS transcript_channel_seq ON transcript (orgId, channel, seq);
+      -- A citation names a message by its reference (organization-handbook.md §6.2); only ingested messages carry one.
+      CREATE INDEX IF NOT EXISTS transcript_message_ref
+        ON transcript (orgId, channel, messageRef) WHERE messageRef IS NOT NULL;
+      ${TRANSCRIPT_PROVENANCE_FLOOR_SQL};
       -- One conversational message is one row per conversation, whoever admits it. Internal rows
       -- (tool/reasoning/plan/elicit/app) carry no platform ts and are deliberately not deduped here.
       CREATE UNIQUE INDEX IF NOT EXISTS transcript_text_ts
@@ -7077,12 +7154,12 @@ export class LocalStore {
     scope: TranscriptSessionScope,
     limit: number,
     includeTools = false
-  ): Promise<{ sender: string; text: string; kind?: string; input?: string }[]> {
+  ): Promise<DreamTranscriptRow[]> {
     const rows = (await this.db
       .prepare(
         // SECURITY: a peer's private rows stay out because the admission names the session, not a
         // shared (channel, thread, ts) slot — the join is on `seq`, which no two rows share.
-        `SELECT sender, text, kind, body FROM transcript
+        `SELECT sender, text, kind, body, messageRef, authorClass, audience, trustedAgentBot FROM transcript
          WHERE orgId = ? AND channel = ? AND kind ${includeTools ? "IN ('text','tool')" : "= 'text'"}
            AND ${SESSION_ROW_SCOPE_SQL}
            AND ${AGENT_DELIVERY_SCOPE_SQL}
@@ -7098,19 +7175,70 @@ export class LocalStore {
         scope.agentId,
         ...SESSION_TITLE_TOOL_TITLES,
         limit
-      )) as {
+      )) as ({
       sender: string
       text: string
       kind?: string
       body?: string | null
-    }[]
+    } & StoredProvenance)[]
     // Tool rows carry the title plus a BOUNDED rawInput (the command or path),
     // which a generic title like "Bash" would otherwise lose. rawOutput is never
     // read: it is the bulk/secret-bearing half of the body (design §4).
     return rows.reverse().map((row) => {
-      if (row.kind !== 'tool') return { sender: row.sender, text: row.text, kind: row.kind }
+      if (row.kind !== 'tool')
+        return { sender: row.sender, text: row.text, kind: row.kind, ...provenanceRead(row, scope.agentId) }
       return { sender: row.sender, text: row.text, kind: row.kind, input: LocalStore.toolRawInput(row.body) }
     })
+  }
+
+  /** The one message a reference names inside a session's own transcript scope; nothing when it is absent or not unique there. */
+  async transcriptMessageByRef(
+    scope: TranscriptSessionScope,
+    ref: string
+  ): Promise<CitedTranscriptMessage | undefined> {
+    const rows = (await this.db
+      .prepare(
+        `SELECT sender, messageRef, authorClass, audience, trustedAgentBot FROM transcript
+         WHERE orgId = ? AND channel = ? AND messageRef = ? AND kind = 'text'
+           AND ${SESSION_ROW_SCOPE_SQL}
+           AND ${AGENT_DELIVERY_SCOPE_SQL}
+         LIMIT 2`
+      )
+      .all(
+        this.orgForRead(scope.agentId, scope.orgId),
+        scope.transcriptChannel,
+        ref,
+        scope.coordinate,
+        scope.sessionKey,
+        scope.agentId,
+        scope.agentId
+      )) as ({ sender: string } & StoredProvenance)[]
+    const row = rows.length === 1 ? rows[0] : undefined
+    if (!row) return undefined
+    const read = provenanceRead(row, scope.agentId)
+    return {
+      sender: row.sender,
+      ref,
+      authorClass: read.authorClass ?? 'unknown',
+      ...(read.audience ? { audience: read.audience } : {})
+    }
+  }
+
+  /** Add the audience a message's place had at ingestion, resolved after its row was written; never to a row without a reference, never over one already set. */
+  async stampTranscriptAudience(input: {
+    transcriptChannel: string
+    ref: string
+    audience: MessageAudience
+    /** Names the org that owns the row, as the write that recorded it did. */
+    agentId: string
+  }): Promise<void> {
+    const orgId = await this.transcriptOrg(input.transcriptChannel, undefined, input.agentId)
+    await this.db
+      .prepare(
+        `UPDATE transcript SET audience = ?
+         WHERE orgId = ? AND channel = ? AND messageRef = ? AND kind = 'text' AND audience IS NULL`
+      )
+      .run(input.audience, orgId, input.transcriptChannel, input.ref)
   }
 
   /** The conversational text row occupying one exact `(channel, thread, ts)` slot,
@@ -7295,6 +7423,7 @@ export class LocalStore {
       authoritative,
       orgAgentId,
       admission,
+      provenance,
       ...entry
     } = e
     const durableQuoteJson = quoted?.text ? JSON.stringify(quoted) : (quoteJson ?? null)
@@ -7310,7 +7439,8 @@ export class LocalStore {
         attachments,
         trustedAgentBot,
         durableQuoteJson,
-        authoritative
+        authoritative,
+        provenance: e.kind === 'text' ? provenance : undefined
       })
     )
     this.armObservationSweep(orgId, e.channel)
@@ -7374,22 +7504,24 @@ export class LocalStore {
         | 'authoritative'
         | 'orgAgentId'
         | 'admission'
+        | 'provenance'
       >
       attachments: SessionImageAttachment[] | undefined
       trustedAgentBot: boolean | undefined
       durableQuoteJson: string | null
       authoritative: boolean | undefined
+      provenance: MessageProvenance | undefined
     }
   ): Promise<void> {
-    const { orgId, entry, attachments, trustedAgentBot, durableQuoteJson, authoritative } = ctx
+    const { orgId, entry, attachments, trustedAgentBot, durableQuoteJson, authoritative, provenance } = ctx
     const admission = e.admission
     const { changes, revision } = await this.writeTranscriptRows(orgId, e.channel, [
       {
         kind: 'run',
         sql: `INSERT OR IGNORE INTO transcript
-           (orgId, channel, thread, ts, sender, kind, text, body, recipient, eventTimeUs, attachmentsJson, quoteJson, trustedAgentBot, revision, postId, sharedImageJson)
+           (orgId, channel, thread, ts, sender, kind, text, body, recipient, eventTimeUs, attachmentsJson, quoteJson, trustedAgentBot, revision, postId, sharedImageJson, messageRef, authorClass, audience)
          VALUES
-           (@orgId, @channel, @thread, @ts, @sender, @kind, @text, @body, @recipient, @eventTimeUs, @attachmentsJson, @quoteJson, @trustedAgentBot, @revision, @postId, @sharedImageJson)`,
+           (@orgId, @channel, @thread, @ts, @sender, @kind, @text, @body, @recipient, @eventTimeUs, @attachmentsJson, @quoteJson, @trustedAgentBot, @revision, @postId, @sharedImageJson, @messageRef, @authorClass, @audience)`,
         params: [
           {
             ...entry,
@@ -7402,6 +7534,9 @@ export class LocalStore {
             sharedImageJson: e.sharedImage ? JSON.stringify(e.sharedImage) : null,
             quoteJson: durableQuoteJson,
             trustedAgentBot: trustedAgentBot ? 1 : null,
+            messageRef: provenance?.ref ?? null,
+            authorClass: provenance?.authorClass ?? null,
+            audience: provenance?.audience ?? null,
             revision: this.transcriptRevision + 1
           } as unknown as SqlParams
         ]
@@ -7450,6 +7585,24 @@ export class LocalStore {
             )
             .run(orgId, e.channel, e.ts)
         : undefined
+    // A row a writer without provenance won (a history import ahead of the live event) is stamped once by the delivery that carries it; a row from before the columns existed never is.
+    if (inserted === 0 && provenance) {
+      await this.lockedDb
+        .prepare(
+          `UPDATE transcript SET messageRef = ?, authorClass = ?, audience = ?
+           WHERE orgId = ? AND channel = ? AND ts = ? AND kind = 'text' AND messageRef IS NULL
+             AND ${PAST_PROVENANCE_FLOOR_SQL}`
+        )
+        .run(provenance.ref, provenance.authorClass ?? null, provenance.audience ?? null, orgId, e.channel, e.ts)
+      // The audience can be resolved after the first write; it is added to the same message once and never changed.
+      if (provenance.audience)
+        await this.lockedDb
+          .prepare(
+            `UPDATE transcript SET audience = ?
+             WHERE orgId = ? AND channel = ? AND ts = ? AND kind = 'text' AND messageRef = ? AND audience IS NULL`
+          )
+          .run(provenance.audience, orgId, e.channel, e.ts, provenance.ref)
+    }
     // The same canonical post can be recorded first by a pre-upgrade write (no
     // postId column value) and re-observed by a copy that carries it. Upgrade in
     // place; an identity can be added but never changed or cleared.

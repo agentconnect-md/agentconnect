@@ -125,6 +125,8 @@ export const NormalizedPlatformMessageSchema = z.object({
   sender: z.object({
     id: z.string(),
     isBot: z.boolean(),
+    /** What the platform itself says posted the message: a person's account, or an app, bot or webhook; absent when it does not say. */
+    authoredBy: z.enum(['person', 'integration']).optional(),
     /** Provider-observed public display label. Presentation only; never an identity or auth input. */
     name: z.string().optional(),
     /** The cross-app id a synced platform matches this person to a console account by, where it differs per platform (Feishu/Lark's union_id). */
