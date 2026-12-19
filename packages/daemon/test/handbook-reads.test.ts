@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { HandbookMapOk, HandbookSearchLine, HandbookTopicOk } from '@agentconnect.md/protocol'
 import {
+  HANDBOOK_CORE_FILES,
   HANDBOOK_LINES_UNAVAILABLE,
   HANDBOOK_STANDING_BUDGET_MS,
   HANDBOOK_STANDING_CACHE_MS,
@@ -31,10 +32,9 @@ function source(over: Partial<HandbookStandingDeps> = {}) {
   let next = 0
   const logs: string[] = []
   const map = vi.fn(async (): Promise<HandbookMapOk> => mapOk(MAP))
-  const core = vi.fn(async (_agentId: string, file: string): Promise<string> => {
-    if (file === 'organization.md') return '# About\n\n- Builds release tooling (self, 2026-12-01)\n'
-    throw Object.assign(new Error('refused'), { code: 'SCOPE_DENIED' })
-  })
+  const core = vi.fn(async (_agentId: string, file: string): Promise<string> =>
+    file === 'organization.md' ? '# About\n\n- Builds release tooling (self, 2026-12-01)\n' : '# Channels\n'
+  )
   const deps: HandbookStandingDeps = {
     map,
     core,
@@ -151,25 +151,53 @@ describe('what a session start gets from the Handbook', () => {
     expect(h.map).toHaveBeenCalledTimes(3)
   })
 
-  it('adds a line for About and Channels where asked, and none for an entry the Control Plane refuses', async () => {
+  it('adds a line for About and Channels where asked', async () => {
     const h = source()
     expect(await h.source.standing(AGENT, 'members', true)).toEqual({
-      core: ['- About: Builds release tooling'],
+      core: ['- About: Builds release tooling', '- Channels: what each place is for, 0 places'],
       map: MAP
     })
     expect(h.core.mock.calls.map((call) => call[1])).toEqual(['organization.md', 'channels.md'])
-    // A refusal is an answer, not an outage.
     expect(h.logs).toEqual([])
-    const both = source({
-      map: vi.fn(async () => mapOk('')),
-      core: vi.fn(async (_agentId: string, file: string) =>
-        file === 'organization.md' ? '# About\n' : '# Channels\n\n## #general\n- Announcements (self, 2026-12-01)\n'
-      )
-    })
-    const standing = await both.source.standing(AGENT, 'members', true)
+    const empty = source({ map: vi.fn(async () => mapOk('')), core: vi.fn(async () => '# About\n') })
+    const standing = await empty.source.standing(AGENT, 'members', true)
     expect(standing?.map).toBe('')
     expect(standing?.core[0]).toBe('- About: what the organization does; nothing recorded yet')
-    expect(standing?.core[1]).toMatch(/^- Channels: what each place is for, \d+ places?$/)
+  })
+
+  it('adds no line for an entry the Control Plane refuses, and says so once until the reads are answered again', async () => {
+    const refusals: Record<string, string> = { 'channels.md': 'Channels is not among the entries this agent reads' }
+    const h = source({
+      core: vi.fn(async (_agentId: string, file: string) => {
+        const refusal = refusals[file]
+        if (refusal) throw Object.assign(new Error(refusal), { code: 'SCOPE_DENIED' })
+        return `# ${file}\n`
+      })
+    })
+    const next = async () => {
+      h.advance(HANDBOOK_STANDING_CACHE_MS + 1)
+      return (await h.source.standing(AGENT, 'members', true))?.core.length
+    }
+    const said =
+      `handbook: agent "${AGENT}" starts sessions without Channels: ` +
+      'the Control Plane refused the read (Channels is not among the entries this agent reads)'
+    expect(await next()).toBe(1)
+    expect(h.logs).toEqual([said])
+    // A refusal is an answer, so it is kept like one and the map still stands.
+    expect(await h.source.standing(AGENT, 'members', true)).toMatchObject({ map: MAP })
+    expect(h.core).toHaveBeenCalledTimes(2)
+    expect(await next()).toBe(1)
+    expect(h.logs).toEqual([said])
+    delete refusals['channels.md']
+    expect(await next()).toBe(2)
+    for (const file of HANDBOOK_CORE_FILES) refusals[file] = 'the organization has no record yet'
+    expect(await next()).toBe(0)
+    expect(await next()).toBe(0)
+    expect(h.logs).toEqual([
+      said,
+      `handbook: agent "${AGENT}" starts sessions without About and Channels: ` +
+        'the Control Plane refused the read (the organization has no record yet)'
+    ])
   })
 
   it('keeps the map when a core entry cannot be read, and says so once', async () => {

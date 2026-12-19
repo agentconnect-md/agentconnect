@@ -13986,8 +13986,10 @@ export class Daemon {
     const audience = isResearchCoordinate(thread)
       ? 'members'
       : handbookAudienceOf(await this.memoryLayers.audienceOf(place).catch(() => undefined))
-    // An agent whose shared layer carries the record keeps its lines there, as today.
-    return this.handbookStanding.standing(agentId, audience, !this.organizationRecordFor(agentId))
+    // An agent whose shared layer carries the record keeps its lines there; any other reads About and Channels over the record frame, which a Control Plane serving the Handbook opens to it.
+    const core =
+      !this.organizationRecordFor(agentId) && this.cpClient?.supportsServerFeature?.(KNOWLEDGE_RECORD_FEATURE) === true
+    return this.handbookStanding.standing(agentId, audience, core)
   }
 
   /** The audience a session's Handbook reads state (§5.1); undefined where it reads none: the switch off, or a pass that writes memory. */

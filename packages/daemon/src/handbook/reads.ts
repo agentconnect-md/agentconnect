@@ -44,7 +44,7 @@ export function handbookCoreLine(file: HandbookCoreFile, content: string): strin
 export interface HandbookStandingDeps {
   /** The rendered map for one agent, inside `budgetMs`; rejects when the Control Plane is out of reach or does not serve it. */
   map(req: HandbookMapReq, budgetMs: number): Promise<HandbookMapOk>
-  /** One core entry's text for an agent whose memory does not carry the record; rejects where the Control Plane refuses the read. */
+  /** One core entry's text for an agent whose memory does not carry the record; rejects with `SCOPE_DENIED` where the Control Plane refuses the read. */
   core(agentId: string, file: HandbookCoreFile): Promise<string>
   clock: Pick<Clock, 'now' | 'setTimeout' | 'clearTimeout'>
   log(message: string): void
@@ -52,15 +52,22 @@ export interface HandbookStandingDeps {
 
 type Settled<T> = { ok: true; value: T } | { ok: false; reason: string }
 
-/** The core entries' lines that could be read, and why one could not when that was an outage. */
+/** The core entries' lines that could be read, why one could not when that was an outage, and the entries the Control Plane refused. */
 interface CoreLines {
   lines: string[]
   reason?: string
+  refused: { label: string; why: string }[]
 }
 
 /** Whether a refusal is the Control Plane's answer rather than an outage: the entry is not this agent's to read. */
 function refused(err: unknown): boolean {
   return (err as { code?: unknown } | null)?.code === 'SCOPE_DENIED'
+}
+
+/** The Control Plane's own words for a refusal, as one short log line. */
+function refusalOf(err: unknown): string {
+  const said = err instanceof Error ? err.message.replace(/\s+/g, ' ').trim() : ''
+  return said ? said.slice(0, 160) : 'SCOPE_DENIED'
 }
 
 /** Why a read failed, as a log may say it: an error's code or name, never its message. */
@@ -74,6 +81,7 @@ export class HandbookStandingSource {
   private readonly cache = new Map<string, { at: number; standing: HandbookStanding | undefined }>()
   private readonly inflight = new Map<string, Promise<HandbookStanding | undefined>>()
   private readonly failing = new Set<string>()
+  private readonly refusedSaid = new Set<string>()
 
   constructor(private readonly deps: HandbookStandingDeps) {}
 
@@ -99,12 +107,15 @@ export class HandbookStandingSource {
     const [map, lines] = await Promise.all([
       this.within(this.deps.map({ agentId, audience }, HANDBOOK_STANDING_BUDGET_MS)),
       // The extension to every agent holds only among the organization's members (§5.1).
-      core && audience === 'members' ? this.coreLines(agentId) : Promise.resolve<CoreLines>({ lines: [] })
+      core && audience === 'members' ? this.coreLines(agentId) : Promise.resolve<CoreLines | undefined>(undefined)
     ])
+    const coreLines = lines?.lines ?? []
+    // An outage answers nothing, so it neither repeats a refusal nor clears one already said.
+    if (lines && (lines.refused.length || lines.reason === undefined)) this.sayRefused(agentId, lines.refused)
     // Only a members' conversation is given the map, whatever a Control Plane answers for another audience.
     const text = map.ok && audience === 'members' && !map.value.withheld ? map.value.text.trim() : ''
-    const standing = text || lines.lines.length ? { core: lines.lines, map: text } : undefined
-    const reason = map.ok ? lines.reason : map.reason
+    const standing = text || coreLines.length ? { core: coreLines, map: text } : undefined
+    const reason = map.ok ? lines?.reason : map.reason
     if (reason === undefined) {
       this.failing.delete(agentId)
       this.cache.delete(key)
@@ -118,23 +129,46 @@ export class HandbookStandingSource {
     return standing
   }
 
-  /** About's and Channels' lines; an entry the Control Plane refuses adds no line and is no failure. */
+  /** Says once per agent, until its core reads are all answered again, which entries the Control Plane refused it. */
+  private sayRefused(agentId: string, entries: CoreLines['refused']): void {
+    if (!entries.length) {
+      this.refusedSaid.delete(agentId)
+      return
+    }
+    if (this.refusedSaid.has(agentId)) return
+    this.refusedSaid.add(agentId)
+    const labels = entries.map((entry) => entry.label).join(' and ')
+    const why = [...new Set(entries.map((entry) => entry.why))].join('; ')
+    this.deps.log(
+      `handbook: agent "${agentId}" starts sessions without ${labels}: the Control Plane refused the read (${why})`
+    )
+  }
+
+  /** About's and Channels' lines; an entry the Control Plane refuses adds no line and is no outage, but is reported. */
   private async coreLines(agentId: string): Promise<CoreLines> {
     const read = await Promise.all(
-      HANDBOOK_CORE_FILES.map(async (file): Promise<{ line?: string; reason?: string }> => {
+      HANDBOOK_CORE_FILES.map(async (file): Promise<{ line?: string; reason?: string; refusal?: string }> => {
         const got = await this.within(
-          this.deps.core(agentId, file).catch((err: unknown) => {
-            if (refused(err)) return undefined
-            throw err
-          })
+          this.deps.core(agentId, file).then(
+            (content) => ({ content }),
+            (err: unknown) => {
+              if (refused(err)) return { refusal: refusalOf(err) }
+              throw err
+            }
+          )
         )
         if (!got.ok) return { reason: got.reason }
-        return got.value === undefined ? {} : { line: handbookCoreLine(file, got.value) }
+        return 'content' in got.value
+          ? { line: handbookCoreLine(file, got.value.content) }
+          : { refusal: got.value.refusal }
       })
     )
     const reason = read.find((entry) => entry.reason !== undefined)?.reason
     return {
       lines: read.flatMap((entry) => (entry.line !== undefined ? [entry.line] : [])),
+      refused: read.flatMap((entry, i) =>
+        entry.refusal !== undefined ? [{ label: CORE_LABELS[HANDBOOK_CORE_FILES[i]!], why: entry.refusal }] : []
+      ),
       ...(reason !== undefined ? { reason } : {})
     }
   }

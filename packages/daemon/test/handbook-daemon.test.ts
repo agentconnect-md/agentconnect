@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { HANDBOOK_FEATURE, type HandbookAudience } from '@agentconnect.md/protocol'
+import { HANDBOOK_FEATURE, KNOWLEDGE_RECORD_FEATURE, type HandbookAudience } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import { HANDBOOK_TOPIC_WITHHELD } from '../src/handbook/reads.js'
 import { LocalMemoryFs } from '../src/memory/fs.js'
@@ -47,6 +47,44 @@ const LINE = {
   status: 'active'
 }
 
+const RECORD: Record<string, { title: string; content: string }> = {
+  'organization.md': { title: 'About', content: '# About\n- Builds release tooling (#general, 2026-12-01)\n' },
+  'channels.md': {
+    title: 'Channels',
+    content: '# Channels\n- [slack] release: release trains and freezes (#release, 2026-12-01)\n'
+  },
+  'members.md': { title: 'People', content: '# People\n' }
+}
+
+/** What the stand-in Control Plane holds of the record: none until an assistant-mode agent first reads it, and the entries this agent's scope or their readers keep from it. */
+interface RecordStandIn {
+  missing?: boolean
+  unread?: string[]
+}
+
+/** The record read as the Control Plane answers it (`recordAgent` and `handleKnowledgeRecordRead` there), refusal for refusal. */
+function recordRead(cp: { assistant: () => boolean; advertised: () => string[]; record: RecordStandIn }) {
+  const denied = (message: string) => Object.assign(new Error(message), { code: 'SCOPE_DENIED' })
+  return async (req: { agentId: string; file: string }) => {
+    const entry = RECORD[req.file]!
+    if (!cp.advertised().includes(KNOWLEDGE_RECORD_FEATURE))
+      throw denied('daemon did not advertise the organization record')
+    if (!cp.assistant()) {
+      if (req.file === 'members.md')
+        throw denied('only an assistant-mode agent reads People and writes the organization record')
+      if (!cp.advertised().includes(HANDBOOK_FEATURE)) throw denied('daemon did not advertise the Handbook')
+      if (cp.record.missing) throw denied('the organization has no record yet')
+    }
+    if (cp.record.unread?.includes(req.file))
+      throw denied(
+        req.file === 'members.md'
+          ? 'People is not visible to this agent; an owner chooses which agents read it'
+          : `${entry.title} is not among the entries this agent reads`
+      )
+    return { content: entry.content }
+  }
+}
+
 function scaffold(options: { handbook?: boolean; assistantMode?: boolean } = {}): string {
   const root = mkdtempSync(join(tmpdir(), 'ac-handbook-d-'))
   writeFileSync(
@@ -83,8 +121,8 @@ function scaffold(options: { handbook?: boolean; assistantMode?: boolean } = {})
   return root
 }
 
-/** A daemon toward a Control Plane that advertises what `advertises` says, with every Handbook and knowledge call recorded. */
-async function boot(root: string, advertises: (feature: string) => boolean) {
+/** A daemon toward a Control Plane that advertises what `advertises` says and holds `record`, with every Handbook and knowledge call recorded. */
+async function boot(root: string, advertises: (feature: string) => boolean, record: RecordStandIn = {}) {
   const daemon = new Daemon({
     slackAppFactory: fakeSlackAppFactory(),
     root,
@@ -99,10 +137,13 @@ async function boot(root: string, advertises: (feature: string) => boolean) {
       req.audience === 'members' ? { status: 'not_found' } : { status: 'withheld' }
     ),
     knowledgeSearch: vi.fn(async () => ({ items: [DOCUMENT] })),
-    knowledgeRecordRead: vi.fn(async (req: { file: string }) => {
-      if (req.file !== 'organization.md') throw Object.assign(new Error('refused'), { code: 'SCOPE_DENIED' })
-      return { content: '# About\n\n- Builds release tooling (self, 2026-12-01)\n' }
-    })
+    knowledgeRecordRead: vi.fn(
+      recordRead({
+        assistant: () => d.agents.get('bot-a')?.assistantMode?.enabled === true,
+        advertised: () => d.registrationFeatures(),
+        record
+      })
+    )
   }
   const answers: Record<string | symbol, unknown> = { supportsServerFeature: advertises, ...calls }
   d.cpClient = new Proxy(answers, { get: (target, name) => (name in target ? target[name] : () => undefined) })
@@ -178,8 +219,11 @@ describe('with the switch on and a Control Plane that serves the Handbook', () =
     const { daemon, d, calls, standing, ctx, find } = await boot(scaffold({ handbook: true }), every)
     try {
       expect(d.registrationFeatures()).toContain(HANDBOOK_FEATURE)
-      // An agent outside assistant mode has no record in its memory, so About's line comes with the map; a refused Channels adds none.
-      expect(await standing()).toEqual({ core: ['- About: Builds release tooling'], map: MAP })
+      // An agent outside assistant mode has no record in its memory, so About's and Channels' lines come with the map.
+      expect(await standing()).toEqual({
+        core: ['- About: Builds release tooling', '- Channels: what each place is for, 1 place'],
+        map: MAP
+      })
       expect(calls.handbookMap).toHaveBeenCalledWith({ agentId: 'bot-a', audience: 'members' }, expect.any(Number))
       expect(calls.knowledgeRecordRead.mock.calls.map(([req]) => req)).toEqual([
         { agentId: 'bot-a', file: 'organization.md' },
@@ -206,6 +250,54 @@ describe('with the switch on and a Control Plane that serves the Handbook', () =
         limit: 5
       })
       expect(await find({ topic: 'nope' })).toMatchObject({ status: 'not_found' })
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('adds no line for an entry the Control Plane refuses the agent, and warns once', async () => {
+    const said = (warn: { mock: { calls: unknown[][] } }) =>
+      warn.mock.calls.map(([message]) => String(message)).filter((message) => message.startsWith('handbook:'))
+    const narrowed = await boot(scaffold({ handbook: true }), every, { unread: ['channels.md'] })
+    try {
+      const warn = vi.spyOn(narrowed.d.log, 'warn')
+      expect(await narrowed.standing()).toEqual({ core: ['- About: Builds release tooling'], map: MAP })
+      expect(await narrowed.standing()).toEqual({ core: ['- About: Builds release tooling'], map: MAP })
+      expect(said(warn)).toEqual([
+        'handbook: agent "bot-a" starts sessions without Channels: ' +
+          'the Control Plane refused the read (Channels is not among the entries this agent reads)'
+      ])
+    } finally {
+      await narrowed.daemon.stop()
+    }
+    // An organization no assistant-mode agent has read for has no record, and an ordinary agent's read creates none.
+    const none = await boot(scaffold({ handbook: true }), every, { missing: true })
+    try {
+      const warn = vi.spyOn(none.d.log, 'warn')
+      expect(await none.standing()).toEqual({ core: [], map: MAP })
+      expect(said(warn)).toEqual([
+        'handbook: agent "bot-a" starts sessions without About and Channels: ' +
+          'the Control Plane refused the read (the organization has no record yet)'
+      ])
+    } finally {
+      await none.daemon.stop()
+    }
+  })
+
+  it('sends no record read to a Control Plane that keeps no record, and never asks for People', async () => {
+    const { daemon, d, calls, standing } = await boot(
+      scaffold({ handbook: true }),
+      (feature) => feature !== KNOWLEDGE_RECORD_FEATURE
+    )
+    try {
+      const warn = vi.spyOn(d.log, 'warn')
+      expect(await standing()).toEqual({ core: [], map: MAP })
+      expect(calls.knowledgeRecordRead).not.toHaveBeenCalled()
+      expect(warn.mock.calls.filter(([message]) => String(message).startsWith('handbook:'))).toEqual([])
+      // The stand-in refuses what the Control Plane refuses an ordinary agent: People, whatever else it serves.
+      await expect(calls.knowledgeRecordRead({ agentId: 'bot-a', file: 'members.md' })).rejects.toMatchObject({
+        code: 'SCOPE_DENIED'
+      })
     } finally {
       await daemon.stop()
     }
