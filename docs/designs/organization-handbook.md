@@ -85,7 +85,7 @@ Five further gaps, found by reading the code:
 - Topic pages and the map are withheld in conversations with people from outside (§5.1).
 - Which turns may submit an observation, and which of them count as a person stating a fact
   (§6.3). This is stricter than the rules `suggestKnowledge` has today.
-- A fact promoted from an agent's memory leaves a pointer behind in that memory (§4.3).
+- A fact promoted from an agent's memory is linked from that memory, which keeps its copy (§4.3).
 - Every number in this document: witness counts, byte budgets, expiry periods.
 
 ## 4. How context is organized
@@ -110,7 +110,7 @@ flowchart TB
   S -- "a Dream mines it" --> O
   O -- "enough witnesses" --> T
   T -- "titles and counts" --> M
-  T -. "pointer" .-> S
+  T -. "link" .-> S
 ```
 
 | Store            | Scope                         | Unit                          | Lives in                      | Written by                                               | How a session gets it                               |
@@ -162,16 +162,20 @@ Handbook is reached only by promotion (§6).
 
 ### 4.3 Overlap
 
-- **After promotion, memory keeps a pointer.** When an observation that came from an agent's
-  memory becomes a fact, that agent's next Dream replaces the memory topic with a `reference`
-  entry naming the Handbook topic, recorded as a `moved` revision whose `into` names
-  `handbook:<topic>`. There is one copy of the text, and the agent's injected index still has a
-  line for it.
+- **After promotion, memory keeps its copy and gains a link.** When an observation that came
+  from an agent's memory becomes a fact, that agent's next Dream marks the memory topic with the
+  Handbook topic it now belongs to (`handbook:<topic>`). The text is not removed. The shared
+  layer is read in every conversation the agent has, and a topic page is not: it is withheld
+  where people from outside are present (§5.1) and from an agent narrowed to entries that do not
+  include it. Replacing the text with a pointer would take knowledge away from the agent in
+  exactly those places. What the link buys is consistency: when the fact is later corrected or
+  retired, the agent's next Dream is told and revises its own copy.
 - **The more specific statement wins.** An agent's memory may say "the organization does X; in
   this repository I do Y". Memory is read as the exception, as an agent-local skill already
   takes precedence over a managed one.
-- **A disagreement is a signal.** A Dream that finds its memory contradicting a Handbook fact
-  either states the exception in memory, or submits contradicting evidence (§6.5).
+- **A disagreement is a signal.** The Handbook pass of a Dream (§6.2) sees both the agent's
+  candidate and the fact. Where a person's message supports the candidate it submits
+  contradicting evidence (§6.5); otherwise the agent's memory stands as its own exception.
 
 ### 4.4 The shape of a fact
 
@@ -270,7 +274,7 @@ sequenceDiagram
   CP->>CP: count witnesses
   CP->>H: enough witnesses: add the fact line (new revision)
   CP-->>D: which of this agent's observations took effect
-  D->>Mem: next Dream: replace the memory topic with a pointer
+  D->>Mem: next Dream: link the memory topic to the Handbook topic
   T->>CP: a person states a fact (at once only in a members-only public channel)
   Note over H: people correct in conversation or in the console
 ```
@@ -312,13 +316,16 @@ agent's shared layer, adopted without review. Reading both in one session would 
 reach this agent's memory, and from there every conversation it has. They are kept apart:
 
 1. _The memory pass_ is the extraction session a Dream runs today. It rebuilds the shared layer
-   and drafts candidate observations. It may read the map and the topic pages, which any
-   session of this agent reads anyway. It is never given the pool.
+   and drafts candidate observations. From the Handbook it is given one thing: the outcome of
+   this agent's own earlier observations, for the link of §4.3. It is given no topic page and no
+   pool entry, because what it writes is read in every conversation the agent has, including
+   those where topic pages are withheld (§5.1).
 2. _The Handbook pass_ runs afterwards and only when there are candidates. It is a separate
    session with no memory write and no workspace bound to it. Its input is the candidates with
-   their cited messages and the pool entries the Control Plane serves this agent (§8); its only
-   output is the final `observations` list, in which a candidate that says what a pool entry
-   says becomes a `confirm`.
+   their cited messages, the topic pages this agent may read, and the pool entries the Control
+   Plane serves this agent (§8). Its only output is the final `observations` list: a candidate
+   that says what a pool entry or a fact says becomes a `confirm`, and one that says the
+   opposite of a fact becomes a `contradict`.
 
 **The daemon validates before anything leaves it,** with the rules a Dream candidate already
 passes and three more:
@@ -329,6 +336,10 @@ passes and three more:
 - the text is masked for secrets and within its byte limit (400 bytes here), and nothing is
   attributable to one person's private exchange;
 - nothing is about a person who opted out of the People entry.
+
+The first check fails closed: a message whose author or place the daemon cannot prove
+contributes no evidence. Whether the mined transcript lets the daemon prove them has not been
+checked (§14, question 8), and automatic promotion is not enabled until it has.
 
 Whether the cited message says what the sentence says remains the model's judgment. The daemon
 proves who posted it and where.
@@ -342,21 +353,24 @@ unreviewed entry was found by its author alone. Neither holds here: a fact reach
 with no review. So the rules are restated, with a second question beside the first: does this
 turn count as a person stating the fact?
 
-| Turn                                                                                                                   | May submit                      | Outcome                                  |
-| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------- |
-| A person's turn in a public channel confirmed to hold only the organization's members                                  | Yes                             | A person stated it: takes effect at once |
-| A person's turn in a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or an unconfirmed group | Yes, as that person's own share | Enters the pool as a private share       |
-| A scheduled run that reads as a person, not anchored to a conversation with people from outside                        | Yes                             | Enters the pool as a lead                |
-| A conversation with people from outside                                                                                | Never                           |                                          |
-| A run with no person behind it: a schedule that records none, a hook's run, a task's report round, another agent       | No                              |                                          |
-| A follow-up's check                                                                                                    | No                              |                                          |
+| Turn                                                                                                                   | May submit                      | Outcome                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------- |
+| A person's turn in a public channel confirmed to hold only the organization's members                                  | Yes                             | A person stated it: takes effect at once, with that person's message as its witness |
+| A person's turn in a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or an unconfirmed group | Yes, as that person's own share | Enters the pool as a private share                                                  |
+| A scheduled run that reads as a person, not anchored to a conversation with people from outside                        | Yes                             | Enters the pool as a lead                                                           |
+| A conversation with people from outside                                                                                | Never                           |                                                                                     |
+| A code host's session, whoever's comment started it                                                                    | No                              |                                                                                     |
+| A run with no person behind it: a schedule that records none, a hook's run, a task's report round, another agent       | No                              |                                                                                     |
+| A follow-up's check                                                                                                    | No                              |                                                                                     |
 
 Three things follow from the table.
 
 - **Immediate effect needs a live person and a shared audience.** Both are checked by the
   product: who started the turn, and that the place is a confirmed members-only public channel.
   This is the audience a write to the shared memory layer already requires, and here the other
-  members present can see what was said.
+  members present can see what was said. The daemon attaches the person's message that started
+  the turn as the statement's witness and checks it as §6.2 checks any other. What the sentence
+  says is still the model's, written on one person's message (§11).
 - **A private share is an exception to §4.2, and a bounded one.** The explicit action is the
   person's own turn; as today, the product checks who started the turn and not what they asked
   for, so the model can call the tool unasked. What limits the damage is the outcome. The
@@ -367,6 +381,9 @@ Three things follow from the table.
 - **A scheduled run leaves a lead, never a statement.** Nobody is present on that turn, so its
   sentence counts for nothing by itself. It sits in the pool, served to its own agent's Dream
   alone, where witnesses can confirm it.
+- **A code host's session is never a place to state a fact,** even when a member's comment
+  started it. The platform confirms no audience there, and the text an agent reads in it may be
+  an outside contributor's.
 
 A refused call says why, and the agent may keep the note in the conversation's own memory
 layer, as today.
@@ -437,7 +454,10 @@ pasted that carries an instruction; §11 states this as an accepted risk.
   alone use (organization-knowledge.md §15.2); a Dream cannot dispute or change a line there.
 - **In the console.** An owner edits or removes a line, or restores an earlier revision of a
   page. A person's edit is never overwritten by automation: a contradicting witness marks the
-  line disputed, and no amount of evidence retires it.
+  line disputed, and no amount of evidence retires it. A corrected sentence that a person states
+  in a members-only public channel still takes effect at once, as a new line beside it. The
+  page then holds both, the person's line marked disputed, until a person removes one; Recent
+  changes shows the pair.
 - **Staleness.** A fact with no confirmation and no read in 180 days leaves the map's counts
   and is shown as stale. It is removed only by contradiction or by a person.
 
@@ -480,7 +500,9 @@ handbook_observation              the pool (new)
 
 handbook_evidence                 (new)
   target (observation or fact), kind observed | confirmed | contradicted
-  class         stated | witness | private-share
+  class         stated | witness | private-share | imported
+                imported: from a document a person wrote or accepted (§7.1); the Control
+                Plane holds that revision and its author and checks this one itself
   agentId, sessionId, messageRef, at
   conversation  taken from the Control Plane's own session row, not from the daemon
 
@@ -556,11 +578,13 @@ What the import pass leaves alone:
   readers.
 - **An archived document.**
 
-Once a document has been imported it is left out of agents' search results, so the same
-statement is not found twice, and it stays in the console under Documents, where each fact's
-source chip opens it. An agent that reads chosen entries only (organization-knowledge.md §17)
-keeps finding the documents chosen for it, imported or not, and gets no topic page added to its
-list: its scope only ever narrows by itself.
+Once a document has been imported it is left out of a search whose reader can read the topic
+pages, so the same statement is not found twice. It stays findable wherever the reader cannot:
+in a conversation with people from outside (§5.1), and for an agent narrowed to chosen entries
+(organization-knowledge.md §17), which keeps finding the documents chosen for it and gets no
+topic page added to its list. An import never takes a document away from a reader who has
+nothing in its place. In the console it stays under Documents, where each fact's source chip
+opens it.
 
 If nobody starts the import, nothing breaks: the documents stay searchable as they are today.
 The import prompt is model-facing text and falls under §12.
@@ -675,6 +699,11 @@ against the live console with real data, and that check comes before any of it i
   Memory tab.
 - **Protocol:** the suggestion frames and the organization halves of the Dream output schema.
 
+- **The scheduled keeper.** organization-knowledge.md §16 lets an agent keep knowledge current
+  from what it reads on a schedule, published under the per-agent switch. Here a scheduled run
+  leaves a lead that only people's messages in a public channel can confirm (§6.3), so that use
+  is removed, not continued.
+
 **A consequence to decide.** Managed skills can be created only by accepting a Dream
 suggestion; there is no other route. Removing Dream organization skill proposals therefore
 leaves existing managed skills usable and archivable, with no way to make a new one. Git-backed
@@ -700,7 +729,7 @@ phase 3 removes anything.
   decision. What remains is the witness rule, the per-line source, the disputed marker, the
   daily limit, the organization switch, and one-step undo.
 - **Injection through shared text.** A topic page reaches every agent, and a Handbook pass
-  reads other agents' witnessed observations. A fact that automation added always rests on at
+  reads other agents' witnessed observations. A fact promoted under §6.4 always rests on at
   least one message a person posted in a members-only public channel, and the Handbook pass has
   no memory write and outputs only observations that the daemon validates. But a member can
   post or paste text that carries an instruction, and a model decides what that message says.
@@ -717,10 +746,19 @@ phase 3 removes anything.
   to no Dream but its own agent's, and never becomes a fact without a witness. Until it expires
   it rests in the Control Plane. Today the same call puts the text before an owner in
   Suggestions.
-- **Agents that face outsiders get no topic facts.** Topic pages and the map are withheld
-  wherever people from outside are present (§5.1), so a support agent answers from documents and
-  its own memory, as it does today. Letting an owner mark a page as fit for those conversations
-  is open (§14).
+- **A statement at once is the model's sentence.** On a person's turn in a members-only public
+  channel the product checks who started the turn and where, not what was asked. The model can
+  write a sentence the person did not state, and it takes effect for every agent on that one
+  message. A Dream needs two witnesses for the same result. What remains is that the turn is
+  visible to the channel, the change is listed under Recent changes with an undo, and the daily
+  limit.
+- **Agents that face outsiders cannot read topic pages there.** The map and the pages are
+  withheld wherever people from outside are present (§5.1), so in those conversations an agent
+  answers from documents and its own memory. This limits direct access only. An agent that read
+  a topic fact in an internal conversation can write it to its shared layer on that turn, as it
+  can write anything it reads, and the shared layer is read everywhere. A Dream's memory pass is
+  given no topic page (§6.2), so it does not add to this. Letting an owner mark a page as fit for
+  those conversations is open (§14).
 - **Agents that do not dream contribute nothing.** A Dream needs managed memory. An organization
   whose agents all use runtime-native memory or an external plugin gets Handbook facts only from
   people and from assistant-mode research.
@@ -759,7 +797,9 @@ cut-off, the reader picker and the phone layout.
    Channels for every agent. The `topic` kind is added one release before any row carries it
    (§7). Nothing is removed yet. This phase amends organization-knowledge.md §3 invariant 5 and
    §15.4, which say no agent but an assistant-mode one gets standing context from knowledge.
-2. **Write side.** Observations, evidence and the witness rule; the two Dream passes behind the
+2. **Write side.** Not started until open question 8 is answered: if the daemon cannot prove a
+   cited message's author and place, §6.4 cannot be built as written. Then observations,
+   evidence and the witness rule; the two Dream passes behind the
    evaluation gate; `suggestKnowledge` submits observations; the document import (§7.1, step 2);
    the notice to existing organizations (§6.4). This phase amends what the Control Plane is
    said to store, in architecture.md and CLAUDE.md, organization-knowledge.md §3 invariants 1
@@ -768,7 +808,8 @@ cut-off, the reader picker and the phone layout.
 3. **Removal.** Suggestions, the Library table and the creation of ordinary entries, Dream
    organization skills, the per-agent switch, and the frames after their deprecation window.
    Not before the question of §10 about multi-step knowledge is answered.
-4. **Memory pointers** (§4.3) and **use-driven staleness** (§6.5).
+4. **Memory links** (§4.3) and **use-driven staleness** (§6.5). Memory keeps its copy, and an
+   imported document stays findable, wherever the reader cannot read the topic page (§7.1).
 5. **Tidy pass** (§6.6), if duplicates prove to be a problem.
 
 ## 14. Open questions
@@ -789,8 +830,9 @@ cut-off, the reader picker and the phone layout.
 7. Does trigram matching work for text without word boundaries on the deployments' PostgreSQL
    locale (§5.3)?
 8. Can a Dream cite a message, and can the daemon prove its author and place from the
-   transcript it mined (§6.2)? The witness rule depends on it and it has not been checked
-   against the transcript store.
+   transcript it mined (§6.2)? The witness rule depends on it, it has not been checked against
+   the transcript store, and it is answered before phase 2 starts. Until then such a message
+   counts for nothing.
 9. Should an existing organization start with Handbook learning off until an owner turns it on,
    instead of on with a notice (§6.4)?
 10. Should an owner be able to mark a topic page as fit for conversations with people from
