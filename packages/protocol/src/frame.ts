@@ -366,7 +366,13 @@ import {
   HandbookTopicReq,
   HandbookTopicOk,
   HandbookSearchReq,
-  HandbookSearchOk
+  HandbookSearchOk,
+  HandbookObserveReq,
+  HandbookObserveOk,
+  HandbookPoolReq,
+  HandbookPoolOk,
+  HandbookOutcomesReq,
+  HandbookOutcomesOk
 } from './frames/handbook.js'
 import {
   Heartbeat,
@@ -878,6 +884,13 @@ export const FRAME_SCHEMAS = {
   'handbook/topic/ok': HandbookTopicOk,
   'handbook/search': HandbookSearchReq,
   'handbook/search/ok': HandbookSearchOk,
+  // The Handbook's writes, pool and outcomes (organization-handbook.md §8), behind HANDBOOK_WRITE_FEATURE.
+  'handbook/observe': HandbookObserveReq,
+  'handbook/observe/ok': HandbookObserveOk,
+  'handbook/pool': HandbookPoolReq,
+  'handbook/pool/ok': HandbookPoolOk,
+  'handbook/outcomes': HandbookOutcomesReq,
+  'handbook/outcomes/ok': HandbookOutcomesOk,
   // ── fleet / config ──
   'config/push': ConfigPush,
   'daemon/bootstrap/result': DaemonBootstrapResult,
@@ -1313,6 +1326,12 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('handbook/topic/ok', FRAME_SCHEMAS['handbook/topic/ok']),
   frame('handbook/search', FRAME_SCHEMAS['handbook/search']),
   frame('handbook/search/ok', FRAME_SCHEMAS['handbook/search/ok']),
+  frame('handbook/observe', FRAME_SCHEMAS['handbook/observe']),
+  frame('handbook/observe/ok', FRAME_SCHEMAS['handbook/observe/ok']),
+  frame('handbook/pool', FRAME_SCHEMAS['handbook/pool']),
+  frame('handbook/pool/ok', FRAME_SCHEMAS['handbook/pool/ok']),
+  frame('handbook/outcomes', FRAME_SCHEMAS['handbook/outcomes']),
+  frame('handbook/outcomes/ok', FRAME_SCHEMAS['handbook/outcomes/ok']),
   frame('config/push', FRAME_SCHEMAS['config/push']),
   frame('daemon/bootstrap/result', FRAME_SCHEMAS['daemon/bootstrap/result']),
   frame('daemon/lifecycle/progress', FRAME_SCHEMAS['daemon/lifecycle/progress']),
