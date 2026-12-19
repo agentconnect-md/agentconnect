@@ -33,7 +33,7 @@ import {
   type MessageAudience,
   type MessageProvenance
 } from '../src/messages/provenance.js'
-import { WitnessVerifier, type CitedSession } from '../src/messages/witness-verifier.js'
+import { WitnessVerifier, type CitedSession, type PlaceStandingNow } from '../src/messages/witness-verifier.js'
 import { ingestInboundTranscript } from '../src/session/turn/transcript-ingest.js'
 import { LocalStore, SCHEMA_VERSION, type TranscriptEntry } from '../src/store/local-store.js'
 import { openTestStore, tempStorePath, usingPostgresStore } from './store-support.js'
@@ -648,7 +648,7 @@ describe('witness verifier', () => {
       transcriptChannel: (session) => session.channel,
       message: async (s, ref) => await store.transcriptMessageByRef(s, ref),
       conversation: (platform) => ['slack', 'telegram', 'webchat'].includes(platform),
-      external: async (_agentId, session) => external.includes(session.channel),
+      placeNow: async (_agentId, session) => (external.includes(session.channel) ? 'external' : 'internal'),
       agent: (id) => agents.includes(id)
     })
   const stamped = (
@@ -803,7 +803,7 @@ describe('witness verifier', () => {
         throw new Error('store unavailable')
       },
       conversation: () => true,
-      external: async () => false,
+      placeNow: async () => 'internal',
       agent: () => false
     })
     const ref = messageReference({ platform: 'slack', channel: CHANNEL, messageId: '10.1' })
@@ -836,23 +836,53 @@ describe('witness verifier', () => {
     await store.close()
   })
 
-  it('refuses when the check for outside sharing fails', async () => {
+  it('refuses when the place’s audience cannot be confirmed now: a lookup that throws, cannot say, or never answers', async () => {
     const store = await openTestStore()
     const witness = stamped(CHANNEL, '10.1', 'person', 'members')
+    const share = stamped('D0DM', '10.2', 'person', 'private')
+    const agent = stamped(CHANNEL, '10.3', 'agent', 'members')
     await store.appendTranscript(row('10.1', 'U0PERSON', witness))
-    const verifier = new WitnessVerifier({
-      session: async () => sessions[SESSION],
-      transcriptChannel: (session) => session.channel,
-      message: async (s, ref) => await store.transcriptMessageByRef(s, ref),
-      conversation: () => true,
-      external: async () => {
-        throw new Error('place state unavailable')
+    await store.appendTranscript(row('10.2', 'U0PERSON', share, { channel: 'D0DM', thread: 'D0DM' }))
+    await store.appendTranscript(row('10.3', 'B0AGENT', agent))
+    let asked = 0
+    const failing: Record<string, () => Promise<PlaceStandingNow>> = {
+      throws: async () => {
+        throw new Error('platform lookup failed')
       },
-      agent: () => false
-    })
-    expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref: witness.ref })).toMatchObject({
-      witness: false
-    })
+      unknown: async () => 'unknown',
+      hangs: async () => await new Promise<PlaceStandingNow>(() => {})
+    }
+    for (const placeNow of Object.values(failing)) {
+      const verifier = new WitnessVerifier({
+        session: async (_agentId, sessionId) => sessions[sessionId],
+        transcriptChannel: (session) => session.channel,
+        message: async (s, ref) => await store.transcriptMessageByRef(s, ref),
+        conversation: () => true,
+        placeNow: async () => {
+          asked += 1
+          return await placeNow()
+        },
+        placeNowTimeoutMs: 20,
+        agent: () => false
+      })
+      expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref: witness.ref })).toEqual({
+        witness: false,
+        refusal: 'audience-unconfirmed',
+        sessionId: SESSION,
+        reference: witness.ref,
+        authorClass: 'person',
+        audience: 'members'
+      })
+      // A private share rests on the same check, so it is refused the same way.
+      const dm = await verifier.verify({ agentId: AGENT, sessionId: 'session-dm', ref: share.ref })
+      expect(dm).toMatchObject({ witness: false, refusal: 'audience-unconfirmed', audience: 'private' })
+      expect(dm.supports).toBeUndefined()
+      // A message that supports nothing on its own record is refused before anything is asked.
+      expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref: agent.ref })).toMatchObject({
+        refusal: 'author'
+      })
+    }
+    expect(asked).toBe(6)
     await store.close()
   })
 
