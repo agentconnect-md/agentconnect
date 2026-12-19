@@ -91,6 +91,15 @@ type Sent =
 const asker = (stub: InMemoryDaemonStub) => (type: Sent, payload: object) =>
   settle(stub, stub.inject(type, payload, { orgId: DEFAULT_ORG_ID }))
 
+/** The outcome feed, asked again until a change shows: it lists one once no transaction still open in the cluster can precede it. */
+async function feedOf(ask: ReturnType<typeof asker>, payload: object) {
+  for (let attempt = 0; ; attempt++) {
+    const reply = await ask('handbook/outcomes', payload)
+    if ((reply.payload as OutcomesOk).items.length > 0 || attempt >= 1000) return reply
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
 const tuesday = (over: object = {}) => ({
   kind: 'observe',
   key: 'a',
@@ -165,7 +174,7 @@ describe('the Handbook write side over the daemon connection', () => {
     })
     const [pending] = (first.payload as ObserveOk).items
     expect(pending).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 1 })
-    const start = (await ask('handbook/outcomes', { agentId: a })).payload as OutcomesOk
+    const start = (await feedOf(ask, { agentId: a })).payload as OutcomesOk
     expect(start.items).toEqual([
       { observationId: pending!.observationId, factId: null, topic: 'releases', status: 'pending' }
     ])
@@ -186,7 +195,7 @@ describe('the Handbook write side over the daemon connection', () => {
     expect(promoted).toMatchObject({ outcome: 'effective', observationId: pending!.observationId })
     expect(((await ask('handbook/pool', { agentId: b })).payload as PoolOk).observations).toEqual([])
 
-    const after = await ask('handbook/outcomes', { agentId: a, cursor: start.cursor })
+    const after = await feedOf(ask, { agentId: a, cursor: start.cursor })
     expect(after.type).toBe('handbook/outcomes/ok')
     expect(after.payload).toEqual({
       items: [
@@ -344,10 +353,9 @@ describe('a rolling pair of replicas', () => {
     expect(stray.payload).toMatchObject({ code: 'INTERNAL', retryable: true })
 
     // A fact the older replica changes with a plain update still moves the writer's outcomes.
-    const feed = (await asker(onNewer.stub)('handbook/outcomes', { agentId: writer })).payload as OutcomesOk
+    const feed = (await feedOf(asker(onNewer.stub), { agentId: writer })).payload as OutcomesOk
     await prisma.$executeRaw`UPDATE "handbook_fact" SET "status" = 'stale' WHERE "id" = ${item!.factId}::uuid`
-    const moved = (await asker(onNewer.stub)('handbook/outcomes', { agentId: writer, cursor: feed.cursor }))
-      .payload as OutcomesOk
+    const moved = (await feedOf(asker(onNewer.stub), { agentId: writer, cursor: feed.cursor })).payload as OutcomesOk
     expect(moved.items).toEqual([
       { observationId: item!.observationId, factId: item!.factId, topic: 'releases', status: 'effective' }
     ])

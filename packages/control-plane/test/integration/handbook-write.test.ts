@@ -113,8 +113,14 @@ const facts = async () => {
   const page = await topic()
   return page ? pages.listFacts(DEF_ORG, page.id, page.currentRevision) : []
 }
-const outcomes = async (agentId: string, over: Item = {}) =>
-  (await writes.outcomes(DEF_ORG, agentId, HandbookOutcomesReq.parse({ agentId, ...over })))!
+/** The feed lists a change once no transaction still open in the cluster can precede it, so a busy run is asked again until `atLeast` items show. */
+async function outcomes(agentId: string, over: Item = {}, atLeast = 0) {
+  for (let attempt = 0; ; attempt++) {
+    const reply = (await writes.outcomes(DEF_ORG, agentId, HandbookOutcomesReq.parse({ agentId, ...over })))!
+    if (reply.items.length >= atLeast || attempt >= 1000) return reply
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
 const served = async (agentId: string, over: Item = {}) =>
   (
     await writes.served(
@@ -721,7 +727,7 @@ describe('the limits (§6.4)', () => {
     )
     expect(await pool.reconsiderDue(NOW)).toEqual({ considered: 1, promoted: 1 })
     expect((await facts()).map((fact) => fact.text)).toContain(TUESDAY)
-    expect((await outcomes(a)).items).toEqual([
+    expect((await outcomes(a, {}, 1)).items).toEqual([
       { observationId: held.observationId, factId: expect.any(String), topic: 'releases', status: 'effective' }
     ])
   })
@@ -742,7 +748,7 @@ describe('the limits (§6.4)', () => {
       topicDescription: null
     })
     expect(await prisma.handbookEvidence.count()).toBe(0)
-    expect((await outcomes(a)).items).toEqual([
+    expect((await outcomes(a, {}, 1)).items).toEqual([
       { observationId: id, factId: null, topic: 'releases', status: 'expired' }
     ])
     // The same sentence can be observed again as a new observation.
@@ -973,7 +979,7 @@ describe('state read under the topic\u2019s lock (review of the pool)', () => {
       source: ''
     })
     expect(await prisma.handbookEvidence.count()).toBe(1)
-    expect((await outcomes(a)).items).toEqual([
+    expect((await outcomes(a, {}, 1)).items).toEqual([
       { observationId: stale, factId: null, topic: 'releases', status: 'expired' }
     ])
     // The sweep finds nothing left to do, and the fresh observation is still served.
@@ -1014,7 +1020,7 @@ describe('outcomes (§8)', () => {
     const c = await agent()
     const first = await observe(a, [tuesday([witness(await session(a))])])
     const observationId = first.items[0]!.observationId!
-    const start = await outcomes(a)
+    const start = await outcomes(a, {}, 1)
     expect(start.items).toEqual([{ observationId, factId: null, topic: 'releases', status: 'pending' }])
     expect(start.more).toBe(false)
     // Nothing new: the same cursor comes back.
@@ -1026,12 +1032,12 @@ describe('outcomes (§8)', () => {
     ])
     const factId = promoted.items[0]!.factId!
     await observe(c, [{ kind: 'contradict', key: 'x', factId, evidence: [witness(await session(c))] }])
-    expect((await outcomes(a, { cursor: start.cursor })).items).toEqual([
+    expect((await outcomes(a, { cursor: start.cursor }, 1)).items).toEqual([
       { observationId, factId, topic: 'releases', status: 'disputed' }
     ])
     await observe(b, [{ kind: 'contradict', key: 'y', factId, evidence: [witness(await session(b))] }])
 
-    const back = await outcomes(a, { cursor: start.cursor })
+    const back = await outcomes(a, { cursor: start.cursor }, 1)
     expect(back.items).toEqual([{ observationId, factId, topic: 'releases', status: 'retired' }])
     // A retry with the cursor it held returns the same items, and never a sentence.
     expect(await outcomes(a, { cursor: start.cursor })).toEqual(back)
@@ -1046,6 +1052,7 @@ describe('outcomes (§8)', () => {
     const replies = []
     for (const text of [TUESDAY, WEDNESDAY, THURSDAY]) replies.push(await state(a, text))
     const ids = replies.map((reply) => reply.observationId!)
+    await outcomes(a, {}, 3)
     const one = await outcomes(a, { limit: 2 })
     expect(one.items.map((item) => [item.observationId, item.status])).toEqual([
       [ids[0], 'effective'],
@@ -1068,7 +1075,7 @@ describe('outcomes (§8)', () => {
       { source: 'manual', createdByUserId: DEFAULT_OWNER_ID },
       NOW
     )
-    expect((await outcomes(a, { cursor: two.cursor })).items).toEqual([
+    expect((await outcomes(a, { cursor: two.cursor }, 1)).items).toEqual([
       { observationId: ids[0], factId: replies[0]!.factId, topic: 'releases', status: 'retired' }
     ])
     expect(
