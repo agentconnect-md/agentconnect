@@ -7,6 +7,7 @@ import {
 } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
+import { StringDecoder } from 'node:string_decoder'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { McpBindingTable } from './binding-table.js'
 import {
@@ -238,8 +239,264 @@ function filterToolsList(
   })
 }
 
+// Legacy HTTP+SSE upstreams answer a POST on the SSE endpoint with one of these; the relay then terminates the SSE session itself.
+const LEGACY_FALLBACK_STATUSES = new Set([400, 404, 405, 406, 415])
+const LEGACY_SSE_TIMEOUT_MS = 30_000
+
+interface SseEvent {
+  event: string
+  data: string
+}
+
+function takeSseEvents(buffer: string): { events: SseEvent[]; rest: string } {
+  const events: SseEvent[] = []
+  let rest = buffer
+  for (;;) {
+    const match = /\r\n\r\n|\n\n|\r\r/.exec(rest)
+    if (!match) break
+    const raw = rest.slice(0, match.index)
+    rest = rest.slice(match.index + match[0].length)
+    let event = 'message'
+    const data: string[] = []
+    for (const line of raw.split(/\r\n|\n|\r/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
+    }
+    if (data.length > 0) events.push({ event, data: data.join('\n') })
+  }
+  return { events, rest }
+}
+
+function dropHeaders(headers: OutgoingHttpHeaders, names: readonly string[]): void {
+  for (const key of Object.keys(headers)) {
+    if (names.includes(key.toLowerCase())) delete headers[key]
+  }
+}
+
+function resolveLegacyEndpoint(
+  raw: string,
+  base: URL,
+  allowlist: Set<string>
+): { url: URL; allowPrivate: boolean } | null {
+  let url: URL
+  try {
+    url = new URL(raw, base)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (url.username || url.password) return null
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  const allowPrivate = allowlist.has(host.toLowerCase())
+  if (!allowPrivate && isIP(host) && isBlockedIp(host)) return null
+  return { url, allowPrivate }
+}
+
+/** Terminate a legacy HTTP+SSE upstream session for one POST and answer it as a Streamable HTTP JSON response. */
+async function serveLegacySse(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  up: { upstreamUrl: string; headers: Array<{ name: string; value: string }> },
+  target: URL,
+  body: Buffer | undefined,
+  policy: ToolDecisions | undefined,
+  listIds: ReadonlySet<string>,
+  allowlist: Set<string>,
+  resourceId: string,
+  legacy: Set<string>
+): Promise<boolean> {
+  if (!body || body.length === 0) return false
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body.toString('utf8'))
+  } catch {
+    return false
+  }
+  const messages = Array.isArray(parsed) ? parsed : [parsed]
+  if (messages.length === 0 || !messages.every((m) => typeof m === 'object' && m !== null && !Array.isArray(m))) {
+    return false
+  }
+  const expectedIds = new Set<string>()
+  for (const message of messages as Array<Record<string, unknown>>) {
+    if ('id' in message && message.id !== undefined) expectedIds.add(JSON.stringify(message.id))
+  }
+
+  const targetHost = target.hostname.replace(/^\[|\]$/g, '')
+  const allowPrivate = allowlist.has(targetHost.toLowerCase())
+  const getHeaders = forwardRequestHeaders(req.headers, up.headers, target.host, policy !== undefined)
+  dropHeaders(getHeaders, ['content-type', 'content-length', 'accept-encoding'])
+  getHeaders.accept = 'text/event-stream'
+  getHeaders['cache-control'] = 'no-cache'
+
+  let streamRes: IncomingMessage | null = null
+  let getReq: ReturnType<typeof httpRequest> | null = null
+  let endpointTimer: ReturnType<typeof setTimeout> | null = null
+  let waitTimer: ReturnType<typeof setTimeout> | null = null
+  let settledEndpoint = false
+  let closedOnce = false
+  let resolveEndpoint!: (value: string | null) => void
+  const endpointPromise = new Promise<string | null>((resolve) => {
+    resolveEndpoint = resolve
+  })
+  const responses: Array<Record<string, unknown>> = []
+  const seen = new Set<string>()
+  let waitResolve: ((value: Array<Record<string, unknown>> | null) => void) | null = null
+  const finishWait = (ok: boolean) => {
+    if (!waitResolve) return
+    const resolve = waitResolve
+    waitResolve = null
+    if (waitTimer) clearTimeout(waitTimer)
+    resolve(ok ? responses : null)
+  }
+  const close = () => {
+    if (endpointTimer) clearTimeout(endpointTimer)
+    if (waitTimer) clearTimeout(waitTimer)
+    if (streamRes && !streamRes.destroyed) streamRes.destroy()
+    if (getReq && !getReq.destroyed) getReq.destroy()
+  }
+  const failEndpoint = () => {
+    if (settledEndpoint) {
+      finishWait(false)
+      return
+    }
+    settledEndpoint = true
+    if (endpointTimer) clearTimeout(endpointTimer)
+    resolveEndpoint(null)
+  }
+  const dispatchMessage = (raw: unknown) => {
+    const list = Array.isArray(raw) ? raw : [raw]
+    for (const item of list) {
+      if (typeof item !== 'object' || item === null) continue
+      const record = item as Record<string, unknown>
+      const key = 'id' in record && record.id !== undefined ? JSON.stringify(record.id) : undefined
+      if (key === undefined || !expectedIds.has(key) || seen.has(key)) continue
+      seen.add(key)
+      responses.push(record)
+      if (seen.size === expectedIds.size) finishWait(true)
+    }
+  }
+  const decoder = new StringDecoder('utf8')
+  let buffer = ''
+  const consume = (chunk: string) => {
+    buffer += chunk
+    const { events, rest } = takeSseEvents(buffer)
+    buffer = rest
+    for (const event of events) {
+      if (event.event === 'endpoint') {
+        if (settledEndpoint) continue
+        settledEndpoint = true
+        if (endpointTimer) clearTimeout(endpointTimer)
+        resolveEndpoint(event.data)
+      } else if (event.event === 'message') {
+        try {
+          dispatchMessage(JSON.parse(event.data))
+        } catch {}
+      }
+    }
+  }
+
+  endpointTimer = setTimeout(() => failEndpoint(), LEGACY_SSE_TIMEOUT_MS)
+  const getFn = target.protocol === 'https:' ? httpsRequest : httpRequest
+  getReq = getFn(
+    target,
+    {
+      method: 'GET',
+      headers: getHeaders,
+      lookup: makeGuardedLookup(allowPrivate),
+      ...(target.protocol === 'https:' ? { servername: target.hostname } : {})
+    },
+    (res) => {
+      streamRes = res
+      const type = String(res.headers['content-type'] ?? '').toLowerCase()
+      if (res.statusCode !== 200 || !type.includes('text/event-stream')) {
+        res.resume()
+        failEndpoint()
+        return
+      }
+      res.on('data', (chunk: Buffer) => consume(decoder.write(chunk)))
+      const onClosed = () => {
+        if (closedOnce) return
+        closedOnce = true
+        consume(decoder.end())
+        failEndpoint()
+      }
+      res.on('end', onClosed)
+      res.on('error', onClosed)
+    }
+  )
+  getReq.on('error', () => failEndpoint())
+  getReq.end()
+
+  const endpointRaw = await endpointPromise
+  if (!endpointRaw) {
+    close()
+    return false
+  }
+  const endpoint = resolveLegacyEndpoint(endpointRaw.trim(), target, allowlist)
+  if (!endpoint) {
+    close()
+    return false
+  }
+
+  const postHeaders = forwardRequestHeaders(req.headers, up.headers, endpoint.url.host, policy !== undefined)
+  dropHeaders(postHeaders, ['content-type', 'content-length', 'accept-encoding'])
+  postHeaders['content-type'] = 'application/json'
+  postHeaders['content-length'] = String(body.length)
+  postHeaders.accept = 'application/json, text/event-stream'
+  const postFn = endpoint.url.protocol === 'https:' ? httpsRequest : httpRequest
+  const postStatus = await new Promise<number | null>((resolve) => {
+    const postReq = postFn(
+      endpoint.url,
+      {
+        method: 'POST',
+        headers: postHeaders,
+        lookup: makeGuardedLookup(endpoint.allowPrivate),
+        ...(endpoint.url.protocol === 'https:' ? { servername: endpoint.url.hostname } : {})
+      },
+      (res) => {
+        res.resume()
+        resolve(res.statusCode ?? null)
+      }
+    )
+    postReq.on('error', () => resolve(null))
+    postReq.write(body)
+    postReq.end()
+  })
+  if (postStatus === null || postStatus < 200 || postStatus >= 300) {
+    close()
+    return false
+  }
+
+  if (expectedIds.size === 0) {
+    close()
+    legacy.add(resourceId)
+    reply.code(202).send()
+    return true
+  }
+  const collected = await new Promise<Array<Record<string, unknown>> | null>((resolve) => {
+    if (seen.size === expectedIds.size) {
+      resolve(responses)
+      return
+    }
+    waitResolve = resolve
+    waitTimer = setTimeout(() => finishWait(false), LEGACY_SSE_TIMEOUT_MS)
+  })
+  close()
+  if (collected === null) return false
+  legacy.add(resourceId)
+  let payload: unknown = Array.isArray(parsed) ? collected : collected[0]
+  if (policy && listIds.size > 0) {
+    payload = Array.isArray(payload)
+      ? payload.map((message) => filterMessage(message, policy, listIds))
+      : filterMessage(payload, policy, listIds)
+  }
+  reply.code(200).header('content-type', 'application/json').send(JSON.stringify(payload))
+  return true
+}
+
 /** The relay's MCP reverse proxy (centralized-tool-management.md §5): grant → SSRF-guarded upstream, bytes through, MCP parsed only for restricted grants. */
 function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
+  const legacyProviders = new Set<string>()
   void app.register(async (scope) => {
     // Forward the request body raw for ANY content-type — drop the inherited parsers
     // (esp. the default application/json one) so nothing is parsed; we proxy bytes, not MCP.
@@ -314,6 +571,25 @@ function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
         }
         const requestFn = target.protocol === 'https:' ? httpsRequest : httpRequest
 
+        if (deps.noun === 'provider' && legacyProviders.has(resourceId)) {
+          if (req.method === 'GET') return reply.code(405).send({ error: 'server-initiated stream not supported' })
+          if (req.method === 'DELETE') return reply.code(200).send({})
+          const handled = await serveLegacySse(
+            req,
+            reply,
+            up,
+            target,
+            body,
+            policy,
+            listIds,
+            deps.allowlist,
+            resourceId,
+            legacyProviders
+          )
+          if (!handled) return reply.code(UNAVAILABLE).send({ error: 'upstream unreachable' })
+          return
+        }
+
         // Proxy inside an awaited promise so the handler stays pending until the exchange
         // finishes — otherwise Fastify auto-sends a 200 on return and the later hijack throws.
         await new Promise<void>((resolve) => {
@@ -333,6 +609,45 @@ function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
                 upstreamRes.resume()
                 void reply.code(MISCONFIGURED).send({ error: 'upstream redirect rejected' })
                 resolve()
+                return
+              }
+              if (deps.noun === 'provider' && req.method === 'POST' && LEGACY_FALLBACK_STATUSES.has(status)) {
+                const chunks: Buffer[] = []
+                let size = 0
+                upstreamRes.on('data', (chunk: Buffer) => {
+                  if (size < MCP_BODY_LIMIT) {
+                    chunks.push(chunk)
+                    size += chunk.length
+                  }
+                })
+                upstreamRes.on('error', () => resolve())
+                upstreamRes.on('end', () => {
+                  void (async () => {
+                    const handled = await serveLegacySse(
+                      req,
+                      reply,
+                      up,
+                      target,
+                      body,
+                      policy,
+                      listIds,
+                      deps.allowlist,
+                      resourceId,
+                      legacyProviders
+                    )
+                    if (!handled) {
+                      const original = Buffer.concat(chunks).toString('utf8')
+                      reply
+                        .code(status)
+                        .header('content-type', String(upstreamRes.headers['content-type'] ?? 'text/plain'))
+                        .send(original)
+                    }
+                    resolve()
+                  })().catch(() => {
+                    if (!reply.sent) reply.code(status).send({ error: 'upstream request failed' })
+                    resolve()
+                  })
+                })
                 return
               }
               // Never relayed: the challenge would start the upstream's own OAuth; an admin repairs the credential.
