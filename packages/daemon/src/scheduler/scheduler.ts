@@ -109,7 +109,7 @@ export function buildSyntheticMessage(
     mentionedBots: [],
     isDm: false,
     trigger: 'cron',
-    ...(cron.target ? {} : { headless: true, syntheticChannel: true })
+    ...(cron.target ? (cron.replyInAnchor ? { replyInAnchor: true } : {}) : { headless: true, syntheticChannel: true })
   }
   return { agentId, msg }
 }
@@ -126,6 +126,16 @@ export function scheduleAnchorOf(
 ): { channel: string; ts: string } | undefined {
   if (msg.source !== 'cron' || msg.headless === true || msg.transcriptTs === undefined || foldedMessages > 0)
     return undefined
+  return { channel: msg.channel, ts: msg.transcriptTs }
+}
+
+/** The anchor a schedule's or webhook's fire edits to its final reply: only a posted one, on a turn that is still the fire's alone. */
+export function replyAnchorOf(
+  msg: Pick<NormalizedMessage, 'source' | 'channel' | 'transcriptTs' | 'headless' | 'replyInAnchor'>,
+  foldedMessages: number
+): { channel: string; ts: string } | undefined {
+  if (msg.replyInAnchor !== true || (msg.source !== 'cron' && msg.source !== 'hook')) return undefined
+  if (msg.headless === true || msg.transcriptTs === undefined || foldedMessages > 0) return undefined
   return { channel: msg.channel, ts: msg.transcriptTs }
 }
 

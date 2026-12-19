@@ -212,7 +212,8 @@ export class HookService {
         webhook: {
           urlToken: hook.urlToken,
           ...(hmacSecret ? { hmacSecret } : {}),
-          ...(hook.instructions ? { instructions: hook.instructions } : {})
+          ...(hook.instructions ? { instructions: hook.instructions } : {}),
+          ...(hook.replyInAnchor && hook.targetChannel ? { replyInAnchor: true } : {})
         }
       }
     }

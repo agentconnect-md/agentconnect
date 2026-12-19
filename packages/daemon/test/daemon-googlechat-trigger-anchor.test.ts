@@ -82,4 +82,16 @@ describe('a trigger anchored into a Google Chat target', () => {
     expect(anchored).toMatchObject({ postAttempted: true, message: { channel: SPACE, thread: SPACE, isDm: true } })
     await w.store.close()
   })
+
+  it('keeps a fire’s reply-in-anchor flag only once its anchor is posted', async () => {
+    const w = await world()
+    const fire = { ...w.hook, replyInAnchor: true }
+    const host = w.daemon.githubReviewHost()
+    const posted = await host.anchorTrigger(AGENT, fire, { channel: SPACE, integrationId: INT }, 'An alert fired', 'h')
+    expect(posted.message).toMatchObject({ transcriptTs: POST, replyInAnchor: true })
+    w.conn.postMessage.mockRejectedValueOnce(new Error('channel_not_found'))
+    const failed = await host.anchorTrigger(AGENT, fire, { channel: SPACE, integrationId: INT }, 'An alert fired', 'h')
+    expect(failed.message).not.toHaveProperty('replyInAnchor')
+    await w.store.close()
+  })
 })
