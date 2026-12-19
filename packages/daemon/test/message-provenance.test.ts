@@ -23,8 +23,9 @@ import {
   MESSAGE_AUDIENCE_TTL_MS,
   MessageAudiences,
   classifyAuthor,
+  evidenceSupport,
+  isCitable,
   isMessageReference,
-  isWitness,
   messageAudience,
   messageReference,
   messageReferenceOf,
@@ -648,6 +649,7 @@ describe('witness verifier', () => {
     await store.appendTranscript(row('10.1', 'U0PERSON', provenance))
     expect(await verifierOver(store).verify({ agentId: AGENT, sessionId: SESSION, ref: provenance.ref })).toEqual({
       witness: true,
+      supports: 'witness',
       sessionId: SESSION,
       reference: provenance.ref,
       authorClass: 'person',
@@ -679,7 +681,7 @@ describe('witness verifier', () => {
     await store.close()
   })
 
-  it('refuses a DM, an unconfirmed group, a conversation with outsiders and a row with no audience', async () => {
+  it('calls a DM and an unconfirmed group a private share, never a witness, and refuses outsiders and a row with no audience', async () => {
     const store = await openTestStore()
     const dm = stamped('D0DM', '10.1', 'person', 'private')
     const group = stamped('G0GROUP', '10.2', 'person', 'unconfirmed', 'telegram')
@@ -690,24 +692,29 @@ describe('witness verifier', () => {
     await store.appendTranscript(row('10.3', 'U0PERSON', external))
     await store.appendTranscript(row('10.4', 'U0PERSON', pending))
     const verifier = verifierOver(store)
-    expect(await verifier.verify({ agentId: AGENT, sessionId: 'session-dm', ref: dm.ref })).toMatchObject({
+    expect(await verifier.verify({ agentId: AGENT, sessionId: 'session-dm', ref: dm.ref })).toEqual({
       witness: false,
-      refusal: 'audience',
+      supports: 'private-share',
+      sessionId: 'session-dm',
+      reference: dm.ref,
+      authorClass: 'person',
       audience: 'private'
     })
-    expect(await verifier.verify({ agentId: AGENT, sessionId: 'session-group', ref: group.ref })).toMatchObject({
+    expect(await verifier.verify({ agentId: AGENT, sessionId: 'session-group', ref: group.ref })).toEqual({
       witness: false,
-      refusal: 'audience',
+      supports: 'private-share',
+      sessionId: 'session-group',
+      reference: group.ref,
+      authorClass: 'person',
       audience: 'unconfirmed'
     })
-    expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref: external.ref })).toMatchObject({
-      witness: false,
-      refusal: 'audience',
-      audience: 'external'
-    })
+    const outsiders = await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref: external.ref })
+    expect(outsiders).toMatchObject({ witness: false, refusal: 'audience', audience: 'external' })
+    expect(outsiders.supports).toBeUndefined()
     const unresolved = await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref: pending.ref })
     expect(unresolved).toMatchObject({ witness: false, refusal: 'audience', authorClass: 'person' })
     expect(unresolved.audience).toBeUndefined()
+    expect(unresolved.supports).toBeUndefined()
     await store.close()
   })
 
@@ -782,40 +789,56 @@ describe('witness verifier', () => {
     expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref })).toMatchObject({ witness: false })
   })
 
-  it('agrees with the rule a rendered citation is chosen by', () => {
+  it('names the class a message supports by one rule, and cites only what a person posted', () => {
     const ref = messageReference({ platform: 'slack', channel: CHANNEL, messageId: '10.1' })
-    expect(isWitness({ ref, authorClass: 'person', audience: 'members' })).toBe(true)
-    expect(isWitness({ authorClass: 'person', audience: 'members' })).toBe(false)
-    expect(isWitness({ ref, authorClass: 'unknown', audience: 'members' })).toBe(false)
-    expect(isWitness({ ref, authorClass: 'person', audience: 'private' })).toBe(false)
+    const person = { ref, authorClass: 'person' as const }
+    expect(evidenceSupport({ ...person, audience: 'members' })).toBe('witness')
+    expect(evidenceSupport({ ...person, audience: 'private' })).toBe('private-share')
+    expect(evidenceSupport({ ...person, audience: 'unconfirmed' })).toBe('private-share')
+    expect(evidenceSupport({ ...person, audience: 'external' })).toBeUndefined()
+    expect(evidenceSupport(person)).toBeUndefined()
+    expect(evidenceSupport({ authorClass: 'person', audience: 'members' })).toBeUndefined()
+    for (const authorClass of ['agent', 'integration', 'unknown'] as const) {
+      expect(evidenceSupport({ ref, authorClass, audience: 'members' })).toBeUndefined()
+      expect(isCitable({ ref, authorClass, audience: 'members' })).toBe(false)
+    }
+    // Citable in any place, with outsiders and before an audience is known too: the check, not the citation, decides.
+    for (const audience of ['members', 'private', 'unconfirmed', 'external', undefined] as const)
+      expect(isCitable({ ...person, audience })).toBe(true)
+    expect(isCitable({ authorClass: 'person', audience: 'members' })).toBe(false)
   })
 })
 
 describe('dream session file', () => {
-  const witness = messageReference({ platform: 'slack', channel: CHANNEL, messageId: '10.1' })
+  const ref = (messageId: string) => messageReference({ platform: 'slack', channel: CHANNEL, messageId })
   const plain = [
     { sender: 'U0PERSON', text: 'releases go out on Tuesdays', kind: 'text' },
     { sender: 'U0PERSON', text: 'releases go out on Tuesdays', kind: 'text' },
+    { sender: 'U0PERSON', text: 'unless it is a holiday', kind: 'text' },
     { sender: AGENT, text: 'noted', kind: 'text' },
+    { sender: 'B0WEBHOOK', text: 'deploy finished', kind: 'text' },
+    { sender: 'U0SOMEONE', text: 'thanks', kind: 'text' },
     { sender: AGENT, text: 'Bash', kind: 'tool', input: 'npm run deploy' }
   ]
   const carried = [
-    { ...plain[0]!, ref: witness, authorClass: 'person' as const, audience: 'members' as const },
-    {
-      ...plain[1]!,
-      ref: messageReference({ platform: 'slack', channel: CHANNEL, messageId: '10.2' }),
-      authorClass: 'person' as const,
-      audience: 'private' as const
-    },
-    { ...plain[2]!, authorClass: 'agent' as const },
-    plain[3]!
+    { ...plain[0]!, ref: ref('10.1'), authorClass: 'person' as const, audience: 'members' as const },
+    { ...plain[1]!, ref: ref('10.2'), authorClass: 'person' as const, audience: 'private' as const },
+    // A person's message whose audience was never recorded is still that person's.
+    { ...plain[2]!, ref: ref('10.3'), authorClass: 'person' as const },
+    { ...plain[3]!, ref: ref('10.4'), authorClass: 'agent' as const, audience: 'members' as const },
+    { ...plain[4]!, ref: ref('10.5'), authorClass: 'integration' as const, audience: 'members' as const },
+    { ...plain[5]!, ref: ref('10.6'), audience: 'members' as const },
+    plain[6]!
   ]
   const expected = [
     'session: sess-1',
     '',
     'U0PERSON: releases go out on Tuesdays',
     'U0PERSON: releases go out on Tuesdays',
+    'U0PERSON: unless it is a holiday',
     `${AGENT}: noted`,
+    'B0WEBHOOK: deploy finished',
+    'U0SOMEONE: thanks',
     '[tool] Bash npm run deploy'
   ].join('\n')
 
@@ -826,15 +849,18 @@ describe('dream session file', () => {
     expect(renderDreamSessionFile({ sessionId: 'sess-1', rows: carried }, { citations: false })).toBe(expected)
   })
 
-  it('shows a citation beside each witness when asked, which tells two identical posts apart', () => {
+  it('cites every message a person posted when asked, in any place, and no agent’s, integration’s or unproven one', () => {
     const file = renderDreamSessionFile({ sessionId: 'sess-1', rows: carried }, { citations: true })
     expect(file).toBe(
       [
         'session: sess-1',
         '',
-        `U0PERSON [${witness}]: releases go out on Tuesdays`,
-        'U0PERSON: releases go out on Tuesdays',
+        `U0PERSON [${ref('10.1')}]: releases go out on Tuesdays`,
+        `U0PERSON [${ref('10.2')}]: releases go out on Tuesdays`,
+        `U0PERSON [${ref('10.3')}]: unless it is a holiday`,
         `${AGENT}: noted`,
+        'B0WEBHOOK: deploy finished',
+        'U0SOMEONE: thanks',
         '[tool] Bash npm run deploy'
       ].join('\n')
     )

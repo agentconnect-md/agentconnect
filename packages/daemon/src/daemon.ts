@@ -11675,7 +11675,7 @@ export class Daemon {
     now: () => this.clock.now()
   })
 
-  /** The witness check over what this daemon holds about its messages; anything it cannot prove is no witness (§6.2). */
+  /** The witness check over what this daemon holds about its messages; anything it cannot prove supports nothing (§6.2). */
   readonly witnesses = new WitnessVerifier({
     session: async (agentId, sessionId) => await this.store.getSessionByOutwardIdOnly(sessionId, agentId),
     transcriptChannel: (session) => transcriptChannelKey(session.channel, session.transportScope),
@@ -11715,7 +11715,7 @@ export class Daemon {
     return { provenance, recorded }
   }
 
-  /** Whether the message that started a session's live turn is a witness, by the check a citation passes (§6.3); no tool consults it yet. */
+  /** What the message that started a session's live turn supports, a witness or a private share, by the check a citation passes (§6.3); no tool consults it yet. */
   async turnStartWitness(ctx: SessionContext): Promise<WitnessVerdict> {
     const live = this.liveTurn(ctx)
     const sessionId = live ? await this.store.outwardSessionIdFor(this.sessionKeyOf(ctx), ctx.agentId) : undefined

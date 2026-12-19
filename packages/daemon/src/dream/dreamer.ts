@@ -4,7 +4,7 @@ import { parse as parseYaml } from 'yaml'
 import { MAX_ORGANIZATION_SUGGESTION_BODY_BYTES, type SkillBundleTextFile } from '@agentconnect.md/protocol'
 import { MEMORY_FORMAT_GUIDANCE } from '../memory/frontmatter.js'
 import { READ_ONLY_MODE_MEMORY_WRITES_NOTE } from '../memory/distill.js'
-import { isWitness, type AuthorClass, type MessageAudience } from '../messages/provenance.js'
+import { isCitable, type AuthorClass, type MessageAudience } from '../messages/provenance.js'
 
 /**
  * Pure dream-pipeline pieces (design: docs/designs/memory-dreaming.md §4–5):
@@ -117,7 +117,7 @@ export interface DreamTranscriptSourceRow {
 
 /** How a session file is rendered; with nothing set the file is exactly what a Dream has always read. */
 export interface DreamSessionRenderOptions {
-  /** Show its citation beside each message that can be a witness; off by default. */
+  /** Show its citation beside each message a person posted, in any place; off by default. */
   citations?: boolean
 }
 
@@ -291,9 +291,9 @@ export function renderDreamSessionFile(
   transcript: DreamTranscriptSource,
   options: DreamSessionRenderOptions = {}
 ): string {
-  // A citation is shown only where the daemon's own check would accept it, so a Dream is never offered one that fails.
+  // Every person's message is citable, in any place; the daemon's check says later what the message supports.
   const cited = (row: DreamTranscriptSourceRow): string =>
-    options.citations === true && isWitness({ ...row, authorClass: row.authorClass ?? 'unknown' })
+    options.citations === true && isCitable({ ...row, authorClass: row.authorClass ?? 'unknown' })
       ? ` [${row.ref}]`
       : ''
   const rows = transcript.rows

@@ -174,6 +174,7 @@ describe('daemon message provenance', () => {
       for (const agentId of AGENTS)
         expect(await daemon.witnesses.verify({ agentId, sessionId: sessions[agentId]!, ref: refs[0]! })).toEqual({
           witness: true,
+          supports: 'witness',
           sessionId: sessions[agentId],
           reference: refs[0],
           authorClass: 'person',
@@ -186,7 +187,11 @@ describe('daemon message provenance', () => {
 
       // The message that started the live turn passes the same check (§6.3).
       const ctx = { agentId: 'bot-a', platform: 'slack', channel: 'C1', thread: THREAD, transportScope: scopes[0] }
-      expect(await daemon.turnStartWitness(ctx as any)).toMatchObject({ witness: true, reference: refs[0] })
+      expect(await daemon.turnStartWitness(ctx as any)).toMatchObject({
+        witness: true,
+        supports: 'witness',
+        reference: refs[0]
+      })
       release()
       await settled(async () => !d.activeGateEntries.has(sessionKey('slack', 'C1', THREAD, 'bot-a', scopes[0])))
       expect(await daemon.turnStartWitness(ctx as any)).toMatchObject({ witness: false, refusal: 'unknown-session' })
@@ -196,7 +201,7 @@ describe('daemon message provenance', () => {
     }
   })
 
-  it('proves nothing for a bot’s post, a sender the platform did not vouch for, or a place it could not confirm', async () => {
+  it('calls a person’s post in a place it could not confirm a private share, and a bot’s or an unvouched sender’s nothing', async () => {
     const { daemon, d, release } = await boot({ layer: 'place', external: false })
     try {
       const person = '1720000000.000200'
@@ -224,10 +229,13 @@ describe('daemon message provenance', () => {
       const classes = Object.fromEntries(rows.map((r: any) => [r.sender, r.authorClass]))
       expect(classes).toMatchObject({ U0PERSON: 'person', B0WEBHOOK: 'integration' })
       expect(classes.U0OTHER).toBeUndefined()
-      for (const row of rows.filter((r: any) => r.ref))
-        expect((await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessionId!, ref: row.ref })).witness).toBe(
-          false
-        )
+      const supports: Record<string, unknown> = {}
+      for (const row of rows.filter((r: any) => r.ref)) {
+        const verdict = await daemon.witnesses.verify({ agentId: 'bot-a', sessionId: sessionId!, ref: row.ref })
+        expect(verdict.witness).toBe(false)
+        supports[row.sender] = verdict.supports
+      }
+      expect(supports).toEqual({ U0PERSON: 'private-share', B0WEBHOOK: undefined, U0OTHER: undefined })
     } finally {
       release()
       await daemon.stop()

@@ -1,6 +1,12 @@
-// The daemon-side witness check (organization-handbook.md §6.2): a citation is proven from held metadata or it is no witness.
+// The daemon-side witness check (organization-handbook.md §6.2): what a cited message supports is proven from held metadata, or it supports nothing.
 import type { TranscriptSessionScope } from '../store/local-store.js'
-import { isMessageReference, isWitness, type AuthorClass, type MessageAudience } from './provenance.js'
+import {
+  evidenceSupport,
+  isMessageReference,
+  type AuthorClass,
+  type EvidenceSupport,
+  type MessageAudience
+} from './provenance.js'
 
 /** One message a Dream item or a turn rests on: the agent's own session by its outward id, and the message's reference. */
 export interface WitnessCitation {
@@ -9,13 +15,15 @@ export interface WitnessCitation {
   ref: string
 }
 
-/** Why a citation is no witness; the first check that fails names it. */
+/** Why a cited message supports nothing; the first check that fails names it. */
 export type WitnessRefusal =
   'malformed' | 'unknown-session' | 'no-conversation' | 'unknown-message' | 'author' | 'audience'
 
 /** What the daemon holds about a cited message; `witness` is true only when every check passed. */
 export interface WitnessVerdict {
   witness: boolean
+  /** The evidence class the message supports (§7): absent when it supports nothing, and then `refusal` says why. */
+  supports?: EvidenceSupport
   refusal?: WitnessRefusal
   /** The session the message was found in, by its outward id. */
   sessionId?: string
@@ -87,8 +95,10 @@ export class WitnessVerifier {
         ...(message.audience ? { audience: message.audience } : {})
       }
       if (authorClass !== 'person') return refused('author', found)
-      if (!isWitness({ ref: message.ref, authorClass, audience: message.audience })) return refused('audience', found)
-      return { ...found, witness: true }
+      const supports = evidenceSupport({ ref: message.ref, authorClass, audience: message.audience })
+      if (!supports) return refused('audience', found)
+      // A private share is evidence of its own class, never a witness.
+      return { ...found, witness: supports === 'witness', supports }
     } catch {
       return refused('unknown-message')
     }

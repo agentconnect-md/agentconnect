@@ -5,7 +5,7 @@ import type { NormalizedMessage } from './normalized.js'
 /** Who posted a transcript message; `unknown` is every row the daemon cannot prove. */
 export type AuthorClass = 'person' | 'agent' | 'integration' | 'unknown'
 
-/** The audience of a message's place when it was ingested; only `members` can hold a witness (§6.4). */
+/** The audience of a message's place when it was ingested; only `members` can hold a witness (§6.4), and `external` holds no evidence. */
 export type MessageAudience = 'members' | 'private' | 'external' | 'unconfirmed'
 
 /** What an ingestion writes beside a transcript row: absent fields read back as unknown. */
@@ -97,13 +97,26 @@ export function provenanceOf(
   }
 }
 
-/** The witness rule (§6.4): a person's message in a public channel confirmed to hold only the organization's members. */
-export function isWitness(row: {
+/** What a person's message can be evidence as (§6.3, §7): a witness, or that person's own private share. */
+export type EvidenceSupport = 'witness' | 'private-share'
+
+/** What a row's metadata says about one message; a row read with nothing proven is `unknown` with no audience. */
+export interface MessageStanding {
   ref?: string | null
   authorClass: AuthorClass
   audience?: MessageAudience | null
-}): boolean {
-  return isMessageReference(row.ref) && row.authorClass === 'person' && row.audience === 'members'
+}
+
+/** Whether a message can be cited at all: one a person posted, in any place, that has a reference. */
+export function isCitable(row: MessageStanding): boolean {
+  return isMessageReference(row.ref) && row.authorClass === 'person'
+}
+
+/** The class a message supports: a witness in a confirmed members-only public channel (§6.4), a private share in a private or unconfirmed place, nothing with outsiders or no recorded audience. */
+export function evidenceSupport(row: MessageStanding): EvidenceSupport | undefined {
+  if (!isCitable(row)) return undefined
+  if (row.audience === 'members') return 'witness'
+  return row.audience === 'private' || row.audience === 'unconfirmed' ? 'private-share' : undefined
 }
 
 /** How long a place's resolved audience is reused before its platform is asked again. */
