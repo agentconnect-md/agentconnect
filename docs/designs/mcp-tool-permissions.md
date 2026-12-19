@@ -465,6 +465,11 @@ definition is delivered today.
 - Only sessions of an agent with a `daemon` grant get a route for the relay origin. The
   proxy passes any request without its placeholder through unjudged, as it does for other
   hosts, so agents without a policy and unrestricted grants are unaffected.
+- Under a local `srt` boundary, every HTTPS MCP server the agent attaches routes to its agent
+  socket too, restricted or not. SRT refuses a name that resolves to one of this host's own
+  addresses, which a single-host relay's does. The proxy tunnels that name untouched on the
+  server's port, refuses it on any other port, and refuses it when it resolves to loopback,
+  link-local or unspecified space. Every other name keeps SRT's guard.
 - A `GET` stream on this route is exempt from the code-host tunnels' five-minute idle cut,
   because MCP server streams are idle and long-lived. It is capped at four concurrent
   streams per session instead. A cut stream is reopened by the client, as Streamable HTTP

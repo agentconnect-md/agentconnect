@@ -8014,6 +8014,7 @@ export class Daemon {
         providerSlotsOf: (agentId) => [...(this.providerSlots.get(agentId)?.values() ?? [])],
         resolveProviderSlot: (agentId, slotId) => this.resolveProviderSlot(agentId, slotId),
         mcpGrantsOf: (agentId) => this.mcpGrantRoutes(agentId),
+        mcpTunnelsOf: (agentId) => this.srtMcpTunnels(agentId),
         approvals: this.mcpApprovals,
         log: this.log,
         // A self-managed instance is often behind the operator's own authority, which the system roots alone would refuse.
@@ -8303,6 +8304,17 @@ export class Daemon {
       domains: this.credentialProxy.proxy.domainsFor(agentId),
       trustEnv: proxyTrustEnv(this.credentialProxy.ca)
     }
+  }
+
+  /** The HTTP MCP servers a local srt agent attaches, which reach their relay through its proxy socket: SRT refuses a name that resolves to this host (#5055). */
+  private srtMcpTunnels(agentId: string): string[] {
+    const agent = this.usesLocalSrt(agentId) ? this.agents.get(agentId) : undefined
+    if (!agent) return []
+    const defs = this.mcpDefsForAgent(agentId)
+    return agent.mcpServers.flatMap((name) => {
+      const def = defs[name]
+      return def && def.transport !== 'stdio' && def.url ? [def.url] : []
+    })
   }
 
   /** Whether the proxy intercepts this agent's host and srt sessions: a managed code-host credential or a provider key slot. */
