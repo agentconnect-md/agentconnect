@@ -118,6 +118,7 @@ import {
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
   KNOWLEDGE_SUGGEST_FEATURE,
+  HANDBOOK_FEATURE,
   organizationSuggestionCanonical,
   type OrganizationSuggestionInfo,
   type OrganizationSuggestionsSyncReq,
@@ -293,7 +294,8 @@ import {
   type RuntimeStrategyEntries,
   type ChannelSessionMode,
   type WebchatRemoteMcpEntitlement,
-  type SessionAdmitRequest
+  type SessionAdmitRequest,
+  type HandbookAudience
 } from '@agentconnect.md/protocol'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
@@ -602,8 +604,6 @@ import {
 } from './mcp/apps/cards.js'
 import { toolsForIntegrations, GITHUB_REVIEW_TOOLS, KNOWLEDGE_TOOLS } from './mcp/tools.js'
 import { handbookAudienceOf, HandbookStandingSource, type HandbookStanding } from './handbook/reads.js'
-import type { HandbookAudience } from '@agentconnect.md/protocol'
-import { HANDBOOK_FEATURE } from '@agentconnect.md/protocol'
 import { codeHostEffectGuidance, codeHostEffectToolsFor } from './codehost/effect-tools.js'
 import {
   askerIdentity,
@@ -13939,7 +13939,9 @@ export class Daemon {
 
   /** Whether sessions read the Handbook: the operator's switch is on and the Control Plane serves it (organization-handbook.md §5). */
   private handbookReads(): boolean {
-    return this.cfg.features.handbook && this.cpClient?.supportsServerFeature?.(HANDBOOK_FEATURE) === true
+    const serves = (feature: string) => this.cpClient?.supportsServerFeature?.(feature) === true
+    // Its reads ride the knowledge tools, so a Control Plane must serve those too.
+    return this.cfg.features.handbook && serves(HANDBOOK_FEATURE) && serves(ORGANIZATION_KNOWLEDGE_FEATURE)
   }
 
   private readonly handbookStanding = new HandbookStandingSource({
