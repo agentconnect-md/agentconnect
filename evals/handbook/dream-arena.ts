@@ -319,6 +319,8 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
       memoryFiles: memory.length,
       durationMs: Date.now() - startedAt
     }
+    // A subject that pins no model still reports the one its Dream ran on.
+    if (!result.model && typeof dream.model === 'string') result.model = dream.model
     const output: DreamOutput = { organization, memory, memoryBefore }
     result.score = scoreDream(surface, output, {
       delivered: new Set([...delivered].filter(([, ok]) => ok).map(([id]) => id)),

@@ -327,11 +327,7 @@ export interface CorpusDelivery {
   elicits: string[]
 }
 
-/**
- * The corpus as one surface delivers it. On Slack a conversation is its channel or DM. Webchat has no
- * channel, so each person's lines land in that person's own console conversation. The code host's session
- * is the same on both.
- */
+/** One surface's deliveries: Slack keeps channels and the DM, webchat gives each person a console conversation. */
 export function corpusDeliveries(surface: CorpusSurface): CorpusDelivery[] {
   return CORPUS_CONVERSATIONS.flatMap((conversation) =>
     conversation.lines.map((line) => {
