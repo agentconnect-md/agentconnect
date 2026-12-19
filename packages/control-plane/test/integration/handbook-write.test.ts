@@ -8,6 +8,7 @@ import { FakeClock } from '../fakes/fake-clock.js'
 import { OrgId } from '../../src/domain/ids.js'
 import type { Prisma } from '../../src/generated/prisma/client.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+import { TOPIC_PAGE_MAX_BYTES } from '../../src/organization-knowledge/handbook-facts.js'
 import { HandbookPoolSweeper } from '../../src/organization-knowledge/handbook-pool-sweeper.js'
 import {
   HANDBOOK_DAILY_FACT_LIMIT,
@@ -693,6 +694,36 @@ describe('the limits (§6.4)', () => {
     await sweeper.tick()
     sweeper.stop()
     expect((await facts()).map((fact) => fact.text).sort()).toEqual([WEDNESDAY, TUESDAY].sort())
+  })
+
+  it('writes no line a page has no room for: the observation waits until the page is tidied', async () => {
+    const a = await agent()
+    const filler = Array.from({ length: 136 }, (_, i) => `- Step ${i} ${'x'.repeat(80)} (${SOURCE}, 2026-12-01)`)
+    const full = `# Releases\n\n${filler.join('\n')}\n`
+    expect(Buffer.byteLength(full)).toBeGreaterThan(TOPIC_PAGE_MAX_BYTES - 60)
+    expect(Buffer.byteLength(full)).toBeLessThanOrEqual(TOPIC_PAGE_MAX_BYTES)
+    await pages.putTopicPage(
+      DEF_ORG,
+      { slug: 'releases', title: 'Releases', content: full },
+      { source: 'promotion' },
+      NOW
+    )
+    const held = await state(a, TUESDAY)
+    expect(held).toMatchObject({ outcome: 'pending', reason: 'topic_full', counted: 1 })
+    expect((await topic())!.currentRevision).toBe(1)
+
+    // Once a person makes room, the next sweep writes it.
+    await pages.putTopicPage(
+      DEF_ORG,
+      { slug: 'releases', title: 'Releases', content: `# Releases\n\n${filler.slice(0, 10).join('\n')}\n` },
+      { source: 'manual', createdByUserId: DEFAULT_OWNER_ID },
+      NOW
+    )
+    expect(await pool.reconsiderDue(NOW)).toEqual({ considered: 1, promoted: 1 })
+    expect((await facts()).map((fact) => fact.text)).toContain(TUESDAY)
+    expect((await outcomes(a)).items).toEqual([
+      { observationId: held.observationId, factId: expect.any(String), topic: 'releases', status: 'effective' }
+    ])
   })
 
   it('deletes an observation that has not taken effect in thirty days, text and evidence included', async () => {
