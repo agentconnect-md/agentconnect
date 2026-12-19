@@ -5993,6 +5993,7 @@ export interface HookDto {
   sessionMode: 'perDelivery' | 'perThread' | 'perSubject' | 'shared'
   enabled: boolean
   instructions?: string | null // webhook kind: put ahead of each delivery's payload
+  replyInAnchor?: boolean // webhook kind: a targeted delivery's anchor shows the run's final reply; absent from an older control plane
   url: string | null
   hmacConfigured: boolean
   targetPlatform?: string
@@ -6255,8 +6256,12 @@ export async function createHook(input: CreateHookInput): Promise<CreatedHookDto
   return hook
 }
 
-/** Change a generic webhook's instructions; the rest of the whole-definition PUT echoes the stored hook. */
-export async function updateWebhookInstructions(hook: HookDto, instructions: string): Promise<HookDto> {
+/** Change a generic webhook's instructions and where its reply shows; the rest of the whole-definition PUT echoes the stored hook. */
+export async function updateWebhookInstructions(
+  hook: HookDto,
+  instructions: string,
+  replyInAnchor?: boolean
+): Promise<HookDto> {
   return apiPut<HookDto>(`${orgBase()}/hooks/${encodeURIComponent(hook.id)}`, {
     kind: 'webhook',
     agentId: hook.agentId,
@@ -6264,6 +6269,7 @@ export async function updateWebhookInstructions(hook: HookDto, instructions: str
     enabled: hook.enabled,
     sessionMode: hook.sessionMode,
     instructions: instructions.trim() || null,
+    ...(replyInAnchor !== undefined ? { replyInAnchor } : {}),
     ...(hook.targetPlatform ? { targetPlatform: hook.targetPlatform } : {}),
     ...(hook.targetChannel ? { targetChannel: hook.targetChannel } : {}),
     ...(hook.targetIntegrationId ? { targetIntegrationId: hook.targetIntegrationId } : {})

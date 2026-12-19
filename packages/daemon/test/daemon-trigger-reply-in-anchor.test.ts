@@ -1,4 +1,4 @@
-// A schedule set to show its reply in its anchor edits that post to the turn's final answer.
+// A schedule or webhook set to show its reply in its anchor edits that post to the turn's final answer.
 import { describe, expect, it, vi } from 'vitest'
 import { Daemon } from '../src/daemon.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
@@ -42,7 +42,7 @@ function entry(over: Partial<NormalizedMessage> = {}, folded = 0) {
   }
 }
 
-describe('a schedule whose reply shows in its anchor', () => {
+describe('a trigger whose reply shows in its anchor', () => {
   it('edits the anchor to the final answer, as the agent', async () => {
     const w = world()
     await w.daemon.showReplyInAnchor(entry(), '  **Today**\n- standup  ', false)
@@ -66,6 +66,15 @@ describe('a schedule whose reply shows in its anchor', () => {
   it('leaves the anchor alone once a person’s message joined the turn', async () => {
     const w = world()
     await w.daemon.showReplyInAnchor(entry({}, 1), 'answer', false)
+    expect(w.conn.editPost).not.toHaveBeenCalled()
+  })
+
+  it('edits a webhook fire’s anchor the same way, and never a person’s post', async () => {
+    const w = world()
+    await w.daemon.showReplyInAnchor(entry({ source: 'hook', msgId: 'h1:d1' }), 'handled', false)
+    expect(w.conn.editPost).toHaveBeenCalledWith(CHANNEL, ANCHOR, 'handled', { agentAuthorId: AGENT })
+    w.conn.editPost.mockClear()
+    await w.daemon.showReplyInAnchor(entry({ source: 'user' }), 'handled', false)
     expect(w.conn.editPost).not.toHaveBeenCalled()
   })
 

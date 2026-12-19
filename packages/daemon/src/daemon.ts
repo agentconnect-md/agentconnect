@@ -957,6 +957,7 @@ import {
   buildSyntheticMessage,
   cronAnchorText,
   scheduleAnchorOf,
+  replyAnchorOf,
   scheduleRoomMessage,
   missedOccurrence,
   scheduleFingerprint,
@@ -27819,9 +27820,9 @@ export class Daemon {
     }
   }
 
-  /** A schedule set to show its reply in its anchor gets that post edited to the turn's final answer. */
+  /** A schedule or webhook set to show its reply in its anchor gets that post edited to the turn's final answer. */
   private async showReplyInAnchor(entry: QueueEntry, text: string, suppressed: boolean): Promise<void> {
-    const anchor = entry.msg.replyInAnchor ? scheduleAnchorOf(entry.msg, entry.foldedMessages?.length ?? 0) : undefined
+    const anchor = replyAnchorOf(entry.msg, entry.foldedMessages?.length ?? 0)
     const body = text.trim()
     if (!anchor || suppressed || !body || isNoResponseBody(body)) return
     const integrationId = entry.integrationId ?? this.agents.get(entry.agentId)?.integrations[0]?.id
@@ -27831,7 +27832,7 @@ export class Daemon {
     const edited = await edit
       .call(conn, anchor.channel, anchor.ts, body, { agentAuthorId: entry.agentId })
       .catch(() => false)
-    if (!edited) this.log.warn(`schedule anchor ${anchor.channel}/${anchor.ts}: could not show the reply in it`)
+    if (!edited) this.log.warn(`trigger anchor ${anchor.channel}/${anchor.ts}: could not show the reply in it`)
   }
 
   /** Enqueue the platform's final render actions. A continuation turn ALSO flushes them — its
@@ -36372,6 +36373,9 @@ export class Daemon {
     safetyReviewLane?: string,
     existingThread?: string
   ): Promise<AnchorTriggerResult> {
+    // Only a posted anchor can show the run's reply, so the flag rides on until one is.
+    const { replyInAnchor, ...unanchored } = msg
+    msg = unanchored
     // An archived conversation has no session (wecom-conversation-archive.md §1), so a fire aimed at one starts none.
     const aimedAt = target?.channel ?? msg.channel
     if (this.archivedConversation(agentId, msg.platform, aimedAt)) {
@@ -36539,6 +36543,7 @@ export class Daemon {
               channel: target.channel,
               thread,
               transcriptTs: ts,
+              ...(replyInAnchor ? { replyInAnchor } : {}),
               ...(targetThreadUrl ? { threadUrl: targetThreadUrl } : {})
             }
           }

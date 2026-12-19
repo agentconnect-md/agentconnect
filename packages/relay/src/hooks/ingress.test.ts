@@ -271,6 +271,22 @@ describe('hook ingress', () => {
     expect(msg.target).toEqual({ platform: 'slack', channel: 'C123' })
   })
 
+  it('asks a targeted fire to show its reply in its anchor, and never a headless one', async () => {
+    h.table.upsert(
+      rule({ target: { platform: 'slack', channel: 'C123' }, webhook: { urlToken: 'wh_tok1', replyInAnchor: true } })
+    )
+    h.table.upsert(
+      rule({ hookId: '88888888-8888-4888-8888-888888888888', webhook: { urlToken: 'wh_tok2', replyInAnchor: true } })
+    )
+    await post('wh_tok1')
+    await post('wh_tok2')
+    await flush()
+    const [targeted, headless] = h.sent
+    if (targeted?.source !== 'hook' || headless?.source !== 'hook') throw new Error('expected hook members')
+    expect(targeted.replyInAnchor).toBe(true)
+    expect(headless).not.toHaveProperty('replyInAnchor')
+  })
+
   it('carries the hook instructions to a daemon that applies them', async () => {
     h.table.upsert(rule({ webhook: { urlToken: 'wh_tok1', instructions: 'Triage this alert.' } }))
     await post('wh_tok1', { body: { message: 'disk full' } })

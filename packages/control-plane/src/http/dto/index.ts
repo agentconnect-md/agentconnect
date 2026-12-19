@@ -3722,6 +3722,12 @@ export const CreateWebhookHookBody = HookBodyBase.extend({
     .describe(
       'What the agent should do with each delivery. When set, the request body is passed after it as data rather than read as the instruction; empty or null clears it, and omitting it on update keeps the stored value.'
     ),
+  replyInAnchor: z
+    .boolean()
+    .optional()
+    .describe(
+      "With a target, edit each delivery's anchor post to show the run's final reply instead of only replying in its thread. Defaults to false; omitting it on update keeps the stored value."
+    ),
   // Mint a per-hook HMAC signing secret (X-AC-Signature); echoed EXACTLY ONCE in
   // the create response, never retrievable after.
   hmac: z.boolean().default(false)
@@ -3897,6 +3903,7 @@ export const HookDto = z.object({
   sessionMode: HookSessionModeEnum,
   enabled: z.boolean(),
   instructions: z.string().nullable(), // webhook kind only; null ⇒ the payload is the instruction
+  replyInAnchor: z.boolean(), // webhook kind only; a targeted delivery's anchor shows the run's final reply
   // The full ingress URL (PUBLIC_RELAY_URL-based). A capability URL — surfaced
   // only to callers with edit rights (configuring senders needs it); null otherwise.
   // The full ingress URL (PUBLIC_RELAY_URL-based) — a capability URL, surfaced to

@@ -129,6 +129,16 @@ export function scheduleAnchorOf(
   return { channel: msg.channel, ts: msg.transcriptTs }
 }
 
+/** The anchor a schedule's or webhook's fire edits to its final reply: only a posted one, on a turn that is still the fire's alone. */
+export function replyAnchorOf(
+  msg: Pick<NormalizedMessage, 'source' | 'channel' | 'transcriptTs' | 'headless' | 'replyInAnchor'>,
+  foldedMessages: number
+): { channel: string; ts: string } | undefined {
+  if (msg.replyInAnchor !== true || (msg.source !== 'cron' && msg.source !== 'hook')) return undefined
+  if (msg.headless === true || msg.transcriptTs === undefined || foldedMessages > 0) return undefined
+  return { channel: msg.channel, ts: msg.transcriptTs }
+}
+
 /** A schedule's task as it starts in a room its fire made: the same schedule's turn, in that room, reporting no run of its own. */
 export function scheduleRoomMessage(
   fire: NormalizedMessage,
