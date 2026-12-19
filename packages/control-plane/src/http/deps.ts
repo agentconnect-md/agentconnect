@@ -339,6 +339,8 @@ export interface HttpDeps {
     organizationRecord?: import('../persistence/ports.js').OrganizationRecordRepo
     /** The Handbook's topic pages, fact index and reads by day (organization-handbook.md §7). */
     handbook?: import('../persistence/ports.js').HandbookRepo
+    /** The Handbook's learning switch, observation pool and evidence (organization-handbook.md §6.4, §7). */
+    handbookPool?: import('../persistence/ports.js').HandbookPoolRepo
     /** Organization-owned variables/secrets + their per-agent bindings (metadata and
      *  binding CRUD only; secret VALUES go through `organizationEnvironmentSecret`). */
     organizationEnvironment: OrganizationEnvironmentRepo

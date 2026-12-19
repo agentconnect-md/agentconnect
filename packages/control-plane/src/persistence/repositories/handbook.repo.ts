@@ -44,7 +44,7 @@ export class TopicPageTooLargeError extends Error {
 }
 
 /** Serializes every index write of one page. */
-async function lockPage(tx: Tx, pageId: string): Promise<void> {
+export async function lockPage(tx: Tx, pageId: string): Promise<void> {
   await tx.$queryRaw(
     Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`handbook-page:${pageId}`}, 0)) IS NULL AS "locked"`
   )
@@ -212,7 +212,7 @@ export class PgHandbookRepo implements HandbookRepo {
         digest: sha256(input.content),
         source: provenance.source,
         // A person's own write is `manual`; who stands behind a promotion is the write side's to say (§7.1).
-        publication: provenance.source === 'manual' ? ('manual' as const) : ('unknown' as const),
+        publication: input.publication ?? (provenance.source === 'manual' ? ('manual' as const) : ('unknown' as const)),
         sourceAgentId: provenance.sourceAgentId ?? null,
         sourceSessionIds: provenance.sourceSessionIds ?? [],
         createdByUserId: provenance.createdByUserId ?? null,

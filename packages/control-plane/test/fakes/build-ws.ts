@@ -10,6 +10,7 @@
  * real socket.
  */
 import { HandbookReads } from '../../src/organization-knowledge/handbook.js'
+import { HandbookWrites } from '../../src/organization-knowledge/handbook-writes.js'
 import { onTestFinished } from 'vitest'
 import { PgDaemonAdmissionRepo } from '../../src/persistence/repositories/daemon-admission.repo.js'
 import type { PrismaClient } from '../../src/generated/prisma/client.js'
@@ -40,6 +41,7 @@ import {
   PgOrganizationKnowledgeRepo,
   PgOrganizationRecordRepo,
   PgHandbookRepo,
+  PgHandbookPoolRepo,
   PgAgentSkillSourceStatusRepo,
   PgExternalMemoryConnectionSecretStore,
   PgExternalMemoryGrantRepo,
@@ -156,6 +158,8 @@ export interface HarnessOpts {
   handshakes?: HandshakeGate
   /** The install's org history reclaim switch; absent ⇒ off. */
   orgHistoryReclaim?: boolean
+  /** False builds a replica that predates the Handbook write side: it advertises no `handbook-write-v1` and holds no handler deps for it. */
+  handbookWrites?: boolean
 }
 
 /** One compiled hook rule as the relay would receive it — the routing projection under test. */
@@ -454,6 +458,9 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     }),
     organizationRecord: repos.organizationRecord,
     handbook: new HandbookReads(repos.handbook),
+    ...(opts.handbookWrites === false
+      ? {}
+      : { handbookWrites: new HandbookWrites(new PgHandbookPoolRepo(prisma), repos.handbook) }),
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
     relayRoster: async () => relays,
     clock,

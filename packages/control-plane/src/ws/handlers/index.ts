@@ -114,6 +114,7 @@ import {
   handleOrganizationSuggestionsSync
 } from './organization-knowledge.js'
 import { handleHandbookMap, handleHandbookSearch, handleHandbookTopic } from './handbook.js'
+import { handleHandbookObserve, handleHandbookOutcomes, handleHandbookPool } from './handbook-write.js'
 
 export type Handler = (frame: AnyFrame, conn: DaemonConnection, deps: DaemonWsDeps) => Promise<void>
 
@@ -222,6 +223,9 @@ export class FrameRouter {
       'handbook/map': handleHandbookMap,
       'handbook/topic': handleHandbookTopic,
       'handbook/search': handleHandbookSearch,
+      'handbook/observe': handleHandbookObserve,
+      'handbook/pool': handleHandbookPool,
+      'handbook/outcomes': handleHandbookOutcomes,
       'memory/transaction/v1': handleMemoryTransaction,
       'memory/store': handleMemoryStore,
       'memory/history/append': handleMemoryHistoryAppend,

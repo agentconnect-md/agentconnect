@@ -125,7 +125,6 @@ const oneLine = (maxBytes: number) =>
   z
     .string()
     .min(1)
-    // eslint-disable-next-line no-control-regex -- control characters are exactly what a sentence may not hold
     .refine((text) => !/[\u0000-\u001f\u007f\u2028\u2029]/.test(text), 'must be one line without control characters')
     .refine((text) => text === text.trim(), 'must not start or end with a space')
     .refine((text) => bytes(text) <= maxBytes, `must be at most ${maxBytes} bytes`)
@@ -332,7 +331,7 @@ export const HandbookPoolReq = z
   .strict()
 export type HandbookPoolReq = z.infer<typeof HandbookPoolReq>
 
-export const HandbookObservationOrigin = z.enum(['dream', 'private-share', 'lead', 'import'])
+export const HandbookObservationOrigin = z.enum(['dream', 'stated', 'private-share', 'lead', 'import'])
 export type HandbookObservationOrigin = z.infer<typeof HandbookObservationOrigin>
 
 /** One pending observation as the pool serves it to one agent (§8). */
