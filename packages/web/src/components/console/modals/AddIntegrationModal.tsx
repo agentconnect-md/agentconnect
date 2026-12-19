@@ -89,6 +89,7 @@ import { CODE_HOST_PROJECTION } from '@/lib/code-hosts'
 import { docsPageUrl } from '@/lib/help-links'
 import EditWorkspaceModal from './EditWorkspaceModal'
 import { LabelFilterField } from '@/components/console/LabelFilterField'
+import { HEADLESS, targetInput, TargetChannelField, type Target } from '@/components/console/TargetChannelField'
 import {
   GH_DEFAULT_FAMILIES,
   GH_FAMILIES,
@@ -558,6 +559,7 @@ export default function AddIntegrationModal({
   const [hookSessionMode, setHookSessionMode] = useState<'perDelivery' | 'perSubject' | 'shared'>('perDelivery')
   const [hookHmac, setHookHmac] = useState(false)
   const [hookInstructions, setHookInstructions] = useState('')
+  const [hookTarget, setHookTarget] = useState<Target>(HEADLESS)
   const [createdHook, setCreatedHook] = useState<CreatedHookDto | null>(null)
   const [hookTestMessage, setHookTestMessage] = useState(DEFAULT_HOOK_TEST_MESSAGE)
   const hookMessageRef = useRef<HTMLTextAreaElement | null>(null)
@@ -1016,6 +1018,7 @@ export default function AddIntegrationModal({
         name: hookName.trim() || `${agent.name}-webhook`,
         sessionMode: hookSessionMode,
         ...(hookInstructions.trim() ? { instructions: hookInstructions.trim() } : {}),
+        ...targetInput(hookTarget), // a new hook's target always comes from a listed channel
         hmac: hookHmac
       })
       setCreatedHook(created)
@@ -1839,6 +1842,13 @@ export default function AddIntegrationModal({
                 onChange={(e) => setHookInstructions(e.target.value)}
               />
             </div>
+            <TargetChannelField
+              agentId={agent.id}
+              value={hookTarget}
+              onChange={setHookTarget}
+              hint={t('webhookTargetHint')}
+              className="mt-3"
+            />
             <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-md border border-(--border-default) bg-(--surface-card) px-3 py-[10px]">
               <input
                 type="checkbox"

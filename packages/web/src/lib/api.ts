@@ -6045,6 +6045,10 @@ export interface CreateHookInput {
   instructions?: string
   /** Add X-AC-Signature verification on top of the capability URL. */
   hmac?: boolean
+  /** Where each delivery's run posts; no channel keeps the output in the session. */
+  targetPlatform?: string
+  targetChannel?: string
+  targetIntegrationId?: string
 }
 
 // github kind: one repository inside one of the org's GitHub App installations, or every repository of one account's.
@@ -6253,18 +6257,21 @@ export async function createHook(input: CreateHookInput): Promise<CreatedHookDto
   return hook
 }
 
-/** Change a generic webhook's instructions; the rest of the whole-definition PUT echoes the stored hook. */
-export async function updateWebhookInstructions(hook: HookDto, instructions: string): Promise<HookDto> {
+/** Change a generic webhook's instructions and target; the rest of the whole-definition PUT echoes the stored hook. */
+export async function updateWebhook(
+  hook: HookDto,
+  edit: { instructions: string; targetPlatform: string; targetChannel?: string; targetIntegrationId?: string }
+): Promise<HookDto> {
   return apiPut<HookDto>(`${orgBase()}/hooks/${encodeURIComponent(hook.id)}`, {
     kind: 'webhook',
     agentId: hook.agentId,
     name: hook.name,
     enabled: hook.enabled,
     sessionMode: hook.sessionMode,
-    instructions: instructions.trim() || null,
-    ...(hook.targetPlatform ? { targetPlatform: hook.targetPlatform } : {}),
-    ...(hook.targetChannel ? { targetChannel: hook.targetChannel } : {}),
-    ...(hook.targetIntegrationId ? { targetIntegrationId: hook.targetIntegrationId } : {})
+    instructions: edit.instructions.trim() || null,
+    targetPlatform: edit.targetPlatform,
+    ...(edit.targetChannel ? { targetChannel: edit.targetChannel } : {}),
+    ...(edit.targetChannel && edit.targetIntegrationId ? { targetIntegrationId: edit.targetIntegrationId } : {})
   })
 }
 
