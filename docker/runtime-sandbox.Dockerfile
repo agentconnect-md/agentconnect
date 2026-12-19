@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG RUNTIME_SANDBOX_BASE=ghcr.io/agentconnect-md/runtime-sandbox:base-20261121-055758@sha256:59e7ce798cd7a2fb97ee1b451561b36b6bf5f892029c296f384cd05583f561a6
-ARG RUNTIME_SANDBOX_FULL_BASE=ghcr.io/agentconnect-md/runtime-sandbox-full:base-20261121-055758@sha256:6995a86217fe14745214f233ef496e0f4b3e52bf22db078bed75ae9986a33bc6
+ARG RUNTIME_SANDBOX_BASE=ghcr.io/agentconnect-md/runtime-sandbox:base-20261219-095319@sha256:238efd4294f9f51b33f021dae0d5d5414e868e5e73c8a56c146669db6b0d1a83
+ARG RUNTIME_SANDBOX_FULL_BASE=ghcr.io/agentconnect-md/runtime-sandbox-full:base-20261219-095319@sha256:f999908c1d124dffc587901c78d9dff068d8caafc44b5c67616dff16e5805106
 
 ARG AGENT_BROWSER_VERSION=0.45.1
 ARG CLAUDE_ACP_VERSION=0.118.1
