@@ -9,6 +9,7 @@
  * seams swapped for fakes — so `auth`/`register`/`heartbeat` go red-green with no
  * real socket.
  */
+import { HandbookReads } from '../../src/organization-knowledge/handbook.js'
 import { onTestFinished } from 'vitest'
 import { PgDaemonAdmissionRepo } from '../../src/persistence/repositories/daemon-admission.repo.js'
 import type { PrismaClient } from '../../src/generated/prisma/client.js'
@@ -38,6 +39,7 @@ import {
   PgExternalMemoryConnectionRepo,
   PgOrganizationKnowledgeRepo,
   PgOrganizationRecordRepo,
+  PgHandbookRepo,
   PgAgentSkillSourceStatusRepo,
   PgExternalMemoryConnectionSecretStore,
   PgExternalMemoryGrantRepo,
@@ -223,6 +225,7 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     externalMemoryConnection: new PgExternalMemoryConnectionRepo(prisma),
     organizationKnowledge: new PgOrganizationKnowledgeRepo(prisma),
     organizationRecord: new PgOrganizationRecordRepo(prisma),
+    handbook: new PgHandbookRepo(prisma),
     externalMemoryConnectionSecret: new PgExternalMemoryConnectionSecretStore(prisma, cipher),
     externalMemoryGrant: new PgExternalMemoryGrantRepo(prisma, cipher),
     mcpProvider: new PgMcpProviderRepo(prisma),
@@ -450,6 +453,7 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
       log: { warn: () => undefined }
     }),
     organizationRecord: repos.organizationRecord,
+    handbook: new HandbookReads(repos.handbook),
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
     relayRoster: async () => relays,
     clock,

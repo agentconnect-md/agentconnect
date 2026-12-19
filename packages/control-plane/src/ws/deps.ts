@@ -280,6 +280,8 @@ export interface DaemonWsDeps {
   knowledgeAutoPublish?: Pick<KnowledgeAutoPublisher, 'afterSync'>
   /** The organization record an assistant-mode agent reads and writes (assistant-mode.md §5.16). */
   organizationRecord?: import('../persistence/ports.js').OrganizationRecordRepo
+  /** The Handbook's reads: the topic map, a topic page and line search (organization-handbook.md §5); absent ⇒ `handbook-v1` is not advertised. */
+  handbook?: import('../organization-knowledge/handbook.js').HandbookReads
   /** Revision-fenced sink for daemon external-memory conformance facts. */
   externalMemoryConnection?: ExternalMemoryConnectionRepo
   /** The `control-plane` memory home's op set (memory-evolution.md §3.2.1); absent ⇒ `memory/store` answers INTERNAL. */

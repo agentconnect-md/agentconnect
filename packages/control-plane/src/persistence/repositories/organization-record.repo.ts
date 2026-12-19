@@ -17,6 +17,7 @@ import type {
 } from '../ports.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import { currentKnowledgeInclude, RECORD_KINDS, toKnowledge } from './organization-knowledge.repo.js'
+import { indexPageFacts } from './handbook.repo.js'
 
 type Tx = Prisma.TransactionClient
 
@@ -79,7 +80,7 @@ export async function ensureOrganizationRecord(
   for (const kind of RECORD_KINDS) {
     if (present.has(kind)) continue
     const content = `# ${RECORD_TITLES[kind]}`
-    await tx.organizationKnowledge.create({
+    const created = await tx.organizationKnowledge.create({
       data: {
         orgId,
         title: RECORD_TITLES[kind],
@@ -102,6 +103,8 @@ export async function ensureOrganizationRecord(
         }
       }
     })
+    // Every revision of a core entry is indexed in the write that makes it (organization-handbook.md §7).
+    await indexPageFacts(tx, created.id, new Date())
   }
 }
 
@@ -258,6 +261,8 @@ export class PgOrganizationRecordRepo implements OrganizationRecordRepo {
                 })
           }
         })
+        // The entry's fact rows follow its current revision: a line that left it is deleted with this write.
+        await indexPageFacts(tx, entry.id, input.now)
       }
       if (input.optOut.lift.length)
         await tx.organizationPeopleOptOut.deleteMany({ where: { orgId, key: { in: input.optOut.lift } } })

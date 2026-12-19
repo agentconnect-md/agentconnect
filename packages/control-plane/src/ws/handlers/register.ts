@@ -67,6 +67,7 @@ import {
   CRON_RUN_SKIPPED_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
+  HANDBOOK_FEATURE,
   KNOWLEDGE_SUGGEST_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
   GITCRED_GITHUB_V2_FEATURE,
@@ -259,6 +260,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       KNOWLEDGE_SUGGEST_FEATURE,
       // assistant-mode.md §5.16: this CP serves `knowledge/record/*` and honours `withOutsiders` on the knowledge reads.
       ...(deps.organizationRecord ? [KNOWLEDGE_RECORD_FEATURE] : []),
+      // organization-handbook.md §8: this CP serves the Handbook's reads; a daemon sends no `handbook/*` frame without it.
+      ...(deps.handbook ? [HANDBOOK_FEATURE] : []),
       // source-cache.md §11: this CP stores `agent/skill-status`; a daemon sends none without it.
       ...(deps.agentSkillSourceStatus ? [AGENT_SKILL_STATUS_V1_FEATURE] : []),
       AGENT_EXISTS_FEATURE,

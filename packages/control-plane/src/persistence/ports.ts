@@ -9614,6 +9614,104 @@ export interface OrganizationRecordRepo {
   optOut(orgId: OrgId): Promise<string[]>
 }
 
+/** A fact's state (organization-handbook.md §7). */
+export type HandbookFactStatus = 'active' | 'disputed' | 'stale' | 'retired'
+
+/** One topic page as the map and the console list it. */
+export interface HandbookTopicRow {
+  id: string
+  slug: string
+  title: string
+  description: string | null
+  visibility: OrganizationKnowledgeVisibility
+  readers: string[]
+  currentRevision: number
+  /** When the current revision was written. */
+  changedAt: Date
+  /** Facts in the current revision that are neither retired nor stale. */
+  factCount: number
+  disputedCount: number
+  staleCount: number
+  /** Every agent's reads since the window's first day. */
+  orgReads: number
+  /** The named reader's reads in that window; 0 when none is named. */
+  readerReads: number
+}
+
+/** A core entry or topic page with what decides who reads it. */
+export interface HandbookPageRow {
+  id: string
+  kind: OrganizationKnowledgeKind
+  title: string
+  slug: string | null
+  visibility: OrganizationKnowledgeVisibility
+  readers: string[]
+}
+
+/** One fact of a page's current revision; `line` is where it first stands in it. */
+export interface HandbookFactRecord {
+  id: string
+  pageId: string
+  subject: string
+  text: string
+  source: string
+  /** `YYYY-MM-DD`, as on the line. */
+  date: string
+  status: HandbookFactStatus
+  takesEvidence: boolean
+  protectedBy: string | null
+  firstSeenAt: Date
+  lastConfirmedAt: Date | null
+  line: number
+}
+
+export interface HandbookTopicInput {
+  slug: string
+  title: string
+  description?: string | null
+  content: string
+  visibility?: KnowledgeVisibilityInput
+  /** Checked when the topic exists; a mismatch writes nothing. */
+  expectedRevision?: number
+}
+
+/** The Handbook's read side (organization-handbook.md §5, §7): topic pages, the fact index and reads by day. */
+export interface HandbookRepo {
+  /** Store a topic page's next revision, or its first, and index its facts in the same transaction; null on a stale `expectedRevision`. No product path calls it in this release. */
+  putTopicPage(
+    orgId: OrgId,
+    input: HandbookTopicInput,
+    provenance: OrganizationArtifactProvenance,
+    now?: Date
+  ): Promise<OrganizationKnowledgeRecord | null>
+  /** Every topic page of the organization that is not archived; `since` is the first day reads count from. */
+  listTopics(orgId: OrgId, input: { since: Date; agentId?: string }): Promise<HandbookTopicRow[]>
+  /** The core entries and topic pages that are not archived. */
+  listPages(orgId: OrgId): Promise<HandbookPageRow[]>
+  /** Org-fenced: one topic page that is not archived, by id or by name. */
+  getTopic(orgId: OrgId, ref: { id: string } | { slug: string }): Promise<OrganizationKnowledgeRecord | null>
+  /** Org-fenced: the facts of a page's current revision, in line order; a retired fact has no line in it. */
+  listFacts(orgId: OrgId, pageId: string): Promise<HandbookFactRecord[]>
+  /** Facts of the given pages' current revisions whose text holds any of the `ILIKE` patterns, newest first. */
+  searchFacts(
+    orgId: OrgId,
+    input: { pageIds: readonly string[]; patterns: readonly string[]; limit: number }
+  ): Promise<HandbookFactRecord[]>
+  /** Org-fenced: the current text of the given pages, by id. */
+  pageContents(orgId: OrgId, pageIds: readonly string[]): Promise<Map<string, string>>
+  /** Count one read of a page by an agent on `day`; both must belong to the organization. */
+  recordRead(orgId: OrgId, pageId: string, agentId: string, day: Date): Promise<void>
+  /** Derive a page's locations again from its revisions, or every page's of the organization; no fact changes its id. */
+  rebuild(orgId: OrgId, pageId?: string, now?: Date): Promise<{ pages: number; facts: number; locations: number }>
+  /** Index one batch, in id order after `after`, of the pages whose current revision has no location, which a replica that predates the index leaves behind. */
+  indexStalePages(input?: {
+    since?: Date
+    after?: string
+    limit?: number
+    now?: Date
+  }): Promise<{ pages: number; last: string | null }>
+}
+
 export type AcceptOrganizationSuggestionResult =
   | { outcome: 'accepted'; suggestion: OrganizationSuggestionRecord }
   | { outcome: 'not_pending'; suggestion: OrganizationSuggestionRecord }
