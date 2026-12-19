@@ -8259,6 +8259,7 @@ export class Daemon {
         providerSlotsOf: (agentId) => [...(this.providerSlots.get(agentId)?.values() ?? [])],
         resolveProviderSlot: (agentId, slotId) => this.resolveProviderSlot(agentId, slotId),
         mcpGrantsOf: (agentId) => this.mcpGrantRoutes(agentId),
+        mcpTunnelsOf: (agentId) => this.srtMcpTunnels(agentId),
         approvals: this.mcpApprovals,
         mcpGate: (at) => this.mcpGateFor(at),
         log: this.log,
@@ -8640,6 +8641,16 @@ export class Daemon {
       domains: this.credentialProxy.proxy.domainsFor(agentId),
       trustEnv: proxyTrustEnv(this.credentialProxy.ca)
     }
+  }
+
+  /** A local srt agent's HTTP MCP server URLs, which reach their relay through its proxy socket since SRT refuses a name that resolves to this host. */
+  private srtMcpTunnels(agentId: string): string[] {
+    const agent = this.usesLocalSrt(agentId) ? this.agents.get(agentId) : undefined
+    if (!agent) return []
+    const defs = this.mcpDefsForAgent(agentId)
+    return agent.mcpServers
+      .map((name) => defs[name])
+      .flatMap((def) => (def?.transport !== 'stdio' && def?.url ? [def.url] : []))
   }
 
   /** Whether the proxy intercepts this agent's host and srt sessions: a managed code-host credential or a provider key slot. */

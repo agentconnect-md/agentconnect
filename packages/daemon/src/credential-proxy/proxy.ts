@@ -126,6 +126,8 @@ export interface CredentialProxyDeps {
   resolveProviderSlot?: (agentId: string, slotId: string) => Promise<ResolvedProviderKey>
   /** An agent's `daemon`-custody MCP grants, which only its placeholder reaches the relay with (mcp-tool-permissions.md §7.2). */
   mcpGrantsOf?: (agentId: string) => readonly McpGrantRoute[]
+  /** The HTTPS MCP server URLs an agent's srt socket tunnels untouched, since SRT refuses a name that resolves to this host. */
+  mcpTunnelsOf?: (agentId: string) => readonly string[]
   /** The approvals a gated MCP call is checked against and consumes. */
   approvals?: ApprovalRecords
   /** What holds back a session's MCP calls beyond their table (google-meeting-service.md §8.5); undefined for a session nothing does. */
@@ -281,6 +283,8 @@ export class CredentialProxy {
   private loopback: Server | undefined
   /** srt's routes, one socket per agent, so a placeholder is honored only over its own agent's. */
   private readonly agentSockets = new Map<string, { path: string; server: Server }>()
+  /** The MCP tunnel names handed to each agent's srt, which keeps routing them to its socket after the tunnel is gone. */
+  private readonly handedMcpTunnels = new Map<string, Set<string>>()
   /** An executor's codehost tunnel per agent: the same binding, and a CONNECT only to that agent's code hosts. */
   private readonly tunnelSockets = new Map<string, { path: string; server: Server }>()
   /** An executor's or VM's provider tunnel per agent: the same binding, and a CONNECT only to that agent's provider slots. */
@@ -343,6 +347,7 @@ export class CredentialProxy {
     await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
     this.loopback = undefined
     this.agentSockets.clear()
+    this.handedMcpTunnels.clear()
     this.tunnelSockets.clear()
     this.providerTunnelSockets.clear()
     this.mcpGrantTunnelSockets.clear()
@@ -352,7 +357,23 @@ export class CredentialProxy {
 
   /** The socket srt routes this agent's code-host domains to, listening from the first ask; only this agent's placeholder is honored there. */
   socketFor(agentId: string): string {
-    return this.agentSocket(this.agentSockets, agentId, '', () => this.server(agentId))
+    return this.agentSocket(this.agentSockets, agentId, '', () =>
+      this.server(agentId, (port, host) => this.socketReaches(agentId, host, port))
+    )
+  }
+
+  /** Whether an agent's socket opens a CONNECT: an MCP tunnel's name only on a port it routes, a removed tunnel's name only while something else routes it, any other name as before. */
+  private socketReaches(agentId: string, host: string, port: number): boolean {
+    const tunnels = this.mcpTunnels(agentId)
+    if (!tunnels.some((tunnel) => tunnel.hostname === host))
+      return !this.handedMcpTunnels.get(agentId)?.has(host) || this.domainsFor(agentId).includes(host)
+    const routes = [
+      ...tunnels.map((tunnel) => routeAuthority(tunnel.hostname, tunnel.port)),
+      ...this.mcpGrantTunnelRoutes(agentId),
+      ...this.tunnelRoutes(agentId),
+      ...this.providerTunnelRoutes(agentId)
+    ]
+    return routes.includes(routeAuthority(host, port))
   }
 
   /** The socket an executor's codehost tunnel reaches for this agent: its code-host placeholder alone, and a CONNECT to nothing but its {@link tunnelRoutes}. */
@@ -482,11 +503,16 @@ export class CredentialProxy {
 
   /** The host names srt routes to this agent's socket: its instances', its provider slots' and its MCP grants' relay, never another agent's. */
   domainsFor(agentId: string): string[] {
+    const tunnels = this.mcpTunnels(agentId).map((tunnel) => tunnel.hostname)
+    const handed = this.handedMcpTunnels.get(agentId) ?? new Set<string>()
+    for (const name of tunnels) handed.add(name)
+    if (handed.size > 0) this.handedMcpTunnels.set(agentId, handed)
     return [
       ...new Set([
         ...this.instances(agentId).flatMap(instanceHostnames),
         ...this.slots(agentId).map(slotHostname),
-        ...this.mcpGrants(agentId).map((grant) => grant.origin.hostname)
+        ...this.mcpGrants(agentId).map((grant) => grant.origin.hostname),
+        ...tunnels
       ])
     ]
   }
@@ -540,6 +566,16 @@ export class CredentialProxy {
     })
   }
 
+  /** The HTTPS origins an agent's srt socket tunnels for its MCP servers. */
+  private mcpTunnels(agentId: string): { hostname: string; port: number }[] {
+    return (this.deps.mcpTunnelsOf?.(agentId) ?? []).flatMap((url) => mcpGrantOrigin(url) ?? [])
+  }
+
+  /** Whether any running agent tunnels an MCP server at this name. */
+  private isMcpTunnelHost(hostname: string): boolean {
+    return [...this.deps.runningAgents()].some((id) => this.mcpTunnels(id).some((t) => t.hostname === hostname))
+  }
+
   /** The MCP grants a listener serves: its own agent's on a socket, every running agent's on loopback. */
   private servedMcpGrants(boundAgent?: string): ServedMcpGrant[] {
     return boundAgent !== undefined
@@ -561,7 +597,8 @@ export class CredentialProxy {
     const instances = [...this.served(), ...skills].filter((instance) => instanceHostnames(instance).includes(hostname))
     if (SAAS_HOSTS.includes(hostname) || slots.some((slot) => slot.saas) || instances.some((i) => i.saas))
       return deniedAddress
-    const relay = this.servedMcpGrants().some((grant) => grant.origin.hostname === hostname)
+    const relay =
+      this.servedMcpGrants().some((grant) => grant.origin.hostname === hostname) || this.isMcpTunnelHost(hostname)
     return slots.length > 0 || instances.length > 0 || relay ? deniedSelfManagedAddress : undefined
   }
 

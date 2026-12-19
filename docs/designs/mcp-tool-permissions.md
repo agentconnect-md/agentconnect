@@ -474,6 +474,10 @@ definition is delivered today.
   too. Only the session in a call holds placeholders for them, so that its calls can wait for a
   member's approval ([google-meeting-service.md](google-meeting-service.md) §8.5); every other
   session keeps the unrestricted grant.
+- Under a local `srt` boundary, every HTTPS MCP server the agent attaches also routes to its
+  agent socket, because SRT refuses a name that resolves to this host, as a single-host relay's
+  does. The proxy tunnels that name untouched, only on the server's port, and refuses it when it
+  resolves to loopback, link-local or unspecified space. Every other name keeps SRT's guard.
 - A `GET` stream on this route is exempt from the code-host tunnels' five-minute idle cut,
   because MCP server streams are idle and long-lived. It is capped at four concurrent
   streams per session instead. A cut stream is reopened by the client, as Streamable HTTP

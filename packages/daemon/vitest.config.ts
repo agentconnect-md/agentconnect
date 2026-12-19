@@ -36,6 +36,7 @@ export const WINDOWS_EXCLUDED = [
   // A filesystem path handed to `net.Server.listen`; on Windows that argument is a named pipe name.
   'test/mcp-bridge-e2e.test.ts',
   'test/shim-tunnel.test.ts',
+  'test/credential-proxy-mcp-tunnel.test.ts',
   'test/microsandbox-shim.test.ts',
   'test/local-executor.test.ts',
   'test/sandbox-credential-helper.test.ts',
