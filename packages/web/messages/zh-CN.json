@@ -6954,6 +6954,7 @@
       "gateBody": "条件不再匹配新答案的会话会被标记为“需要复核”，在修复前保持停用：{names}"
     },
     "providerModel": "提供方 · 模型",
+    "modelNotListed": "服务商已不再列出此模型。只要服务商仍提供，它就会继续工作。",
     "gateTry": {
       "wouldSkip": "将跳过",
       "notApplied": "未应用",
