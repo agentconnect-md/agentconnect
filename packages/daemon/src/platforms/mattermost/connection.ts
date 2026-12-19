@@ -1055,13 +1055,14 @@ export class MattermostConnection implements PlatformConnection {
     let senderIsBot = post.props?.from_bot === 'true' || post.props?.from_bot === true
     let senderName = typeof event.data?.sender_name === 'string' ? event.data.sender_name : undefined
     let profileIsBot = false
+    let profileIsPerson = false
     if (!senderIsBot || !senderName || type === 'post_edited') {
       const user = await this.getUserCached(userId).catch(() => undefined)
       if (user) {
         if (user.is_bot) {
           senderIsBot = true
           profileIsBot = true
-        }
+        } else profileIsPerson = true
         senderName ??= user.username
       }
     }
@@ -1075,6 +1076,7 @@ export class MattermostConnection implements PlatformConnection {
       botUserId: this._botUserId,
       ...(this._botUsername ? { botUsername: this._botUsername } : {}),
       senderIsBot,
+      ...(profileIsPerson && !senderIsBot ? { senderIsPerson: true } : {}),
       ...(senderName ? { senderName } : {}),
       ...(channelType ? { channelType } : {}),
       serverUrl: this.workspaceUrl,

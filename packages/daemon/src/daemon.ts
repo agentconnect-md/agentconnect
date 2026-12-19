@@ -1394,6 +1394,14 @@ import {
   wakeThreadFields
 } from './messages/normalized.js'
 import {
+  MessageAudiences,
+  messageAudience,
+  messageReferenceOf,
+  provenanceOf,
+  type MessageProvenance
+} from './messages/provenance.js'
+import { WitnessVerifier, type PlaceStandingNow, type WitnessVerdict } from './messages/witness-verifier.js'
+import {
   appendCoordinate,
   isAppendCoordinate,
   isCoordinatorCoordinate,
@@ -6906,7 +6914,8 @@ export class Daemon {
       // §8.4/§8.5/§9.2: snapshot real Slack thread history for cold backfill and
       // warm-turn unread reconciliation (#649).
       fetchThreadHistory: (agentId, channel, threadTs, cutoffTs, afterTs) =>
-        this.fetchThreadHistory(agentId, channel, threadTs, cutoffTs, afterTs)
+        this.fetchThreadHistory(agentId, channel, threadTs, cutoffTs, afterTs),
+      messageProvenance: (agentId, msg, ts) => this.messageProvenance(agentId, msg, ts)
     })
   }
 
@@ -11649,6 +11658,99 @@ export class Daemon {
     now: () => this.clock.now(),
     log: (message) => this.log.info(message)
   })
+
+  /** A message place's audience at ingestion, asked once per place per minute (organization-handbook.md §6.2). */
+  private readonly messageAudiences = new MessageAudiences<MemoryPlace>({
+    key: (place) =>
+      [
+        place.agentId,
+        place.platform,
+        place.transportScope ?? '',
+        place.channel,
+        ...place.kinds.map((k) => k ?? '')
+      ].join('\u001f'),
+    // A code host's or a hook's session is no conversation, so the layer rule's answer for it confirms no audience.
+    resolve: async (place) =>
+      messageAudience(await this.memoryLayers.audienceOf(place), this.placePlatforms().includes(place.platform)),
+    now: () => this.clock.now()
+  })
+
+  /** The witness check over what this daemon holds about its messages; anything it cannot prove supports nothing (§6.2). */
+  readonly witnesses = new WitnessVerifier({
+    session: async (agentId, sessionId) => await this.store.getSessionByOutwardIdOnly(sessionId, agentId),
+    transcriptChannel: (session) => transcriptChannelKey(session.channel, session.transportScope),
+    message: async (scope, ref) => await this.store.transcriptMessageByRef(scope, ref),
+    conversation: (platform) => this.placePlatforms().includes(platform),
+    placeNow: async (agentId, session) => await this.conversationStandingNow(agentId, session),
+    agent: (id) => this.agents.has(id)
+  })
+
+  /** Whether this daemon already knows a conversation holds people from outside; no lookup, and never for webchat or a session that is no conversation. */
+  private conversationKnownExternal(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): boolean {
+    if (place.platform === 'webchat' || !this.placePlatforms().includes(place.platform)) return false
+    const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
+    return this.memoryPlaceExternal(agentId, integrationId, place.channel)
+  }
+
+  /** Whether a conversation holds people from outside now: what this daemon has detected, then the platform's own word on a share, `unknown` when it could not say. */
+  private async conversationStandingNow(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): Promise<PlaceStandingNow> {
+    if (this.conversationKnownExternal(agentId, place)) return 'external'
+    const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
+    // Webchat and a session that is no conversation have no share to ask a platform about.
+    if (!integrationId || place.platform === 'webchat' || !this.placePlatforms().includes(place.platform))
+      return 'internal'
+    return await this.placeTrust.confirm(integrationId, place.channel)
+  }
+
+  /** A message's provenance for its transcript row; `recorded` is called once the row is written and adds an audience resolved later. */
+  private messageProvenance(
+    agentId: string,
+    msg: NormalizedMessage,
+    ts: string
+  ): { provenance: MessageProvenance; recorded: () => void } {
+    const place = this.memoryPlaceOf(agentId, msg, undefined, msg)
+    // A sign of outside sharing, on the message or already detected for its place, wins over an answer kept from before it.
+    const outside = (): boolean => msg.externallyShared === true || this.conversationKnownExternal(agentId, msg)
+    const audience = outside() ? 'external' : this.messageAudiences.recent(place)
+    const provenance = provenanceOf(msg, ts, {
+      agent: this.agents.has(msg.sender.id) || this.isTrustedAgentBotPost(msg),
+      ...(audience ? { audience } : {})
+    })
+    const recorded = (): void => {
+      if (audience) return
+      // Off the ingress path: a platform lookup must never hold a message back, and a failed one leaves the row unproven.
+      void this.messageAudiences
+        .resolve(place)
+        .then(async (resolved) => {
+          // The place may have turned external while the lookup ran.
+          const settled = outside() ? 'external' : resolved
+          if (settled)
+            await this.store.stampTranscriptAudience({
+              transcriptChannel: transcriptChannelKey(msg.channel, msg.transportScope),
+              ref: provenance.ref,
+              audience: settled,
+              agentId
+            })
+        })
+        .catch((err) => this.log.debug(`transcript: audience not recorded ch=${msg.channel}: ${formatErr(err)}`))
+    }
+    return { provenance, recorded }
+  }
+
+  /** What the message that started a session's live turn supports, a witness or a private share, by the check a citation passes (§6.3); no tool consults it yet. */
+  async turnStartWitness(ctx: SessionContext): Promise<WitnessVerdict> {
+    const live = this.liveTurn(ctx)
+    const sessionId = live ? await this.store.outwardSessionIdFor(this.sessionKeyOf(ctx), ctx.agentId) : undefined
+    if (!live || !sessionId) return { witness: false, refusal: 'unknown-session', authorClass: 'unknown' }
+    const ref = messageReferenceOf(live.msg, transcriptCoords(live.msg).ts)
+    return await this.witnesses.verify({ agentId: ctx.agentId, sessionId, ref })
+  }
 
   /** The layer a conversation's memory uses and its scope; only managed memory keeps layers beside the shared one. */
   private async memoryLayerFor(place: MemoryPlace): Promise<ResolvedMemoryLayer> {
@@ -22319,6 +22421,7 @@ export class Daemon {
     // Best-effort, and it has to be: this now runs on EVERY inbound, so a store hiccup must not
     // stop a `!stop` from interrupting a turn or reject out of the fire-and-forget ingress call.
     try {
+      const { provenance, recorded } = this.messageProvenance(orgAgentId, msg, ts)
       await this.threadContext.observeInbound({
         channel: transcriptChannelKey(msg.channel, msg.transportScope),
         thread,
@@ -22341,8 +22444,10 @@ export class Daemon {
         // Deliberately BODYLESS: the body is first-wins, and the authoritative ingest — which runs
         // after the review batch and workspace finish rewriting the prompt — is the writer that persists it.
         ...(msg.quoted?.text ? { quoted: msg.quoted } : {}),
-        ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {})
+        ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {}),
+        provenance
       })
+      recorded()
       this.log.debug(`transcript: recorded inbound msg ch=${msg.channel} thread=${thread} ts=${ts}`)
       // A lookup, not the insert's id: a redelivery inserts nothing yet names the same row.
       return await this.store.channelRecordRef(transcriptChannelKey(msg.channel, msg.transportScope), ts, orgAgentId)
@@ -22425,6 +22530,7 @@ export class Daemon {
   ): Promise<void> {
     const { thread, ts } = transcriptCoords(msg)
     const mention = attachmentMention(msg.attachments)
+    const { provenance, recorded } = this.messageProvenance(agentId, msg, ts)
     await this.threadContext.observeInbound({
       channel: transcriptChannelKey(msg.channel, msg.transportScope),
       thread: physicalThreadOf(msg),
@@ -22449,8 +22555,10 @@ export class Daemon {
       // Bodyless unless asked, as step 1: the authoritative ingest persists the prompt, which a coordinator batch's members never reach.
       ...(opts.withBody && msg.turnBody ? { body: JSON.stringify(msg.turnBody) } : {}),
       ...(msg.quoted?.text ? { quoted: msg.quoted } : {}),
-      ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {})
+      ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {}),
+      provenance
     })
+    recorded()
     this.log.debug(`transcript: admitted inbound msg ch=${msg.channel} thread=${thread} ts=${ts} agent=${agentId}`)
   }
 
@@ -22681,6 +22789,7 @@ export class Daemon {
       ? undefined
       : [...this.pending.values()].find((p) => p.webchat && p.plan.sessionKey === liveKey)
     if (live) live.webchatRouting = foldWebchatRouting(live.webchatRouting ?? initialWebchatRouting(live.entry), entry)
+    const { provenance, recorded } = this.messageProvenance(entry.agentId, entry.msg, ts)
     await this.store.appendTranscript({
       channel: transcriptChannelKey(entry.msg.channel, entry.msg.transportScope),
       thread: entry.msg.thread ?? entry.msg.msgId,
@@ -22693,8 +22802,10 @@ export class Daemon {
       recipient: entry.agentId,
       kind: 'text',
       text: mention ? `${entry.msg.text}\n${mention}`.trim() : entry.msg.text,
-      ...(entry.msg.turnBody ? { body: JSON.stringify(entry.msg.turnBody) } : {})
+      ...(entry.msg.turnBody ? { body: JSON.stringify(entry.msg.turnBody) } : {}),
+      provenance
     })
+    recorded()
     await this.removeInbox(entry)
     entry.resolve(sessionId)
     this.evalHooks.emit({

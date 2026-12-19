@@ -448,7 +448,8 @@ function normalizeMessage(
       platform: GOOGLE_CHAT_PLATFORM,
       channel: space,
       thread,
-      sender: { id: senderName, isBot: false, ...(displayName ? { name: displayName } : {}) },
+      // Only a sender Google Chat types HUMAN reaches here.
+      sender: { id: senderName, isBot: false, authoredBy: 'person', ...(displayName ? { name: displayName } : {}) },
       text,
       mentionedBots: stripped.mentioned ? [context.appUserName] : [],
       isDm,

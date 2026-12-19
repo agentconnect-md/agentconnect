@@ -70,6 +70,7 @@ import { RecallObserver, runTurnRecall, type MemoryRecallLifecycleEvent } from '
 import { openRuntimeSession } from './turn/runtime-session.js'
 import { toolDefinitionsBlock, toolDigests, type SessionToolContext } from './turn/tool-context.js'
 import { ingestInboundTranscript } from './turn/transcript-ingest.js'
+import type { MessageProvenance } from '../messages/provenance.js'
 import { matchSkillInvocation, renderSkillInvocation } from './skill-invocation.js'
 import { ADMIN_MCP_SERVER_NAME } from '../mcp/remote-webchat-grant.js'
 import {
@@ -403,6 +404,12 @@ export class SessionManager {
         cutoffTs?: string,
         afterTs?: string | null
       ) => Promise<{ sender: string; ts: string; text: string; trustedAgentBot?: boolean }[]>
+      /** The triggering message's provenance for its transcript row, and what to call once the row is written (organization-handbook.md §6.2). */
+      messageProvenance?: (
+        agentId: string,
+        msg: NormalizedMessage,
+        ts: string
+      ) => { provenance: MessageProvenance; recorded: () => void }
     }
   ) {}
 
@@ -603,6 +610,7 @@ export class SessionManager {
     // Hydrate the inbound image and record the triggering message (turn/transcript-ingest.ts);
     // it returns the ts the row actually landed on (webchat slot probe) and the hydrated
     // attachments, whose bytes the prompt blocks below reuse.
+    const stamped = this.deps.messageProvenance?.(agentId, msg, ts)
     const ingested = await ingestInboundTranscript({
       store: this.deps.store,
       agentId,
@@ -612,10 +620,12 @@ export class SessionManager {
       deliveryThread,
       sessionKey: key,
       ts,
+      ...(stamped ? { provenance: stamped.provenance } : {}),
       download: (att) => this.deps.downloadAttachment?.(agentId, att, integrationId) ?? Promise.resolve(null),
       ...(this.deps.attachmentMaxBytes !== undefined ? { attachmentMaxBytes: this.deps.attachmentMaxBytes } : {})
     })
     ts = ingested.ts
+    stamped?.recorded()
 
     const isNewLogicalSession = rec === undefined
     if (rec) {

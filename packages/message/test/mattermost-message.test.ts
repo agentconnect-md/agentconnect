@@ -219,7 +219,12 @@ describe('Mattermost normalization', () => {
       },
       { senderName: 'hook-owner' }
     )
-    expect(webhookBackfill.sender).toEqual({ id: ALICE_USER_ID, isBot: true, name: 'DeployHook' })
+    expect(webhookBackfill.sender).toEqual({
+      id: ALICE_USER_ID,
+      isBot: true,
+      authoredBy: 'integration',
+      name: 'DeployHook'
+    })
 
     const cmdMsg = messageOf({
       event: 'posted',
@@ -315,7 +320,7 @@ describe('Mattermost normalization', () => {
   it('extracts readable text from props.attachments and marks props.from_bot as sender.isBot', () => {
     const msg = messageOf(postWithRichAttachments)
     expect(msg.msgId).toBe(`mattermost:${PUBLIC_CHANNEL_ID}:${RICH_POST_ID}`)
-    expect(msg.sender).toEqual({ id: OTHER_BOT_USER_ID, isBot: true, name: 'alertbot' })
+    expect(msg.sender).toEqual({ id: OTHER_BOT_USER_ID, isBot: true, authoredBy: 'integration', name: 'alertbot' })
     expect(msg.mentionedBots).toEqual([BOT_USER_ID])
     expect(msg.text).toBe(
       [

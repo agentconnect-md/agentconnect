@@ -12,7 +12,7 @@ describe('normalizeSlackEvent', () => {
     expect(m.thread).toBe('1.1') // top-level message: thread = its own ts
     expect(m.mentionedBots).toEqual(['BOTA'])
     expect(m.isDm).toBe(true)
-    expect(m.sender).toEqual({ id: 'U1', isBot: false })
+    expect(m.sender).toEqual({ id: 'U1', isBot: false, authoredBy: 'person' })
   })
 
   // A group DM holds several humans, so it is classified but never treated as
@@ -83,7 +83,7 @@ describe('normalizeSlackEvent', () => {
       { traceId: 't2' }
     )
     expect(m.thread).toBe('100.1')
-    expect(m.sender).toEqual({ id: 'B9', isBot: true, appId: 'A9' })
+    expect(m.sender).toEqual({ id: 'B9', isBot: true, appId: 'A9', authoredBy: 'integration' })
     expect(m.mentionedBots).toEqual([])
   })
 
