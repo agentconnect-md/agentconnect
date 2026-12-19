@@ -6954,6 +6954,7 @@
       "gateBody": "Conversations whose conditions no longer match the new answers will be marked Needs review and stay off until repaired: {names}"
     },
     "providerModel": "Provider · model",
+    "modelNotListed": "The provider no longer lists this model. It keeps working while the provider serves it.",
     "gateTry": {
       "wouldSkip": "Would skip",
       "notApplied": "Not applied",

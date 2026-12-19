@@ -103,6 +103,16 @@ export const DECISION_PROVIDER_PROFILES = [
   models: Array<{ id: string; label: string; questionTypes: DecisionQuestion['type'][] }>
 }>
 
+// Providers whose model list is discovered at run time: any well-formed model id of theirs is accepted, for every question type.
+export const DECISION_OPEN_MODEL_PROVIDERS: ReadonlySet<string> = new Set(['openrouter'])
+// An OpenRouter slug, `author/model` or an `~author/model-latest` alias; variants such as `:free` are left out.
+const OPEN_MODEL_ID = /^~?[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9._-]*$/i
+
+/** Whether a model id is well formed for a provider whose models are discovered at run time. */
+export function isOpenModelId(providerId: string, model: string): boolean {
+  return DECISION_OPEN_MODEL_PROVIDERS.has(providerId) && model.length <= 128 && OPEN_MODEL_ID.test(model)
+}
+
 // The catalog shape `supportsDecision` reads; the default is the application's own.
 export type DecisionProviderCatalog = ReadonlyArray<{
   id: string
@@ -116,9 +126,10 @@ export function supportsDecision(
   return catalog.some(
     (provider) =>
       provider.id === decision.providerId &&
-      provider.models.some(
+      (provider.models.some(
         (model) => model.id === decision.model && model.questionTypes.includes(decision.question.type)
-      )
+      ) ||
+        isOpenModelId(provider.id, decision.model))
   )
 }
 
