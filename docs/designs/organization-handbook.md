@@ -80,6 +80,8 @@ Five further gaps, found by reading the code:
 - A Dream emits single-sentence observations and never a whole document (§6.2).
 - What reaches standing context is a fixed-budget topic map, not a line per entry (§5.2).
 - An observation needs independent witnesses before it becomes a fact (§6.4).
+- Which turns may submit an observation, and which of them count as a person stating a fact
+  (§6.3). This is stricter than the rules `suggestKnowledge` has today.
 - A fact promoted from an agent's memory leaves a pointer behind in that memory (§4.3).
 - Every number in this document: witness counts, byte budgets, expiry periods.
 
@@ -116,7 +118,7 @@ flowchart TB
 | Core entries     | The organization              | Fact line in a fixed shape    | Control Plane                 | Assistant-mode agents, owners, a person's own card       | One index line each at session start     |
 | Topic pages      | The organization              | Fact line                     | Control Plane                 | Promotion of observations; owners                        | Through the topic map and search         |
 | Topic map        | The organization, per reader  | One line per topic            | Rendered by the Control Plane | Nobody; it is derived from the topic pages               | At session start, within a fixed budget  |
-| Observation pool | The organization              | One sentence                  | Control Plane                 | Dreams; turns a person started                           | Never. Only a Dream reads it             |
+| Observation pool | The organization              | One sentence                  | Control Plane                 | Dreams; a person's turn; a schedule                      | Never. Only a Dream reads it             |
 | Skills           | One agent or the organization | Bundle                        | Unchanged                     | Unchanged, minus Dream organization proposals            | Unchanged                                |
 
 The memory home is the daemon's disk or, with `home: control-plane`, the Control Plane
@@ -142,9 +144,14 @@ Applied to the four memory types (`frontmatter.ts`):
 | `project`   | The state of this agent's own tasks        | A project's goals and constraints                   |
 | `reference` | Rarely anything                            | Almost all of it: dashboards, documents, trackers   |
 
-A second boundary is audience, and it is absolute: **only the shared layer feeds the
-Handbook.** A person layer or a place layer is never mined and never promoted, which is already
-how a Dream selects its sessions ([memory-dreaming.md](memory-dreaming.md) §4 step 2).
+A second boundary is audience: **only the shared layer is mined for the Handbook.** A Dream
+never mines and never promotes a person layer or a place layer, which is already how it selects
+its sessions ([memory-dreaming.md](memory-dreaming.md) §4 step 2). This has no exception.
+
+One other way in exists, and it is a person's act, not mining: on a turn a person started in a
+private conversation, the agent may submit a sentence that person chose to share (§6.3). Such a
+sentence never becomes a fact on its own. It waits in the pool for a witness with a shared
+audience.
 
 The boundary is not decided when something is written. Capture runs in the turn, where an agent
 cannot know what other agents have seen, so everything is written to memory first and the
@@ -248,7 +255,7 @@ sequenceDiagram
   CP->>H: enough witnesses: add the fact line (new revision)
   CP-->>D: which of this agent's observations took effect
   D->>Mem: next Dream: replace the memory topic with a pointer
-  T->>CP: a person states a fact (takes effect at once)
+  T->>CP: a person states a fact (at once only in a members-only public channel)
   Note over H: people correct in conversation or in the console
 ```
 
@@ -284,10 +291,43 @@ rule is new: nothing about a person who opted out of the People entry.
 
 ### 6.3 A person states a fact
 
-`suggestKnowledge` stays, with the turn rules it has (organization-knowledge.md §16.1), and
-submits an observation instead of a suggestion. On a turn a person started, that person is the
-witness and the observation takes effect at once, as "remember this for everyone" writes the
-shared layer at once. A turn with no person behind it may not call it, as today.
+`suggestKnowledge` stays and submits an observation instead of a suggestion. Its turn rules do
+not carry over as they are. The rules of organization-knowledge.md §16.1 let a private
+conversation and a scheduled run suggest because an owner reviewed the result, or because an
+unreviewed entry was found by its author alone. Neither holds here: a fact reaches every agent
+with no review. So the rules are restated, with a second question beside the first: does this
+turn count as a person stating the fact?
+
+| Turn                                                                                                                   | May submit                      | Outcome                                  |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------- |
+| A person's turn in a public channel confirmed to hold only the organization's members                                  | Yes                             | A person stated it: takes effect at once |
+| A person's turn in a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or an unconfirmed group | Yes, as that person's own share | Enters the pool as one private witness   |
+| A scheduled run that reads as a person, not anchored to a conversation with people from outside                        | Yes                             | Enters the pool as one witness           |
+| A conversation with people from outside                                                                                | Never                           |                                          |
+| A run with no person behind it: a schedule that records none, a hook's run, a task's report round, another agent       | No                              |                                          |
+| A follow-up's check                                                                                                    | No                              |                                          |
+
+Three things follow from the table.
+
+- **Immediate effect needs a live person and a shared audience.** Both are checked by the
+  product: who started the turn, and that the place is a confirmed members-only public channel.
+  This is the audience a write to the shared memory layer already requires, and here the other
+  members present can see what was said.
+- **A private share is an exception to §4.2, and a bounded one.** The explicit action is the
+  person's own turn; as today, the product checks who started the turn and not what they asked
+  for, so the model can call the tool unasked. What limits the damage is the outcome: the
+  sentence enters the pool, where no session reads it, and it becomes a fact only when a witness
+  with a shared audience says the same thing (§6.4). Until then it is one sentence at rest in
+  the Control Plane, readable by other agents' Dreams, and deleted on expiry. The tool's
+  description tells the model to submit from a private conversation only what its person asked
+  to share.
+- **A scheduled run is evidence, never a statement.** Nobody is present on that turn. Its
+  observation is one witness, and every run of one schedule is the same conversation, so a
+  schedule cannot corroborate itself. It is a shared witness only when the schedule is anchored
+  to a confirmed members-only public channel.
+
+A refused call says why, and the agent may keep the note in the conversation's own memory
+layer, as today.
 
 Assistant-mode agents keep writing About, Channels and People directly
 (organization-knowledge.md §15.2). That path is the one that already works and is not changed.
@@ -297,8 +337,8 @@ Assistant-mode agents keep writing About, Channels and People directly
 The Control Plane runs no model. It stores observations and evidence, and applies one rule in a
 transaction:
 
-> An observation becomes a fact when a person stated it, or when it has evidence from at least
-> two sessions in different conversations.
+> An observation becomes a fact when a person stated it (§6.3), or when it has evidence from at
+> least two sessions in different conversations, at least one of which had a shared audience.
 
 Taking effect appends the fact line to its topic page as a new immutable revision, creating
 the page if the topic is new. The Control Plane can do this without a model because a fact is a
@@ -319,8 +359,10 @@ pasted that carries an instruction; §11 states this as an accepted risk.
 ### 6.5 Correction
 
 - **In conversation.** Someone says a fact is out of date. On that turn the agent may submit
-  the corrected sentence (§6.3), and it takes effect at once. In a session a Dream later mines,
-  the Dream submits `contradict` with the sessions.
+  the corrected sentence (§6.3). In a members-only public channel it takes effect at once. In a
+  private conversation it is one contradicting witness: the fact is marked disputed at once and
+  the corrected sentence waits in the pool. In a session a Dream later mines, the Dream submits
+  `contradict` with the sessions.
 - **Disputed.** One contradicting witness marks the fact `(disputed)`. An agent that reads it
   sees the marker. Enough contradicting witnesses (the rule of §6.4) retire the line, and the
   corrected sentence takes the ordinary path.
@@ -367,7 +409,9 @@ handbook_observation              the pool (new)
 
 handbook_evidence                 (new)
   target (observation or fact), kind observed | confirmed | contradicted
-  agentId, sessionId, conversationKey, byPerson, at
+  agentId, sessionId, conversationKey, at
+  audience      shared | private
+  statedByPerson  a live person's turn in a confirmed members-only public channel
 
 handbook_use                      (new)
   pageId, agentId, day, reads
@@ -556,10 +600,15 @@ skills should keep growing, an upload route is needed and is not designed here.
   decision. What remains is the witness rule, the per-line source, the disputed marker, the
   daily limit, the organization switch, and one-step undo.
 - **Injection through shared text.** A Dream reads other agents' observations and a topic page
-  reaches every agent. The content can only originate in members-only public channels, and a
-  Dream runs read-only with staged output, but a member can paste text that carries an
-  instruction. This is the residual risk per-turn distillation already carries
+  reaches every agent. A fact always rests on at least one witness from a members-only public
+  channel, and a Dream runs read-only with staged output, but a member can paste text that
+  carries an instruction. This is the residual risk per-turn distillation already carries
   ([memory-dreaming.md](memory-dreaming.md) §8), with a wider reach.
+- **A private sentence in the pool.** On a person's own turn in a private conversation the model
+  can submit a sentence the person did not ask to share (§6.3). It is never shown to a session
+  and never becomes a fact without a shared witness, but until it expires it rests in the
+  Control Plane and other agents' Dreams can read it. Today the same call puts the text before
+  an owner in Suggestions, so the exposure moves from owners to Dreams.
 - **Agents that do not dream contribute nothing.** A Dream needs managed memory. An organization
   whose agents all use runtime-native memory or an external plugin gets Handbook facts only from
   people and from assistant-mode research.
@@ -613,7 +662,9 @@ reader picker and the phone layout.
 4. Should a page keep `visibility: selected`, or is the agent's own scope
    (organization-knowledge.md §17) enough once facts are corroborated instead of published to
    their author alone?
-5. The witness rule counts sessions in different conversations. Should it require different
+5. Should an owner's statement in a private conversation take effect at once? An owner can make
+   the same edit in the console, but the daemon would have to prove the role on the turn.
+6. The witness rule counts sessions in different conversations. Should it require different
    agents where an organization has more than one?
-6. Does trigram matching work for text without word boundaries on the deployments' PostgreSQL
+7. Does trigram matching work for text without word boundaries on the deployments' PostgreSQL
    locale (§5.3)?
