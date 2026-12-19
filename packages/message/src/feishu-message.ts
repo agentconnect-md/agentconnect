@@ -51,6 +51,8 @@ export interface FeishuMessageLike {
   /** Stable across custom apps created by the same developer organization. */
   senderUnionId: string
   senderIsBot?: boolean
+  /** True only when the event's own sender type says a user posted it. */
+  senderIsPerson?: boolean
   mentions?: FeishuMention[]
   attachments?: FeishuAttachmentLike[]
 }
@@ -212,6 +214,7 @@ export function feishuEventToMessageLike(event: FeishuRawEvent): FeishuMessageLi
     senderOpenId: event.sender?.sender_id?.open_id ?? '',
     senderUnionId: event.sender?.sender_id?.union_id ?? '',
     senderIsBot: senderType != null && senderType !== 'user',
+    ...(senderType === 'user' ? { senderIsPerson: true } : {}),
     mentions: (message.mentions ?? []).map((mention) => ({
       ...(mention.key ? { key: mention.key } : {}),
       ...(mention.id ? { id: mention.id } : {}),
@@ -248,6 +251,8 @@ export function normalizeFeishuMessage(
     sender: {
       id: message.senderUnionId,
       isBot: message.senderIsBot ?? false,
+      ...(message.senderIsBot ? { authoredBy: 'integration' as const } : {}),
+      ...(!message.senderIsBot && message.senderIsPerson ? { authoredBy: 'person' as const } : {}),
       ...(message.senderUnionId ? { memberId: message.senderUnionId } : {})
     },
     text,

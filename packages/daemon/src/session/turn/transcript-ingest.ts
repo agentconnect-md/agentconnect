@@ -1,6 +1,7 @@
 import { SLACK_RESPONSE_FINAL_EVENT_TAG } from '@agentconnect.md/message'
 import type { LocalStore } from '../../store/local-store.js'
 import type { Attachment, NormalizedMessage } from '../../messages/normalized.js'
+import type { MessageProvenance } from '../../messages/provenance.js'
 import {
   attachmentMention,
   fitTranscriptImage,
@@ -74,6 +75,8 @@ export interface TranscriptIngestInput {
   attachmentMaxBytes?: number
   /** Re-encodes an image over its transcript share; defaults to the bounded preview pool. */
   fitImage?: TranscriptImageFit
+  /** The message's reference, author class and audience, recorded with its row (organization-handbook.md §6.2). */
+  provenance?: MessageProvenance
 }
 
 export interface TranscriptIngestResult {
@@ -138,7 +141,8 @@ export async function ingestInboundTranscript(input: TranscriptIngestInput): Pro
     text: transcriptText,
     // The model prompt and platform facts behind the row, when the turn assembled them.
     ...(body ? { body: JSON.stringify(body) } : {}),
-    ...(transcriptAttachments.length ? { attachments: transcriptAttachments } : {})
+    ...(transcriptAttachments.length ? { attachments: transcriptAttachments } : {}),
+    ...(input.provenance ? { provenance: input.provenance } : {})
   })
   return { ts, attachments: msg.attachments }
 }

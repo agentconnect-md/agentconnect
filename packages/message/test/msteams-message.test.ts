@@ -48,7 +48,7 @@ describe('Microsoft Teams normalization', () => {
       source: 'user',
       platform: 'msteams',
       channel: PERSONAL,
-      sender: { id: AAD_USER, isBot: false, name: 'Example User' },
+      sender: { id: AAD_USER, isBot: false, authoredBy: 'person', name: 'Example User' },
       text: 'hello there',
       mentionedBots: [],
       isDm: true,

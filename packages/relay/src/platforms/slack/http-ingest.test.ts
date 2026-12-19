@@ -1335,7 +1335,12 @@ describe('SlackHttpIngest message events', () => {
     expect(message.text).toContain('<https://example.test/reth|paradigmxyz/reth on GitHub>')
     expect(message.text).toContain('Performance improvements')
     expect(message.text).not.toContain('Acknowledge')
-    expect(message.sender).toEqual({ id: 'BCHANGELOGUE', isBot: true, appId: 'ACHANGELOGUE' })
+    expect(message.sender).toEqual({
+      id: 'BCHANGELOGUE',
+      isBot: true,
+      appId: 'ACHANGELOGUE',
+      authoredBy: 'integration'
+    })
   })
 })
 

@@ -145,6 +145,8 @@ export function normalizeDiscordMessage(
     sender: {
       id: message.authorId,
       isBot: message.authorIsBot,
+      // Discord marks every bot and webhook author; an unmarked author is a member's own account.
+      authoredBy: message.authorIsBot ? 'integration' : 'person',
       ...(message.authorAvatarUrl ? { avatarUrl: message.authorAvatarUrl } : {})
     },
     text,
