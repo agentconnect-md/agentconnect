@@ -9808,6 +9808,8 @@ export interface HandbookPoolEntry {
   witnesses: number
   createdAt: Date
   expiresAt: Date
+  /** Its topic's page as the same statement read it, with what decides who reads it; null when the topic is new. */
+  page: { id: string; visibility: OrganizationKnowledgeVisibility; readers: string[] } | null
 }
 
 /** One of an agent's own observations as the outcome feed lists it; `position` is its place in the feed. */
@@ -9844,7 +9846,7 @@ export interface HandbookPoolRepo {
   sessions(orgId: OrgId, ids: readonly string[]): Promise<HandbookSessionFacts[]>
   /** Apply one item in one transaction: store its evidence once per target and message, apply the rule, and write the page revision, fact index and evidence links when it is met. */
   submit(orgId: OrgId, submission: HandbookSubmission): Promise<HandbookSubmitResult>
-  /** Pending observations that are the agent's own or have a witness, oldest first; the topic's reader rule is the caller's. */
+  /** Pending observations, not expired, that are the agent's own or have a witness, oldest first, none on an archived topic; the topic's reader rule is the caller's. */
   pending(
     orgId: OrgId,
     input: { agentId: string; topics?: readonly string[]; patterns?: readonly string[]; limit: number; now: Date }

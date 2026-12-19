@@ -4285,7 +4285,7 @@ export function buildContainer(
     }),
     organizationRecord: repos.organizationRecord,
     handbook: new HandbookReads(repos.handbook),
-    handbookWrites: new HandbookWrites(repos.handbookPool, repos.handbook),
+    handbookWrites: new HandbookWrites(repos.handbookPool),
     externalMemoryConnection: repos.externalMemoryConnection,
     agentMemoryStore,
     agentMemoryTransaction,

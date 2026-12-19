@@ -458,9 +458,7 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     }),
     organizationRecord: repos.organizationRecord,
     handbook: new HandbookReads(repos.handbook),
-    ...(opts.handbookWrites === false
-      ? {}
-      : { handbookWrites: new HandbookWrites(new PgHandbookPoolRepo(prisma), repos.handbook) }),
+    ...(opts.handbookWrites === false ? {} : { handbookWrites: new HandbookWrites(new PgHandbookPoolRepo(prisma)) }),
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
     relayRoster: async () => relays,
     clock,

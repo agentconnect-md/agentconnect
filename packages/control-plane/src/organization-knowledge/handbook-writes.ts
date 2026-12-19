@@ -14,8 +14,8 @@ import type { OrgId } from '../domain/ids.js'
 import type {
   HandbookCountedEvidence,
   HandbookLearning,
+  HandbookPoolEntry,
   HandbookPoolRepo,
-  HandbookRepo,
   HandbookSubmission
 } from '../persistence/ports.js'
 import { handbookPageReadable, type HandbookReader } from './handbook-map.js'
@@ -48,10 +48,7 @@ export function decodeOutcomeCursor(cursor: string): { tx: bigint; id: string } 
 const today = (now: Date) => now.toISOString().slice(0, 10)
 
 export class HandbookWrites {
-  constructor(
-    private readonly pool: HandbookPoolRepo,
-    private readonly pages: Pick<HandbookRepo, 'listPages'>
-  ) {}
+  constructor(private readonly pool: HandbookPoolRepo) {}
 
   learning(orgId: OrgId): Promise<HandbookLearning | null> {
     return this.pool.learning(orgId)
@@ -167,38 +164,32 @@ export class HandbookWrites {
   async served(orgId: OrgId, reader: HandbookReader, req: HandbookPoolReq, now: Date): Promise<HandbookPoolOk> {
     if ((await this.pool.learning(orgId))?.enabled !== true) return { learning: false, observations: [] }
     const topics = req.topics?.map(normalizeTopicName)
-    const [rows, pages] = await Promise.all([
-      this.pool.pending(orgId, {
-        agentId: reader.agentId,
-        limit: req.limit * POOL_CANDIDATE_FACTOR,
-        now,
-        ...(topics ? { topics } : {}),
-        ...(req.query ? { patterns: searchLikePatterns(searchTerms(req.query)) } : {})
-      }),
-      // An archived page is not listed, so its name reads as new here; a confirm on it is refused under the topic's lock.
-      this.pages.listPages(orgId)
-    ])
-    const bySlug = new Map(
-      pages.flatMap((page) => (page.kind === 'topic' && page.slug ? [[page.slug, page] as const] : []))
-    )
+    const rows = await this.pool.pending(orgId, {
+      agentId: reader.agentId,
+      limit: req.limit * POOL_CANDIDATE_FACTOR,
+      now,
+      ...(topics ? { topics } : {}),
+      ...(req.query ? { patterns: searchLikePatterns(searchTerms(req.query)) } : {})
+    })
     const scopeAll = reader.entryIds === undefined
+    const readable = (page: NonNullable<HandbookPoolEntry['page']>) =>
+      handbookPageReadable({ ...page, kind: 'topic' }, reader, 'members')
     const observations = rows
-      .filter((row) => {
-        const page = bySlug.get(row.topic)
-        return poolServes({
+      .filter((row) =>
+        poolServes({
           own: row.sourceAgentId === reader.agentId,
           witnesses: row.witnesses,
-          topic: page ? (handbookPageReadable(page, reader, 'members') ? 'readable' : 'unreadable') : 'new',
+          topic: row.page ? (readable(row.page) ? 'readable' : 'unreadable') : 'new',
           scopeAll
         })
-      })
+      )
       .slice(0, req.limit)
       .map((row) => ({
         id: row.id,
         text: row.text,
         topic: row.topic,
         topicDescription: row.topicDescription,
-        newTopic: !bySlug.has(row.topic),
+        newTopic: row.page === null,
         source: row.source,
         date: row.date,
         origin: row.origin,

@@ -35,7 +35,7 @@ const OUTSIDE = {
 
 const pool = new PgHandbookPoolRepo(prisma)
 const pages = new PgHandbookRepo(prisma)
-const writes = new HandbookWrites(pool, pages)
+const writes = new HandbookWrites(pool)
 
 let refs = 0
 /** A message reference no other test message has. */
@@ -777,6 +777,9 @@ describe('the limits (§6.4)', () => {
       }))
     })
     expect((await observe(a, [tuesday(evidence)])).items[0]).toMatchObject({ outcome: 'refused', reason: 'pool_full' })
+    // Rows past their expiry that the sweep has not reached hold no place.
+    const later = new Date(NOW.getTime() + 2000)
+    expect((await observe(a, [tuesday(evidence)], undefined, later)).items[0]).toMatchObject({ outcome: 'pending' })
   })
 })
 
@@ -873,6 +876,134 @@ describe('who is served a pool entry (§8)', () => {
     })
     expect((await served(a)).map((entry) => entry.topic)).toEqual(['releases'])
     expect((await served(narrowed)).map((entry) => entry.topic)).toEqual(['on-call'])
+  })
+})
+
+describe('state read under the topic\u2019s lock (review of the pool)', () => {
+  it('serves nothing waiting on an archived topic, to its former readers or to anyone else', async () => {
+    const insider = await agent()
+    const outsider = await agent()
+    await pages.putTopicPage(
+      DEF_ORG,
+      {
+        slug: 'on-call',
+        title: 'On call',
+        content: '# On call\n',
+        visibility: { visibility: 'selected', readers: [insider] }
+      },
+      { source: 'manual', createdByUserId: DEFAULT_OWNER_ID },
+      NOW
+    )
+    const waiting = await observe(insider, [
+      tuesday([witness(await session(insider))], { text: 'The primary is paged first', topic: 'on-call' })
+    ])
+    expect(waiting.items[0]).toMatchObject({ outcome: 'pending' })
+    expect((await served(insider)).map((entry) => entry.topic)).toEqual(['on-call'])
+    expect(await served(outsider)).toEqual([])
+
+    // Archived, the page is no new topic: its sentences stay with nobody.
+    await prisma.organizationKnowledge.updateMany({ where: { slug: 'on-call' }, data: { archivedAt: NOW } })
+    expect(await served(outsider)).toEqual([])
+    expect(await served(outsider, { topics: ['on-call'] })).toEqual([])
+    expect(await served(outsider, { query: 'primary' })).toEqual([])
+    expect(await served(insider)).toEqual([])
+  })
+
+  it('refuses a confirmation by an observation id the agent kept, once it no longer reads the fact\u2019s page', async () => {
+    const a = await agent()
+    const b = await agent()
+    const first = await observe(a, [tuesday([witness(await session(a))])])
+    const observationId = first.items[0]!.observationId!
+    expect((await served(b)).map((entry) => entry.id)).toEqual([observationId])
+    const promoted = await observe(b, [
+      { kind: 'confirm', key: 'c', observationId, evidence: [witness(await session(b))] }
+    ])
+    const factId = promoted.items[0]!.factId!
+    const before = await prisma.handbookFact.findUniqueOrThrow({ where: { id: factId } })
+
+    // The page is given to chosen readers, and `b` is not one of them.
+    await prisma.organizationKnowledge.updateMany({
+      where: { slug: 'releases' },
+      data: { visibility: 'selected', readers: [a] }
+    })
+    const later = new Date(NOW.getTime() + 60_000)
+    const kept = { kind: 'confirm', key: 'k', observationId, evidence: [witness(await session(b))] }
+    expect((await observe(b, [kept], undefined, later)).items[0]).toEqual({
+      key: 'k',
+      outcome: 'refused',
+      reason: 'not_found',
+      counted: 0
+    })
+    // The same holds for an agent narrowed to chosen entries that do not include the page.
+    await prisma.organizationKnowledge.updateMany({
+      where: { slug: 'releases' },
+      data: { visibility: 'all', readers: [] }
+    })
+    await prisma.agent.update({ where: { id: b }, data: { knowledgeScope: 'selected', knowledgeEntryIds: [] } })
+    expect((await observe(b, [kept], undefined, later)).items[0]).toMatchObject({
+      outcome: 'refused',
+      reason: 'not_found'
+    })
+    expect(await prisma.handbookEvidence.count({ where: { factId } })).toBe(2)
+    expect((await prisma.handbookFact.findUniqueOrThrow({ where: { id: factId } })).lastConfirmedAt).toEqual(
+      before.lastConfirmedAt
+    )
+    // An agent that still reads the page confirms through the id as before.
+    expect(
+      (await observe(a, [{ ...kept, evidence: [witness(await session(a))] }], undefined, later)).items[0]
+    ).toMatchObject({ outcome: 'effective', observationId, factId, counted: 1 })
+  })
+
+  it('promotes nothing on evidence past its expiry that the sweep has not reached yet', async () => {
+    const a = await agent()
+    const b = await agent()
+    const first = await observe(a, [tuesday([witness(await session(a))])])
+    const stale = first.items[0]!.observationId!
+    const day31 = new Date(NOW.getTime() + 31 * 24 * 60 * 60 * 1000)
+
+    // The same sentence from a second conversation starts again from one witness.
+    const again = await observe(b, [tuesday([witness(await session(b))])], undefined, day31)
+    expect(again.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 1 })
+    expect(again.items[0]!.observationId).not.toBe(stale)
+    expect(await topic()).toBeNull()
+    expect(await prisma.handbookObservation.findUniqueOrThrow({ where: { id: stale } })).toMatchObject({
+      status: 'expired',
+      text: '',
+      key: '',
+      source: ''
+    })
+    expect(await prisma.handbookEvidence.count()).toBe(1)
+    expect((await outcomes(a)).items).toEqual([
+      { observationId: stale, factId: null, topic: 'releases', status: 'expired' }
+    ])
+    // The sweep finds nothing left to do, and the fresh observation is still served.
+    expect(await pool.expireDue(day31)).toBe(0)
+    expect(
+      (await writes.served(DEF_ORG, reader(a), HandbookPoolReq.parse({ agentId: a }), day31)).observations
+    ).toHaveLength(1)
+  })
+
+  it('refuses a confirmation of an observation id past its expiry, and deletes what it held', async () => {
+    const a = await agent()
+    const b = await agent()
+    const first = await observe(a, [tuesday([witness(await session(a))])])
+    const stale = first.items[0]!.observationId!
+    const day31 = new Date(NOW.getTime() + 31 * 24 * 60 * 60 * 1000)
+    const kept = await observe(
+      b,
+      [{ kind: 'confirm', key: 'c', observationId: stale, evidence: [witness(await session(b))] }],
+      undefined,
+      day31
+    )
+    expect(kept.items[0]).toEqual({ key: 'c', outcome: 'refused', reason: 'gone', counted: 0 })
+    expect(await topic()).toBeNull()
+    expect(await prisma.handbookObservation.findUniqueOrThrow({ where: { id: stale } })).toMatchObject({
+      status: 'expired',
+      text: ''
+    })
+    expect(await prisma.handbookEvidence.count()).toBe(0)
+    // The sweep does not promote it either, whatever order it runs in.
+    expect(await pool.reconsiderDue(day31)).toEqual({ considered: 0, promoted: 0 })
   })
 })
 

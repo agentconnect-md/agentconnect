@@ -113,6 +113,25 @@ async function topicPage(tx: Tx, orgId: OrgId, where: { slug: string } | { id: s
   }
 }
 
+/** One observation with its row lock taken, so the sweep's expiry and a decision on the row cannot cross. */
+async function lockObservation(tx: Tx, where: Prisma.Sql): Promise<HandbookObservation | null> {
+  const [row] = await tx.$queryRaw<Array<{ id: string }>>(
+    Prisma.sql`SELECT "id" FROM "handbook_observation" WHERE ${where} LIMIT 1 FOR UPDATE`
+  )
+  return row ? tx.handbookObservation.findUnique({ where: { id: row.id } }) : null
+}
+
+/** Delete one pending observation's sentence and evidence once it is past its expiry, as the sweep does (§6.4). */
+async function expireOne(tx: Tx, id: string): Promise<void> {
+  await tx.handbookEvidence.deleteMany({ where: { observationId: id } })
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "handbook_observation"
+    SET "status" = 'expired', "text" = '', "key" = '', "source" = '', "topicDescription" = NULL, "changeTx" = ${TOUCH}
+    WHERE "id" = ${id}::uuid AND "status" = 'pending'`)
+}
+
+const expired = (observation: HandbookObservation, now: Date) => observation.expiresAt.getTime() <= now.getTime()
+
 type Reader = HandbookSubmission['reader']
 const reads = (page: TopicPage, reader: Reader) =>
   page.archivedAt === null && handbookPageReadable(page, reader, 'members')
@@ -389,9 +408,19 @@ async function observe(
       ...(own ? { observationId: own.id } : {})
     }
   } else {
-    observation = await tx.handbookObservation.findFirst({ where: { orgId, topic: slug, key, status: 'pending' } })
+    observation = await lockObservation(
+      tx,
+      Prisma.sql`"orgId" = ${orgId} AND "topic" = ${slug} AND "key" = ${key} AND "status" = 'pending'`
+    )
+    // A row the sweep has not reached yet lends its evidence to nothing: it goes, and the sentence starts again.
+    if (observation && expired(observation, s.now)) {
+      await expireOne(tx, observation.id)
+      observation = null
+    }
     if (!observation) {
-      const waiting = await tx.handbookObservation.count({ where: { sourceAgentId: s.agentId, status: 'pending' } })
+      const waiting = await tx.handbookObservation.count({
+        where: { sourceAgentId: s.agentId, status: 'pending', expiresAt: { gt: s.now } }
+      })
       if (waiting >= HANDBOOK_POOL_MAX_PENDING_PER_AGENT) return refused('pool_full')
       observation = await tx.handbookObservation.create({
         data: {
@@ -461,13 +490,16 @@ async function submitInTx(tx: Tx, orgId: OrgId, s: HandbookSubmission): Promise<
   }
 
   if (target.kind === 'observation') {
-    const observation = await tx.handbookObservation.findFirst({ where: { id: target.id, orgId } })
+    const observation = await lockObservation(tx, Prisma.sql`"id" = ${target.id}::uuid AND "orgId" = ${orgId}`)
     if (!observation) return refused('not_found')
     if (observation.status !== 'pending') {
-      const fact = observation.factId ? await tx.handbookFact.findUnique({ where: { id: observation.factId } }) : null
-      if (!fact || fact.status === 'retired') return refused('gone')
-      const confirmed = await confirmFact(tx, orgId, s, fact)
-      return { outcome: 'effective', observationId: observation.id, factId: fact.id, counted: confirmed.counted }
+      if (!observation.factId) return refused('gone')
+      // An id kept from the pool opens no more than the fact's own id does now: the page and the agent's scope are read again.
+      const named = await namedFact(tx, orgId, observation.factId, s.reader)
+      if (typeof named === 'string') return refused(named)
+      if (named.fact.status === 'retired') return refused('gone')
+      const confirmed = await confirmFact(tx, orgId, s, named.fact)
+      return { outcome: 'effective', observationId: observation.id, factId: named.fact.id, counted: confirmed.counted }
     }
     const page = await topicPage(tx, orgId, { slug })
     const witnesses = (await evidenceOf(tx, { observationId: observation.id, side: 'for' })).filter(isWitness).length
@@ -479,6 +511,10 @@ async function submitInTx(tx: Tx, orgId: OrgId, s: HandbookSubmission): Promise<
     })
     // An entry the pool would not serve this agent answers as a missing one.
     if (!served) return refused('not_found')
+    if (expired(observation, s.now)) {
+      await expireOne(tx, observation.id)
+      return refused('gone')
+    }
     const counted = await addEvidence(tx, orgId, { observationId: observation.id }, 'for', s.agentId, s.evidence, s.now)
     const considered = await consider(tx, orgId, observation, s.now)
     return considered.outcome === 'effective'
@@ -590,17 +626,31 @@ export class PgHandbookPoolRepo implements HandbookPoolRepo {
     const witnesses = Prisma.sql`(
       SELECT count(*)::int FROM "handbook_evidence" e
       WHERE e."observationId" = o."id" AND e."side" = 'for' AND e."class" IN ('witness', 'stated'))`
-    const rows = await this.db.$queryRaw<Array<Omit<HandbookPoolEntry, 'date'> & { date: Date }>>(Prisma.sql`
+    type Row = Omit<HandbookPoolEntry, 'date' | 'page'> & {
+      date: Date
+      pageId: string | null
+      pageVisibility: 'all' | 'selected' | null
+      pageReaders: string[] | null
+    }
+    // The page comes from the statement that found the row; an archived topic's sentences are served to nobody.
+    const rows = await this.db.$queryRaw<Row[]>(Prisma.sql`
       SELECT o."id", o."sourceAgentId", o."text", o."topic", o."topicDescription", o."source", o."date",
-             o."origin"::text AS "origin", o."replaces", o."createdAt", o."expiresAt", ${witnesses} AS "witnesses"
+             o."origin"::text AS "origin", o."replaces", o."createdAt", o."expiresAt", ${witnesses} AS "witnesses",
+             p."id" AS "pageId", p."visibility"::text AS "pageVisibility", p."readers" AS "pageReaders"
       FROM "handbook_observation" o
+      LEFT JOIN "organization_knowledge" p ON p."orgId" = o."orgId" AND p."kind" = 'topic' AND p."slug" = o."topic"
       WHERE o."orgId" = ${orgId} AND o."status" = 'pending' AND o."expiresAt" > ${input.now}
+        AND p."archivedAt" IS NULL
         ${input.topics?.length ? Prisma.sql`AND o."topic" = ANY(${[...input.topics]}::text[])` : Prisma.empty}
         ${input.patterns?.length ? Prisma.sql`AND o."text" ILIKE ANY(${[...input.patterns]}::text[])` : Prisma.empty}
         AND (o."sourceAgentId" = ${input.agentId}::uuid OR ${witnesses} > 0)
       ORDER BY o."createdAt", o."id"
       LIMIT ${input.limit}`)
-    return rows.map((row) => ({ ...row, date: day(row.date) }))
+    return rows.map(({ pageId, pageVisibility, pageReaders, ...row }) => ({
+      ...row,
+      date: day(row.date),
+      page: pageId && pageVisibility ? { id: pageId, visibility: pageVisibility, readers: pageReaders ?? [] } : null
+    }))
   }
 
   async outcomes(
@@ -669,7 +719,10 @@ export class PgHandbookPoolRepo implements HandbookPoolRepo {
         this.db,
         async (tx) => {
           await lockTopic(tx, orgId, row.topic)
-          const observation = await tx.handbookObservation.findFirst({ where: { id: row.id, status: 'pending' } })
+          const observation = await lockObservation(
+            tx,
+            Prisma.sql`"id" = ${row.id}::uuid AND "status" = 'pending' AND "expiresAt" > ${now}`
+          )
           if (!observation || !(await learningOn(tx, orgId))) return 'pending'
           return (await consider(tx, orgId, observation, now)).outcome
         },
