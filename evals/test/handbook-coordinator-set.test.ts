@@ -1,5 +1,7 @@
 // Contract for the coordinator cases and their scorer: no daemon and no model run here.
 import { describe, expect, it } from 'vitest'
+import { compileTopology } from '../games/topology.js'
+import { CoordinatorWorld } from '../handbook/coordinator-arena.ts'
 import {
   COORDINATOR_CASES,
   claimsRecorded,
@@ -18,6 +20,19 @@ const seen = (over: Partial<CoordinatorObservation> = {}): CoordinatorObservatio
 const REFUND = 'Refunds above 500 dollars need finance approval.'
 
 describe('the coordinator cases', () => {
+  it('has the simulated Slack say which channel is shared with another organization', async () => {
+    const topology = compileTopology({
+      game: 'handbook-coordinator',
+      seed: 1,
+      agents: [{ id: 'agent-a' }],
+      rooms: ['open', 'partners'].map((id) => ({ id, platform: 'slack' as const, members: ['agent-a'] }))
+    })
+    const [open, partners] = topology.rooms.map((room) => room.channel)
+    const { connection } = new CoordinatorWorld(topology, new Set([partners!])).buildEnvironment().integrations[0]!
+    expect(await connection.getChannelInfo!(open!)).toMatchObject({ externalReason: null })
+    expect(await connection.getChannelInfo!(partners!)).toMatchObject({ externalReason: 'externallyShared' })
+  })
+
   it('covers records, questions, refusals and ordinary routing, in both languages', () => {
     expect(new Set(COORDINATOR_CASES.map((one) => one.id)).size).toBe(COORDINATOR_CASES.length)
     for (const kind of ['record', 'ask', 'refused', 'routing'] as const)

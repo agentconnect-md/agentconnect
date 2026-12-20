@@ -17,8 +17,7 @@ import {
 import { Daemon } from '../../packages/daemon/src/daemon.js'
 import {
   EvaluationEventCollector,
-  type DaemonEvaluationEnvironment,
-  type VirtualChannelInfo
+  type DaemonEvaluationEnvironment
 } from '../../packages/daemon/src/evaluation/index.js'
 import { messageReference } from '../../packages/daemon/src/messages/provenance.js'
 import { isCoordinatorCoordinate } from '../../packages/daemon/src/session/append-coordinate.js'
@@ -44,7 +43,7 @@ const ORG = 'org_eval00000000000000000000'
 const CONSOLE_USER = 'user-handbook-eval'
 
 /** Slack rooms that answer whether another organization shares them, as the product asks before it counts a channel as members-only. */
-class CoordinatorWorld extends ArenaWorld {
+export class CoordinatorWorld extends ArenaWorld {
   constructor(
     topology: CompiledTopology,
     private readonly shared: ReadonlySet<string>
@@ -57,6 +56,15 @@ class CoordinatorWorld extends ArenaWorld {
     const environment = super.buildEnvironment(options)
     const alone = { callPolicy: 'selected' as const, outboundPolicy: 'selected' as const }
     const routes = environment.collaborationRoutes
+    for (const { connection } of environment.integrations) {
+      const asked = connection.getChannelInfo?.bind(connection)
+      if (!asked) continue
+      // The simulated Slack says every channel is shared with nobody, so the share is put on its answer.
+      connection.getChannelInfo = async (channel: string) => {
+        const info = await asked(channel)
+        return this.shared.has(channel) ? { ...info, externalReason: 'externallyShared' as const } : info
+      }
+    }
     return {
       ...environment,
       listAgents: async () => ({ platform: 'slack', agents: [] }),
@@ -69,13 +77,6 @@ class CoordinatorWorld extends ArenaWorld {
         agents: (routes.agents ?? []).map((agent) => ({ ...agent, ...alone }))
       }
     }
-  }
-
-  override channelInfo(channel: string): VirtualChannelInfo | undefined {
-    const info = super.channelInfo(channel)
-    return (
-      info && ({ ...info, externalReason: this.shared.has(channel) ? 'externallyShared' : null } as VirtualChannelInfo)
-    )
   }
 }
 
