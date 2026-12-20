@@ -695,13 +695,13 @@ Four things follow from the table.
 (a person, a schedule that reads as a person, a schedule that records none, a hook, a task's
 report round, another agent, a follow-up) and where it runs (the place's audience as the
 daemon's message data names it, a code host's session, or no conversation). A person's turn must
-name the message that started it. The Control Plane reads the table from that report and then
-from its own row for the session, and the stricter answer wins: a session its row shows as a
-code host's, a hook's or a Dream's own is refused whatever the daemon said, and so is a session
-it does not hold for that agent. Whether people from outside are there is the daemon's alone to
-say: the Control Plane refuses a turn reported `external` and reads no sign of outsiders from
-its row (§6.4). On a turn the evidence is the starting message and nothing else; an item that
-cites other messages is refused in the frame.
+name the message that started it or, for a coordinator, the message it acts for (below). The
+Control Plane reads the table from that report and then from its own row for the session, and
+the stricter answer wins: a session its row shows as a code host's, a hook's or a Dream's own is
+refused whatever the daemon said, and so is a session it does not hold for that agent. Whether
+people from outside are there is the daemon's alone to say: the Control Plane refuses a turn
+reported `external` and reads no sign of outsiders from its row (§6.4). On a turn the evidence
+is that one message and nothing else; an item that cites other messages is refused in the frame.
 
 **A webchat message needs proof of a person.** A post there can come from an API key, so the daemon
 takes the author for a person only when the Control Plane says so. When it mints the webchat token
