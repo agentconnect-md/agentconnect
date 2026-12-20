@@ -179,6 +179,7 @@ import {
   PgOrganizationRecordRepo,
   PgHandbookRepo,
   PgHandbookPoolRepo,
+  PgHandbookActsRepo,
   PgOrganizationEnvironmentRepo,
   PgOrganizationEnvironmentResolver,
   PgOrganizationEnvironmentSecretStore,
@@ -777,6 +778,7 @@ export function buildContainer(
     organizationRecord: new PgOrganizationRecordRepo(prisma),
     handbook: new PgHandbookRepo(prisma),
     handbookPool: new PgHandbookPoolRepo(prisma),
+    handbookActs: new PgHandbookActsRepo(prisma),
     // Owns its transactions: every organization-environment write runs the design
     // §5 fence (org row → agent rows → re-read → validate → persist + bump
     // configRevision), so it must be the transaction owner, not a composed repo.
@@ -3175,6 +3177,7 @@ export function buildContainer(
       organizationRecord: repos.organizationRecord,
       handbook: repos.handbook,
       handbookPool: repos.handbookPool,
+      handbookActs: repos.handbookActs,
       organizationEnvironment: repos.organizationEnvironment,
       organizationEnvironmentSecret: repos.organizationEnvironmentSecret,
       organizationEnvironmentResolver: repos.organizationEnvironmentResolver,

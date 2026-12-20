@@ -30,6 +30,7 @@ import {
 } from '../../organization-knowledge/handbook-rule.js'
 import type {
   HandbookCountedEvidence,
+  HandbookEvidenceCounts,
   HandbookFactStatus,
   HandbookLearning,
   HandbookNewObservation,
@@ -67,19 +68,19 @@ const refused = (reason: HandbookSubmitReason, counted = 0): HandbookSubmitResul
   counted
 })
 
-async function advisory(tx: Tx, key: string): Promise<void> {
+export async function advisory(tx: Tx, key: string): Promise<void> {
   await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0)) IS NULL AS "locked"`)
 }
 
 /** Serializes every write-side decision about one topic of one organization, the page's creation included. */
-const lockTopic = (tx: Tx, orgId: OrgId, topic: string) => advisory(tx, `handbook-topic:${orgId}:${topic}`)
+export const lockTopic = (tx: Tx, orgId: OrgId, topic: string) => advisory(tx, `handbook-topic:${orgId}:${topic}`)
 
 async function learningOn(tx: Tx, orgId: OrgId): Promise<boolean> {
   const org = await tx.org.findUnique({ where: { id: orgId }, select: { handbookLearning: true } })
   return org?.handbookLearning === true
 }
 
-interface TopicPage {
+export interface TopicPage {
   id: string
   kind: 'topic'
   slug: string
@@ -92,7 +93,11 @@ interface TopicPage {
 }
 
 /** A topic page by name, archived or not, with the text of the revision its row names. */
-async function topicPage(tx: Tx, orgId: OrgId, where: { slug: string } | { id: string }): Promise<TopicPage | null> {
+export async function topicPage(
+  tx: Tx,
+  orgId: OrgId,
+  where: { slug: string } | { id: string }
+): Promise<TopicPage | null> {
   const page = await tx.organizationKnowledge.findFirst({ where: { orgId, kind: 'topic', ...where } })
   if (!page || page.slug === null) return null
   const revision = await tx.organizationKnowledgeRevision.findUnique({
@@ -165,6 +170,12 @@ async function addEvidence(
   return added.count
 }
 
+/** How many pieces of each class one change rested on, for Recent changes (§9.1). */
+function countsOf(pieces: readonly Pick<EvidencePiece, 'class'>[]): HandbookEvidenceCounts {
+  const count = (value: EvidenceClass) => pieces.filter((piece) => piece.class === value).length
+  return { stated: count('stated'), witness: count('witness'), privateShare: count('private-share') }
+}
+
 async function evidenceOf(tx: Tx, where: Prisma.HandbookEvidenceWhereInput): Promise<EvidencePiece[]> {
   const rows = await tx.handbookEvidence.findMany({ where, select: { class: true, conversation: true } })
   return rows.map((row) => ({ class: wireClass(row.class), conversation: row.conversation }))
@@ -178,6 +189,7 @@ async function writePage(
   content: string,
   agentId: string,
   sessionIds: readonly string[],
+  evidence: HandbookEvidenceCounts,
   now: Date
 ): Promise<{ id: string; currentRevision: number }> {
   const existing = 'id' in page
@@ -188,6 +200,7 @@ async function writePage(
       title: page.title,
       content,
       publication: 'automatic',
+      change: { evidence },
       ...(existing ? { expectedRevision: page.currentRevision } : { description: page.description })
     },
     { source: 'promotion', sourceAgentId: agentId, sourceSessionIds: [...new Set(sessionIds)] },
@@ -198,7 +211,7 @@ async function writePage(
 }
 
 /** The lines a fact stands on in its page's current revision; the index is brought up first when a replica that predates it wrote that revision. */
-async function linesOf(tx: Tx, page: TopicPage, factId: string, now: Date): Promise<number[]> {
+export async function linesOf(tx: Tx, page: TopicPage, factId: string, now: Date): Promise<number[]> {
   const read = () =>
     tx.handbookFactLocation.findMany({
       where: { factId, revision: page.currentRevision },
@@ -241,6 +254,7 @@ async function applyAgainst(
     content,
     agentId,
     sessions.flatMap((row) => (row.sessionId ? [row.sessionId] : [])),
+    countsOf(pieces),
     now
   )
   if (verdict === 'dispute') return 'disputed'
@@ -318,6 +332,7 @@ async function consider(tx: Tx, orgId: OrgId, observation: HandbookObservation, 
     appended.content,
     observation.sourceAgentId,
     evidence.flatMap((row) => (row.sessionId ? [row.sessionId] : [])),
+    countsOf(pieces),
     now
   )
   const at = await tx.handbookFactLocation.findFirst({
@@ -556,7 +571,7 @@ async function submitInTx(tx: Tx, orgId: OrgId, s: HandbookSubmission): Promise<
   }
 }
 
-const retryable = (err: unknown) =>
+export const retryable = (err: unknown) =>
   err instanceof RetrySubmission || ['P2002', 'P2034'].includes((err as { code?: string }).code ?? '')
 
 export class PgHandbookPoolRepo implements HandbookPoolRepo {

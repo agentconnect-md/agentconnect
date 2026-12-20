@@ -35,6 +35,8 @@ export interface MapTopic {
   readerReads: number
   /** Every agent's reads in the window. */
   orgReads: number
+  /** Since when an owner keeps the topic above the cut-off (§9.2); null when it is not pinned. */
+  pinnedAt: Date | null
   visibility: 'all' | 'selected'
   readers: readonly string[]
 }
@@ -53,10 +55,12 @@ export interface RenderedTopicMap<T extends MapTopic = MapTopic> {
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8')
 
-/** The map's order for one reader (§5.2): its own most read, then the organization's, then the most recently changed. */
+/** The map's order for one reader (§5.2, §9.2): the pinned topics, earliest pin first, then its own most read, then the organization's, then the most recently changed. */
 export function orderTopicsForReader<T extends MapTopic>(topics: readonly T[]): T[] {
   return [...topics].sort(
     (a, b) =>
+      Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) ||
+      (a.pinnedAt?.getTime() ?? 0) - (b.pinnedAt?.getTime() ?? 0) ||
       b.readerReads - a.readerReads ||
       b.orgReads - a.orgReads ||
       b.changedAt.getTime() - a.changedAt.getTime() ||
@@ -76,7 +80,18 @@ export function topicMapFoldLine(count: number): string {
   return `and ${count} more ${count === 1 ? 'topic' : 'topics'}; use \`findKnowledge\``
 }
 
-/** Render one reader's map: whole lines in the reader's order until the budget runs out, then one fold line. */
+/** Whether the pinned topics' lines fit the budget beside the fold line for every other topic: what a reader of all of them would need (§9.2). */
+export function pinnedTopicsFit(
+  topics: readonly Pick<MapTopic, 'slug' | 'description' | 'factCount' | 'pinnedAt'>[],
+  budgetBytes = TOPIC_MAP_BUDGET_BYTES
+): boolean {
+  const pinned = topics.filter((topic) => topic.pinnedAt !== null)
+  const rest = topics.length - pinned.length
+  const lines = [...pinned.map(topicMapLine), ...(rest > 0 ? [topicMapFoldLine(rest)] : [])]
+  return bytes(lines.join('\n')) <= budgetBytes
+}
+
+/** Render one reader's map: whole lines in the reader's order until the budget runs out, then one fold line; pins come first, so when they alone do not fit, the earliest hold their lines and the later ones are folded with the rest. */
 export function renderTopicMap<T extends MapTopic>(input: {
   topics: readonly T[]
   reader: HandbookReader
