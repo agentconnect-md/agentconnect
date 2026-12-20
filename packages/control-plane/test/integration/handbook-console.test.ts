@@ -564,6 +564,52 @@ describe("undo, as a person's act (§7)", () => {
     expect(await content()).toContain(line(TUESDAY))
   })
 
+  it('takes back a line that evidence retired and a later promotion brought back, and the same evidence does not return it', async () => {
+    const a = await agent()
+    await pages.putTopicPage(
+      DEF_ORG,
+      {
+        slug: 'releases',
+        title: 'Releases',
+        description: 'How releases go out',
+        content: `# Releases\n\n${line(TUESDAY)} (inferred)\n`
+      },
+      { source: 'promotion', sourceAgentId: a }
+    )
+    const tuesday = await prisma.handbookFact.findFirstOrThrow({ where: { text: TUESDAY } })
+    const against = [witness(await session(a)), witness(await session(a))]
+    const [gone] = await observe(a, [{ kind: 'contradict', key: 'c', factId: tuesday.id, evidence: against }])
+    expect(gone!.target).toMatchObject({ status: 'retired' })
+
+    const again = await corroborate(a, TUESDAY)
+    expect(again.item).toMatchObject({ outcome: 'effective', factId: tuesday.id })
+    expect(await fact(tuesday.id)).toMatchObject({ status: 'active', protectedBy: null })
+
+    const owner = as()
+    const returned = (await changes(owner)).items[0]!
+    expect(returned).toMatchObject({
+      kind: 'fact_restored',
+      fact: { id: tuesday.id },
+      actor: { kind: 'automatic', evidence: { witnesses: 2 } },
+      undoable: true
+    })
+    expect((await undo(owner, returned.id)).statusCode).toBe(200)
+    expect(await content()).not.toContain(TUESDAY)
+    expect(await fact(tuesday.id)).toMatchObject({ status: 'retired', retiredBy: `user:${DEFAULT_OWNER_ID}` })
+    expect((await changes(owner)).items[0]).toMatchObject({
+      kind: 'fact_retired',
+      undoes: returned.id,
+      actor: { kind: 'person' },
+      publication: 'manual'
+    })
+
+    // The person's retirement holds: the evidence that brought the line back, sent again, adds nothing.
+    const [resent] = await observe(a, [sentence(TUESDAY, again.evidence)])
+    expect(resent).toMatchObject({ outcome: 'pending' })
+    expect(await content()).not.toContain(TUESDAY)
+    expect((await topics(owner))[0]).toMatchObject({ needsPerson: { waitingOnRetired: 1 } })
+  })
+
   it("refuses what is not an automatic change still in place: a person's act, a line that moved on, an unknown id", async () => {
     const a = await agent()
     const made = await state(a, TUESDAY)
@@ -684,6 +730,36 @@ describe("a person's edit of a topic page (§6.5, §7)", () => {
       ['fact_retired', TUESDAY, 'person', 'manual'],
       ['fact_added', WEDNESDAY, 'person', 'manual']
     ])
+  })
+
+  it("makes a line the person's when they changed only its marker: its first write is no longer undone and no evidence retires it", async () => {
+    const a = await agent()
+    const { item } = await corroborate(a, TUESDAY)
+    const page = (await topic())!
+    const owner = as()
+    const added = (await changes(owner)).items.find((c) => c.kind === 'fact_added')!
+    expect(added).toMatchObject({ undoable: true, fact: { id: item.factId } })
+
+    const marked = (await content()).replace(line(TUESDAY), `${line(TUESDAY)} (inferred)`)
+    const reply = await patch(owner, page.id, { title: page.title, content: marked, expectedRevision: 1 })
+    expect(reply.statusCode, reply.body).toBe(200)
+    expect(await fact(item.factId!)).toMatchObject({ status: 'active', protectedBy: DEFAULT_OWNER_ID })
+
+    const feed = (await changes(owner)).items
+    expect(feed[0]).toMatchObject({
+      kind: 'fact_changed',
+      fact: { id: item.factId },
+      actor: { kind: 'person', userId: DEFAULT_OWNER_ID },
+      publication: 'manual'
+    })
+    expect(feed.find((c) => c.id === added.id)).toMatchObject({ undoable: false })
+    expect((await undo(owner, added.id)).statusCode).toBe(409)
+    expect(await content()).toBe(marked)
+
+    const against = [witness(await session(a)), witness(await session(a))]
+    const [contradicted] = await observe(a, [{ kind: 'contradict', key: 'c', factId: item.factId, evidence: against }])
+    expect(contradicted!.target).toMatchObject({ status: 'disputed' })
+    expect(await content()).toContain(`${line(TUESDAY)} (inferred) (disputed)`)
   })
 
   it('refuses text that is no topic page, a page over its cap, a stale revision, an archived page and anyone but an owner', async () => {
