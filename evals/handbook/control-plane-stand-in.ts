@@ -23,7 +23,6 @@ export class StandInControlPlane {
       ...this.counted('knowledgeSearch', () => ({ items: [] })),
       ...this.counted('knowledgeList', () => ({ items: [] })),
       ...this.counted('orgSkills', () => ({ items: [] })),
-      ...this.counted('syncOrganizationSuggestions', () => ({ decisions: [] })),
       ...this.counted('handbookMap', () => ({ withheld: false, text: '', shown: 0, total: 0 })),
       ...this.counted('handbookSearch', () => ({ lines: [] })),
       ...this.counted('handbookTopic', () => ({ status: 'not_found' })),
