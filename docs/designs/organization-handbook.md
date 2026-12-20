@@ -1224,8 +1224,8 @@ a `suggestKnowledge` body and reports success before the sync finishes, an empty
 leaves that body pending, and repeated calls then fill its 50-item cap with items nobody can
 review. So until phase 3 the new Control Plane keeps advertising `knowledge-suggest-v1` and
 keeps processing what arrives exactly as today: review, or automatic acceptance under the
-per-agent switch. The shutdown in phase 3 has an order, whose first three steps are built on the
-removal's branch and not released:
+per-agent switch. The shutdown in phase 3 has an order, whose first three steps are
+built and not released:
 
 1. the Control Plane stops advertising `knowledge-suggest-v1`, so an older daemon refuses the
    tool call with a reason and stages nothing new;
@@ -1401,9 +1401,11 @@ has not been checked against a deployed console with real data.
 ## 10. What is removed
 
 This is phase 3 (§13). It is in progress, and until it lands every item below runs as it did.
-The Control Plane's half of closing the queue is built on a branch and not released: the order of
-§8 up to its third step, and the end of every acceptance, with or without review. The daemon, the
-console, and the refusal to create or edit a document follow.
+The Control Plane's half of closing the queue is built and not released: the order of §8 up to
+its third step, and the end of every acceptance, with or without review. The routes the console
+still calls stay until it stops: the list of suggestions, which then offers nothing to read or
+accept, and creating and editing a document. The daemon's half, the console, and the refusal of
+those routes follow.
 
 - **Control Plane:** the suggestion routes and their review, snapshot token and automatic
   acceptance (`organization-knowledge/auto-publish*.ts`, `suggestion-snapshot.ts`, the
