@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { NormalizedMessage } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import {
   EvaluationEventCollector,
@@ -282,5 +283,37 @@ describe('collaboration-arena ingress seams (§4/§5/§7)', () => {
     expect(result.output).toContain('echo:')
     // Webchat turns never touch the virtual platform transport.
     expect(world.effects).toHaveLength(0)
+  })
+
+  it.each([
+    ['a sender the event says is no bot', { id: 'U-PERSON', isBot: false }, 'person'],
+    ['a bot', { id: 'U-BOT', isBot: true }, 'integration'],
+    ['a sender the event says nothing of', { id: 'W-REFEREE' }, undefined]
+  ])('reads %s as a platform module would, for what its message can be evidence of', async (_, sender, authoredBy) => {
+    const d = await startDaemon(new RecordingWorld())
+    const inner = d as unknown as {
+      onInboundOutcome(msg: NormalizedMessage): unknown
+      dispatch(agentId: string, msg: NormalizedMessage): unknown
+    }
+    const routed = vi.spyOn(inner, 'onInboundOutcome')
+    const dispatched = vi.spyOn(inner, 'dispatch')
+    const platform = await d.injectPlatformEvent({
+      integrationId: INTEGRATION_ID,
+      payload: { channel: CHANNEL, thread: THREAD, messageId: '1700000001.000900', text: 'hello', sender }
+    })
+    await platform.completion
+    const direct = await d.deliverRefereeEvent({
+      targetAgentId: AGENT_ID,
+      platform: 'slack',
+      integrationId: INTEGRATION_ID,
+      channel: 'DGAMEDM1',
+      messageId: '1700000001.000901',
+      text: 'hello',
+      isDm: true,
+      sender
+    })
+    await direct.completion
+    expect(routed.mock.calls[0]![0].sender.authoredBy).toBe(authoredBy)
+    expect(dispatched.mock.calls.at(-1)![1].sender.authoredBy).toBe(authoredBy)
   })
 })

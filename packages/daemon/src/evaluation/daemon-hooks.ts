@@ -84,6 +84,11 @@ export interface DaemonEvaluationHost {
   memoryPostTurnChains(): Promise<void>[]
 }
 
+/** The author mark a platform module sets; a sender the event says nothing of stays unproven. */
+function authoredBy(sender: { isBot?: boolean } | undefined): { authoredBy?: 'person' | 'integration' } {
+  return sender?.isBot === undefined ? {} : { authoredBy: sender.isBot ? 'integration' : 'person' }
+}
+
 /** Map dispatch's internal admission verdict onto the §7.1 taxonomy. */
 function deliveryRejectionReason(result: {
   reason?: string
@@ -286,6 +291,7 @@ export class DaemonEvaluationHooks {
       sender: {
         id: payload.sender.id,
         isBot: payload.sender.isBot ?? false,
+        ...authoredBy(payload.sender),
         ...(payload.sender.appId !== undefined ? { appId: payload.sender.appId } : {})
       },
       text: payload.text,
@@ -322,7 +328,11 @@ export class DaemonEvaluationHooks {
       platform: event.platform,
       channel: event.channel,
       ...(event.thread !== undefined ? { thread: event.thread } : {}),
-      sender: { id: event.sender?.id ?? 'evaluation-referee', isBot: event.sender?.isBot ?? false },
+      sender: {
+        id: event.sender?.id ?? 'evaluation-referee',
+        isBot: event.sender?.isBot ?? false,
+        ...authoredBy(event.sender)
+      },
       text: event.text,
       mentionedBots: [],
       isDm: event.isDm,
