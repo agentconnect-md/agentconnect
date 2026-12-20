@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  factChangesOf,
   factKey,
   parseFactLines,
   planFactIndex,
@@ -378,5 +379,50 @@ describe("a revision's writer", () => {
     expect(writerOfRevision({ source: 'promotion', createdByUserId: null })).toEqual(EVIDENCE)
     expect(writerOfRevision({ source: 'agent', createdByUserId: null })).toBeUndefined()
     expect(writerOfRevision({ source: 'manual', createdByUserId: null })).toBeUndefined()
+  })
+})
+
+describe('what one revision changed, as Recent changes lists it (§9.1)', () => {
+  const kinds = (index: ReturnType<typeof memoryIndex>, content: string, writer?: FactWriter) => {
+    const before = index.facts()
+    return factChangesOf(before, index.write(content, writer)).map((change) => [change.kind, change.fact.text])
+  }
+
+  it('names each line that was added, disputed, retired and brought back, in that order of the page', () => {
+    const index = memoryIndex('topic')
+    expect(kinds(index, TOPIC, EVIDENCE)).toEqual([
+      ['fact_added', 'Production releases are cut on Tuesdays'],
+      ['fact_added', 'The staging database is reset every night']
+    ])
+    expect(kinds(index, TOPIC.replace(TUESDAY, `${TUESDAY} (disputed)`), EVIDENCE)).toEqual([
+      ['fact_disputed', 'Production releases are cut on Tuesdays']
+    ])
+    expect(kinds(index, `# Releases\n\n## Environments\n${STAGING}\n`, EVIDENCE)).toEqual([
+      ['fact_retired', 'Production releases are cut on Tuesdays']
+    ])
+    expect(kinds(index, TOPIC, ALICE)).toEqual([['fact_restored', 'Production releases are cut on Tuesdays']])
+  })
+
+  it('calls a cleared dispute, or a new source or date, a change, and a rewording a retirement beside an addition', () => {
+    const index = memoryIndex('topic')
+    index.write(TOPIC.replace(TUESDAY, `${TUESDAY} (disputed)`), EVIDENCE)
+    expect(kinds(index, TOPIC, ALICE)).toEqual([['fact_changed', 'Production releases are cut on Tuesdays']])
+    expect(kinds(index, TOPIC.replace('2026-12-10', '2026-12-18'), ALICE)).toEqual([
+      ['fact_changed', 'Production releases are cut on Tuesdays']
+    ])
+    expect(
+      kinds(index, TOPIC.replace('Tuesdays (#release-train, 2026-12-10)', 'Mondays (#ops, 2026-12-19)'), ALICE)
+    ).toEqual([
+      ['fact_added', 'Production releases are cut on Mondays'],
+      ['fact_retired', 'Production releases are cut on Tuesdays']
+    ])
+  })
+
+  it('lists nothing when a revision moves lines around without changing one', () => {
+    const index = memoryIndex('topic')
+    index.write(TOPIC, EVIDENCE)
+    expect(
+      kinds(index, `# Releases\n\nA line of prose.\n\n${TUESDAY}\n\n## Environments\n${STAGING}\n`, ALICE)
+    ).toEqual([])
   })
 })

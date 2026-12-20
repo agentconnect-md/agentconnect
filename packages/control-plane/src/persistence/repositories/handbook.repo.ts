@@ -4,6 +4,7 @@ import type { HandbookFact } from '../../generated/prisma/client.js'
 import { Prisma } from '../../generated/prisma/client.js'
 import type { OrgId } from '../../domain/ids.js'
 import {
+  factChangesOf,
   HANDBOOK_PAGE_KINDS,
   handbookRevisionKey,
   parseFactLines,
@@ -11,17 +12,22 @@ import {
   planFactRebuild,
   TOPIC_PAGE_MAX_BYTES,
   writerOfRevision,
+  type FactChange,
   type HandbookPageKind,
   type IndexedFact
 } from '../../organization-knowledge/handbook-facts.js'
 import type {
+  HandbookChangeKind,
+  HandbookEvidenceCounts,
   HandbookFactHit,
   HandbookFactRecord,
   HandbookPageRow,
   HandbookRepo,
+  HandbookRetiredFact,
   HandbookTopicInput,
   HandbookTopicRow,
   OrganizationArtifactProvenance,
+  OrganizationKnowledgePublication,
   OrganizationKnowledgeRecord
 } from '../ports.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
@@ -98,16 +104,64 @@ async function applyFacts(
     })
 }
 
-/** Bring a page's facts in step with its current revision, inside the write that made it (§7); a page that is no core entry or topic is left alone. */
-export async function indexPageFacts(tx: Tx, pageId: string, now: Date): Promise<void> {
+/** One entry a write adds to Recent changes (§9.1). */
+export interface ChangeEntry {
+  kind: HandbookChangeKind
+  fact?: Pick<IndexedFact, 'id' | 'text' | 'source' | 'date'>
+}
+
+/** List what one write did to a topic page under Recent changes, in the transaction of that write. */
+export async function recordChanges(
+  tx: Tx,
+  input: {
+    orgId: OrgId
+    pageId: string
+    revision: number | null
+    publication: OrganizationKnowledgePublication
+    /** The person whose act it was; an automatic change names the agent instead. */
+    actorUserId: string | null
+    agentId?: string | null
+    evidence?: HandbookEvidenceCounts
+    undoes?: string
+    now: Date
+    entries: readonly ChangeEntry[]
+  }
+): Promise<void> {
+  if (input.entries.length === 0) return
+  await tx.handbookChange.createMany({
+    data: input.entries.map((entry) => ({
+      id: randomUUID(),
+      orgId: input.orgId,
+      pageId: input.pageId,
+      kind: entry.kind,
+      factId: entry.fact?.id ?? null,
+      text: entry.fact?.text ?? null,
+      source: entry.fact?.source ?? null,
+      date: entry.fact ? asDate(entry.fact.date) : null,
+      revision: input.revision,
+      publication: input.publication,
+      actorUserId: input.actorUserId,
+      agentId: input.actorUserId ? null : (input.agentId ?? null),
+      evidenceStated: input.evidence?.stated ?? 0,
+      evidenceWitness: input.evidence?.witness ?? 0,
+      evidencePrivateShare: input.evidence?.privateShare ?? 0,
+      undoes: input.undoes ?? null,
+      at: input.now
+    }))
+  })
+}
+
+/** Bring a page's facts in step with its current revision, inside the write that made it (§7), and say what that changed on a topic page; a page that is no core entry or topic is left alone. */
+export async function indexPageFacts(tx: Tx, pageId: string, now: Date): Promise<FactChange[]> {
   await lockPage(tx, pageId)
   const page = await tx.organizationKnowledge.findUnique({ where: { id: pageId }, include: currentKnowledgeInclude })
   const revision = page?.revisions[0]
-  if (!page || !revision || !isHandbookKind(page.kind)) return
+  if (!page || !revision || !isHandbookKind(page.kind)) return []
   const takesEvidence = page.kind === 'topic'
+  const existing = (await tx.handbookFact.findMany({ where: { pageId } })).map(toIndexed)
   const plan = planFactIndex({
     takesEvidence,
-    existing: (await tx.handbookFact.findMany({ where: { pageId } })).map(toIndexed),
+    existing,
     lines: parseFactLines(page.kind, revision.content),
     writer: writerOfRevision(revision),
     now,
@@ -120,6 +174,7 @@ export async function indexPageFacts(tx: Tx, pageId: string, now: Date): Promise
       data: plan.locations.map((at) => ({ ...at, revision: revision.revision })),
       skipDuplicates: true
     })
+  return takesEvidence ? factChangesOf(existing, plan) : []
 }
 
 /** Derive a page's whole location table again from its revisions (§7); no fact the index holds changes its id, protection or history. */
@@ -225,6 +280,7 @@ export class PgHandbookRepo implements HandbookRepo {
           }
         : {}
       let id: string
+      let written = 1
       if (!existing) {
         const created = await tx.organizationKnowledge.create({
           data: {
@@ -255,34 +311,71 @@ export class PgHandbookRepo implements HandbookRepo {
           data: { knowledgeId: existing.id, revision: next, ...revision }
         })
         id = existing.id
+        written = next
       }
-      await indexPageFacts(tx, id, now)
+      const changes = await indexPageFacts(tx, id, now)
+      const person = provenance.source === 'manual' ? (provenance.createdByUserId ?? null) : null
+      await recordChanges(tx, {
+        orgId,
+        pageId: id,
+        revision: written,
+        publication: revision.publication,
+        actorUserId: person,
+        agentId: provenance.sourceAgentId ?? null,
+        now,
+        ...(input.change?.evidence ? { evidence: input.change.evidence } : {}),
+        ...(input.change?.undoes ? { undoes: input.change.undoes } : {}),
+        // A person's revision that changed no line is still theirs to see.
+        entries: [
+          ...(existing ? [] : [{ kind: 'topic_created' as const }]),
+          ...changes,
+          ...(existing && person && changes.length === 0 ? [{ kind: 'topic_edited' as const }] : [])
+        ]
+      })
       return toKnowledge(
         await tx.organizationKnowledge.findUniqueOrThrow({ where: { id, orgId }, include: currentKnowledgeInclude })
       )
     })
   }
 
-  async listTopics(orgId: OrgId, input: { since: Date; agentId?: string }): Promise<HandbookTopicRow[]> {
+  async listTopics(
+    orgId: OrgId,
+    input: { since: Date; agentId?: string; now?: Date; pageId?: string; includeArchived?: boolean }
+  ): Promise<HandbookTopicRow[]> {
     const since = day(input.since)
-    const count = (status: Prisma.Sql) => Prisma.sql`(
-      SELECT count(*)::int FROM "handbook_fact" f
-      WHERE f."pageId" = k."id" AND f."status" IN (${status})
-        AND EXISTS (SELECT 1 FROM "handbook_fact_location" l WHERE l."factId" = f."id" AND l."revision" = k."currentRevision"))`
+    const now = input.now ?? new Date()
+    const standing = Prisma.sql`EXISTS (
+      SELECT 1 FROM "handbook_fact_location" l WHERE l."factId" = f."id" AND l."revision" = k."currentRevision")`
+    const count = (where: Prisma.Sql) => Prisma.sql`(
+      SELECT count(*)::int FROM "handbook_fact" f WHERE f."pageId" = k."id" AND ${where} AND ${standing})`
     const reads = (agent: Prisma.Sql) => Prisma.sql`COALESCE((
       SELECT sum(u."reads") FROM "handbook_use" u
       WHERE u."pageId" = k."id" AND u."day" >= ${since}::date ${agent}), 0)::int`
+    // What waits on a page is every pending observation of its name that has not expired, whatever holds it (§9.1).
+    const waiting = (where: Prisma.Sql) => Prisma.sql`(
+      SELECT count(*)::int FROM "handbook_observation" o
+      WHERE o."orgId" = k."orgId" AND o."topic" = k."slug" AND o."status" = 'pending' AND o."expiresAt" > ${now} ${where})`
+    const sameKey = (where: Prisma.Sql) => Prisma.sql`EXISTS (
+      SELECT 1 FROM "handbook_fact" f WHERE f."pageId" = k."id" AND f."key" = o."key" AND ${where})`
     return this.db.$queryRaw<HandbookTopicRow[]>(Prisma.sql`
       SELECT k."id", k."slug", k."title", k."description", k."visibility"::text AS "visibility", k."readers",
-             k."currentRevision", r."createdAt" AS "changedAt",
-             ${count(Prisma.sql`'active', 'disputed'`)} AS "factCount",
-             ${count(Prisma.sql`'disputed'`)} AS "disputedCount",
-             ${count(Prisma.sql`'stale'`)} AS "staleCount",
+             k."currentRevision", r."createdAt" AS "changedAt", k."pinnedAt", k."archivedAt",
+             octet_length(r."content")::int AS "bytes",
+             ${count(Prisma.sql`f."status" IN ('active', 'disputed')`)} AS "factCount",
+             ${count(Prisma.sql`f."status" = 'disputed'`)} AS "disputedCount",
+             ${count(Prisma.sql`f."status" = 'stale'`)} AS "staleCount",
+             ${count(Prisma.sql`f."status" = 'disputed' AND f."protectedBy" IS NOT NULL`)} AS "disputedProtected",
+             ${waiting(Prisma.empty)} AS "waiting",
+             ${waiting(Prisma.sql`
+               AND ${sameKey(Prisma.sql`f."status" = 'retired' AND f."retiredBy" LIKE 'user:%'`)}
+               AND NOT ${sameKey(Prisma.sql`f."status" <> 'retired'`)}`)} AS "waitingOnRetired",
              ${reads(Prisma.empty)} AS "orgReads",
              ${input.agentId ? reads(Prisma.sql`AND u."agentId" = ${input.agentId}::uuid`) : Prisma.sql`0`} AS "readerReads"
       FROM "organization_knowledge" k
       JOIN "organization_knowledge_revision" r ON r."knowledgeId" = k."id" AND r."revision" = k."currentRevision"
-      WHERE k."orgId" = ${orgId} AND k."kind" = 'topic' AND k."archivedAt" IS NULL AND k."slug" IS NOT NULL
+      WHERE k."orgId" = ${orgId} AND k."kind" = 'topic' AND k."slug" IS NOT NULL
+        ${input.includeArchived ? Prisma.empty : Prisma.sql`AND k."archivedAt" IS NULL`}
+        ${input.pageId ? Prisma.sql`AND k."id" = ${input.pageId}::uuid` : Prisma.empty}
       ORDER BY k."slug"`)
   }
 
@@ -294,9 +387,13 @@ export class PgHandbookRepo implements HandbookRepo {
     })
   }
 
-  async getTopic(orgId: OrgId, ref: { id: string } | { slug: string }): Promise<OrganizationKnowledgeRecord | null> {
+  async getTopic(
+    orgId: OrgId,
+    ref: { id: string } | { slug: string },
+    options: { includeArchived?: boolean } = {}
+  ): Promise<OrganizationKnowledgeRecord | null> {
     const page = await this.db.organizationKnowledge.findFirst({
-      where: { orgId, kind: 'topic', archivedAt: null, ...ref }
+      where: { orgId, kind: 'topic', ...(options.includeArchived ? {} : { archivedAt: null }), ...ref }
     })
     if (!page) return null
     // The text is the revision this row names, never the latest: an edit that lands between the two reads may also have changed who reads the page.
@@ -314,6 +411,22 @@ export class PgHandbookRepo implements HandbookRepo {
       GROUP BY f."id"
       ORDER BY "line"`)
     return rows.map(toFact)
+  }
+
+  async retiredFacts(orgId: OrgId, pageId: string): Promise<HandbookRetiredFact[]> {
+    const rows = await this.db.handbookFact.findMany({
+      where: { pageId, status: 'retired', takesEvidence: true, page: { orgId } },
+      orderBy: [{ retiredAt: 'desc' }, { id: 'asc' }]
+    })
+    return rows.map((row) => ({
+      id: row.id,
+      subject: row.subject,
+      text: row.text,
+      source: row.source,
+      date: day(row.date),
+      retiredAt: row.retiredAt,
+      retiredBy: row.retiredBy
+    }))
   }
 
   async searchFacts(
