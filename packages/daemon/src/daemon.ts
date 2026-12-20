@@ -3168,7 +3168,10 @@ export class Daemon {
         if (!gw) throw new Error('no live connection for this bot')
         const info: PlatformChannelInfo = await gw.getChannelInfo(channel)
         // A 1:1 DM trusts its person and never turns external (§5.3).
-        return info.isIm === true ? null : (info.externalReason ?? null)
+        if (info.isIm === true) return null
+        // No answer is not an internal one, so the next check asks again.
+        if (info.externalReason === undefined) throw new Error('the platform did not say who is in the conversation')
+        return info.externalReason
       }
     }
   })

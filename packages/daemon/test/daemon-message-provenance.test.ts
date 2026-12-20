@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Daemon } from '../src/daemon.js'
 import { isMessageReference } from '../src/messages/provenance.js'
+import type { PlatformChannelInfo } from '../src/platforms/contract.js'
 import { confirmsInternalAudience } from '../src/platforms/read-ports.js'
 import { sessionKey, transcriptChannelKey } from '../src/store/local-store.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
@@ -251,13 +252,21 @@ describe('daemon message provenance', () => {
     const { daemon, d, release } = await boot({ layer: 'shared', external: false })
     try {
       expect(confirmsInternalAudience(platform)).toBe(true)
-      const getChannelInfo = vi.fn(async () => ({ id: 'C9', isIm: false, externalReason: null }))
+      const getChannelInfo = vi.fn(async (): Promise<PlatformChannelInfo> => ({
+        id: 'C9',
+        isIm: false,
+        externalReason: null
+      }))
       const bound = { id: 'int-live', platform, core: { bindRules: [], externalChannels: [] }, config: {} }
       const configOf = d.integrationConfigById.bind(d)
       d.integrationConfigById = (id: string) => (id === 'int-live' ? bound : configOf(id))
       d[connections].set('int-live', { getChannelInfo })
       expect(await d.placeTrust.confirm('int-live', 'C9')).toBe('internal')
       expect(getChannelInfo).toHaveBeenCalledWith('C9')
+      // A lookup that could not tell is neither internal nor remembered.
+      getChannelInfo.mockResolvedValueOnce({ id: 'C8', isIm: false })
+      expect(await d.placeTrust.confirm('int-live', 'C8')).toBe('unknown')
+      expect(await d.placeTrust.confirm('int-live', 'C8')).toBe('internal')
       d[connections].delete('int-live')
     } finally {
       release()
