@@ -365,7 +365,9 @@ a finding must show more than that.
   chat platform) has an unknown audience, so a review on a public repository reads neither. The
   document frames `knowledge/search` and `knowledge/list` never return a topic page, to a daemon of
   any version. A daemon that predates the audience rule and has the Handbook on still reports such
-  a session as among members, and nothing on the wire tells it apart. What a fact says is still a
+  a session as among members, and nothing on
+  the wire tells it apart: that is release candidates from v2.22.0-rc.82 on that lack the rule, and no
+  stable release up to v2.21.0. What a fact says is still a
   model's reading of what a member posted or pasted.
 - **Credentials never enter logs, telemetry, span names, error responses or transcripts**
   (`high-availability.md`, `observability` package). Plaintext keys are shown exactly once when minted.

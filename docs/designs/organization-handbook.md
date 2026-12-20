@@ -1527,10 +1527,12 @@ not decided this (§14, question 15).
   given no topic page (§6.2), so it does not add to this. Letting an owner mark a page as fit for
   those conversations is open (§14).
 - **An older daemon reads wider than §5 says.** One from before the rule of §5.1 that has the
-  Handbook on states `members` for a code host's, a hook's or a schedule's session, so a review on a
-  public repository gets the topic map and may read topic pages nobody reviewed, while its answer
-  is public and its input may be an outside contributor's. Nothing on the wire tells such a daemon
-  apart; upgrading it is the remedy. Its document frames return no topic page (§5.3).
+  Handbook on states `members` for a code host's, a hook's or a schedule's session, so a review
+  on a public repository gets the topic map and may read topic pages nobody reviewed, while its
+  answer is public and its input may be an outside contributor's. Nothing on the wire tells such
+  a daemon apart; upgrading it is the remedy. The first such build is the release candidate
+  v2.22.0-rc.82, and no stable release up to v2.21.0 is one. Its document frames return no topic
+  page (§5.3).
 - **A Dream still does work nobody takes.** Until the daemon's half of phase 3 the memory pass
   proposes organization knowledge and skills that the Control Plane rejects (§6.2).
 - **A corrected fact can stand beside its correction.** A sentence stated on a turn does not

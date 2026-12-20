@@ -158,8 +158,8 @@ the picture it draws.
 - [memory-evolution.md](designs/memory-evolution.md) — `MemoryProvider` and external memory plugins.
 - [unified-memory-interface.md](designs/unified-memory-interface.md) — Implemented common entry operations and console, supported activation catalogs, and remaining live-refresh/compatibility work.
 - [memory-dreaming.md](designs/memory-dreaming.md) — Offline memory consolidation ("dreaming").
-- [organization-knowledge.md](designs/organization-knowledge.md) — Organization knowledge bundles and dream suggestions.
-- **(draft)** [organization-handbook.md](designs/organization-handbook.md) — Partly built, off by default: one Handbook in place of the Library and the Suggestions queue: topic pages of sourced fact lines, a budgeted topic map in every session, and observations that take effect on a second witness instead of a review.
+- [organization-knowledge.md](designs/organization-knowledge.md) — Organization knowledge, managed skill bundles, and the closed path by which Dreams and agents suggested them.
+- **(draft)** [organization-handbook.md](designs/organization-handbook.md) — Partly built; a daemon's reads and writes are off by default, and the suggestion queue is closed: one Handbook in place of the Library and the Suggestions queue: topic pages of sourced fact lines, a budgeted topic map in every session, and observations that take effect on a second witness instead of a review.
 - [shared-skills.md](designs/shared-skills.md) — One isolated `skills` CLI for git and local skill sources.
 - **(draft)** [skill-over-mcp.md](designs/skill-over-mcp.md) — Built-in system skills (`agentconnect-images`, `agentconnect-platform`, `agentconnect-create-agent`, `agentconnect-create-team`) served on demand through the daemon's `readSkill` MCP tool instead of workspace files, with capability-scoped exposure and two-phase retirement of the preset `agentconnect` Git skill source.
 - [centralized-tool-management.md](designs/centralized-tool-management.md) — Centralized tool management: the relay-data-plane MCP proxy.
