@@ -44,8 +44,6 @@ import {
   dreamSkillDismiss,
   dreamSkillRead,
   dreamStart,
-  knowledgeSuggestionRead,
-  knowledgeSuggestionReview,
   type DreamControlDeps
 } from './dream.js'
 import { dutyGrant, dutyRenewed, dutyRevoke, type DutyControlDeps } from './duty.js'
@@ -278,7 +276,5 @@ export const CONTROL_HANDLERS: Map<string, ControlHandler<ControlDeps>> = new Ma
   ['memory/dream/skill/dismiss', dreamSkillDismiss],
   ['skills/local', skillsLocal],
   ['runtime/commands', runtimeCommands],
-  ['knowledge/suggestion/read', knowledgeSuggestionRead],
-  ['knowledge/suggestion/review', knowledgeSuggestionReview],
   ['codehost/note-desired', codeHostNoteDesired]
 ])

@@ -277,48 +277,84 @@ describe('organization knowledge surface', () => {
     // The record's entries are the Handbook's rows, never documents.
     expect(host.querySelectorAll('a[href="/knowledge/organization-id"]')).toHaveLength(1)
     expect(content).not.toContain('Research again')
-    // An organization with no topic page has no Topics group.
-    expect(host.querySelector('[data-handbook-topics]')).toBeNull()
-    expect(content).not.toContain('Topics')
+    // A server without the Handbook's routes has no Topics row.
+    expect(host.querySelector('a[href="/knowledge/topics"]')).toBeNull()
   })
 
-  it('lists topic pages in a Topics group between the core entries and Documents, never as a document', async () => {
-    const topicRow = {
-      id: 'topic-id',
-      slug: 'release-train',
-      title: 'Release train',
-      description: 'When production releases are cut.',
-      visibility: 'all',
-      readers: [],
-      currentRevision: 1,
-      changedAt: '2026-12-18T09:30:00.000Z',
-      factCount: 6,
-      disputedCount: 0,
-      staleCount: 0,
-      reads: 4,
-      archivedAt: null,
-      pinned: false,
-      pinnedAt: null,
-      waiting: 0,
-      needsPerson: { disputedProtected: 0, waitingOnRetired: 0, full: false }
-    }
-    const asEntry = { ...KNOWLEDGE, id: 'topic-id', kind: 'topic', title: 'Release train', summary: null }
-    const fetchMock = withRecord((url) =>
-      json(url.includes('/handbook/topics') ? [topicRow] : url.includes('/knowledge?') ? [KNOWLEDGE, asEntry] : [])
+  const topicRow = {
+    id: 'topic-id',
+    slug: 'release-train',
+    title: 'Release train',
+    description: 'When production releases are cut.',
+    visibility: 'all',
+    readers: [],
+    currentRevision: 1,
+    changedAt: '2026-12-18T09:30:00.000Z',
+    factCount: 6,
+    disputedCount: 0,
+    staleCount: 0,
+    sources: [{ source: '#releases', facts: 6 }],
+    reads: 4,
+    archivedAt: null as string | null,
+    pinned: false,
+    pinnedAt: null,
+    waiting: 0,
+    needsPerson: { disputedProtected: 0, waitingOnRetired: 0, full: false }
+  }
+  /** The Handbook's routes beside the rest: its topics and the state of its learning switch. */
+  function withTopics(topics: unknown[], enabled: boolean, knowledge: unknown[] = []) {
+    const rest = withRecord((url) => json(url.includes('/knowledge?') ? knowledge : []))
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/handbook/topics')
+        ? json(topics)
+        : String(input).includes('/handbook/learning')
+          ? json({ enabled, changedAt: null, changedByUserId: null })
+          : rest(input, init)
     )
+  }
+  const topicsRow = () => host.querySelector<HTMLAnchorElement>('a[href="/knowledge/topics"]')
+
+  it('holds the topics behind one row of the Handbook, with nothing of theirs on this page', async () => {
+    const asEntry = { ...KNOWLEDGE, id: 'topic-id', kind: 'topic', title: 'Release train', summary: null }
+    const archived = { ...topicRow, id: 'old', factCount: 9, archivedAt: '2026-12-19T09:30:00.000Z' }
+    const second = { ...topicRow, id: 'second', title: 'On call', factCount: 1, visibility: 'selected', readers: [] }
+    const fetchMock = withTopics([topicRow, second, archived], true, [KNOWLEDGE, asEntry])
     vi.stubGlobal('fetch', fetchMock)
     await renderView()
-    await settleUntil(() => host.querySelector('[data-handbook-topics]') !== null)
-    await settleUntil(() => documents() !== null)
+    await settleUntil(() => topicsRow() !== null && documents() !== null)
+    await settleUntil(() => topicsRow()!.textContent!.includes('facts'))
+
+    expect(topicsRow()!.textContent).toContain('2 topics · 7 facts')
+    expect(topicsRow()!.textContent).not.toContain('Learning is off')
+    // One topic is narrowed, so the row claims no readers for them all.
+    expect(topicsRow()!.textContent).not.toContain('All agents')
+    expect(topicsRow()!.querySelector('[data-needs-person]')).toBeNull()
     expect(fold().textContent).toBe('1 document')
     await act(async () => fold().click())
+    expect(host.textContent).not.toContain('Release train')
+    expect(host.querySelector('[role="switch"]')).toBeNull()
+    expect(fetchMock.mock.calls.every(([input]) => !String(input).includes('/handbook/changes'))).toBe(true)
+  })
 
-    const content = host.textContent ?? ''
-    expect(content.indexOf('Handbook')).toBeLessThan(content.indexOf('Topics'))
-    expect(content.indexOf('Topics')).toBeLessThan(content.indexOf('Documents'))
-    const links = [...host.querySelectorAll('a[href="/knowledge/topic-id"]')]
-    expect(links).toHaveLength(1)
-    expect(links[0]!.closest('[data-handbook-topics]')).not.toBeNull()
-    expect(links[0]!.textContent).toContain('6 facts')
+  it('keeps the row before there is a topic, so the learning switch can be reached', async () => {
+    vi.stubGlobal('fetch', withTopics([], false))
+    await renderView()
+    await settleUntil(() => topicsRow() !== null)
+    expect(topicsRow()!.textContent).toContain('Learning is off')
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    vi.stubGlobal('fetch', withTopics([], true))
+    await renderView()
+    await settleUntil(() => topicsRow() !== null)
+    expect(topicsRow()!.textContent).toContain('No topics yet')
+  })
+
+  it('marks the row when a topic needs a person', async () => {
+    const needing = { ...topicRow, needsPerson: { disputedProtected: 1, waitingOnRetired: 0, full: false } }
+    vi.stubGlobal('fetch', withTopics([needing], true))
+    await renderView()
+    await settleUntil(() => topicsRow()?.querySelector('[data-needs-person]') != null)
+    expect(topicsRow()!.querySelector('[data-needs-person]')!.textContent).toBe('Needs a decision')
   })
 })

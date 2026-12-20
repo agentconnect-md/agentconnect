@@ -643,9 +643,13 @@ describe('the console\u2019s Handbook reads', () => {
         staleCount: 0,
         reads: 1
       },
-      { slug: 'on-call', factCount: 1, disputedCount: 0, reads: 0 }
+      { slug: 'on-call', factCount: 1, disputedCount: 0, sources: [{ source: '#ops', facts: 1 }], reads: 0 }
     ])
     expect(reply.json()).toHaveLength(2)
+    // Every counted fact stands under exactly one source.
+    const [first] = reply.json() as { factCount: number; sources: { source: string; facts: number }[] }[]
+    expect(first!.sources).toContainEqual({ source: '#release-train', facts: 1 })
+    expect(first!.sources.reduce((sum, entry) => sum + entry.facts, 0)).toBe(first!.factCount)
   })
 
   it('reads one topic page with each fact\u2019s status, source and date', async () => {

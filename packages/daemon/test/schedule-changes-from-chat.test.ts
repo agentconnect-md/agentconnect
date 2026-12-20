@@ -80,7 +80,7 @@ function world(
     ]
   })
   // Slack says C1 holds only the organization's own members.
-  daemon.connByIntegration.set(SYNCED, { getChannelInfo: async () => ({ isIm: false }) })
+  daemon.connByIntegration.set(SYNCED, { getChannelInfo: async () => ({ isIm: false, externalReason: null }) })
   daemon.cpCrons = { askerOf: (cronId: string) => (cronId === CRON ? CRON_EDITOR : undefined) }
   const approvalRoute = vi.fn(async (payload: { requestId: string; verify?: { userId: string } }) => {
     if (opts.cpDown) throw new Error('control plane unreachable')

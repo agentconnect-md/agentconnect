@@ -30,14 +30,14 @@ describe('withQwenPlanPassTools', () => {
       'readMemory',
       'writeMemory',
       'findKnowledge',
-      'listKnowledge',
-      'listOrgSkills',
       'sendMessage',
       'ignoreMessage',
       'listTasks',
       'readTask'
     ])
       expect(tools).toContain(`mcp__agentconnect__${name}`)
+    // Only a dream's organization proposals needed these.
+    for (const name of ['listKnowledge', 'listOrgSkills']) expect(tools).not.toContain(`mcp__agentconnect__${name}`)
   })
 
   it('names exact tools only: no wildcard, no other server, no native tool', () => {

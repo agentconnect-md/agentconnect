@@ -175,7 +175,12 @@ async function boot(root: string) {
     async (channel: string) =>
       (channel === 'D1'
         ? { id: 'D1', isIm: true, user: 'U0ALICE' }
-        : { id: channel, name: channel === 'C1' ? 'general' : 'other', isPrivate: false }) as never
+        : {
+            id: channel,
+            name: channel === 'C1' ? 'general' : 'other',
+            isPrivate: false,
+            externalReason: null
+          }) as never
   )
   vi.spyOn(conn, 'getUserProfile').mockImplementation(
     async (user: string) => ({ id: user, name: user.toLowerCase(), isBot: user === 'U0BOT' }) as never

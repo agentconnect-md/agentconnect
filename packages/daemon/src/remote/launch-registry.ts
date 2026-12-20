@@ -59,6 +59,7 @@ export class LaunchRegistry<L extends Launch = Launch> {
     return run
   }
 
+  // Modelled in docs/designs/specs/sandbox-launch; change both together.
   private async publishLaunch(
     subject: SandboxSubject,
     sandboxUid: string,

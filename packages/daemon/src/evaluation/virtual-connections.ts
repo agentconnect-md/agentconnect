@@ -19,6 +19,7 @@ import type {
   PlatformChannelHistoryMessage,
   PlatformChannelHistoryOptions,
   PlatformChannelHistoryPage,
+  PlatformChannelInfo,
   PlatformConnection,
   WorkPageResult
 } from '../platforms/contract.js'
@@ -491,8 +492,9 @@ export class VirtualSlackConnection implements PlatformConnection {
     return false
   }
 
-  async getChannelInfo(channel: string): Promise<{ id: string; name?: string; isIm?: boolean; isPrivate?: boolean }> {
-    return visibleChannelInfo(this.world, this.integrationId, channel)
+  async getChannelInfo(channel: string): Promise<PlatformChannelInfo> {
+    // Slack always says whether a channel is shared, and the simulated world shares none.
+    return { ...visibleChannelInfo(this.world, this.integrationId, channel), externalReason: null }
   }
 
   async listMembers(channel: string): Promise<{ id: string; name?: string; isBot?: boolean }[]> {

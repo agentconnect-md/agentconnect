@@ -5528,12 +5528,17 @@
         "waiting": "{count} waiting",
         "pinned": "Pinned",
         "archived": "Archived",
-        "needsPerson": "Needs a person",
+        "needsPerson": "Needs a decision",
         "order": "Most read by agents first",
         "showAll": "Show all {count} topics",
-        "showAllNeeding": "Show all {count} topics · {needing, plural, one {# needs a person} other {# need a person}}",
+        "showAllNeeding": "Show all {count} topics · {needing, plural, one {# needs a decision} other {# need a decision}}",
         "showFewer": "Show fewer",
-        "archivedCount": "{count, plural, one {# archived topic} other {# archived topics}}"
+        "archivedCount": "{count, plural, one {# archived topic} other {# archived topics}}",
+        "description": "Facts agents keep about your organization, one topic per page. When learning is on, agents add what they hear in your members-only public channels, without review.",
+        "count": "{count, plural, one {# topic} other {# topics}}",
+        "none": "No topics yet",
+        "learningOff": "Learning is off",
+        "empty": "No topics yet. Agents create them as they learn."
       },
       "needs": {
         "disputedProtected": "{count, plural, one {A fact a person confirmed is disputed. Edit the page to clear the mark, or remove the fact.} other {# facts a person confirmed are disputed. Edit the page to clear the marks, or remove the facts.}}",
@@ -5542,7 +5547,6 @@
       },
       "learning": {
         "title": "Handbook learning",
-        "description": "When on, agents add facts they hear in your members-only public channels, without review.",
         "on": "On",
         "off": "Off",
         "saving": "Saving…",
@@ -5617,7 +5621,7 @@
         "channels": "Channels",
         "people": "People"
       },
-      "noRecord": "Written once an agent is switched into assistant mode.",
+      "noRecord": "About, Channels and People are written once an agent is switched into assistant mode.",
       "notResearched": "Not researched yet",
       "researched": "Researched {day}",
       "researchedBy": "Researched {day} by {name}",

@@ -285,10 +285,10 @@ describe('Daemon (no Slack, injected ACP host)', () => {
     try {
       await daemon.start()
       // The production security hold is lifted: a real (no host-factory) daemon
-      // now allows Dream operations and re-advertises the organization-suggestion
-      // review capability. Per-agent dreaming stays gated by each agent's policy.
+      // now allows Dream operations. Per-agent dreaming stays gated by each agent's policy.
       expect((daemon as any).dreamOperationsAllowed()).toBe(true)
-      expect((daemon as any).registrationFeatures()).toContain('organization-suggestion-review-v1')
+      // No suggestion is staged any more, so none is offered for review (organization-handbook.md §8).
+      expect((daemon as any).registrationFeatures()).not.toContain('organization-suggestion-review-v1')
     } finally {
       await daemon.stop().catch(() => undefined)
       rmSync(root, { recursive: true, force: true })

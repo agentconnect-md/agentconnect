@@ -479,6 +479,24 @@ export class PgCodeHostRunProjectionRepo implements CodeHostRunProjectionWriterR
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
+  async beginClaimedWrite(
+    projectionId: string,
+    generation: bigint,
+    leaseOwner: string,
+    writeMarker: string,
+    writePhase: string,
+    startedAt: Date,
+    leaseUntil: Date
+  ): Promise<boolean> {
+    const changed = await this.db.codeHostRunProjection.updateMany({
+      where: { id: projectionId, generation, leaseOwner, writePhase: null, writeMarker: null },
+      data: { leaseUntil, writeMarker, writePhase, writeStartedAt: startedAt }
+    })
+    return changed.count === 1
+  }
+
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async completeWrite(input: CodeHostProjectionWriteResultInput): Promise<boolean> {
     return this.transaction(async (tx) => {
       const current = await this.lockById(tx, input.projectionId)
@@ -555,6 +573,7 @@ export class PgCodeHostRunProjectionRepo implements CodeHostRunProjectionWriterR
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async advancePending(
     projectionId: string,
     generation: bigint,
@@ -620,6 +639,7 @@ export class PgCodeHostRunProjectionRepo implements CodeHostRunProjectionWriterR
     return row ? toRecord(row) : null
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async claimDue(
     provider: string,
     leaseOwner: string,
@@ -649,6 +669,7 @@ export class PgCodeHostRunProjectionRepo implements CodeHostRunProjectionWriterR
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async retryWrite(
     projectionId: string,
     generation: bigint,
@@ -676,19 +697,21 @@ export class PgCodeHostRunProjectionRepo implements CodeHostRunProjectionWriterR
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async blockWrite(
     projectionId: string,
     generation: bigint,
+    leaseOwner: string,
     errorCode: string,
     keepWriteMutex = false
   ): Promise<boolean> {
     return this.transaction(async (tx) => {
       const current = await this.lockById(tx, projectionId)
-      if (!current || current.generation !== generation) return false
+      if (!current || current.generation !== generation || current.leaseOwner !== leaseOwner) return false
       // A definitive old-write failure may clear its marker, but cannot strand a tombstone serialized behind it.
       const cleanupPending = current.tombstonedAt !== null && current.pendingIntent !== null
       const changed = await tx.codeHostRunProjection.updateMany({
-        where: { id: projectionId, generation },
+        where: { id: projectionId, generation, leaseOwner },
         data: {
           lastErrorCode: errorCode,
           nextAttemptAt: cleanupPending ? current.tombstonedAt : null,
@@ -701,6 +724,7 @@ export class PgCodeHostRunProjectionRepo implements CodeHostRunProjectionWriterR
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async settleWrite(projectionId: string, generation: bigint, leaseOwner: string): Promise<boolean> {
     return this.transaction(async (tx) => {
       const current = await this.lockById(tx, projectionId)

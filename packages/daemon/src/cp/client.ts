@@ -145,8 +145,6 @@ import {
   type MemoryHomeMigratedOk,
   type OrgSkillsReq,
   type OrgSkillsOk,
-  type OrganizationSuggestionsSyncReq,
-  type OrganizationSuggestionsSyncOk,
   type ManagedSkillReadReq,
   type ManagedSkillChunk,
   type BootstrapLifecycle,
@@ -2525,19 +2523,6 @@ export class CpClient {
     return rep.payload as OrgSkillsOk
   }
 
-  async syncOrganizationSuggestions(
-    payload: OrganizationSuggestionsSyncReq,
-    orgId?: string
-  ): Promise<OrganizationSuggestionsSyncOk> {
-    this.requireReady('knowledge/suggestions/sync')
-    if (!this.supportsServerFeature(ORGANIZATION_KNOWLEDGE_FEATURE)) return { decisions: [] }
-    const rep = await this.request('knowledge/suggestions/sync', payload, orgId)
-    if (rep.type !== 'knowledge/suggestions/sync/ok') {
-      throw new WireError('INTERNAL', `expected knowledge/suggestions/sync/ok, got ${rep.type}`, false)
-    }
-    return rep.payload as OrganizationSuggestionsSyncOk
-  }
-
   async readManagedSkill(payload: ManagedSkillReadReq): Promise<ManagedSkillChunk> {
     this.requireReady('managed-skill/read')
     if (!this.supportsServerFeature(ORGANIZATION_KNOWLEDGE_FEATURE)) {
@@ -2820,6 +2805,7 @@ export class CpClient {
     this.noteLeasesRenewed()
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   /** A renewal restarts the countdown of EVERY group this member holds — `renewHeld` renews by holder with no id
    *  filter, so one confirmation genuinely does refresh them all, and the per-group map collapses back to a single
    *  value after each one. It is also where the map is pruned: the daemon's digest is the authoritative held set. */

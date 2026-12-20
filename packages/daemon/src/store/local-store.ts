@@ -29,7 +29,6 @@ import { MEETING_INVITE_SCHEMA, MeetingInvites } from './meeting-invites.js'
 import { MEETING_SCHEMA, MeetingRecords } from './meetings.js'
 import { MEETING_SERVICE_SCHEMA, MeetingServiceState } from './meeting-service.js'
 import { HANDBOOK_LEDGER_SCHEMA, HandbookLedger } from './handbook-ledger.js'
-import { KNOWLEDGE_SUGGESTION_SCHEMA, KnowledgeSuggestions } from './knowledge-suggestions.js'
 import { SLACK_CHANNEL_INFO_SCHEMA, SlackChannelInfos } from './slack-channel-infos.js'
 import { WORK_CANVAS_SCHEMA, WorkCanvases } from './work-canvases.js'
 import { EMAIL_MESSAGE_SCHEMA, EmailMessages } from './email-messages.js'
@@ -232,7 +231,7 @@ const SHARED_OUTBOX_LEASE_MS = 2 * 60 * 1_000
 const DREAM_UPDATE_SET = `status = @status, triggerKind = @triggerKind, sessionIds = @sessionIds,
   snapshotDigest = @snapshotDigest, executionSessionId = @executionSessionId, runtime = @runtime,
   model = @model, stopReason = @stopReason, snapshotWrites = @snapshotWrites, instructions = @instructions,
-  skills = @skills, organizationSuggestions = @organizationSuggestions, usage = @usage, error = @error,
+  skills = @skills, usage = @usage, error = @error,
   createdAt = @createdAt, endedAt = @endedAt, ownerId = @ownerId`
 
 // Published Web task results belong only to the coordinator that posted them; ordinary thread posts keep their scope.
@@ -1550,7 +1549,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 97
+export const SCHEMA_VERSION = 98
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2425,7 +2424,12 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
       await db.exec('UPDATE notes_conversation SET coveredAt = 0, attempts = 0 WHERE artifactId IS NULL')
   },
   // v97 gives a message its reference, author class and audience; every earlier row stays unknown for good (organization-handbook.md §6.2).
-  async (db, store) => await migrateMessageProvenance(db, store.postgres)
+  async (db, store) => await migrateMessageProvenance(db, store.postgres),
+  // v98 deletes the bodies of a turn's knowledge suggestions (organization-handbook.md §8); the empty table stays for a pool member not yet upgraded.
+  async (db, store) => {
+    if (await tableExists(db, store.postgres, 'knowledge_suggestions'))
+      await db.exec('DELETE FROM knowledge_suggestions')
+  }
 ]
 
 /** The provenance columns, and the newest row that predates them: a row at or under that floor is never stamped, so never a witness. */
@@ -3257,7 +3261,6 @@ export class LocalStore {
   readonly meetingInvites: MeetingInvites
   /** The meeting service's meetings per session and its event wakes (google-meeting-service.md §8.1, §8.3). */
   readonly meetingService: MeetingServiceState
-  readonly knowledgeSuggestions: KnowledgeSuggestions
   readonly handbook: HandbookLedger
   readonly slackChannelInfos: SlackChannelInfos
   /** Each channel's Work page and each targeted cron's latest anchor (assistant-mode.md §5.19). */
@@ -3315,7 +3318,6 @@ export class LocalStore {
     this.meetings = new MeetingRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingInvites = new MeetingInvites({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingService = new MeetingServiceState({ query: (sql, params) => this.db.query(sql, params) })
-    this.knowledgeSuggestions = new KnowledgeSuggestions({ query: (sql, params) => this.db.query(sql, params) })
     this.handbook = new HandbookLedger({ query: (sql, params) => this.db.query(sql, params) })
     this.slackChannelInfos = new SlackChannelInfos({ query: (sql, params) => this.db.query(sql, params) })
     this.workCanvases = new WorkCanvases({ query: (sql, params) => this.db.query(sql, params) })
@@ -3418,7 +3420,6 @@ export class LocalStore {
       ${MEETING_SCHEMA}
       ${MEETING_INVITE_SCHEMA}
       ${MEETING_SERVICE_SCHEMA}
-      ${KNOWLEDGE_SUGGESTION_SCHEMA}
       ${HANDBOOK_LEDGER_SCHEMA}
       ${SLACK_CHANNEL_INFO_SCHEMA}
       ${WORK_CANVAS_SCHEMA}
@@ -3891,7 +3892,7 @@ export class LocalStore {
         snapshotWrites TEXT,              -- JSON {total, nonDistill} write-ledger marks
         instructions TEXT,
         skills TEXT,                      -- JSON DreamSkillInfo[]
-        organizationSuggestions TEXT,     -- JSON DreamOrganizationSuggestionInfo[] (metadata only)
+        organizationSuggestions TEXT,     -- written by earlier versions only; names staged bodies still to delete
         usage TEXT,                       -- JSON DreamUsage (tokens/cost + bounded byte counts)
         error TEXT,                       -- JSON {type, message}
         createdAt TEXT NOT NULL,
@@ -6869,7 +6870,6 @@ export class LocalStore {
       snapshotWrites: dream.snapshotWrites ? JSON.stringify(dream.snapshotWrites) : null,
       instructions: dream.instructions ?? null,
       skills: dream.skills ? JSON.stringify(dream.skills) : null,
-      organizationSuggestions: dream.organizationSuggestions ? JSON.stringify(dream.organizationSuggestions) : null,
       usage: dream.usage ? JSON.stringify(dream.usage) : null,
       error: dream.error ? JSON.stringify(dream.error) : null,
       createdAt: dream.createdAt,
@@ -6895,13 +6895,6 @@ export class LocalStore {
         : {}),
       ...(row.instructions ? { instructions: row.instructions as string } : {}),
       ...(row.skills ? { skills: JSON.parse(row.skills as string) as DreamInfo['skills'] } : {}),
-      ...(row.organizationSuggestions
-        ? {
-            organizationSuggestions: JSON.parse(
-              row.organizationSuggestions as string
-            ) as DreamInfo['organizationSuggestions']
-          }
-        : {}),
       ...(row.usage ? { usage: JSON.parse(row.usage as string) as DreamInfo['usage'] } : {}),
       ...(row.error ? { error: JSON.parse(row.error as string) as DreamInfo['error'] } : {}),
       createdAt: row.createdAt as string,
@@ -6913,11 +6906,11 @@ export class LocalStore {
     await this.db
       .prepare(
         `INSERT INTO dreams (dreamId, agentId, status, triggerKind, sessionIds, snapshotDigest,
-           executionSessionId, runtime, model, stopReason, snapshotWrites, instructions, skills, organizationSuggestions,
+           executionSessionId, runtime, model, stopReason, snapshotWrites, instructions, skills,
            usage, error, createdAt, endedAt, ownerId)
          VALUES (@dreamId, @agentId, @status, @triggerKind, @sessionIds, @snapshotDigest,
            @executionSessionId, @runtime, @model, @stopReason, @snapshotWrites, @instructions, @skills,
-           @organizationSuggestions, @usage, @error, @createdAt, @endedAt, @ownerId)`
+           @usage, @error, @createdAt, @endedAt, @ownerId)`
       )
       .run(this.dreamToRow(dream))
   }
@@ -6962,21 +6955,20 @@ export class LocalStore {
     ).map((row) => this.dreamFromRow(row))
   }
 
-  async organizationSuggestionDreams(limit: number): Promise<DreamInfo[]> {
+  /** Dreams an earlier version staged organization suggestions for, their bodies not yet deleted. */
+  async organizationSuggestionDreams(): Promise<DreamInfo[]> {
     return (
-      (
-        (await this.db
-          .prepare(
-            `SELECT * FROM dreams WHERE organizationSuggestions LIKE '%"state":"proposed"%'
-             ORDER BY createdAt DESC, dreamId DESC LIMIT ?`
-          )
-          .all(limit)) as Record<string, unknown>[]
-      )
-        // The LIKE is only a bounded pre-filter. Decode and decide on the
-        // structured value so terminal rows can never consume the inventory.
-        .map((row) => this.dreamFromRow(row))
-        .filter((dream) => (dream.organizationSuggestions ?? []).some((suggestion) => suggestion.state === 'proposed'))
-    )
+      (await this.db.prepare('SELECT * FROM dreams WHERE organizationSuggestions IS NOT NULL').all()) as Record<
+        string,
+        unknown
+      >[]
+    ).map((row) => this.dreamFromRow(row))
+  }
+
+  async forgetOrganizationSuggestions(agentId: string, dreamId: string): Promise<void> {
+    await this.db
+      .prepare('UPDATE dreams SET organizationSuggestions = NULL WHERE agentId = ? AND dreamId = ?')
+      .run(agentId, dreamId)
   }
 
   /** Dreams still holding an unreviewed skill candidate, newest first. Scanned
