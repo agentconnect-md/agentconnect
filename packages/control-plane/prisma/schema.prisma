@@ -1267,6 +1267,7 @@ model Agent {
   followUpWatches                    FollowUpWatch[]
   capabilityRequests                 CapabilityRequest[]
   researchedRecords                  OrganizationRecord[]                @relation("OrganizationRecordResearch")
+  handbookUses                       HandbookUse[]
   mcpToolPolicies                    AgentMcpToolPolicy[]
   mcpGrants                          McpGrant[]
 
@@ -4853,9 +4854,71 @@ model OrganizationKnowledge {
 
   org       Org                             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   revisions OrganizationKnowledgeRevision[]
+  facts     HandbookFact[]
+  uses      HandbookUse[]
 
   @@index([orgId, archivedAt, updatedAt])
   @@map("organization_knowledge")
+}
+
+// A fact's state (organization-handbook.md §7); `stale` and evidence-driven changes are written by later releases.
+enum HandbookFactStatus {
+  active
+  disputed
+  stale
+  retired
+}
+
+// One fact line's identity and history (organization-handbook.md §7): its id is stable, and `key` only matches lines.
+model HandbookFact {
+  id              String             @id @default(uuid()) @db.Uuid
+  pageId          String             @db.Uuid
+  subject         String             @default("") // a person's key on People, a section elsewhere
+  key             String // hash of the normalized text without markers
+  text            String             @db.Text
+  source          String
+  date            DateTime           @db.Date
+  takesEvidence   Boolean // true on a topic page; false on a core entry, whose rows follow the current revision
+  status          HandbookFactStatus @default(active)
+  protectedBy     String? // the person whose edit or restore made the line theirs
+  retiredAt       DateTime?          @db.Timestamptz(6)
+  retiredBy       String? // `user:<id>` or `evidence`
+  firstSeenAt     DateTime           @default(now()) @db.Timestamptz(6)
+  lastConfirmedAt DateTime?          @db.Timestamptz(6)
+  lastReadAt      DateTime?          @db.Timestamptz(6)
+
+  page      OrganizationKnowledge  @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  locations HandbookFactLocation[]
+
+  @@unique([pageId, subject, key])
+  @@map("handbook_fact")
+}
+
+// Where a fact sits in each revision of its page; the only derived part, rebuilt without changing an id.
+model HandbookFactLocation {
+  factId   String @db.Uuid
+  revision Int
+  line     Int
+
+  fact HandbookFact @relation(fields: [factId], references: [id], onDelete: Cascade)
+
+  @@id([factId, revision, line])
+  @@map("handbook_fact_location")
+}
+
+// An agent's reads of a topic page by day, which orders the topic map (organization-handbook.md §5.2).
+model HandbookUse {
+  pageId  String   @db.Uuid
+  agentId String   @db.Uuid
+  day     DateTime @db.Date
+  reads   Int      @default(0)
+
+  page  OrganizationKnowledge @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  agent Agent                 @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@id([pageId, agentId, day])
+  @@index([agentId, day])
+  @@map("handbook_use")
 }
 
 model OrganizationKnowledgeRevision {

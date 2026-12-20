@@ -43,7 +43,7 @@ function clampUtf8(text: string, maxBytes: number): { content: string; truncated
  *  connection right now. Authority is the live seam — placement PLUS the duty leases this member
  *  holds — because a pool agent names no machine and `agent.daemonId` would refuse every read from
  *  the very member running it. */
-async function servingRequester(
+export async function servingRequester(
   requesterAgentId: string,
   frameOrgId: string | undefined,
   daemon: DaemonView,
