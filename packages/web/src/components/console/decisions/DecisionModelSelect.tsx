@@ -49,6 +49,8 @@ export function DecisionModelSelect({
   const modelLabel = selected?.models.find((entry) => entry.id === model)?.label ?? model
   const options = profiles.find((entry) => entry.id === browsing)?.models ?? []
   const empty = !providerId && placeholder !== undefined
+  // A saved model the provider no longer lists still runs while the provider serves it; say so beside the field.
+  const unlisted = !!selected && !!model && !selected.models.some((entry) => entry.id === model)
 
   return (
     <AnchoredFlyout
@@ -91,6 +93,11 @@ export function DecisionModelSelect({
               className={`flex-none text-(--text-tertiary) transition-transform ${open ? 'rotate-180' : ''}`}
             />
           </button>
+          {unlisted && (
+            <span className="mt-1 block font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+              {t('modelNotListed')}
+            </span>
+          )}
           {!open &&
             !empty &&
             hover.card(
