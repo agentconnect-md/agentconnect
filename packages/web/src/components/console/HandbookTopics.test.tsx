@@ -257,7 +257,7 @@ describe('the Handbook Topics group', () => {
   })
 
   it('picks a reader from a dropdown into the address, and clears it with All agents', async () => {
-    mocks.search = 'tab=suggestions'
+    mocks.search = 'from=email'
     stubFetch(TOPICS)
     await render()
     await settleUntil(() => rows().length === 3)
@@ -267,11 +267,11 @@ describe('the Handbook Topics group', () => {
     expect(options().map((option) => option.textContent)).toEqual(['All agents', 'Atlas', 'beta'])
     expect(document.querySelector('[data-reader-sheet]')).toBeNull()
     await act(async () => options()[1]!.click())
-    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge?tab=suggestions&reader=agent-atlas', { scroll: false })
+    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge?from=email&reader=agent-atlas', { scroll: false })
 
     await act(async () => picker().click())
     await act(async () => options()[0]!.click())
-    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge?tab=suggestions', { scroll: false })
+    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge?from=email', { scroll: false })
   })
 
   it('opens the picker as a sheet on a phone', async () => {
