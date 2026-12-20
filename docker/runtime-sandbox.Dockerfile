@@ -108,8 +108,8 @@ RUN curl --retry 5 -fsSL -o /tmp/antigravity.tar.gz \
 
 # Build Muse's adapter against Bookworm: upstream Linux binaries require glibc 2.39.
 FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS muse-acp
-ARG MUSE_ACP_VERSION=0.25.0
-ARG MUSE_ACP_SOURCE_SHA256=55470fd9a2473857a2e4130f98cfd8bf446797b4084dd1822a2e82a794fac9ec
+ARG MUSE_ACP_VERSION=0.29.0
+ARG MUSE_ACP_SOURCE_SHA256=2facdcfca508d16b9cbb56375543be8343c0547b25c4770e7236798118c22c5b
 RUN apt-get update \
   && apt-get install --no-install-recommends -y ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
@@ -191,7 +191,7 @@ RUN --mount=type=bind,source=docker/runtime-sandbox/install-core-harnesses.sh,ta
   HOME=/root sh /tmp/install-core-harnesses.sh
 
 ARG CLINE_VERSION=3.0.74
-ARG PI_ACP_VERSION=0.0.34
+ARG PI_ACP_VERSION=0.0.36
 ARG PI_VERSION=1.5.2
 ARG QWEN_CODE_VERSION=0.27.1
 ARG COPILOT_VERSION=1.0.108
