@@ -19,12 +19,7 @@ import {
 import { Daemon } from '../src/daemon.js'
 import { HANDBOOK_STATEMENT_ANSWERS, HANDBOOK_STATEMENT_REFUSALS } from '../src/handbook/statement.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
-import {
-  HANDBOOK_FIND_KNOWLEDGE_TOOL,
-  HANDBOOK_SUGGEST_KNOWLEDGE_TOOL,
-  KNOWLEDGE_TOOLS,
-  SUGGEST_KNOWLEDGE_TOOL
-} from '../src/mcp/tools.js'
+import { HANDBOOK_FIND_KNOWLEDGE_TOOL, HANDBOOK_SUGGEST_KNOWLEDGE_TOOL, KNOWLEDGE_TOOLS } from '../src/mcp/tools.js'
 import { messageReference } from '../src/messages/provenance.js'
 import { isCoordinatorCoordinate } from '../src/session/append-coordinate.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
@@ -180,7 +175,9 @@ describe('the coordinator’s Handbook text and tools', () => {
 
   it('names nothing of the Handbook and keeps no knowledge tool with the switch off', () => {
     expect(coordinatorPrompt(at)).not.toMatch(/handbook|Knowledge|for the organization/i)
-    expect(coordinatorSessionTools([...KNOWLEDGE_TOOLS, SUGGEST_KNOWLEDGE_TOOL])).toEqual(coordinatorSessionTools([]))
+    expect(coordinatorSessionTools([...KNOWLEDGE_TOOLS, HANDBOOK_SUGGEST_KNOWLEDGE_TOOL])).toEqual(
+      coordinatorSessionTools([])
+    )
   })
 
   it.each<[CoordinatorHandbook, string[]]>([

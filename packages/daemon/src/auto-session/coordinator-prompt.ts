@@ -284,7 +284,7 @@ const PLACE_TOOLS = new Set(['followUp', 'getToKnow', 'propose', 'stopTask'])
 // Every agent's read of another of its conversations, judged by the batch's senders (assistant-mode.md §5.18 ④).
 const READ_TOOLS = new Set(['recall'])
 
-// The Handbook's own tools, by what its switches allow; with them off a tool of the same name is the older one, which a coordinator never gets.
+// The Handbook's own tools, by what its switches allow; with them off `findKnowledge` is the older tool, which a coordinator never gets.
 const HANDBOOK_TOOLS: Record<CoordinatorHandbook, readonly string[]> = {
   read: ['findKnowledge'],
   write: ['findKnowledge', 'suggestKnowledge']
