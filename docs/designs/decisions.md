@@ -994,8 +994,18 @@ The request and response are the Jev ones in §7.3: the same
 same answer schema, so the two providers share one adapter that differs only in its
 route. Model IDs are OpenRouter slugs. The catalog starts with `typesafe/jev-1.16`,
 `typesafe/jev-1.14`, `google/gemini-decision-2`, and `google/gemini-decision-1`, each
-for Boolean, Choice, and Score. A slug outside the catalog is `unsupported_input`
-without a request. Images are not sent; the provider keeps text/caption behavior.
+for Boolean, Choice, and Score. A malformed slug is `unsupported_input` without a
+request. Images are not sent; the provider keeps text/caption behavior.
+
+**Model discovery.** OpenRouter's Decision models are discovered at run time. The
+daemon reads OpenRouter's public list (`GET /models?output_modalities=decisions`, no key)
+when the Console asks for its catalog, serves it for an hour (retrying five minutes
+after a failure), and merges it after the shipped models, up to the catalog frame's 32.
+`supportsDecision` accepts any well-formed OpenRouter slug for every question type, so a
+saved Decision keeps running after its model leaves the list, and the editor notes that
+the provider no longer lists it. TypeSafe's models stay shipped: its `GET /v1/models`
+needs the organization's key, which the catalog request has no agent to borrow, and
+lists only aliases.
 
 The models behind this route do not agree on `confidence` (for one three-option
 Choice, one returned its top probability where Jev's formula gives a lower figure),
