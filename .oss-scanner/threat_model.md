@@ -362,10 +362,14 @@ a finding must show more than that.
   a line a person wrote and never removes it, and never adds back one a person retired), and an
   owner's undo, retire and edit, with every change listed under Recent changes. On the daemon a
   citation is proven from metadata recorded at ingestion and fails closed: an `external` audience is
-  never replaced, and a share lookup that throws or times out supports nothing. Topic pages and the
-  topic map are withheld from a conversation with people from outside or of unknown audience, and
-  the map enters a session as encoded, untrusted reference data. What a fact says is still a model's
-  reading of what a member posted or pasted.
+  never replaced, and a share lookup that throws or times out supports nothing. The `handbook/*`
+  reads withhold topic pages and the topic map from a conversation with people from outside or of
+  unknown audience, and the map enters a session as encoded, untrusted reference data. Two limits of
+  that control: a session that is no conversation (a code host's, a hook's, a schedule's) reads as
+  among members, so a review on a public repository may read topic pages; and the document frames
+  `knowledge/search` and `knowledge/list` leave topic pages out only when the daemon sends
+  `withOutsiders`, so a daemon that does not send it is answered as among members. What a fact says
+  is still a model's reading of what a member posted or pasted.
 - **Credentials never enter logs, telemetry, span names, error responses or transcripts**
   (`high-availability.md`, `observability` package). Plaintext keys are shown exactly once when minted.
   The Control Plane's and the relay's request logs and inbound HTTP spans carry the request path,

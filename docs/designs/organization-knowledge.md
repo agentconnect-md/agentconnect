@@ -4,7 +4,8 @@
 > organization record, §15, decided in [assistant-mode.md](assistant-mode.md) §5.16), §16, and
 > the 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17). The organization
 > Handbook ([organization-handbook.md](organization-handbook.md)) is partly built beside this
-> design and supersedes §1–§14 and §16 when its phase 3 completes. Until then this document
+> design and supersedes §1–§14 and §16 when its phase 3 completes: from then on nobody writes an
+> ordinary entry here, and the existing ones stay readable. Until then this document
 > describes running code, and where the Handbook already changes a statement here, the statement
 > says so.
 >

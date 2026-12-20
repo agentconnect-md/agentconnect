@@ -133,12 +133,16 @@ Its responsibilities are deliberately narrow:
 
 **Content at rest.** The Control Plane's store is control-plane metadata. It holds no platform
 message body, no ACP `session/update` stream and no attachment bytes. The content it does hold
-is of a few named kinds, each bounded:
+is bounded and of a few kinds, chiefly these:
 
 - organization knowledge: the Handbook's pages (About, Channels, People, and topic pages of
   fact lines) and the organization's documents, with their revisions
   ([organization-knowledge.md](organization-knowledge.md),
-  [organization-handbook.md](organization-handbook.md));
+  [organization-handbook.md](organization-handbook.md)), and the lines kept in a topic page's
+  history of changes and in its retired facts;
+- managed organization skills, each an approved bundle with its revisions, and, until the
+  Handbook's phase 3 removes them, the titles and summaries of pending suggestions, whose bodies
+  stay on the daemon ([organization-knowledge.md](organization-knowledge.md) §3);
 - managed agent memory whose home is the Control Plane
   ([memory-system-plan.md](memory-system-plan.md));
 - the Handbook's observations: single sentences an agent derived from a conversation, one line

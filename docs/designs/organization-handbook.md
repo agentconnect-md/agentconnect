@@ -3,13 +3,14 @@
 > **Status:** Partly built (2026-12-20). The read side (phase 1) is built on the Control Plane,
 > the daemon and the console. The write side (phase 2) and the routes a person manages the
 > Handbook with are built on the Control Plane. The daemon's write side and the console's
-> management page are in progress, and nothing of phases 3 to 5 exists: the Library, the
-> Suggestions queue and Dream-proposed organization skills run as
-> [organization-knowledge.md](organization-knowledge.md) describes them. Every built part is off
-> until someone turns it on (§13). This document says what the code does where it is built, and
-> says so where it is not. When phase 3 completes it supersedes organization-knowledge.md §1–§14
-> and §16; §15 (the organization record) and §17 (the knowledge an agent reads) carry over with
-> the changes named below.
+> management page are in progress. So is the removal (phase 3), and until it lands the Library,
+> the Suggestions queue and Dream-proposed organization skills run as
+> [organization-knowledge.md](organization-knowledge.md) describes them. Phases 4 and 5 are not
+> started. A daemon reads the Handbook only when its operator turns that on, and learning starts
+> off for an existing organization (§13). This document says what the code does where it is
+> built, and says so where it is not. When phase 3 completes it supersedes
+> organization-knowledge.md §1–§14 and §16; §15 (the organization record) and §17 (the knowledge
+> an agent reads) carry over with the changes named below.
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -32,7 +33,9 @@ the observation a fact when there are enough. People correct afterwards, in conv
 the console, instead of approving beforehand.
 
 The Library, the Suggestions queue, and Dream-proposed organization skills are removed in
-phase 3 (§13). Until then they run beside the Handbook.
+phase 3 (§13). Until then they run beside the Handbook. After it nobody writes a whole document
+in AgentConnect: a procedure or another long document lives in an outside system, and a skill
+for several agents in a Git-backed skill source (§10).
 
 ## 2. Why
 
@@ -86,6 +89,15 @@ Five further gaps, found by reading the code:
 - An existing organization starts with Handbook learning off until an owner turns it on; a new
   organization starts with it on (§6.4).
 
+**Decided by the product owner (2026-12-20):**
+
+- Managed skills get no upload route. People maintain an organization's skills in Git-backed
+  skill sources, which this design does not change (§10).
+- Document pages written by hand are removed as well. After phase 3 nobody, person or agent,
+  creates or edits a document (an ordinary entry) in AgentConnect, and the Library is no longer a
+  place to write. Procedures and other long documents are kept in an outside system such as
+  Notion (§10).
+
 **Proposed here, for the owner to confirm:**
 
 - The Handbook is read by every agent, not only by assistant-mode agents (§5.1).
@@ -98,6 +110,8 @@ Five further gaps, found by reading the code:
 - Which turns may submit an observation, and which of them count as a person stating a fact
   (§6.3). This is stricter than the rules `suggestKnowledge` has today.
 - A fact promoted from an agent's memory is linked from that memory, which keeps its copy (§4.3).
+- Phase 3 deletes no stored document, and existing ones stay readable (§10). This is the
+  implementation's conservative choice, not the product owner's decision.
 - Every number in this document: witness counts, byte budgets, expiry periods.
 
 The parts that are built implement these as written. Where the code settled a point this
@@ -186,12 +200,13 @@ Handbook is reached only by promotion (§6).
   include it. Replacing the text with a pointer would take knowledge away from the agent in
   exactly those places. What the link buys is consistency. It holds the observation's id and,
   once the observation took effect, the fact's id, and the daemon fetches the outcomes of its
-  agent's own observations by those ids (§8). An outcome is a status and nothing else:
-  pending, effective, disputed, retired or expired. It never carries the corrected sentence, so no topic-page text
-  reaches the shared layer by this route, also after the agent's access to the topic narrows.
-  On `disputed` or `retired` the next memory pass marks its own copy as possibly out of date,
-  and rewrites the text only from what the agent itself has seen. If the memory topic was
-  edited since the link was written, the edit stands and only the link's status changes.
+  agent's own observations by those ids (§8). An outcome is a status and nothing else: pending,
+  effective, disputed, retired or expired. It never carries the corrected sentence, so no
+  topic-page text reaches the shared layer by this route, also after the agent's access to the
+  topic narrows. On `disputed` or `retired` the next memory pass marks its own copy as possibly
+  out of date, and rewrites the text only from what the agent itself has seen. If the memory
+  topic was edited since the link was written, the edit stands and only the link's status
+  changes.
 - **The more specific statement wins.** An agent's memory may say "the organization does X; in
   this repository I do Y". Memory is read as the exception, as an agent-local skill already
   takes precedence over a managed one.
@@ -246,10 +261,12 @@ optional `##` sections.
 **The switch.** The daemon's half sits behind one setting, `features.handbook` in the daemon's
 `config.json`, off by default. With it on, the daemon advertises `handbook-v1` (§8) and reads
 the Handbook only toward a Control Plane that advertises `handbook-v1` and
-`organization-knowledge-v1`. With it off, or toward an older Control Plane, a session's context,
-its tool descriptions and its tool results are byte-identical to what they were before this
-design. No command-line flag or environment variable sets it, so a daemon of the managed pool,
-which has no config file, cannot turn it on yet.
+`organization-knowledge-v1`. With it off, or toward an older Control Plane, the daemon builds a
+session's context, its tool descriptions and its tool results exactly as it did before this
+design. One thing can still reach such a session: the document search and list are not behind
+the switch, and once a topic page exists they can return it as a document (§5.3). No
+command-line flag or environment variable sets it, so a daemon of the managed pool, which has no
+config file, cannot turn it on yet.
 
 **The block.** What the Handbook adds is its own block of standing context, after the memory
 index and on the same channel. It is not part of the memory index, of the rules re-asserted on
@@ -265,9 +282,10 @@ reference data:
 A part with nothing in it is left out with its sentence, and with neither part there is no
 block. The block is read where standing context is built, at a new session or a resume and never
 on a warm turn. The read has 1.5 seconds; an answer is kept for 60 seconds per agent and
-audience, so sessions that start together ask once. A Dream's session and a per-turn
-distillation are not given the Handbook (§6.2), and a coordinator session, which only routes,
-gets no block.
+audience, so sessions that start together ask once. When the read does not answer in that time,
+or the Control Plane is out of reach, the session starts without the block. A Dream's session
+and a per-turn distillation are not given the Handbook (§6.2), and a coordinator session, which
+only routes, gets no block.
 
 **About and Channels for every agent.** Until this design, `knowledge/record/read` answered an
 assistant-mode agent only. It now answers any agent for `organization.md` and `channels.md` when
@@ -282,9 +300,16 @@ adds no line, and the daemon logs the refusal once per agent.
 every Handbook read as `members`, `outsiders` or `unknown`, by the rule People has
 (organization-knowledge.md §15.3): a conversation known to hold people from outside is
 `outsiders`, one no platform has confirmed or whose audience cannot be read is `unknown`, and
-the rest is `members`. A 1:1 DM, a console conversation and a session that is no conversation
-(a code host's, a schedule's) are therefore `members`. An `unknown` audience is served as
-`outsiders`. There:
+the rest is `members`. An `unknown` audience is served as `outsiders`.
+
+By that rule a 1:1 DM and a console conversation are `members`, and so is every session that is
+no conversation: a code host's, a hook's, a schedule's without one. For the last kind this is
+what the code inherits from the memory-layer rule, not something this design decided. The write
+side judges the same session the other way, since the platform confirms no audience there and an
+outside contributor may have written the text in it (§6.3). §11 names the risk and §14 asks the
+question.
+
+With `outsiders` or `unknown`:
 
 - the topic map is left out, and topic pages are left out of search, list and read;
 - About and Channels are standing context only for an assistant-mode agent, as today
@@ -348,9 +373,12 @@ names the Handbook and takes either a query or a topic:
 - `listKnowledge` is unchanged. Listing topics through it, the core entries first, is not built:
   the map is the one list of topics a daemon gets.
 
-Among members the document search and list still return a topic page as a whole document
-beside its lines, because they leave topic rows out only with people from outside. Such a read
-is not counted.
+The document search and list, `knowledge/search` and `knowledge/list`, still return a topic page
+as a whole document. They leave topic rows out only when the daemon says that people from
+outside may be present. They are not behind `features.handbook`, and a daemon that says nothing,
+which is every daemon from before that flag, is answered as if among members. So a session that
+does not read the Handbook can still receive a topic page this way, and an older daemon can
+receive one in a conversation with people from outside (§11). Such a read is not counted.
 
 Line search covers About, Channels, People and the topic pages, under each page's reader rule
 and the audience rule of §5.1. It matches a line's text, not its page's title or its section
@@ -598,6 +626,10 @@ a code host's, a hook's or a Dream's, or as one with people from outside, is ref
 the daemon said, and so is a session it does not hold for that agent. On a turn the evidence is
 the starting message and nothing else; an item that cites other messages is refused in the
 frame.
+
+The table's webchat case is not reached as the message data stands. A webchat message names no
+person (§6.2), so the check of the message that started the turn fails and the statement is
+refused instead of entering the pool as a private share.
 
 A refused call says why, and the agent may keep the note in the conversation's own memory
 layer, as today. `suggestKnowledge` submitting observations is the daemon's write side and is in
@@ -940,14 +972,15 @@ current revision to fill `handbook_fact`, for search only (§7).
 **Existing ordinary entries are converted in two steps,** so that nothing an agent can find
 today disappears on the day of the upgrade. The first step is what runs. The second, the import
 by a model, is not built, and neither is anything from there to the end of this section except
-the `publication` column and its backfill. For the first version the existing documents are
-converted by hand: an owner writes their statements onto topic pages in the console (§9.1) and
-the document stays where it is. The import stands as designed for the case that the number of
+the `publication` column and its backfill. For the first version any conversion is by hand and
+comes later: a person states a document's facts in a conversation (§6.3), or adds them to a
+topic page that exists (§9.1), since no route lets a person start a topic page. The document
+stays where it is (§10). The import stands as designed for the case that the number of
 documents calls for it (§14, question 1).
 
 1. _At the upgrade, with no rewrite._ Every ordinary entry keeps its row, its `kind: entry`, its
    text, revisions, visibility and readers. The console lists it under Documents, and agents
-   find it as before.
+   find it as before. After phase 3 nobody edits it (§10).
 2. _Afterwards, by a model._ An import pass reads a document and submits the statements in it
    as observations (§6.2), each with the document's title as its source, a form the fact line
    already has (`"Release process"`), and the date of the revision it was read from. The
@@ -1195,8 +1228,10 @@ Suggestions tab.
   applied it and how much evidence stood behind it, as counts by class and nothing else. This
   replaces Suggestions. It asks nothing of anyone, and it is where an owner looks when an agent
   says something wrong.
-- **Documents.** The former Library entries, if any remain, collapsed at the end. An owner can
-  still edit and archive one, so a wrong runbook can be corrected.
+- **Documents.** The former Library entries, if any remain, collapsed at the end. A person can
+  read one and an owner can archive or restore it. Nobody creates or edits one (§10): a wrong
+  runbook is archived here and corrected in the outside system that keeps it. Until phase 3 an
+  owner still edits a document as today.
 - **Handbook learning.** The switch of §6.4, with what turning it on does beside it.
 
 There is no pending queue. Observations waiting for a witness are shown as one count with the
@@ -1229,7 +1264,8 @@ never write over each other.
 
 An edit must be a topic page: every line that is not blank is a heading or a fact line ending
 in its source and date (§4.4), and a refused edit names the first line that is not. The page
-holds at most 16 KB. The name never changes. An edit made against a revision that is no longer
+holds at most 16 KB. The name never changes. No act starts a topic: a page is created only when an
+observation takes effect (§6.4). An edit made against a revision that is no longer
 current is refused, and an archived topic refuses every act but its own restoring. There is no route
 that restores a whole earlier revision: sending that revision's text as an edit does it.
 
@@ -1300,7 +1336,7 @@ data.
 
 ## 10. What is removed
 
-None of this has happened. It is phase 3 (§13), and until then every item below runs as it did.
+This is phase 3 (§13). It is in progress, and until it lands every item below runs as it did.
 
 - **Control Plane:** the suggestion routes and their review, snapshot token and automatic
   acceptance (`organization-knowledge/auto-publish*.ts`, `suggestion-snapshot.ts`, the
@@ -1309,7 +1345,9 @@ None of this has happened. It is phase 3 (§13), and until then every item below
 - **Daemon:** organization candidate staging, inventory, read and review in `dream/runner.ts`;
   `parseOrganizationKnowledge` and `parseOrganizationSkills` in `dream/dreamer.ts`; the
   organization parts of the Dream prompt.
-- **Web:** the Library table, creating an ordinary entry, the Suggestions tab,
+- **Documents as something to write:** creating an ordinary entry and publishing a new revision
+  of one, for a person and for an agent. Reading, archiving and restoring stay.
+- **Web:** the Library table, creating and editing an ordinary entry, the Suggestions tab,
   its navigation count and Reject all, and the automatic-publication switch on the agent's
   Memory tab.
 - **Protocol:** the suggestion frames and the organization halves of the Dream output schema.
@@ -1319,17 +1357,24 @@ None of this has happened. It is phase 3 (§13), and until then every item below
   leaves a lead that only people's messages in a public channel can confirm (§6.3), so that use
   is removed, not continued.
 
-**A consequence to decide.** Managed skills can be created only by accepting a Dream
-suggestion; there is no other route. Removing Dream organization skill proposals therefore
-leaves existing managed skills usable and archivable, with no way to make a new one. Git-backed
-skill sources are unaffected and remain the way to give several agents a skill. If managed
-skills should keep growing, an upload route is needed and is not designed here.
+**No new managed skills** (_decided_, 2026-12-20). Managed skills can be created only by
+accepting a Dream suggestion; there is no other route, and none is added. Removing Dream
+organization skill proposals therefore leaves existing managed skills usable and archivable,
+with no way to make a new one. People maintain the skills several agents share in Git-backed
+skill sources, which are unchanged.
 
-**Where multi-step knowledge lives.** A procedure does not fit a fact line (§7.1), so it stays a
-document, and after this section an agent can no longer revise one and nobody can create one.
-With new managed skills gone as well, a new procedure has no home in the organization's
-knowledge. Open questions 1 and 3 are one question for this reason, and it is answered before
-phase 3 removes anything.
+**Where multi-step knowledge lives** (_decided_, 2026-12-20). A procedure does not fit a fact
+line (§7.1), and after this section no person and no agent creates or edits a document in
+AgentConnect. Procedures and other long documents are kept in an outside system such as Notion.
+The Handbook can hold the fact that one exists and where it is, as it can for any other
+reference (§4.2); the steps stay in the outside system. A procedure an agent should carry out as
+a skill goes in a Git-backed skill source.
+
+**What happens to the documents that exist.** This is the implementation's conservative choice
+and not the product owner's decision: phase 3 deletes no stored content. An existing document
+stays findable and readable by the agents that read it today, a person can still read it, and an
+owner can archive or restore it. Converting one into facts, or exporting it to the outside
+system, is done by hand later (§7.1).
 
 ## 11. Risks accepted
 
@@ -1383,6 +1428,16 @@ phase 3 removes anything.
   can write anything it reads, and the shared layer is read everywhere. A Dream's memory pass is
   given no topic page (§6.2), so it does not add to this. Letting an owner mark a page as fit for
   those conversations is open (§14).
+- **A session that is no conversation reads topic pages.** A code host's, a hook's or a
+  schedule's session reads the Handbook as `members` (§5.1). A review session on a public
+  repository thus gets the topic map, may read topic pages nobody reviewed, and posts its answer
+  where anyone can read it, while its input may be an outside contributor's. People already
+  follows the same rule there. Nobody has accepted this risk yet; it is open (§14, question 14).
+- **The document frames can return a topic page outside the switch and the audience rule**
+  (§5.3). A daemon that does not read the Handbook gets one among members, and a daemon from
+  before `withOutsiders` gets one in any conversation. The Handbook's own frames do the
+  opposite, and read an audience nobody knows as outsiders. Leaving topic rows out of the
+  document frames would close this; the code does not do it.
 - **Agents that do not dream contribute nothing.** A Dream needs managed memory. An organization
   whose agents all use runtime-native memory or an external plugin gets Handbook facts only from
   people and from assistant-mode research.
@@ -1437,7 +1492,9 @@ same counts at a result limit of 5 and of 10:
 
 Every miss returned nothing, the 6 questions with no answer correctly returned nothing, and
 every hit was at rank 1, so this set does not measure ranking yet. The new line search (§5.3)
-has not been run against the set.
+has not been run against the set. Review of this
+document asked for that run, with its result beside this baseline, before the read switch is
+turned on anywhere.
 
 The baseline of the Dream that runs today is one trial per form on one runtime. It offered
 nothing to the organization in either form: in the Slack form the four facts that should become
@@ -1497,23 +1554,25 @@ Cases found in review that the tests must include:
    sends an observation, and the console for those routes. Until the daemon's half lands nothing
    submits, so no organization has a topic page that a test did not write. _Left out:_ the
    document import (§7.1, step 2); existing documents are converted by hand.
-3. **Removal,** in the order of §8: Suggestions, the Library table and the creation of ordinary
-   entries, Dream organization skills, the per-agent switch, and the frames after their
-   deprecation window. Not before the question of §10 about multi-step knowledge is answered.
-   _Not started._ With it organization-knowledge.md §3 invariant 1 and the threat model's entry
-   "Knowledge published without review" go, since both describe the suggestion path.
+3. **Removal,** in the order of §8: Suggestions, the Library table and the creation and editing
+   of ordinary entries, Dream organization skills, the per-agent switch, and the frames after
+   their deprecation window. No stored document is deleted (§10). _In progress:_ the question
+   about multi-step knowledge it waited for is answered (§10). With it organization-knowledge.md
+   §3 invariant 1 and the threat model's entry "Knowledge published without review" go, since
+   both describe the suggestion path.
 4. **Memory links** (§4.3) and **use-driven staleness** (§6.5). Memory keeps its copy, and an
    imported document stays findable, wherever the reader cannot read the topic page (§7.1).
    _Not started._ The outcome feed the links read is built with phase 2.
 5. **Tidy pass** (§6.6), if duplicates prove to be a problem. _Not started._
 
-**What turns it on.** Three switches, each off where an organization already exists:
+**What turns it on.** Three switches, each off where an organization already exists. The console
+needs none of them: its Topics card appears with the first topic page.
 
-| Switch                  | Where                         | Default                                   | What it gates                                       |
-| ----------------------- | ----------------------------- | ----------------------------------------- | --------------------------------------------------- |
-| `features.handbook`     | A daemon's `config.json`      | Off                                       | Everything a session reads from the Handbook (§5.1) |
-| The daemon's write side | In progress                   |                                           | Everything a daemon submits (§6.2, §6.3)            |
-| Handbook learning       | The organization, by an owner | Off for an existing organization, else on | Every automatic change on the Control Plane (§6.4)  |
+| Switch                  | Where                         | Default                                   | What it gates                                             |
+| ----------------------- | ----------------------------- | ----------------------------------------- | --------------------------------------------------------- |
+| `features.handbook`     | A daemon's `config.json`      | Off                                       | What a session reads through the Handbook's frames (§5.1) |
+| The daemon's write side | In progress                   |                                           | Everything a daemon submits (§6.2, §6.3)                  |
+| Handbook learning       | The organization, by an owner | Off for an existing organization, else on | Every automatic change on the Control Plane (§6.4)        |
 
 **Rollout.** If the existing organizations are few enough to check one by one, which is the
 owner's to confirm (§14), there is no percentage rollout and no per-organization cohort. The
@@ -1532,11 +1591,11 @@ table or staged body is removed.
    can be converted by hand, and whether Documents deserves a place on the page. Review of this
    proposal recommended converting the existing documents by hand for the first version and
    building the import only if their number calls for it. That is what was done: the import is
-   not built (§7.1). The count is still not known, and where a procedure lives is still open
-   (§10).
+   not built (§7.1). The count is still not known. Where a procedure lives is decided (§10).
 2. Are agent-local skill drafts being accepted? If not, they have the Suggestions problem and
    belong in a later revision of [memory-dreaming.md](memory-dreaming.md) §7.
-3. Should managed skills get an upload route (§10)?
+3. Should managed skills get an upload route? Decided by the product owner (2026-12-20): no.
+   Organization skills are maintained in Git-backed skill sources (§10).
 4. Should a page keep `visibility: selected`, or is the agent's own scope
    (organization-knowledge.md §17) enough once facts are corroborated instead of published to
    their author alone?
@@ -1559,3 +1618,5 @@ table or staged body is removed.
     from outside (§11)?
 13. How does a daemon of the managed pool, which has no config file, turn the Handbook on
     (§5.1)?
+14. Should a session that is no conversation, above all a code host's on a public repository,
+    read topic pages and the map as `members`, as it does today, or as `unknown` (§5.1, §11)?
