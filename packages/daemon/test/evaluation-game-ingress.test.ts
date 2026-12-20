@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { NormalizedMessage } from '@agentconnect.md/protocol'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { Daemon } from '../src/daemon.js'
 import {
   EvaluationEventCollector,
