@@ -34,6 +34,7 @@ import {
   UpdateKnowledgeVisibilityBody
 } from '../dto/index.js'
 import { knowledgeDto } from './organization-knowledge.js'
+import { memberReadsKnowledge } from '../handbook-access.js'
 
 const error = (reply: FastifyReply, statusCode: 400 | 403 | 404 | 409 | 503, message: string) =>
   reply.code(statusCode).send({
@@ -152,7 +153,7 @@ export function organizationRecordRoutes(deps: HttpDeps) {
       async (req, reply) => {
         if (!knowledge) return error(reply, 503, 'organization knowledge is unavailable')
         const row = await knowledge.getKnowledge(orgOf(req), req.params.id)
-        if (!row) return error(reply, 404, 'knowledge entry not found')
+        if (!row || !(await memberReadsKnowledge(deps, req, row))) return error(reply, 404, 'knowledge entry not found')
         return {
           visibility: row.visibility,
           readers: row.readers,

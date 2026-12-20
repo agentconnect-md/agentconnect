@@ -52,6 +52,12 @@ function subjectOf(kind: HandbookPageKind, heading: string): string {
   return PERSON_KEY.exec(heading)?.[1] ?? heading
 }
 
+/** A heading line's depth and text, or undefined when the line is no heading. */
+export function headingOf(line: string): { level: number; text: string } | undefined {
+  const heading = HEADING.exec(line)
+  return heading ? { level: heading[1]!.length, text: heading[2]! } : undefined
+}
+
 /** One line's fact, or undefined when it is not one. */
 function factOf(line: number, subject: string, content: string): ParsedFactLine | undefined {
   const body = content.replace(BULLET, '').trim()
@@ -227,6 +233,36 @@ export function planFactIndex(input: {
       })
   }
   return plan
+}
+
+export type FactChangeKind = 'fact_added' | 'fact_changed' | 'fact_disputed' | 'fact_retired' | 'fact_restored'
+
+/** One fact a revision changed, as Recent changes lists it (§9.1), with the fact as the revision left it. */
+export interface FactChange {
+  kind: FactChangeKind
+  fact: IndexedFact
+}
+
+/** What a plan did to the facts it found (§9.1): a new line, a line marked disputed, retired or brought back, and any other change to one; a line that only moved is none. */
+export function factChangesOf(existing: readonly IndexedFact[], plan: FactIndexPlan): FactChange[] {
+  const before = new Map(existing.map((fact) => [fact.id, fact]))
+  const changes: FactChange[] = plan.create.map((fact) => ({ kind: 'fact_added', fact }))
+  for (const fact of plan.update) {
+    const was = before.get(fact.id)
+    if (!was) continue
+    const kind: FactChangeKind | undefined =
+      fact.status === 'retired'
+        ? was.status === 'retired'
+          ? undefined
+          : 'fact_retired'
+        : was.status === 'retired'
+          ? 'fact_restored'
+          : fact.status === 'disputed' && was.status !== 'disputed'
+            ? 'fact_disputed'
+            : 'fact_changed'
+    if (kind) changes.push({ kind, fact })
+  }
+  return changes
 }
 
 /** One stored revision of a page, oldest first in a rebuild. */
