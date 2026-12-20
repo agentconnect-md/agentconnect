@@ -320,6 +320,25 @@ describe('editing a topic page', () => {
     expect((writes.at(-1)!.body as { expectedRevision: number }).expectedRevision).toBe(5)
   })
 
+  it('offers a copy of each field that was changed, and of no other, before a reload replaces it', async () => {
+    const writeText = vi.fn(async (_text: string) => undefined)
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(writeText)
+    stub(() => {
+      current = page({ currentRevision: 5, description: 'Someone else’s line' })
+      return json({ message: 'raw server words' }, 409)
+    })
+    await render()
+    await press(button('Edit'))
+    await type(document.querySelector<HTMLInputElement>('[role="dialog"] input')!, 'My own line')
+    await press(button('Save'))
+    await settleUntil(() => document.querySelector('[data-topic-stale]') !== null)
+    expect(button('Copy my text')).toBeUndefined()
+    await press(button('Copy my description'))
+    expect(writeText).toHaveBeenCalledWith('My own line')
+    await press(button('Reload'))
+    expect(document.querySelector<HTMLInputElement>('[role="dialog"] input')!.value).toBe('Someone else’s line')
+  })
+
   it('shows any other refusal in the server’s words', async () => {
     stub(() => json({ message: 'a topic page holds at most 16 KB' }, 400))
     await render()

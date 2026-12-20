@@ -5680,8 +5680,9 @@
         "badLine": "Line {line}: {text}",
         "moreBadLines": "{count, plural, one {and # more line} other {and # more lines}}",
         "tooLarge": "The page is too long: 16 KB at most.",
-        "stale": "This page changed while you were editing. Reload it to continue; your text will be replaced.",
+        "stale": "This page changed while you were editing. Reload it to continue; your changes will be replaced.",
         "copyMine": "Copy my text",
+        "copyDescription": "Copy my description",
         "reload": "Reload"
       },
       "names": {

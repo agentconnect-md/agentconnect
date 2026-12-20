@@ -128,7 +128,12 @@ export function HandbookTopicEditor({
             className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-(--status-paused-soft) px-3 py-2 font-sans text-[12px] font-normal leading-[1.5] text-(--text-primary)"
           >
             <span className="min-w-0 flex-1 basis-[240px]">{t('stale')}</span>
-            <CopyButton className="lnk text-[12px]" icon={null} text={text} label={t('copyMine')} />
+            {description !== (base.description ?? '') && (
+              <CopyButton className="lnk text-[12px]" icon={null} text={description} label={t('copyDescription')} />
+            )}
+            {text !== base.content && (
+              <CopyButton className="lnk text-[12px]" icon={null} text={text} label={t('copyMine')} />
+            )}
             <Button variant="secondary" size="xs" onClick={() => reload(newer)}>
               {t('reload')}
             </Button>

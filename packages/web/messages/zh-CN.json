@@ -5680,8 +5680,9 @@
         "badLine": "第 {line} 行：{text}",
         "moreBadLines": "{count, plural, other {以及另外 # 行}}",
         "tooLarge": "页面过长：最多 16 KB。",
-        "stale": "你编辑期间该页面已有变更。重新加载后才能继续；你的文本将被替换。",
+        "stale": "你编辑期间该页面已有变更。重新加载后才能继续；你的修改将被替换。",
         "copyMine": "复制我的文本",
+        "copyDescription": "复制我的描述",
         "reload": "重新加载"
       },
       "names": {
