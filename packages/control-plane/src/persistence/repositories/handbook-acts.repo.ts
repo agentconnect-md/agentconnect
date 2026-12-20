@@ -191,7 +191,8 @@ type ChangeRow = {
 
 /** Whether an automatic change is still in place, so undoing it has a line to act on. */
 function inPlace(kind: HandbookChangeKind, fact: { status: HandbookFactStatus; retiredBy: string | null }): boolean {
-  if (kind === 'fact_added') return fact.status !== 'retired'
+  // A retired line that evidence brought back is undone as a line it added is: taken off the page.
+  if (kind === 'fact_added' || kind === 'fact_restored') return fact.status !== 'retired'
   if (kind === 'fact_disputed') return fact.status === 'disputed'
   return kind === 'fact_retired' && fact.status === 'retired' && fact.retiredBy === 'evidence'
 }
@@ -352,7 +353,8 @@ export class PgHandbookActsRepo implements HandbookActsRepo {
         return refuse('conflict', 'the line is no longer as this change left it')
       const context = { undoes: change.id }
       let done: HandbookActResult
-      if (change.kind === 'fact_added') done = await retire(tx, orgId, { page, fact }, userId, now, context)
+      if (change.kind === 'fact_added' || change.kind === 'fact_restored')
+        done = await retire(tx, orgId, { page, fact }, userId, now, context)
       else if (change.kind === 'fact_retired') done = await restore(tx, orgId, { page, fact }, userId, now, context)
       else {
         const content = clearDisputedMarks(page.content, await linesOf(tx, page, fact.id, now))
