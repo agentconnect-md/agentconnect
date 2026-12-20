@@ -1,13 +1,14 @@
 # Organization Knowledge and Dream Suggestions
 
 > **Status:** Implemented, with the 2026-10-17 revision (agent visibility on every entry and the
-> organization record, §15, decided in [assistant-mode.md](assistant-mode.md) §5.16), §16, and
-> the 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17). The organization
+> organization record, §15, decided in [assistant-mode.md](assistant-mode.md) §5.16), §16, and the
+> 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17). The organization
 > Handbook ([organization-handbook.md](organization-handbook.md)) is partly built beside this
-> design and supersedes §1–§14 and §16 when its phase 3 completes. Part of that phase is built:
-> **the suggestion queue is closed**, so nothing in §7 or §16 stores, accepts or publishes a
-> suggestion any more, and an ordinary entry is read-only: it is read, archived and restored, and
-> not created or edited. Where a section below is kept as the record of the closed path, it says so.
+> design and supersedes §1–§14 and §16 when its phase 3 completes. That phase is built except for
+> what waits for its deprecation window: **the suggestion queue is closed**, so nothing in §4, §6,
+> §7 or §16 proposes, stores, accepts or publishes a suggestion any more, and an ordinary entry is
+> read-only: it is read, archived and restored, and not created or edited. Where a section below is
+> kept as the record of the closed path, it says so.
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -36,8 +37,9 @@ This design adds two centrally approved artifact kinds:
 Dream remains a proposal engine. It may stage candidates but can never publish
 organization content or enable a skill itself. An agent may also suggest
 knowledge in a turn, and an owner may let one agent's knowledge suggestions be
-accepted without review (§16); skills are always reviewed. The Control Plane no longer takes a
-suggestion of either kind (organization-handbook.md §8, §10).
+accepted without review (§16); skills are always reviewed. Neither happens any
+more: a Dream proposes nothing for the organization, and the Control Plane
+takes no suggestion of either kind (organization-handbook.md §8, §10).
 
 ## 2. Product contract
 
@@ -129,6 +131,11 @@ Authorization is intentionally simple:
    there as well (organization-handbook.md §5.1).
 
 ## 4. Structured Dream output
+
+> **Closed.** A Dream no longer returns `organizationKnowledge` or `organizationSkills`. Its memory
+> pass returns the agent's own skill drafts and `revisions`, and what it learned for the
+> organization goes through a pass of its own (organization-handbook.md §6.2). This section is the
+> record of the earlier contract.
 
 The new Dream JSON contract names every output class explicitly:
 
@@ -251,6 +258,9 @@ safe extraction and digest verification before caching or installing it.
 
 ## 6. Organization context during Dream
 
+> **Closed.** The memory pass is given no organization knowledge and no managed-skill binding,
+> since it proposes nothing for the organization (organization-handbook.md §10).
+
 Before an extraction session starts, the daemon issues a bounded
 `knowledge/search` request using transcript-derived terms. The control plane:
 
@@ -274,10 +284,10 @@ stages an `update`; offline or invented targets are dropped.
 
 ## 7. Suggestion lifecycle
 
-> **Closed.** The daemon still stages and syncs as §7.1 and §7.2 say; its half of the Handbook's
-> phase 3, which ends that, is in progress. The Control Plane answers each candidate with a
-> terminal decision and stores none, and §7.3 no longer happens (organization-handbook.md §8). The
-> rest of this section is the record of how an accepted revision came to be.
+> **Closed.** A daemon stages and syncs nothing, and an upgraded one deletes what an earlier
+> version staged. A daemon not yet upgraded still sends candidates; the Control Plane answers each
+> with a terminal decision and stores none (organization-handbook.md §8). This section is the record
+> of how an accepted revision came to be.
 
 ### 7.1 Local staging
 

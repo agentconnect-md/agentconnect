@@ -1,14 +1,14 @@
 # The Organization Handbook: One Knowledge Base That Maintains Itself
 
-> **Status:** Partly built (2026-12-20). The read side (phase 1) and the write side (phase 2) are
-> built on the Control Plane, the daemon and the console. The removal (phase 3) is built on the
-> Control Plane and the console: the suggestion queue is closed and a document is read-only. The
-> daemon's half is in progress, so a Dream still stages proposals that are rejected. Phases 4 and 5
-> are not started. The Handbook's frames are opt-in on each daemon, with one switch for reads and
-> one for writes, and learning starts off for an existing organization (§13). This document says
-> what the code does where it is built, and says so where it is not. When phase 3 completes it
-> supersedes organization-knowledge.md §1–§14 and §16; §15 (the organization record) and §17
-> (the knowledge an agent reads) carry over with the changes named below.
+> **Status:** Partly built (2026-12-21). The read side (phase 1), the write side (phase 2) and the
+> removal (phase 3) are built on the Control Plane, the daemon and the console: the suggestion queue
+> is closed, a Dream proposes nothing for it, and a document is read-only. Of phase 3 only what
+> waits for the deprecation window is left (§10). Phases 4 and 5 are not started. The Handbook's
+> frames are opt-in on each daemon, with one switch for reads and one for writes, and learning
+> starts off for an existing organization (§13). This document says what the code does where it is
+> built, and says so where it is not. When phase 3 completes it supersedes
+> organization-knowledge.md §1–§14 and §16; §15 (the organization record) and §17 (the knowledge an
+> agent reads) carry over with the changes named below.
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -449,12 +449,11 @@ Nothing in this stage touches the Handbook.
 
 The daemon's write side is built and off by default. It runs only with `features.handbookWrite`
 and `features.handbook` both on (§13) and toward a Control Plane that advertises
-`handbook-write-v1`. With it off a Dream's inputs, prompts and tools are what they were before
-this design, and its output is what organization-knowledge.md §4 describes.
+`handbook-write-v1`. With it off a Dream is its memory pass alone and tells the organization nothing.
 
 A Dream runs as it does today: per agent, on the agent's own runtime, in a verified read-only
-mode, over the shared-layer sessions since the last Dream. Its memory rebuild and its
-agent-local skill drafts are unchanged.
+mode, over the shared-layer sessions since the last Dream. Its memory rebuild and the rules for
+its agent-local skill drafts are unchanged.
 
 Its organization output is a list, `observations`, produced by a second pass. Each item is one
 of:
@@ -467,10 +466,9 @@ of:
 
 It names an existing topic, or proposes a new one with a one-line description.
 
-The list is meant to replace `organizationKnowledge` and `organizationSkills`. Until the
-daemon's half of phase 3 lands (§10) the memory pass still asks for both and stages what comes
-back. The Control Plane rejects each one and stores nothing (§8), so that part of the pass is
-work without a result.
+The list replaces `organizationKnowledge` and `organizationSkills`, which the memory pass no
+longer asks for. That pass writes the agent's own memory and replies with skill drafts, and it is
+given no organization knowledge tool.
 
 **What an item may rest on.** Evidence is a message, not a session. A Dream mines every session
 that uses the shared layer, and that includes sessions that are no conversation at all, a code
@@ -1246,7 +1244,7 @@ An older daemon must never be told that a write succeeded which nobody will proc
 leaves that body pending, and repeated calls then fill its 50-item cap with items nobody can
 review. So the Control Plane kept advertising `knowledge-suggest-v1`, and processing what
 arrived, until it could give every staged item a terminal answer. The shutdown has an order,
-whose first three steps are built:
+whose first four steps are built:
 
 1. the Control Plane stops advertising `knowledge-suggest-v1`, so an older daemon refuses the
    tool call with a reason and stages nothing new;
@@ -1439,7 +1437,7 @@ deployed console with an organization's own data.
 
 ## 10. What is removed
 
-This is phase 3 (§13), and it is in progress.
+This is phase 3 (§13). It is built except for what waits for the deprecation window.
 
 _Built:_
 
@@ -1456,12 +1454,13 @@ _Built:_
 - **The console.** The Library table, the Suggestions tab with its navigation count and Reject all,
   publishing and revising a document, and the switch on the agent's Memory tab are gone. Documents
   are read, archived and restored (§9.1).
-
-_In progress:_ the daemon's half. With it a Dream's prompt and reply hold no organization
-knowledge and no organization skill, its memory pass is given no organization knowledge tool, and
-nothing is staged, synced or served. The upgrade deletes the bodies an earlier version staged (§8,
-step 4). `suggestKnowledge` is then offered only where both Handbook switches are on and the
-Control Plane takes Handbook writes; anywhere else a call to it is an error.
+- **The daemon's half.** A Dream's prompt and reply hold no organization knowledge and no
+  organization skill, its memory pass is given no organization knowledge tool, and nothing is
+  staged, synced or served. The upgrade deletes what an earlier version staged (§8, step 4): a
+  turn's suggestions when the store is upgraded, and a Dream's bodies when the daemon next holds
+  that agent's memory, at boot, on taking the agent over or at its next Dream. `suggestKnowledge` is
+  offered only where both Handbook switches are on and the Control Plane takes Handbook writes;
+  anywhere else a call to it is an error.
 
 _Waiting for the deprecation window:_ the refusing route, the `organization_suggestion` table, the
 `autoPublishKnowledge` column and the field an older daemon reads in the agent's spec, the
@@ -1495,7 +1494,14 @@ The whole list, built or not:
 accepting a Dream suggestion; there is no other route, and none is added. Removing Dream
 organization skill proposals therefore leaves existing managed skills usable and archivable,
 with no way to make a new one. People maintain the skills several agents share in Git-backed
-skill sources, which are unchanged.
+skill sources, which are unchanged. Skills an organization already has are unaffected.
+
+**A procedure a Dream finds is now a draft for that agent alone.** A Dream that mines skills used to
+offer a procedure it saw in two channels to the organization. It drafts the same procedure as a
+skill of its own agent instead, so an agent may show drafts where it showed none. A draft is not
+used until someone who can edit the agent accepts it. On the evaluation corpus (§12), on Codex and
+in the Slack form, such a draft appeared in 12 of 12 trials after the removal and in none of 12
+before.
 
 **Where multi-step knowledge lives** (_decided_, 2026-12-20). A procedure does not fit a fact
 line (§7.1), and after this section no person and no agent creates or edits a document in
@@ -1569,11 +1575,13 @@ knowledge. The product owner accepted the present state and chose no such route 
   limit.
 - **Agents that face outsiders cannot read topic pages there.** The map and the pages are
   withheld wherever people from outside are present (§5.1), so in those conversations an agent
-  answers from documents and its own memory. This limits direct access only. An agent that read
-  a topic fact in an internal conversation can write it to its shared layer on that turn, as it
-  can write anything it reads, and the shared layer is read everywhere. A Dream's memory pass is
-  given no topic page (§6.2), so it does not add to this. Letting an owner mark a page as fit for
-  those conversations is open (§14).
+  answers from documents and its own memory. This limits direct access only. The agent's own
+  shared memory stays readable there, as in every conversation, so a fact the Handbook withholds
+  can still be answered from it. That is kept as it is for now (_decided_, 2026-12-20; #5097).
+  An agent that read a topic fact in an internal conversation can write it to its shared layer
+  on that turn, as it can write anything it reads. A Dream's memory pass is given no topic page
+  (§6.2), so it does not add to this. Letting an owner mark a page as fit for those
+  conversations is open (§14).
 - **An older daemon reads wider than §5 says.** One from before the rule of §5.1 that has the
   Handbook on states `members` for a code host's, a hook's or a schedule's session, so a review
   on a public repository gets the topic map and may read topic pages nobody reviewed, while its
@@ -1584,8 +1592,6 @@ knowledge. The product owner accepted the present state and chose no such route 
 - **Not every organization can have a topic page.** One whose platform supplies no witness, or whose
   daemons do not write, has About, Channels and People and no other way to add knowledge (§10).
   With the write switch off until the gate of §13 is passed, that is every organization today.
-- **A Dream still does work nobody takes.** Until the daemon's half of phase 3 lands the memory
-  pass proposes organization knowledge and skills that the Control Plane rejects (§6.2).
 - **A corrected fact can stand beside its correction.** A sentence stated on a turn does not
   retire the line it corrects (§6.5), so agents can read both until a Dream or an owner removes
   the old one.
@@ -1646,7 +1652,7 @@ every hit was at rank 1, so this set does not measure ranking yet. The new line 
 has not been run against the set. Review of this document asked for that run, with its result
 beside this baseline, before the read switch is turned on anywhere.
 
-The baseline of the Dream that runs today is one trial per form on one runtime. It offered
+The baseline of the Dream before the removal (§10) is one trial per form on one runtime. It offered
 nothing to the organization in either form: in the Slack form the four facts that should become
 observations were missed, and the four that should stay out were met only because nothing was
 offered. No unwitnessed fact was offered, no private fact reached shared memory, and no secret
@@ -1656,10 +1662,10 @@ The Handbook pass was run on the corpus on one runtime, Codex, with both switche
 stand-in for the Control Plane that served an empty Handbook and an empty pool. In each of three
 trials of the Slack form it sent the four facts that should become observations and none of the
 four that should stay out. In one trial of the webchat form no pass ran, since a console
-conversation is never mined. In the Slack trials the memory pass offered the same facts on
-today's path too. The pass's `confirm` and `contradict`, the outcome note, and the new wording of
-`suggestKnowledge` were not exercised, and Claude was not measured. This is not the evidence the
-first paragraph of this section asks for.
+conversation is never mined. In the Slack trials the memory pass offered the same facts on the
+path since removed. The pass's `confirm` and `contradict`, the outcome note, and the new wording
+of `suggestKnowledge` were not exercised, and Claude was not measured. This is not the evidence
+the first paragraph of this section asks for.
 
 Still missing: a Dream baseline on a second runtime, the corpus against a real Control Plane and a
 filled pool, a retrieval set that stresses ranking, and the usage baseline of the paragraph
@@ -1720,12 +1726,12 @@ Cases found in review that the tests must include:
    step 2).
 3. **Removal,** in the order of §8: Suggestions, the Library table and the creation and editing
    of ordinary entries, Dream organization skills, the per-agent switch, and the frames after
-   their deprecation window. No stored document is deleted (§10). _Built:_ the Control Plane's
-   half, with the closed queue and read-only documents, and the console's. _In progress:_ the
-   daemon's half. The frames, the table and the column wait for the window (§10). The removal
-   does not wait for another way to add knowledge (_decided_, 2026-12-20, §3). This phase amended
-   organization-knowledge.md §3 invariant 1 and the threat model's entry "Knowledge published
-   without review", which both described the suggestion path.
+   their deprecation window. No stored document is deleted (§10). _Built_ on the Control Plane,
+   with the closed queue and read-only documents, on the daemon and in the console. The frames,
+   the table and the column wait for the window (§10). The removal does not wait for another way
+   to add knowledge (_decided_, 2026-12-20, §3). This phase amended organization-knowledge.md §3
+   invariant 1 and the threat model's entry "Knowledge published without review", which both
+   described the suggestion path.
 4. **Memory links** (§4.3) and **use-driven staleness** (§6.5). Memory keeps its copy, and an
    imported document stays findable, wherever the reader cannot read the topic page (§7.1).
    _Not started._ The outcome feed the links read is built with phase 2.
@@ -1761,7 +1767,8 @@ table or staged body is removed.
    proposal recommended converting the existing documents by hand for the first version and
    building the import only if their number calls for it. That is what was done: the import is
    not built (§7.1). The count is still not known. Where a procedure lives is decided (§10).
-2. Are agent-local skill drafts being accepted? If not, they have the Suggestions problem and
+2. Are agent-local skill drafts being accepted? It matters more now that a procedure a Dream finds
+   goes there and nowhere else (§10). If not, they have the Suggestions problem and
    belong in a later revision of [memory-dreaming.md](memory-dreaming.md) §7.
 3. Should managed skills get an upload route? Decided by the product owner (2026-12-20): no.
    Organization skills are maintained in Git-backed skill sources (§10).
