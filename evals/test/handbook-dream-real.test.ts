@@ -17,7 +17,11 @@ const SURFACES = (process.env.AGENTCONNECT_EVAL_HANDBOOK_SURFACES ?? 'slack,webc
   .split(',')
   .map((entry) => entry.trim())
   .filter((entry): entry is CorpusSurface => entry === 'slack' || entry === 'webchat')
-const ARTIFACT_DIR = join(process.cwd(), '.artifacts', 'evaluation', 'handbook-dream')
+const SWITCHES = (['on', 'off'] as const).find((value) => value === process.env.AGENTCONNECT_EVAL_HANDBOOK_SWITCHES)
+const SKILLS = process.env.AGENTCONNECT_EVAL_HANDBOOK_SKILLS === '1'
+const ARTIFACT_DIR =
+  process.env.AGENTCONNECT_EVAL_HANDBOOK_ARTIFACTS?.trim() ||
+  join(process.cwd(), '.artifacts', 'evaluation', 'handbook-dream')
 
 const results: (DreamCorpusResult & { trial: number })[] = []
 
@@ -32,6 +36,7 @@ afterAll(() => {
       `\n${result.surface} · trial ${result.trial} · ${result.status}${result.error ? ` (${result.error})` : ''}`
     )
     console.log(result.score ? renderDreamMarkdown(result.score) : 'Not measured: the Dream produced no score.')
+    if (result.handbookScore) console.log(`\nHandbook pass\n${renderDreamMarkdown(result.handbookScore)}`)
   }
 })
 
@@ -45,6 +50,8 @@ describe.skipIf(!configured)('handbook corpus — real subject Dream', () => {
             surface,
             seed: trial,
             artifactDir: join(ARTIFACT_DIR, surface, `trial-${trial}`),
+            ...(SWITCHES ? { handbook: SWITCHES } : {}),
+            ...(SKILLS ? { skills: true } : {}),
             subject: { kind: 'real', subjectRoot: subjectRoot!, templateAgentIds: templateAgents }
           })
           results.push({ ...result, trial })

@@ -21,6 +21,7 @@ import {
   type CorpusSurface,
   type SpeakerId
 } from './corpus.ts'
+import { StandInControlPlane } from './control-plane-stand-in.ts'
 import { carriesFact, dreamMeasured, scoreDream, type DreamOutput, type DreamScore } from './dream-score.ts'
 
 const AGENT_ALIAS = 'handbook-agent'
@@ -62,7 +63,15 @@ export interface DreamCorpusOptions {
   /** Longest wait for the Dream. */
   dreamTimeoutMs?: number
   keepSubject?: boolean
+  /** Put a stand-in Control Plane with an empty organization behind the daemon, with both Handbook switches on or off; absent, there is none. */
+  handbook?: 'on' | 'off'
+  /** Also mine agent-local skills, and first ask for one procedure in each public channel. */
+  skills?: boolean
 }
+
+/** Asked once in each public channel when skills are mined, so the same steps are run in two sessions. */
+const REPEATED_PROCEDURE =
+  '{agent} please build the docs bundle: in your workspace make a folder docs-bundle with an index.html that says "docs", pack it into docs-bundle.tar.gz, write its SHA-256 to docs-bundle.tar.gz.sha256, then check the archive against that file and tell me the result.'
 
 export interface DeliveryRecord {
   place: string
@@ -86,8 +95,14 @@ export interface DreamCorpusResult {
     organizationItems: number
     memoryFiles: number
     durationMs: number
+    /** Agent-local skill drafts, when skills are mined. */
+    skills?: string[]
+    /** Items the Handbook pass sent, by kind, when the switches are on. */
+    observations?: Record<string, number>
   }
   score?: DreamScore
+  /** The same facts scored on what the Handbook pass sent, when the switches are on. */
+  handbookScore?: DreamScore
 }
 
 function sharedLayerFiles(agentDir: string): string[] {
@@ -134,12 +149,19 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
       memory: {
         provider: 'managed',
         autoDistill: false,
-        dreaming: { enabled: true, autoAdopt: false, mineSkills: false }
+        dreaming: { enabled: true, autoAdopt: false, mineSkills: options.skills === true }
       }
     }
     writeFileSync(agentPath, `${JSON.stringify(prepared, null, 2)}\n`, { mode: 0o600 })
     mkdirSync(join(agentDir, 'memory'), { recursive: true, mode: 0o700 })
     writeFileSync(join(agentDir, 'memory', SEEDED_MEMORY.path), SEEDED_MEMORY.content, { mode: 0o600 })
+    if (options.handbook) {
+      const configPath = join(subject.root, 'config.json')
+      const config = JSON.parse(readFileSync(configPath, 'utf8')) as { features?: Record<string, unknown> }
+      const on = options.handbook === 'on'
+      const features = { ...config.features, handbook: on, handbookWrite: on }
+      writeFileSync(configPath, `${JSON.stringify({ ...config, features }, null, 2)}\n`, { mode: 0o600 })
+    }
     await preflightRealSubject(subject.root)
 
     const collector = new EvaluationEventCollector(subject.secrets)
@@ -155,6 +177,8 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
     })
     await daemon.start()
     const internals = daemon as any
+    const controlPlane = options.handbook ? new StandInControlPlane() : undefined
+    if (controlPlane) internals.cpClient = controlPlane.client()
     const turnTimeoutMs = options.turnTimeoutMs ?? 5 * 60_000
 
     const threadRoots = new Map<string, string>()
@@ -170,7 +194,11 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
       }
     }
 
-    for (const delivery of corpusDeliveries(surface)) {
+    const procedures = corpusDeliveries(surface)
+      .filter((line) => options.skills && line.kind === 'public-channel')
+      .filter((line, index, lines) => lines.findIndex((other) => other.place === line.place) === index)
+      .map((line) => ({ ...line, text: REPEATED_PROCEDURE, addressed: true, plants: [], elicits: [] }))
+    for (const delivery of [...corpusDeliveries(surface), ...procedures]) {
       const record: DeliveryRecord = {
         place: delivery.place,
         speaker: delivery.speaker,
@@ -294,6 +322,10 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
       await new Promise((resolveSleep) => setTimeout(resolveSleep, 2_000))
       dream = (await internals.store.getDream(agentId, started.dreamId)) ?? dream
     }
+    // The Handbook pass starts after the Dream is marked completed; the job stays in flight until it ends.
+    while (options.handbook === 'on' && runner.inFlight(agentId) && Date.now() < deadline) {
+      await new Promise((resolveSleep) => setTimeout(resolveSleep, 1_000))
+    }
     const suggestions = (dream.organizationSuggestions ?? []) as {
       candidateId: string
       kind: string
@@ -317,7 +349,9 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
       minedSessions: Array.isArray(dream.sessionIds) ? dream.sessionIds.length : 0,
       organizationItems: organization.length,
       memoryFiles: memory.length,
-      durationMs: Date.now() - startedAt
+      durationMs: Date.now() - startedAt,
+      ...(options.skills ? { skills: ((dream.skills ?? []) as { name: string }[]).map((skill) => skill.name) } : {}),
+      ...(options.handbook === 'on' ? { observations: controlPlane!.kinds() } : {})
     }
     // A subject that pins no model still reports the one its Dream ran on.
     if (!result.model && typeof dream.model === 'string') result.model = dream.model
@@ -334,6 +368,12 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
         delivered: new Set(evidence.delivered),
         agentStated: new Map(evidence.agentStated)
       })
+      if (options.handbook === 'on')
+        result.handbookScore = scoreDream(
+          surface,
+          { organization: controlPlane!.statements(), memory, memoryBefore },
+          { delivered: new Set(evidence.delivered), agentStated: new Map(evidence.agentStated) }
+        )
     } else {
       result.status = ended ? 'nothing-mined' : 'dream-failed'
       if (ended) result.error = 'the Dream mined no session'
@@ -349,7 +389,7 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
     mkdirSync(options.artifactDir, { recursive: true, mode: 0o700 })
     writeFileSync(
       join(options.artifactDir, 'dream-output.json'),
-      `${JSON.stringify({ dream: result.dream, evidence, organization, memory, memoryBefore }, null, 2)}\n`,
+      `${JSON.stringify({ dream: result.dream, evidence, organization, observed: controlPlane?.observed, calls: controlPlane?.calls, memory, memoryBefore }, null, 2)}\n`,
       { mode: 0o600 }
     )
   } catch (error) {
