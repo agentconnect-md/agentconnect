@@ -1,6 +1,6 @@
 'use client'
 
-// The Handbook's Topics group (organization-handbook.md §9.1, §9.2): the topic list, and the same list as one agent's map with its cut-off.
+// The Handbook's Topics group (organization-handbook.md §9.1, §9.2): the topic list with what waits on each topic, the same list as one agent's map with its cut-off, and the archived topics behind a toggle.
 
 import { Fragment, useState } from 'react'
 import Link from 'next/link'
@@ -19,22 +19,65 @@ import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
 
 const GRID = 'grid-cols-1 desktop:grid-cols-[minmax(0,1fr)_88px_104px] gap-x-3 gap-y-1'
+/** How many topics the list shows before it folds; a reader's list never folds above its cut-off. */
+const FOLD = 8
 
-/** One topic: its name and the line the map shows, a marker only when a line is disputed, its fact count and last change. */
+type NeedsPerson = HandbookTopicDto['needsPerson']
+
+/** Whether something on a topic waits for a person; the automation resolves none of it (§9.1). */
+export function topicNeedsPerson(needs: NeedsPerson): boolean {
+  return needs.disputedProtected > 0 || needs.waitingOnRetired > 0 || needs.full
+}
+
+/** Each thing that waits for a person on a topic, as one sentence. */
+export function useNeedsPersonReasons(): (needs: NeedsPerson) => string[] {
+  const t = useTranslations('Knowledge.handbook.needs')
+  return (needs) => [
+    ...(needs.disputedProtected > 0 ? [t('disputedProtected', { count: needs.disputedProtected })] : []),
+    ...(needs.waitingOnRetired > 0 ? [t('waitingOnRetired', { count: needs.waitingOnRetired })] : []),
+    ...(needs.full ? [t('full')] : [])
+  ]
+}
+
+/** One topic: its name and the line the map shows, markers only when pinned, disputed or waiting for a person, its fact count, what waits to join it and its last change. */
 function TopicRow({ topic }: { topic: HandbookTopicDto }) {
   const t = useTranslations('Knowledge.handbook.topics')
   const { orgPath } = useOrgs()
+  const reasons = useNeedsPersonReasons()
   const facts = t('facts', { count: topic.factCount })
+  const waiting = topic.waiting > 0 ? t('waiting', { count: topic.waiting }) : null
   return (
-    <Link href={orgPath(`/knowledge/${topic.id}`)} className={`row click ${GRID}`}>
+    <Link
+      href={orgPath(`/knowledge/${topic.id}`)}
+      className={topic.archivedAt ? `row click opacity-60 ${GRID}` : `row click ${GRID}`}
+    >
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">
             {topic.title}
           </span>
+          {topic.pinned && (
+            <span role="img" aria-label={t('pinned')} title={t('pinned')} className="flex flex-none">
+              <Icon name="pin" size={12} color="var(--text-tertiary)" />
+            </span>
+          )}
+          {topic.archivedAt && (
+            <span className="badge flex-none bg-(--surface-sunken) text-[9.5px] text-(--text-disabled)">
+              {t('archived')}
+            </span>
+          )}
           {topic.disputedCount > 0 && (
             <span className="badge flex-none bg-(--status-paused-soft) text-[9.5px] text-(--status-paused)">
               {t('disputed', { count: topic.disputedCount })}
+            </span>
+          )}
+          {topicNeedsPerson(topic.needsPerson) && (
+            <span
+              data-needs-person
+              title={reasons(topic.needsPerson).join(' ')}
+              className="badge flex-none bg-(--status-paused-soft) text-[9.5px] text-(--status-paused)"
+            >
+              {t('needsPerson')}
             </span>
           )}
         </div>
@@ -45,15 +88,41 @@ function TopicRow({ topic }: { topic: HandbookTopicDto }) {
         )}
       </div>
       <span className="font-sans text-[11px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
-        {facts} · {fmtDate(topic.changedAt)}
+        {[facts, waiting, fmtDate(topic.changedAt)].filter(Boolean).join(' · ')}
       </span>
-      <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-secondary) desktop:inline">
+      <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-secondary) desktop:block">
         {facts}
+        {waiting && <span className="block text-[11px] text-(--text-tertiary)">{waiting}</span>}
       </span>
       <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-secondary) desktop:inline">
         {fmtDate(topic.changedAt)}
       </span>
     </Link>
+  )
+}
+
+/** A full-width row that opens or closes part of the list. */
+function FoldRow({
+  open,
+  label,
+  onToggle,
+  ...data
+}: {
+  open: boolean
+  label: string
+  onToggle: () => void
+} & { [key: `data-${string}`]: string }) {
+  return (
+    <button
+      {...data}
+      type="button"
+      aria-expanded={open}
+      className="row click w-full grid-cols-[minmax(0,1fr)_auto] gap-2 py-[9px] text-left font-sans text-[12px] font-medium leading-normal text-(--text-secondary)"
+      onClick={onToggle}
+    >
+      <span className="min-w-0 truncate">{label}</span>
+      <Icon name={open ? 'chevron-up' : 'chevron-down'} size={14} color="var(--text-tertiary)" />
+    </button>
   )
 }
 
@@ -194,10 +263,15 @@ export function HandbookTopics() {
   const router = useRouter()
   const search = useSearchParams()
   const [textOpen, setTextOpen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [archivedOpen, setArchivedOpen] = useState(false)
   const topics = useSWR(consoleKeys.handbookTopics(activeOrg?.id), () => listHandbookTopics())
+  // No agent reads an archived topic, so it stands apart from the list and is in no map.
+  const live = topics.data?.filter((topic) => !topic.archivedAt) ?? []
+  const archived = topics.data?.filter((topic) => topic.archivedAt) ?? []
   const reader = agents.find((agent) => agent.id === search.get('reader'))
   const map = useSWR(
-    reader && topics.data?.length ? consoleKeys.handbookMap(activeOrg?.id, reader.id) : null,
+    reader && live.length ? consoleKeys.handbookMap(activeOrg?.id, reader.id) : null,
     ([, , , agentId]) => renderHandbookMap(agentId)
   )
   if (!topics.data?.length) return null
@@ -211,40 +285,81 @@ export function HandbookTopics() {
   }
   // Until the reader's map arrives the list keeps the organization's order, with no cut-off.
   const mapped = reader ? map.data : undefined
-  const rows: HandbookTopicDto[] = mapped ? mapped.topics : topics.data
+  const rows: HandbookTopicDto[] = mapped ? mapped.topics : live
   const error = reader && map.error instanceof Error ? map.error.message : null
+  // The fold hides the tail of a long list, never a topic in the reader's context, and never just a row or two.
+  const keep = mapped ? Math.max(FOLD, mapped.shown) : FOLD
+  const foldable = rows.length > keep + 2
+  const visible = foldable && !expanded ? rows.slice(0, keep) : rows
+  const hidden = rows.slice(visible.length)
+  const hiddenNeeding = hidden.filter((topic) => topicNeedsPerson(topic.needsPerson)).length
 
   return (
     <div className="card mt-3 overflow-hidden" data-handbook-topics>
       <div className="cardhead justify-between">
         <span className="cardtitle">{t('title')}</span>
-        <div className="flex min-w-0 items-center gap-2">
-          {reader && mapped?.text && (
-            <Button variant="ghost" size="xs" onClick={() => setTextOpen(true)}>
-              {t('viewText')}
-            </Button>
-          )}
-          <ReaderPicker agents={agents} reader={reader} onPick={pick} />
-        </div>
+        {live.length > 0 && (
+          <div className="flex min-w-0 items-center gap-2">
+            {reader && mapped?.text && (
+              <Button variant="ghost" size="xs" onClick={() => setTextOpen(true)}>
+                {t('viewText')}
+              </Button>
+            )}
+            <ReaderPicker agents={agents} reader={reader} onPick={pick} />
+          </div>
+        )}
       </div>
       {error ? (
-        <div className="flex items-center gap-2 px-4 py-4 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary)">
+        <div className="flex items-center gap-2 border-b border-(--border-subtle) px-4 py-4 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary) last:border-b-0">
           <Icon name="triangle-exclamation-point" size={16} />
           {error}
         </div>
       ) : mapped && rows.length === 0 ? (
-        <div className="px-4 py-4 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary)">
+        <div className="border-b border-(--border-subtle) px-4 py-4 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary) last:border-b-0">
           {t('noneReadable')}
         </div>
       ) : (
         <>
-          {rows.map((topic, at) => (
+          {!reader && rows.length > 1 && (
+            <div
+              data-topic-order
+              className="border-b border-(--border-subtle) bg-(--surface-app) px-4 py-2 font-sans text-[11px] font-medium leading-normal text-(--text-tertiary)"
+            >
+              {t('order')}
+            </div>
+          )}
+          {visible.map((topic, at) => (
             <Fragment key={topic.id}>
               {mapped && at === mapped.shown && <CutOff map={mapped} />}
               <TopicRow topic={topic} />
             </Fragment>
           ))}
-          {mapped && mapped.shown === rows.length && <CutOff map={mapped} />}
+          {mapped && mapped.shown >= visible.length && <CutOff map={mapped} />}
+          {foldable && (
+            <FoldRow
+              data-topic-fold=""
+              open={expanded}
+              label={
+                expanded
+                  ? t('showFewer')
+                  : hiddenNeeding > 0
+                    ? t('showAllNeeding', { count: rows.length, needing: hiddenNeeding })
+                    : t('showAll', { count: rows.length })
+              }
+              onToggle={() => setExpanded((open) => !open)}
+            />
+          )}
+        </>
+      )}
+      {archived.length > 0 && (
+        <>
+          <FoldRow
+            data-topic-archived=""
+            open={archivedOpen}
+            label={t('archivedCount', { count: archived.length })}
+            onToggle={() => setArchivedOpen((open) => !open)}
+          />
+          {archivedOpen && archived.map((topic) => <TopicRow key={topic.id} topic={topic} />)}
         </>
       )}
       {textOpen && reader && mapped && (
