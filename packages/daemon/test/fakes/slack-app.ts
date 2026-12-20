@@ -16,7 +16,15 @@ export interface FakeSlackIdentity {
   userId?: string
   botId?: string
   teamId?: string
+  /** The Enterprise Grid organization `auth.test` names; absent for a workspace outside one. */
+  enterpriseId?: string
   url?: string
+  /** `conversations.members` by channel, as Slack would list them; a channel not named has none. Read on every call, so a test may change it. */
+  members?: Record<string, string[]>
+  /** `users.info`'s `user` object by id; a person not named answers as before, with nothing. */
+  users?: Record<string, Record<string, unknown>>
+  /** `conversations.info`'s `channel` object by id; a channel not named answers as before. */
+  channels?: Record<string, Record<string, unknown>>
 }
 
 export function fakeSlackAppFactory(identity: FakeSlackIdentity = {}): SlackAppFactory {
@@ -36,6 +44,7 @@ export function fakeSlackAppFactory(identity: FakeSlackIdentity = {}): SlackAppF
             user_id: identity.userId ?? 'U_FAKE_BOT',
             bot_id: identity.botId ?? 'B_FAKE_BOT',
             team_id: identity.teamId ?? 'T_FAKE_TEAM',
+            ...(identity.enterpriseId ? { enterprise_id: identity.enterpriseId } : {}),
             url: identity.url ?? 'https://fake.slack.com/'
           })
         },
@@ -58,11 +67,13 @@ export function fakeSlackAppFactory(identity: FakeSlackIdentity = {}): SlackAppF
         },
         conversations: {
           open: async () => ({ channel: { id: 'D_FAKE' } }),
-          info: async () => ({ channel: { id: 'C1', name: 'fake' } }),
+          info: async (args?: { channel?: string }) => ({
+            channel: identity.channels?.[args?.channel ?? ''] ?? { id: 'C1', name: 'fake' }
+          }),
           create: async () => ({ channel: { id: 'C_FAKE', name: 'fake' } }),
           invite: ok,
           canvases: { create: async () => ({ canvas_id: 'F_FAKE_CANVAS' }) },
-          members: async () => ({ members: [] }),
+          members: async (args?: { channel?: string }) => ({ members: identity.members?.[args?.channel ?? ''] ?? [] }),
           leave: ok,
           join: ok,
           list: async () => ({ channels: [] }),
@@ -70,7 +81,10 @@ export function fakeSlackAppFactory(identity: FakeSlackIdentity = {}): SlackAppF
           history: async () => ({ messages: [] })
         },
         users: {
-          info: async () => ({}),
+          info: async (args?: { user?: string }) => {
+            const user = identity.users?.[args?.user ?? '']
+            return user ? { user } : {}
+          },
           lookupByEmail: async () => ({}),
           conversations: async () => ({ channels: [] })
         },
