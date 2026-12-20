@@ -49,6 +49,7 @@ function topicDto(row: HandbookTopicRow) {
     factCount: row.factCount,
     disputedCount: row.disputedCount,
     staleCount: row.staleCount,
+    sources: row.sources,
     reads: row.orgReads,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     pinned: row.pinnedAt !== null,

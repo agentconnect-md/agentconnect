@@ -1,6 +1,6 @@
 'use client'
 
-// The Handbook's Topics group (organization-handbook.md §9.1, §9.2): the topic list with what waits on each topic, the same list as one agent's map with its cut-off, and the archived topics behind a toggle.
+// The Topics page's list (organization-handbook.md §9.1, §9.2): every topic with what waits on each topic, the same list as one agent's map with its cut-off, and the archived topics behind a toggle.
 
 import { Fragment, useState } from 'react'
 import Link from 'next/link'
@@ -13,7 +13,7 @@ import { useConsoleData } from '@/lib/data-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useOrgs } from '@/lib/org-context'
 import { useIsMobile } from '@/lib/use-is-mobile'
-import { AgentIconView } from '@/components/marks'
+import { AgentIconView, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
@@ -255,7 +255,7 @@ function ReaderPicker({
   )
 }
 
-/** The Topics group; an organization with no topic page shows none of it. */
+/** The topic list; until the organization has a topic it says that agents write them. */
 export function HandbookTopics() {
   const t = useTranslations('Knowledge.handbook.topics')
   const { activeOrg, orgPath } = useOrgs()
@@ -274,14 +274,26 @@ export function HandbookTopics() {
     reader && live.length ? consoleKeys.handbookMap(activeOrg?.id, reader.id) : null,
     ([, , , agentId]) => renderHandbookMap(agentId)
   )
-  if (!topics.data?.length) return null
+  if (!topics.data)
+    return (
+      <div className="card">
+        {topics.error instanceof Error ? (
+          <div className="flex items-center gap-2 px-4 py-4 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary)">
+            <Icon name="triangle-exclamation-point" size={16} />
+            {topics.error.message}
+          </div>
+        ) : (
+          <LoadingState size={22} padding={20} />
+        )}
+      </div>
+    )
 
   const pick = (agentId: string) => {
     const next = new URLSearchParams(search.toString())
     if (agentId) next.set('reader', agentId)
     else next.delete('reader')
     const query = next.toString()
-    router.replace(orgPath(`/knowledge${query ? `?${query}` : ''}`), { scroll: false })
+    router.replace(orgPath(`/knowledge/topics${query ? `?${query}` : ''}`), { scroll: false })
   }
   // Until the reader's map arrives the list keeps the organization's order, with no cut-off.
   const mapped = reader ? map.data : undefined
@@ -295,10 +307,12 @@ export function HandbookTopics() {
   const hiddenNeeding = hidden.filter((topic) => topicNeedsPerson(topic.needsPerson)).length
 
   return (
-    <div className="card mt-3 overflow-hidden" data-handbook-topics>
-      <div className="cardhead justify-between">
-        <span className="cardtitle">{t('title')}</span>
-        {live.length > 0 && (
+    <div className="card overflow-hidden" data-handbook-topics>
+      {live.length > 0 && (
+        <div className="cardhead justify-between">
+          <span className="min-w-0 font-sans text-[12px] font-medium leading-normal text-(--text-tertiary)">
+            {!reader && live.length > 1 && <span data-topic-order>{t('order')}</span>}
+          </span>
           <div className="flex min-w-0 items-center gap-2">
             {reader && mapped?.text && (
               <Button variant="ghost" size="xs" onClick={() => setTextOpen(true)}>
@@ -307,12 +321,19 @@ export function HandbookTopics() {
             )}
             <ReaderPicker agents={agents} reader={reader} onPick={pick} />
           </div>
-        )}
-      </div>
+        </div>
+      )}
       {error ? (
         <div className="flex items-center gap-2 border-b border-(--border-subtle) px-4 py-4 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary) last:border-b-0">
           <Icon name="triangle-exclamation-point" size={16} />
           {error}
+        </div>
+      ) : live.length === 0 ? (
+        <div
+          data-topics-empty
+          className="border-b border-(--border-subtle) px-4 py-4 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary) last:border-b-0"
+        >
+          {t('empty')}
         </div>
       ) : mapped && rows.length === 0 ? (
         <div className="border-b border-(--border-subtle) px-4 py-4 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary) last:border-b-0">
@@ -320,14 +341,6 @@ export function HandbookTopics() {
         </div>
       ) : (
         <>
-          {!reader && rows.length > 1 && (
-            <div
-              data-topic-order
-              className="border-b border-(--border-subtle) bg-(--surface-app) px-4 py-2 font-sans text-[11px] font-medium leading-normal text-(--text-tertiary)"
-            >
-              {t('order')}
-            </div>
-          )}
           {visible.map((topic, at) => (
             <Fragment key={topic.id}>
               {mapped && at === mapped.shown && <CutOff map={mapped} />}

@@ -9594,6 +9594,8 @@ export interface HandbookTopicRow {
   factCount: number
   disputedCount: number
   staleCount: number
+  /** Where the facts `factCount` counts came from, as their lines write it, the most cited first. */
+  sources: { source: string; facts: number }[]
   /** Every agent's reads since the window's first day. */
   orgReads: number
   /** The named reader's reads in that window; 0 when none is named. */

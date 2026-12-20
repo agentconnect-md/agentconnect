@@ -1745,6 +1745,9 @@ export const HandbookTopicDto = z.object({
     .describe('Facts in the current revision that are neither retired nor stale.'),
   disputedCount: z.number().int().nonnegative(),
   staleCount: z.number().int().nonnegative(),
+  sources: z
+    .array(z.object({ source: z.string(), facts: z.number().int().positive() }))
+    .describe('Where the counted facts came from, as their lines write it, the most cited first.'),
   reads: z.number().int().nonnegative().describe("Every agent's reads of the page in the last 30 days."),
   archivedAt: z.string().nullable().describe('When an owner archived the topic; null while it is in use.'),
   pinned: z.boolean().describe("Whether an owner keeps the topic above the cut-off of every reader's map."),
@@ -1820,7 +1823,7 @@ export const HandbookRetiredFactDto = z.object({
     )
 })
 
-export const HandbookTopicPageDto = HandbookTopicDto.omit({ reads: true }).extend({
+export const HandbookTopicPageDto = HandbookTopicDto.omit({ reads: true, sources: true }).extend({
   content: z.string().describe("The current revision's text, which is what agents read."),
   source: OrganizationArtifactSourceDto,
   createdAt: z.string(),

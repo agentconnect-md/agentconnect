@@ -5528,12 +5528,17 @@
         "waiting": "{count} 条待确认",
         "pinned": "已置顶",
         "archived": "已归档",
-        "needsPerson": "需要处理",
+        "needsPerson": "需要决定",
         "order": "按 Agent 阅读次数排序",
         "showAll": "显示全部 {count} 个主题",
-        "showAllNeeding": "显示全部 {count} 个主题 · {needing, plural, other {# 个需要处理}}",
+        "showAllNeeding": "显示全部 {count} 个主题 · {needing, plural, other {# 个需要决定}}",
         "showFewer": "收起",
-        "archivedCount": "{count, plural, other {# 个已归档主题}}"
+        "archivedCount": "{count, plural, other {# 个已归档主题}}",
+        "description": "Agent 记录的组织事实，每个主题一页。开启学习后，Agent 会把在仅限成员的公开频道中听到的内容直接加入，无需审核。",
+        "count": "{count, plural, other {# 个主题}}",
+        "none": "暂无主题",
+        "learningOff": "学习已关闭",
+        "empty": "暂无主题。Agent 会在学习过程中创建。"
       },
       "needs": {
         "disputedProtected": "{count, plural, other {# 条由人确认过的事实有争议}}。请编辑页面清除标记，或移除该事实。",
@@ -5542,7 +5547,6 @@
       },
       "learning": {
         "title": "手册学习",
-        "description": "开启后，Agent 会把在仅限成员的公开频道中听到的事实直接加入手册，无需审核。",
         "on": "已开启",
         "off": "已关闭",
         "saving": "正在保存…",
@@ -5617,7 +5621,7 @@
         "channels": "频道",
         "people": "人员"
       },
-      "noRecord": "有 Agent 开启助理模式后才会写入。",
+      "noRecord": "有 Agent 开启助理模式后，才会写入“关于”“频道”和“人员”。",
       "notResearched": "尚未调研",
       "researched": "{day} 调研",
       "researchedBy": "{day} 由 {name} 调研",
