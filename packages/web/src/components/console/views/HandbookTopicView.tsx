@@ -240,17 +240,11 @@ export default function HandbookTopicView({ id }: { id: string }) {
           {error}
         </div>
       )}
-      {/* Sources follow the facts on a phone and stand beside them on a desktop. */}
-      <div className="grid grid-cols-1 items-start gap-[18px] desktop:grid-cols-[minmax(0,1fr)_280px] desktop:grid-rows-[auto_1fr]">
-        <div className="card min-w-0 overflow-hidden px-5 py-4">
-          <TopicFactsView doc={doc} focus={focus} {...(removal ? { removal } : {})} />
-        </div>
-        {doc.sources.length > 0 && (
-          <div className="min-w-0 desktop:col-start-2 desktop:row-span-2 desktop:row-start-1">
-            <AboutSourcesRail doc={doc} focus={focus} />
+      <div className="grid grid-cols-1 items-start gap-[18px] desktop:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="flex min-w-0 flex-col gap-[18px]">
+          <div className="card overflow-hidden px-5 py-4">
+            <TopicFactsView doc={doc} focus={focus} {...(removal ? { removal } : {})} />
           </div>
-        )}
-        <div className="flex min-w-0 flex-col gap-[18px] empty:hidden desktop:col-start-1 desktop:row-start-2">
           {owner && topic.retiredFacts.length > 0 && (
             <RemovedFacts
               facts={topic.retiredFacts}
@@ -261,6 +255,9 @@ export default function HandbookTopicView({ id }: { id: string }) {
                 : { onRestore: (factId: string) => void act(factId, () => restoreHandbookFact(factId)) })}
             />
           )}
+        </div>
+        <div className="flex min-w-0 flex-col gap-[18px]">
+          <AboutSourcesRail doc={doc} focus={focus} />
           <HandbookChanges topicId={topic.id} stamp={`${topic.currentRevision}:${topic.archivedAt ?? ''}`} />
         </div>
       </div>

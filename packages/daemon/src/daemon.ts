@@ -4366,7 +4366,8 @@ export class Daemon {
                               }
                             },
                             undefined,
-                            context,
+                            // The page wrote this message, so it does not carry that its reader signed in.
+                            { ...context, authorization: { ...context.authorization, signedInPerson: false } },
                             dispatchEnvironment
                           )
                           return { accepted: true, turnId }

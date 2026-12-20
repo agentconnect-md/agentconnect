@@ -27,6 +27,7 @@ import {
   API_AHP_V1_FEATURE,
   API_AHP_HANDSHAKE_V1_FEATURE,
   API_AHP_IDENTITIES_V1_FEATURE,
+  API_AHP_SIGNED_IN_V1_FEATURE,
   type RelayDaemonFrame,
   type RdHelloOk,
   type RdMsg,
@@ -361,7 +362,12 @@ export class RelayClient {
           ...DAEMON_RD_CAPABILITIES,
           ...(this.deps.capabilities?.() ?? []),
           ...(ahpAvailable(this.deps)
-            ? [API_AHP_V1_FEATURE, API_AHP_HANDSHAKE_V1_FEATURE, API_AHP_IDENTITIES_V1_FEATURE]
+            ? [
+                API_AHP_V1_FEATURE,
+                API_AHP_HANDSHAKE_V1_FEATURE,
+                API_AHP_IDENTITIES_V1_FEATURE,
+                API_AHP_SIGNED_IN_V1_FEATURE
+              ]
             : [])
         ]
       })

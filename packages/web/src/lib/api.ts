@@ -9585,6 +9585,8 @@ export interface HandbookTopicDto {
   factCount: number
   disputedCount: number
   staleCount: number
+  /** Where the counted facts came from, as their lines write it. */
+  sources: { source: string; facts: number }[]
   /** Every agent's reads of the page in the last 30 days. */
   reads: number
   /** When an owner archived the topic; null while it is in use. */
@@ -9632,7 +9634,7 @@ export interface HandbookRetiredFactDto {
   retiredBy: { kind: 'person'; userId: string } | { kind: 'evidence' } | null
 }
 
-export interface HandbookTopicPageDto extends Omit<HandbookTopicDto, 'reads'> {
+export interface HandbookTopicPageDto extends Omit<HandbookTopicDto, 'reads' | 'sources'> {
   content: string
   source: KnowledgeSource
   createdAt: string

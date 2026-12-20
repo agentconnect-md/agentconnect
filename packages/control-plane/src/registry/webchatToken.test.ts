@@ -24,6 +24,19 @@ describe('WebchatTokenService', () => {
     expect(await svc.verify((await svc.mint({ ...CLAIMS, protocol })).token)).toEqual({ ...CLAIMS, protocol })
   })
 
+  it('round-trips that a person signed in, and reads anything but that exact claim as unknown', async () => {
+    const svc = new WebchatTokenService(PEPPER)
+    const claims = { ...CLAIMS, signedInPerson: true as const }
+    expect(await svc.verify((await svc.mint(claims)).token)).toEqual(claims)
+    for (const other of [false, 'true', 1])
+      expect(await svc.verify((await svc.mint({ ...CLAIMS, signedInPerson: other as never })).token)).toEqual(CLAIMS)
+    // A browser that adds the claim to the token it holds breaks the signature.
+    const [header, payload, signature] = (await svc.mint(CLAIMS)).token.split('.')
+    const forged = { ...JSON.parse(Buffer.from(payload!, 'base64url').toString()), signedInPerson: true }
+    const body = Buffer.from(JSON.stringify(forged)).toString('base64url')
+    expect(await svc.verify(`${header}.${body}.${signature}`)).toBeNull()
+  })
+
   it('returns the expiry the token is signed with, five minutes out', async () => {
     const svc = new WebchatTokenService(PEPPER)
     const before = Date.now()

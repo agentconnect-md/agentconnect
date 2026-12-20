@@ -39,6 +39,7 @@ function topic(slug: string, over: Partial<HandbookTopicDto> = {}): HandbookTopi
     factCount: 3,
     disputedCount: 0,
     staleCount: 0,
+    sources: [],
     reads: 0,
     archivedAt: null,
     pinned: false,
@@ -141,25 +142,27 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-describe('the Handbook Topics group', () => {
-  it('shows nothing for an organization with no topic page, and asks for no map', async () => {
+describe('the Handbook topic list', () => {
+  it('says that agents write the topics while there is none, and asks for no map', async () => {
     mocks.search = 'reader=agent-atlas'
     const fetchMock = stubFetch([])
     await render()
-    await settleUntil(() => fetchMock.mock.calls.length > 0)
-    await settleUntil(() => true)
+    await settleUntil(() => host.querySelector('[data-topics-empty]') !== null)
 
-    expect(group()).toBeNull()
-    expect(host.textContent).toBe('')
+    expect(host.querySelector('[data-topics-empty]')!.textContent).toBe(
+      'No topics yet. Agents create them as they learn.'
+    )
+    expect(picker()).toBeNull()
     expect(fetchMock.mock.calls.every(([input]) => !String(input).includes('/handbook/map'))).toBe(true)
   })
 
-  it('shows nothing when the topic list cannot be read', async () => {
-    const fetchMock = vi.fn(async () => json({ message: 'Route not found' }, 404))
-    vi.stubGlobal('fetch', fetchMock)
+  it('says why when the topic list cannot be read', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ message: 'try again later' }, 503))
+    )
     await render()
-    await settleUntil(() => fetchMock.mock.calls.length > 0)
-    await settleUntil(() => true)
+    await settleUntil(() => host.textContent?.includes('try again later') === true)
 
     expect(group()).toBeNull()
   })
@@ -267,11 +270,11 @@ describe('the Handbook Topics group', () => {
     expect(options().map((option) => option.textContent)).toEqual(['All agents', 'Atlas', 'beta'])
     expect(document.querySelector('[data-reader-sheet]')).toBeNull()
     await act(async () => options()[1]!.click())
-    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge?from=email&reader=agent-atlas', { scroll: false })
+    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge/topics?from=email&reader=agent-atlas', { scroll: false })
 
     await act(async () => picker().click())
     await act(async () => options()[0]!.click())
-    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge?from=email', { scroll: false })
+    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge/topics?from=email', { scroll: false })
   })
 
   it('opens the picker as a sheet on a phone', async () => {
@@ -292,7 +295,7 @@ describe('the Handbook Topics group', () => {
       ['beta', 'false']
     ])
     await act(async () => choices[2]!.click())
-    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge?reader=agent-beta', { scroll: false })
+    expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge/topics?reader=agent-beta', { scroll: false })
     expect(document.querySelector('[data-reader-sheet]')).toBeNull()
   })
 
@@ -312,7 +315,7 @@ describe('the Handbook Topics group', () => {
     expect(releases!.querySelector('[aria-label="Pinned"]')).not.toBeNull()
     expect(releases!.textContent).toContain('2 waiting')
     const marker = releases!.querySelector('[data-needs-person]')!
-    expect(marker.textContent).toBe('Needs a person')
+    expect(marker.textContent).toBe('Needs a decision')
     expect(marker.getAttribute('title')).toContain('This page is full.')
     expect(pricing!.querySelector('[aria-label="Pinned"]')).toBeNull()
     expect(pricing!.querySelector('[data-needs-person]')).toBeNull()
@@ -340,7 +343,7 @@ describe('the Handbook Topics group', () => {
     await settleUntil(() => rows().length === 8)
 
     const fold = () => host.querySelector<HTMLButtonElement>('[data-topic-fold]')!
-    expect(fold().textContent).toBe('Show all 12 topics · 1 needs a person')
+    expect(fold().textContent).toBe('Show all 12 topics · 1 needs a decision')
     expect(fold().getAttribute('aria-expanded')).toBe('false')
     await act(async () => fold().click())
     expect(rows()).toHaveLength(12)

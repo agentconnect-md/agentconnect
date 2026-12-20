@@ -20,6 +20,8 @@ export interface ChatAuthor {
   identities?: string[]
   /** The author's role in the conversation, stamped by the relay from the verified verdict. */
   callerRole?: ChatCallerRole
+  /** The Control Plane says this is a person who signed in interactively; absent means unknown. */
+  signedInPerson?: true
 }
 
 // Protocol adapters decode attachments before entering the shared application boundary.
@@ -145,7 +147,13 @@ export class ChatSessionApplication {
       channel: conversationId,
       ...(coordinate ? { sessionThread: coordinate } : {}),
       ...(physicalThread ? { thread: physicalThread } : {}),
-      sender: { id: author.id, isBot: false, name: author.name },
+      // Only here: a continuation may stand in a members' channel, where the same proof would make a witness (organization-handbook.md §6.3).
+      sender: {
+        id: author.id,
+        isBot: false,
+        name: author.name,
+        ...(author.signedInPerson ? { authoredBy: 'person' as const } : {})
+      },
       ...(author.timeZone ? { senderTimeZone: author.timeZone } : {}),
       ...(author.callerRole ? { callerRole: author.callerRole } : {}),
       text,

@@ -374,6 +374,14 @@ export class PgHandbookRepo implements HandbookRepo {
              ${count(Prisma.sql`f."status" = 'disputed'`)} AS "disputedCount",
              ${count(Prisma.sql`f."status" = 'stale'`)} AS "staleCount",
              ${count(Prisma.sql`f."status" = 'disputed' AND f."protectedBy" IS NOT NULL`)} AS "disputedProtected",
+             COALESCE((
+               SELECT json_agg(json_build_object('source', s."source", 'facts', s."facts")
+                               ORDER BY s."facts" DESC, s."source")
+               FROM (
+                 SELECT f."source", count(*)::int AS "facts" FROM "handbook_fact" f
+                 WHERE f."pageId" = k."id" AND f."status" IN ('active', 'disputed') AND ${standing}
+                 GROUP BY f."source"
+               ) s), '[]'::json) AS "sources",
              ${waiting(Prisma.empty)} AS "waiting",
              ${waiting(Prisma.sql`
                AND ${sameKey(Prisma.sql`f."status" = 'retired' AND f."retiredBy" LIKE 'user:%'`)}

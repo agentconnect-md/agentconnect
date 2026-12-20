@@ -70,15 +70,15 @@ afterEach(async () => {
 })
 
 describe('the Handbook learning switch', () => {
-  it('says what turning it on does, and turns on only after a confirmation', async () => {
+  it('turns on only after a confirmation that says what it does', async () => {
     const puts = stub(false)
     await render()
-    expect(host.textContent).toContain(
-      'agents add facts they hear in your members-only public channels, without review'
-    )
     expect(toggle().getAttribute('aria-checked')).toBe('false')
     await act(async () => toggle().click())
     expect(puts()).toEqual([])
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+      'Every agent in this organization will send single sentences from members-only public channels'
+    )
     await act(async () => confirm().click())
     await settleUntil(() => toggle().getAttribute('aria-checked') === 'true')
     expect(puts()).toEqual(['{"enabled":true}'])

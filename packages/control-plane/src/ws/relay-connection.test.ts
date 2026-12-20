@@ -1397,6 +1397,24 @@ describe('webchat verification re-reads the minter’s access on every dial', ()
   })
 })
 
+describe('webchat verification passes on that a person signed in', () => {
+  it.each([true, undefined])('as the token says, and nothing when it does not: %s', async (signedInPerson) => {
+    const h = buildWebchatVerifier({
+      tokenClaims: {
+        userId: 'user-1',
+        user: 'user@example.test',
+        agentId: WEBCHAT_AGENT_ID,
+        orgId: 'org-1',
+        conversationId: WEBCHAT_CONVERSATION_ID,
+        ...(signedInPerson ? { signedInPerson } : {})
+      }
+    })
+    const verdict = await h.verifier('browser-credential')
+    expect(verdict.ok).toBe(true)
+    expect(verdict.signedInPerson).toBe(signedInPerson)
+  })
+})
+
 describe('webchat verification names who the user is to each participant', () => {
   const MEMBER_AGENT_ID = '77777777-7777-4777-8777-777777777777'
   const placed = (id: string, over: Record<string, unknown> = {}) => ({
