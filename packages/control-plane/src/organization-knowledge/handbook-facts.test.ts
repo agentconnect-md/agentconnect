@@ -56,6 +56,7 @@ function memoryIndex(kind: HandbookPageKind) {
         takesEvidence: kind === 'topic',
         existing: facts,
         lines: parseFactLines(kind, content),
+        previous: parseFactLines(kind, revisions[revision - 2]?.content ?? ''),
         writer,
         now: at,
         newId
@@ -258,6 +259,35 @@ describe('the fact index of a topic page', () => {
     expect(index.fact('Releases need two approvals', 'Environments')!.protectedBy).toBeNull()
   })
 
+  it("makes a line the person's when they changed only its `(inferred)` or `(web)` marker, which no column holds", () => {
+    const index = memoryIndex('topic')
+    index.write(TOPIC, EVIDENCE)
+    const tuesday = index.id('Production releases are cut on Tuesdays')!
+    const staging = index.id('The staging database is reset every night', 'Environments')!
+
+    const marked = index.write(TOPIC.replace(TUESDAY, `${TUESDAY} (inferred)`), ALICE)
+    expect(marked.create).toEqual([])
+    expect(marked.update).toMatchObject([{ id: tuesday, status: 'active', protectedBy: 'user-alice' }])
+    expect(index.fact('The staging database is reset every night', 'Environments')!.protectedBy).toBeNull()
+
+    const unmarked = index.write(
+      TOPIC.replace(TUESDAY, `${TUESDAY} (inferred)`).replace(STAGING, STAGING.replace('(inferred)', '(web)')),
+      { kind: 'person', userId: 'user-bob' }
+    )
+    expect(unmarked.update).toMatchObject([{ id: staging, protectedBy: 'user-bob' }])
+    // Her line, which he left as she marked it, stays hers.
+    expect(index.fact('Production releases are cut on Tuesdays')!.protectedBy).toBe('user-alice')
+  })
+
+  it('lists a marker a promotion changed as a change to the line and protects nothing', () => {
+    const index = memoryIndex('topic')
+    index.write(TOPIC, EVIDENCE)
+    const before = index.facts()
+    const plan = index.write(TOPIC.replace(' (inferred)\n', '\n'), EVIDENCE)
+    expect(plan.update).toMatchObject([{ text: 'The staging database is reset every night', protectedBy: null }])
+    expect(factChangesOf(before, plan).map((change) => change.kind)).toEqual(['fact_changed'])
+  })
+
   it('holds one statement written twice under a subject as one fact at two places', () => {
     const index = memoryIndex('topic')
     const plan = index.write(`# Releases\n${TUESDAY}\n${TUESDAY} (disputed)\n`, EVIDENCE)
@@ -341,6 +371,23 @@ describe('a rebuild of the fact locations', () => {
     const second = planFactRebuild({ ...input, existing: first.create })
     expect(second).toMatchObject({ create: [], update: [], remove: [] })
     expect(second.locations).toEqual(first.locations)
+  })
+
+  it("replays a person's marker-only revision as the write left it: the line is theirs", () => {
+    const index = memoryIndex('topic')
+    index.write(TOPIC, EVIDENCE)
+    index.write(TOPIC.replace(TUESDAY, `${TUESDAY} (inferred)`), ALICE)
+    const rebuilt = planFactRebuild({
+      kind: 'topic',
+      revisions: index.revisions(),
+      existing: [],
+      now: new Date('2027-01-01T00:00:00Z'),
+      newId: index.newId
+    })
+    expect(rebuilt.create.map((fact) => [fact.text, fact.protectedBy])).toEqual([
+      ['Production releases are cut on Tuesdays', 'user-alice'],
+      ['The staging database is reset every night', null]
+    ])
   })
 
   it("keeps a core entry's ids and brings a drifted index back to the current revision", () => {

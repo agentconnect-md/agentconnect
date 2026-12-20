@@ -162,6 +162,8 @@ export function planFactIndex(input: {
   takesEvidence: boolean
   existing: readonly IndexedFact[]
   lines: readonly ParsedFactLine[]
+  /** The fact lines of the revision this one replaces: the only place a line's `(web)` and `(inferred)` markers are kept. */
+  previous?: readonly ParsedFactLine[]
   writer?: FactWriter
   now: Date
   newId: () => string
@@ -169,6 +171,11 @@ export function planFactIndex(input: {
   const { takesEvidence, writer, now } = input
   const person = writer?.kind === 'person' ? writer.userId : undefined
   const bySlot = new Map(input.existing.map((fact) => [slot(fact.subject, fact.key), fact]))
+  const wasMarked = new Map<string, ParsedFactLine>()
+  for (const line of input.previous ?? []) {
+    const at = slot(line.subject, line.key)
+    if (!wasMarked.has(at)) wasMarked.set(at, line)
+  }
   const plan: FactIndexPlan = { create: [], update: [], remove: [], locations: [] }
   const seen = new Map<string, string>()
   for (const line of input.lines) {
@@ -217,9 +224,12 @@ export function planFactIndex(input: {
       retiredAt: null,
       retiredBy: null
     }
+    const was = wasMarked.get(at)
+    // No column holds these two markers, so a line whose only change is one of them is told by the text it replaces.
+    const remarked = was !== undefined && (was.web !== line.web || was.inferred !== line.inferred)
     // A line a person brought back or changed is theirs; one they left alone keeps whose it was.
-    if (takesEvidence && person && changed(before, after)) after.protectedBy = person
-    if (changed(before, after)) plan.update.push(after)
+    if (takesEvidence && person && (remarked || changed(before, after))) after.protectedBy = person
+    if (remarked || changed(before, after)) plan.update.push(after)
   }
   for (const fact of input.existing) {
     if (seen.has(slot(fact.subject, fact.key))) continue
@@ -298,11 +308,12 @@ export function planFactRebuild(input: {
   const known = new Map(input.existing.map((fact) => [slot(fact.subject, fact.key), fact]))
   // Lines no fact remembers are replayed revision by revision, so each ends as a write at the time would have left it.
   let replayed: IndexedFact[] = []
-  for (const { revision, lines } of parsed) {
+  for (const [i, { revision, lines }] of parsed.entries()) {
     const plan = planFactIndex({
       takesEvidence,
       existing: replayed,
       lines: lines.filter((line) => !known.has(slot(line.subject, line.key))),
+      previous: parsed[i - 1]?.lines ?? [],
       writer: writerOfRevision(revision),
       now: revision.createdAt,
       newId: input.newId
