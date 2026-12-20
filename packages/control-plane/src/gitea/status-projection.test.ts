@@ -321,7 +321,14 @@ describe('GiteaStatusCoordinator', () => {
 /** An in-memory writer ledger carrying the rules the reporter leans on: claim, mutex, fenced settlement. */
 class FakeLedger implements Pick<
   CodeHostRunProjectionWriterRepo,
-  'claimDue' | 'beginWrite' | 'completeWrite' | 'retryWrite' | 'blockWrite' | 'settleWrite' | 'advancePending' | 'get'
+  | 'claimDue'
+  | 'beginClaimedWrite'
+  | 'completeWrite'
+  | 'retryWrite'
+  | 'blockWrite'
+  | 'settleWrite'
+  | 'advancePending'
+  | 'get'
 > {
   readonly rows = new Map<string, CodeHostRunProjectionRecord>()
 
@@ -346,10 +353,17 @@ class FakeLedger implements Pick<
     return claimed
   }
 
-  async beginWrite(id: string, generation: bigint, leaseOwner: string, marker: string, phase: string, startedAt: Date) {
+  async beginClaimedWrite(
+    id: string,
+    generation: bigint,
+    leaseOwner: string,
+    marker: string,
+    phase: string,
+    startedAt: Date
+  ) {
     const row = this.rows.get(id)
-    if (!row || row.generation !== generation || row.writeMarker !== null) return false
-    Object.assign(row, { leaseOwner, writeMarker: marker, writePhase: phase, writeStartedAt: startedAt })
+    if (!row || row.generation !== generation || row.leaseOwner !== leaseOwner || row.writeMarker !== null) return false
+    Object.assign(row, { writeMarker: marker, writePhase: phase, writeStartedAt: startedAt })
     return true
   }
 
@@ -405,9 +419,9 @@ class FakeLedger implements Pick<
     return true
   }
 
-  async blockWrite(id: string, generation: bigint, errorCode: string, keepWriteMutex = false) {
+  async blockWrite(id: string, generation: bigint, leaseOwner: string, errorCode: string, keepWriteMutex = false) {
     const row = this.rows.get(id)
-    if (!row || row.generation !== generation) return false
+    if (!row || row.generation !== generation || row.leaseOwner !== leaseOwner) return false
     Object.assign(row, { lastErrorCode: errorCode, nextAttemptAt: null, leaseOwner: null, leaseUntil: null })
     if (!keepWriteMutex) Object.assign(row, { writeMarker: null, writePhase: null, writeStartedAt: null })
     return true

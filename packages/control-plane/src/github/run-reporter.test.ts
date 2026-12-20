@@ -830,7 +830,7 @@ describe('GithubRunReporter', () => {
 
     await reporter.tick()
 
-    expect(hooks.blockProjection).toHaveBeenCalledWith(p.id, p.generation, 'invalid_tombstone_state')
+    expect(hooks.blockProjection).toHaveBeenCalledWith(p.id, p.generation, 'worker-1', 'invalid_tombstone_state')
     expect(mint).not.toHaveBeenCalled()
     expect(github.mintChecksForProjectionCleanup).not.toHaveBeenCalled()
     expect(fetchImpl).not.toHaveBeenCalled()
@@ -1620,7 +1620,7 @@ describe('GithubRunReporter', () => {
 
     expect(fetchImpl).not.toHaveBeenCalled()
     expect(hooks.beginProjectionWrite).not.toHaveBeenCalled()
-    expect(hooks.blockProjection).toHaveBeenCalledWith(p.id, p.generation, 'stale_head')
+    expect(hooks.blockProjection).toHaveBeenCalledWith(p.id, p.generation, 'worker-1', 'stale_head')
   })
 
   it('advances a crash-left pending intent after a settled association block', async () => {
@@ -2136,7 +2136,7 @@ describe('GithubRunReporter', () => {
 
     await reporter.tick()
 
-    expect(hooks.blockProjection).toHaveBeenCalledWith(p.id, p.generation, 'unsupported_mode')
+    expect(hooks.blockProjection).toHaveBeenCalledWith(p.id, p.generation, 'worker-1', 'unsupported_mode')
     expect(mint).not.toHaveBeenCalled()
     expect(fetchImpl).not.toHaveBeenCalled()
   })

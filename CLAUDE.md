@@ -158,6 +158,20 @@ does not fit on one line, tighten it until it does. When code you are touching
 carries a verbose comment, including a pre-existing one, condense it to a single
 line instead of leaving it as is.
 
+## Modelled protocols
+
+A function marked `// Modelled in docs/designs/specs/<name>; change both together.` has a
+TLA+ model. CI checks the model, not the code, so it cannot notice that the two differ.
+
+- **When you change a marked function**, or add another path that writes the same lease,
+  fence or write marker, update the model in the same pull request and run
+  `scripts/check-specs.mjs`. If the model still describes the code, say why in the pull
+  request description. Start with [the specs README](docs/designs/specs/README.md).
+- **When you review such a change**, compare its guards and the order of its steps with the
+  matching action in the model. A change with neither a model update nor that explanation is
+  a blocking finding. So is a configuration changed from `expect: pass` to
+  `expect: violates` only to make CI pass.
+
 ## Pull requests and issues
 
 Before writing a commit message, a PR, or an issue reference, read

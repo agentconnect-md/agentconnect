@@ -347,6 +347,7 @@ export class DutyLeaseService {
     return this.serialize(daemonId, () => this.exchange(daemonId, duties, send))
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   private async exchange(daemonId: DaemonId, duties: HeartbeatDuties, send: Send): Promise<void> {
     const now = new Date(this.clock.now())
     // Sticky for the registration (see `draining`): set here, cleared only by `onRegister`.

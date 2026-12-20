@@ -2391,7 +2391,16 @@ describe('R1/R2a persistence foundation', () => {
 
     // A permission/authorization block suspends retries without destroying the
     // canonical intent. A later installation wake can therefore retry it.
-    expect(await repo.blockProjection(projection.id, projection.generation, 'repo_authorization')).toBe(true)
+    await prisma.hookReviewProjection.update({
+      where: { id: projection.id },
+      data: { leaseOwner: 'worker-1', leaseUntil: new Date('2026-07-11T01:01:03.000Z') }
+    })
+    expect(await repo.blockProjection(projection.id, projection.generation, 'worker-2', 'repo_authorization')).toBe(
+      false
+    )
+    expect(await repo.blockProjection(projection.id, projection.generation, 'worker-1', 'repo_authorization')).toBe(
+      true
+    )
     expect(await repo.getReviewProjection(projection.id)).toMatchObject({
       desiredState: 'success',
       observedState: 'success',

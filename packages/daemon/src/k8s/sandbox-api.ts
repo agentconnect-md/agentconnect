@@ -327,6 +327,7 @@ export class SandboxApi {
     return this.http.json<SandboxTemplate>({ method: 'GET', path: `${this.sandboxTemplates()}/${name}` })
   }
 
+  // Modelled in docs/designs/specs/sandbox-launch; change both together.
   // Publish ownership before exposing a launch; an older allocation never overwrites a successor.
   async fenceSandbox(name: string, fence: SandboxFence): Promise<void> {
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -399,6 +400,7 @@ export class SandboxApi {
     }
   }
 
+  // Modelled in docs/designs/specs/sandbox-launch; change both together.
   // Guard ownership and mode without conflicting with unrelated controller status writes.
   async setOperatingMode(
     name: string,

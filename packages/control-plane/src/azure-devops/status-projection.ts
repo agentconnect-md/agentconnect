@@ -262,7 +262,14 @@ export interface AzureDevOpsStatusReporterLog {
 export interface AzureDevOpsStatusReporterDeps {
   projections: Pick<
     CodeHostRunProjectionWriterRepo,
-    'claimDue' | 'beginWrite' | 'completeWrite' | 'retryWrite' | 'blockWrite' | 'settleWrite' | 'advancePending' | 'get'
+    | 'claimDue'
+    | 'beginClaimedWrite'
+    | 'completeWrite'
+    | 'retryWrite'
+    | 'blockWrite'
+    | 'settleWrite'
+    | 'advancePending'
+    | 'get'
   >
   bindings: BindingLookup
   connections: Pick<AzureDevOpsConnectionRepo, 'get'>
@@ -404,7 +411,7 @@ export class AzureDevOpsStatusReporter {
     // A tombstone is cleanup-only authority: it resolves a status a removed hook left pending and mints nothing otherwise.
     if (row.tombstonedAt !== null && !inFlight && row.observedState !== 'queued' && row.observedState !== 'running') {
       if (row.pendingIntent !== null) await this.advancePending(row)
-      else await this.deps.projections.blockWrite(row.id, row.generation, 'cleanup_not_needed')
+      else await this.deps.projections.blockWrite(row.id, row.generation, this.workerId, 'cleanup_not_needed')
       return
     }
 
@@ -430,7 +437,7 @@ export class AzureDevOpsStatusReporter {
     const marker = randomUUID()
     const spec = azureDevOpsStatusSpec(row, withWriteMarker(await this.consoleUrl(row), marker))
     const now = new Date(this.deps.clock.now())
-    const taken = await this.deps.projections.beginWrite(
+    const taken = await this.deps.projections.beginClaimedWrite(
       row.id,
       row.generation,
       this.workerId,
@@ -486,6 +493,7 @@ export class AzureDevOpsStatusReporter {
     return found
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   /** Proven only by a listed status carrying this write's marker on this head's iteration; absent past the grace window, it never landed. */
   private async reconcileAmbiguous(row: CodeHostRunProjectionRecord, target: StatusTarget): Promise<void> {
     const expectedUrl = withWriteMarker(await this.consoleUrl(row), row.writeMarker!)
@@ -561,6 +569,7 @@ export class AzureDevOpsStatusReporter {
     if (advanced) this.rerunRequested = true
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   private async handleWriteError(row: CodeHostRunProjectionRecord, err: unknown): Promise<void> {
     if (err instanceof AzureDevOpsApiError) {
       // A received rejection of the token is a definite non-effect; the connection path already recorded it.
@@ -574,7 +583,12 @@ export class AzureDevOpsStatusReporter {
       }
       if (!err.retryable && err.status !== 0) {
         // A received non-retryable response proves this request did not mutate.
-        await this.deps.projections.blockWrite(row.id, row.generation, errorLabel(err, 'azure_devops_write_denied'))
+        await this.deps.projections.blockWrite(
+          row.id,
+          row.generation,
+          this.workerId,
+          errorLabel(err, 'azure_devops_write_denied')
+        )
         return
       }
     }
@@ -587,7 +601,7 @@ export class AzureDevOpsStatusReporter {
       await this.retry(row, code, true)
       return
     }
-    await this.deps.projections.blockWrite(row.id, row.generation, code)
+    await this.deps.projections.blockWrite(row.id, row.generation, this.workerId, code)
   }
 
   private async retry(
