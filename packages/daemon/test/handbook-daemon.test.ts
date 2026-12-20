@@ -8,16 +8,18 @@ import { Daemon } from '../src/daemon.js'
 import { HANDBOOK_TOPIC_WITHHELD } from '../src/handbook/reads.js'
 import { LocalMemoryFs } from '../src/memory/fs.js'
 import { localMemoryHome } from '../src/memory/home.js'
-import type { PlaceAudience } from '../src/memory/layers.js'
+import type { MemoryPlace, PlaceAudience } from '../src/memory/layers.js'
 import { createManagedMemoryProvider } from '../src/memory/provider.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { KNOWLEDGE_TOOLS } from '../src/mcp/tools.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
+import { buildSyntheticMessage } from '../src/scheduler/scheduler.js'
 import { coordinatorCoordinate } from '../src/session/append-coordinate.js'
 import { SessionManager } from '../src/session/session-manager.js'
+import { researchCoordinate } from '../src/session/subsession-coordinate.js'
 import { buildHandbookAppend } from '../src/session/turn/standing-context.js'
 import { LocalStore, sessionKey } from '../src/store/local-store.js'
-import type { Agent } from '../src/agents/agent-schema.js'
+import type { Agent, CronDef } from '../src/agents/agent-schema.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { WAIT } from './wait-support.js'
 
@@ -148,7 +150,10 @@ async function boot(root: string, advertises: (feature: string) => boolean, reco
   const answers: Record<string | symbol, unknown> = { supportsServerFeature: advertises, ...calls }
   d.cpClient = new Proxy(answers, { get: (target, name) => (name in target ? target[name] : () => undefined) })
   await vi.waitFor(() => expect(d.draftCardPort(INTEGRATION)).toBeDefined(), WAIT)
-  const audience = vi.fn(async (): Promise<PlaceAudience> => MEMBERS)
+  const layersAudience = d.memoryLayers.audienceOf.bind(d.memoryLayers) as (
+    place: MemoryPlace
+  ) => Promise<PlaceAudience>
+  const audience = vi.fn(async (_place: MemoryPlace): Promise<PlaceAudience> => MEMBERS)
   d.memoryLayers.audienceOf = audience
   const message = (over: Partial<NormalizedMessage> = {}) => ({
     platform: 'slack',
@@ -181,7 +186,7 @@ async function boot(root: string, advertises: (feature: string) => boolean, reco
     }) as SessionContext
   const find = (args: Record<string, unknown>, over: Partial<SessionContext> = {}) =>
     executeTool(ctx(over), 'findKnowledge', args, { ...(d.mcp.deps as OpsDeps), canRun: () => true })
-  return { daemon, d, calls, audience, standing, ctx, find }
+  return { daemon, d, calls, audience, layersAudience, standing, ctx, find }
 }
 
 const every = () => true
@@ -335,6 +340,60 @@ describe('with the switch on and a Control Plane that serves the Handbook', () =
       await find({ query: 'release' })
       expect(calls.handbookSearch).toHaveBeenCalledWith(expect.objectContaining({ audience: 'unknown' }))
       expect(calls.knowledgeRecordRead).not.toHaveBeenCalled()
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  const schedule = { id: 'nightly', schedule: '0 2 * * *', trigger: 'Sum up the day' } as CronDef
+  const fire = buildSyntheticMessage('bot-a', schedule, 'trace-1').msg
+  it.each<[string, Partial<NormalizedMessage>]>([
+    [
+      'a GitHub review',
+      { platform: 'hook', source: 'hook', channel: 'h1', thread: '1:9', transportScope: 'github:1', headless: true }
+    ],
+    [
+      'a GitLab review',
+      { platform: 'hook', source: 'hook', channel: 'h2', thread: '2:9', transportScope: 'gitlab:2', headless: true }
+    ],
+    ['a generic webhook', { platform: 'hook', source: 'hook', channel: 'h3', thread: 'd1', headless: true }],
+    ['a schedule with no conversation', fire],
+    ['another agent with no conversation', { source: 'agent', channel: 'a2a:bot-b', thread: 'x1' }],
+    ['a Dream', { platform: 'dream', source: 'agent', channel: 'dream', thread: 'dr1', headless: true }]
+  ])('states unknown for %s, whatever the memory layers answer', async (_kind, over) => {
+    const { daemon, calls, standing, find } = await boot(scaffold({ handbook: true }), every)
+    try {
+      expect(await standing(over)).toBeUndefined()
+      expect(calls.handbookMap.mock.calls).toEqual([[{ agentId: 'bot-a', audience: 'unknown' }, expect.any(Number)]])
+      expect(calls.knowledgeRecordRead).not.toHaveBeenCalled()
+      // A Dream's tools read no Handbook at all.
+      if (over.platform === 'dream') return
+      const place = { platform: over.platform ?? 'slack', channel: over.channel!, thread: over.thread! }
+      expect(await find({ topic: 'release-train' }, place)).toEqual({
+        status: 'withheld',
+        message: HANDBOOK_TOPIC_WITHHELD
+      })
+      await find({ query: 'release' }, place)
+      expect(calls.handbookSearch.mock.calls).toEqual([[expect.objectContaining({ audience: 'unknown' })]])
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('keeps members for a console conversation, organization research and a confirmed chat place', async () => {
+    const { daemon, calls, audience, layersAudience, standing, find } = await boot(scaffold({ handbook: true }), every)
+    try {
+      const chat = { platform: 'webchat' as const, channel: 'conversation-1', thread: 'conversation-1' }
+      const research = { thread: researchCoordinate('1700000000.000100') }
+      for (const place of [chat, research, {}]) {
+        // Only the chat place needs the stand-in: no platform answers here.
+        audience.mockImplementation(place === chat ? layersAudience : async () => MEMBERS)
+        expect(await standing(place)).toMatchObject({ map: MAP })
+        expect(await find({ topic: 'nope' }, place)).toMatchObject({ status: 'not_found' })
+        expect(calls.handbookTopic).toHaveBeenLastCalledWith(expect.objectContaining({ audience: 'members' }))
+      }
+      // The layers' own answer for a code-host review is untouched: what it learns is the organization's.
+      expect(await layersAudience({ agentId: 'bot-a', platform: 'hook', channel: 'h1', kinds: [] })).toEqual(MEMBERS)
     } finally {
       await daemon.stop()
     }
