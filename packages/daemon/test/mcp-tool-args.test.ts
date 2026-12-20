@@ -153,7 +153,8 @@ const advertised: ToolDescriptor[] = [
   }),
   ...toolsForIntegrations([slackInt, telegramInt], {
     organizationKnowledge: true,
-    suggestKnowledge: true,
+    handbook: true,
+    handbookWrite: true,
     decisions: true,
     currentPlatform: 'telegram'
   }),

@@ -7,6 +7,7 @@ import {
   HANDBOOK_FEATURE,
   HANDBOOK_WRITE_FEATURE,
   KNOWLEDGE_SUGGEST_FEATURE,
+  ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   HandbookObserveReq,
   type HandbookObserveOk
@@ -19,12 +20,7 @@ import {
   HANDBOOK_STATEMENT_REFUSALS
 } from '../src/handbook/statement.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
-import {
-  HANDBOOK_FIND_KNOWLEDGE_TOOL,
-  HANDBOOK_SUGGEST_KNOWLEDGE_TOOL,
-  KNOWLEDGE_TOOLS,
-  SUGGEST_KNOWLEDGE_TOOL
-} from '../src/mcp/tools.js'
+import { HANDBOOK_FIND_KNOWLEDGE_TOOL, HANDBOOK_SUGGEST_KNOWLEDGE_TOOL, KNOWLEDGE_TOOLS } from '../src/mcp/tools.js'
 import { MEMORY_TOOLS } from '../src/memory/tools.js'
 import { checkCoordinate } from '../src/session/subsession-coordinate.js'
 import { sessionKey, transcriptChannelKey } from '../src/store/local-store.js'
@@ -80,6 +76,7 @@ const BOTH = { handbook: true, handbookWrite: true }
 // What the stand-in Control Plane serves; anything else a live turn asks about, it does not.
 const SERVED = [HANDBOOK_FEATURE, HANDBOOK_WRITE_FEATURE, ORGANIZATION_KNOWLEDGE_FEATURE, KNOWLEDGE_SUGGEST_FEATURE]
 const every = (feature: string) => SERVED.includes(feature)
+const NOT_AVAILABLE = 'suggesting organization knowledge is not available in this session'
 
 interface Opened {
   id: string
@@ -156,9 +153,7 @@ async function boot(
     handbookMap: vi.fn(async () => ({ withheld: false, text: '', shown: 0, total: 0 })),
     handbookSearch: vi.fn(async () => ({ lines: [] })),
     handbookTopic: vi.fn(async () => ({ status: 'not_found' })),
-    knowledgeSearch: vi.fn(async () => ({ items: [] })),
-    upsertOrganizationSuggestions: vi.fn(async () => ({})),
-    syncOrganizationSuggestions: vi.fn(async () => ({}))
+    knowledgeSearch: vi.fn(async () => ({ items: [] }))
   }
   const answers: Record<string | symbol, unknown> = { supportsServerFeature: advertises, ...calls }
   d.cpClient = new Proxy(answers, { get: (target, name) => (name in target ? target[name] : () => undefined) })
@@ -255,6 +250,22 @@ async function boot(
 
 const offered = (tools: { name: string }[], name: string) => tools.find((tool) => tool.name === name)
 
+describe('toward a Control Plane that still takes suggestions (organization-handbook.md §8)', () => {
+  it('advertises neither the suggestion path nor its review, whatever the switches say', async () => {
+    for (const features of [undefined, { handbook: true }, BOTH]) {
+      const { daemon, d } = await boot(scaffold(features))
+      try {
+        expect(d.registrationFeatures()).not.toContain(KNOWLEDGE_SUGGEST_FEATURE)
+        expect(d.registrationFeatures()).not.toContain(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
+        // What gates search, documents and managed skills stays.
+        expect(d.registrationFeatures()).toContain(ORGANIZATION_KNOWLEDGE_FEATURE)
+      } finally {
+        await daemon.stop()
+      }
+    }
+  })
+})
+
 describe('the write switch', () => {
   it.each<[string, { handbook?: boolean; handbookWrite?: boolean } | undefined, boolean]>([
     ['both switches absent', undefined, false],
@@ -275,12 +286,10 @@ describe('the write switch', () => {
     const older = await boot(scaffold(BOTH), (feature) => every(feature) && feature !== HANDBOOK_WRITE_FEATURE)
     try {
       expect(older.d.registrationFeatures()).toContain(HANDBOOK_WRITE_FEATURE)
-      expect(offered(older.ctx().tools, 'suggestKnowledge')).toBe(SUGGEST_KNOWLEDGE_TOOL)
+      expect(offered(older.ctx().tools, 'suggestKnowledge')).toBeUndefined()
       await older.post()
-      // Today's path: a staged suggestion, and no observation.
-      expect(await older.state({ title: 'Releases', content: 'Releases are cut on Tuesdays.' })).toMatchObject({
-        status: 'pending_review'
-      })
+      // Nothing takes the fact, so the call is an error and never a success nobody will process.
+      await expect(older.state()).rejects.toThrow(NOT_AVAILABLE)
       older.release()
       await older.idle()
       expect((await older.dream()).status).toBe('completed')
@@ -294,14 +303,14 @@ describe('the write switch', () => {
 })
 
 describe('with the write switch off', () => {
-  it('a Dream opens one session with today’s tools, prompts and inputs, and suggestKnowledge stages a suggestion', async () => {
+  it('a Dream opens one session with the memory tools alone, and suggestKnowledge is neither offered nor answered', async () => {
     const run = async (features?: { handbook?: boolean; handbookWrite?: boolean }) => {
       const booted = await boot(scaffold(features))
       const registered = vi.spyOn(booted.d.mcp, 'register')
       try {
         const tool = offered(booted.ctx().tools, 'suggestKnowledge')
         const { sessionId } = await booted.post()
-        const answer = await booted.state({ title: 'Releases', content: 'Releases are cut on Tuesdays.' })
+        const answer = await booted.state().catch((err: Error) => err)
         booted.release()
         await booted.idle()
         const dreamt = await booted.dream()
@@ -316,12 +325,12 @@ describe('with the write switch off', () => {
       }
     }
     const off = await run()
-    expect(off.tool).toBe(SUGGEST_KNOWLEDGE_TOOL)
-    expect(off.answer).toMatchObject({ status: 'pending_review' })
+    expect(off.tool).toBeUndefined()
+    expect(off.answer).toMatchObject({ message: NOT_AVAILABLE })
     expect(off.dreamt.status).toBe('completed')
     expect(off.sessions).toHaveLength(1)
     expect(off.passes).toHaveLength(1)
-    expect(off.passes[0]).toMatchObject({ channel: 'memory', tools: [...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS] })
+    expect(off.passes[0]).toMatchObject({ channel: 'memory', tools: MEMORY_TOOLS })
     for (const call of [
       off.booted.calls.handbookObserve,
       off.booted.calls.handbookPool,
@@ -331,7 +340,7 @@ describe('with the write switch off', () => {
 
     // The read switch alone changes what a session reads, never what a Dream is given or what suggestKnowledge does.
     const reads = await run({ handbook: true })
-    expect(reads.tool).toBe(SUGGEST_KNOWLEDGE_TOOL)
+    expect(reads.tool).toBeUndefined()
     expect(reads.answer).toEqual(off.answer)
     expect(reads.sessions).toHaveLength(1)
     // Each run mints its own ids; everything else in what the model was sent is the same bytes.
@@ -342,7 +351,7 @@ describe('with the write switch off', () => {
     expect(bytes(off)[0]).toContain('SESSION')
     expect(bytes(reads)).toEqual(bytes(off))
     expect(reads.passes).toHaveLength(1)
-    expect(reads.passes[0]).toMatchObject({ channel: 'memory', tools: [...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS] })
+    expect(reads.passes[0]).toMatchObject({ channel: 'memory', tools: MEMORY_TOOLS })
     for (const call of [
       reads.booted.calls.handbookObserve,
       reads.booted.calls.handbookPool,
@@ -357,11 +366,11 @@ describe('a statement made in a turn (§6.3)', () => {
     expect(Object.keys(HANDBOOK_SUGGEST_KNOWLEDGE_TOOL.inputSchema.properties ?? {}).sort()).toEqual(
       Object.keys(HANDBOOK_STATEMENT_ARGS.shape).sort()
     )
-    expect(HANDBOOK_SUGGEST_KNOWLEDGE_TOOL.name).toBe(SUGGEST_KNOWLEDGE_TOOL.name)
+    expect(HANDBOOK_SUGGEST_KNOWLEDGE_TOOL.name).toBe('suggestKnowledge')
   })
 
   it('offers the Handbook form of the tool and sends a person’s statement in a members channel with its message as the witness', async () => {
-    const { daemon, d, calls, observed, post, state, ctx, release } = await boot(scaffold(BOTH))
+    const { daemon, d, observed, post, state, ctx, release } = await boot(scaffold(BOTH))
     try {
       expect(offered(ctx().tools, 'suggestKnowledge')).toBe(HANDBOOK_SUGGEST_KNOWLEDGE_TOOL)
       const { sessionId, ref } = await post()
@@ -373,9 +382,6 @@ describe('a statement made in a turn (§6.3)', () => {
           items: [{ kind: 'observe', key: 's1', ...STATEMENT, source: '#C1', evidence: [] }]
         }
       ])
-      // Nothing is staged on the path it replaces.
-      expect(await d.store.knowledgeSuggestions.inventory([AGENT])).toEqual([])
-      expect(calls.upsertOrganizationSuggestions).not.toHaveBeenCalled()
       // The outcome is kept for the next Dream's memory pass, as a status.
       expect(await d.store.handbook.untold(AGENT)).toEqual([
         { observationId: OBSERVATION, topic: 'release-train', status: 'effective', factId: FACT }
@@ -555,7 +561,7 @@ describe('a Dream with the write switch on', () => {
         .map(([registration]) => registration as Record<string, unknown>)
         .filter((registration) => registration.platform === 'dream')
       expect(passes).toHaveLength(2)
-      expect(passes[0]).toMatchObject({ channel: 'memory', tools: [...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS] })
+      expect(passes[0]).toMatchObject({ channel: 'memory', tools: MEMORY_TOOLS })
       expect(passes[0]!.memoryBinding).toBeDefined()
       // No memory tool and no memory binding: the pass can write nothing.
       expect(passes[1]).toMatchObject({

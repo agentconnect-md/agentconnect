@@ -145,8 +145,6 @@ import {
   type MemoryHomeMigratedOk,
   type OrgSkillsReq,
   type OrgSkillsOk,
-  type OrganizationSuggestionsSyncReq,
-  type OrganizationSuggestionsSyncOk,
   type ManagedSkillReadReq,
   type ManagedSkillChunk,
   type BootstrapLifecycle,
@@ -2523,19 +2521,6 @@ export class CpClient {
       throw new WireError('INTERNAL', `expected skills/org/ok, got ${rep.type}`, false)
     }
     return rep.payload as OrgSkillsOk
-  }
-
-  async syncOrganizationSuggestions(
-    payload: OrganizationSuggestionsSyncReq,
-    orgId?: string
-  ): Promise<OrganizationSuggestionsSyncOk> {
-    this.requireReady('knowledge/suggestions/sync')
-    if (!this.supportsServerFeature(ORGANIZATION_KNOWLEDGE_FEATURE)) return { decisions: [] }
-    const rep = await this.request('knowledge/suggestions/sync', payload, orgId)
-    if (rep.type !== 'knowledge/suggestions/sync/ok') {
-      throw new WireError('INTERNAL', `expected knowledge/suggestions/sync/ok, got ${rep.type}`, false)
-    }
-    return rep.payload as OrganizationSuggestionsSyncOk
   }
 
   async readManagedSkill(payload: ManagedSkillReadReq): Promise<ManagedSkillChunk> {

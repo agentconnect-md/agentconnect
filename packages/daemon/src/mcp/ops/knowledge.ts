@@ -1,13 +1,6 @@
 import { z } from 'zod'
 import type { SessionContext } from './context.js'
-import {
-  coercedIntWithDefault,
-  optionalPositiveInt,
-  optionalString,
-  parseArgs,
-  requiredString,
-  requiredStringAllowEmpty
-} from './args.js'
+import { coercedIntWithDefault, optionalString, parseArgs, requiredString } from './args.js'
 import type {
   HandbookAudience,
   HandbookSearchOk,
@@ -62,72 +55,6 @@ export const LIST_ORG_SKILLS_ARGS = z.object({
   limit: coercedIntWithDefault(1, 50, 20, 'limit must be an integer from 1 to 50')
 })
 
-const SUGGESTION_TAG = 'tags must be an array of up to 16 strings of 1 to 64 characters'
-
-/** `suggestKnowledge` arguments (organization-knowledge.md §16.1): `id` and `revision` together revise an entry. */
-export const SUGGEST_KNOWLEDGE_ARGS = z
-  .object({
-    title: requiredString('title')
-      .transform((title) => title.trim())
-      .refine((title) => title.length > 0 && title.length <= 128, 'title must be 1 to 128 characters'),
-    content: requiredStringAllowEmpty('content').refine(
-      (content) => content.trim().length > 0 && Buffer.byteLength(content) <= 262_144,
-      'content must be non-blank Markdown of at most 256 KiB'
-    ),
-    summary: optionalString('summary')
-      .transform((summary) => summary?.trim() || undefined)
-      .refine((summary) => summary === undefined || summary.length <= 1024, 'summary must be at most 1024 characters'),
-    tags: z
-      .array(z.string(SUGGESTION_TAG), SUGGESTION_TAG)
-      .optional()
-      .transform((list) => [...new Set((list ?? []).map((tag) => tag.trim()).filter(Boolean))])
-      .refine((list) => list.length <= 16 && list.every((tag) => tag.length <= 64), SUGGESTION_TAG),
-    id: optionalString('id').refine(
-      (id) => id === undefined || z.uuid().safeParse(id).success,
-      'id must be an entry id findKnowledge returned'
-    ),
-    revision: optionalPositiveInt('revision')
-  })
-  .refine((args) => (args.id === undefined) === (args.revision === undefined), {
-    message: 'to revise an entry, pass both id and revision as findKnowledge returned them; for a new entry, neither'
-  })
-
-/** A suggestion as the tool hands it to the daemon, which judges the turn and stages it. */
-export type KnowledgeSuggestionInput = Omit<z.output<typeof SUGGEST_KNOWLEDGE_ARGS>, 'id' | 'revision'> & {
-  target?: { id: string; revision: number }
-}
-
-/** At most this many of an agent's own suggestions wait for review at once (§16.1). */
-export const MAX_PENDING_KNOWLEDGE_SUGGESTIONS = 50
-
-/** Why a turn may not suggest (§16.1); each says what the agent may do instead. */
-export const SUGGEST_KNOWLEDGE_REFUSALS = {
-  check: 'Not suggested: a follow-up check only reads. Mention it in your report instead.',
-  nobody:
-    "Not suggested: no person is behind this turn (a schedule that records no one, a hook, a task's report or another agent's message). Keep the note in this conversation's memory instead.",
-  external:
-    "Not suggested: this conversation includes people from outside the organization, so nothing from it becomes knowledge. Keep the note in this conversation's memory instead.",
-  person:
-    'Not suggested: only a turn a person started may suggest knowledge from this conversation. Ask the person whether to share it, and suggest it on their turn if they say so.',
-  cap: `Not suggested: you already have ${MAX_PENDING_KNOWLEDGE_SUGGESTIONS} suggestions waiting for an owner's review. Suggest more once an owner has reviewed them.`
-} as const
-
-/** What the agent is told at once: whether the suggestion waits for an owner's review or is published without one (§16.2). */
-export interface KnowledgeSuggestionAnswer {
-  status: 'pending_review' | 'publishing_without_review'
-  message: string
-}
-
-/** The answer for each, by the agent's switch. */
-export const SUGGEST_KNOWLEDGE_ANSWERS = {
-  review: { status: 'pending_review', message: 'Suggested. It is published once an owner accepts it.' },
-  automatic: {
-    status: 'publishing_without_review',
-    message:
-      'Suggested. An owner lets you publish without review, so it is published shortly and every member can read it in the Library. A revision of an entry someone else wrote still waits for an owner.'
-  }
-} as const satisfies Record<string, KnowledgeSuggestionAnswer>
-
 /** The organization-knowledge deps. All optional: a daemon whose CP does not advertise the
  *  feature carries no seam, and each tool then fails closed with its own message. */
 export interface KnowledgeDeps {
@@ -163,9 +90,7 @@ export interface KnowledgeDeps {
   /** List or search accepted org skills (metadata only); requester identity bound
    * from the trusted session context. `query` present ⇒ filter, absent ⇒ list. */
   orgSkills?: (req: { requesterAgentId: string; query?: string; limit: number }) => Promise<OrgSkillsOk>
-  /** Stage a suggestion from this turn, or reject with why the turn may not; resolves to whether it waits for review. */
-  suggestKnowledge?: (ctx: SessionContext, input: KnowledgeSuggestionInput) => Promise<KnowledgeSuggestionAnswer>
-  /** A turn's statement to the Handbook (organization-handbook.md §6.3); `on` answers false where the daemon writes none, which keeps `suggestKnowledge` as it is. */
+  /** A turn's statement to the Handbook (organization-handbook.md §6.3); `on` answers false where the daemon writes none, and `suggestKnowledge` is then an error, never a success. */
   handbookStatement?: {
     on(): boolean
     state(ctx: SessionContext, input: HandbookStatementInput): Promise<HandbookStatementAnswer>
@@ -261,10 +186,7 @@ export async function suggestKnowledge(
   args: Record<string, unknown>,
   deps: KnowledgeDeps
 ): Promise<unknown> {
-  if (deps.handbookStatement?.on())
-    return await deps.handbookStatement.state(ctx, parseArgs(HANDBOOK_STATEMENT_ARGS, args))
-  if (!deps.suggestKnowledge) throw new Error('suggesting organization knowledge is not available in this session')
-  const { id, revision, ...suggestion } = parseArgs(SUGGEST_KNOWLEDGE_ARGS, args)
-  const target = id !== undefined && revision !== undefined ? { id, revision } : undefined
-  return await deps.suggestKnowledge(ctx, { ...suggestion, ...(target ? { target } : {}) })
+  if (!deps.handbookStatement?.on())
+    throw new Error('suggesting organization knowledge is not available in this session')
+  return await deps.handbookStatement.state(ctx, parseArgs(HANDBOOK_STATEMENT_ARGS, args))
 }
