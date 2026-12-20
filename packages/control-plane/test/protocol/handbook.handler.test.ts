@@ -239,6 +239,53 @@ describe('the Handbook over the daemon connection', () => {
     expect(smuggled.type).toBe('error')
   })
 
+  it.each([
+    ['a daemon older than the Handbook', [ORGANIZATION_KNOWLEDGE_FEATURE]],
+    ['a daemon that reads the Handbook', FEATURES]
+  ])('leaves topic pages out of the document search and list for %s, whatever the audience', async (_who, features) => {
+    const h = buildWsHarness(prisma)
+    const { stub } = await ready(h, features)
+    await prisma.organizationKnowledge.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        title: 'Staging runbook',
+        revisions: {
+          create: {
+            revision: 1,
+            content: 'the staging database',
+            digest: `sha256:${'e'.repeat(64)}`,
+            source: 'manual'
+          }
+        }
+      }
+    })
+    // Written last and named by the query, so each would lead the rows where a topic still counted toward the limit.
+    const open = await topic('staging-database', RELEASES, 'How releases go out')
+    const named = await topic('staging-nightly', RELEASES, 'Who resets staging')
+    const reader = await seedAgent()
+    const narrowed = await seedAgent({ knowledgeScope: 'selected', knowledgeEntryIds: [open.id] })
+    await prisma.organizationKnowledge.update({
+      where: { id: named.id },
+      data: { visibility: 'selected', readers: [reader, narrowed] }
+    })
+
+    const titles = async (requesterAgentId: string, audience: { withOutsiders?: boolean }) => {
+      const asked = { requesterAgentId, limit: 1, maxBytes: 32768, ...audience }
+      const search = { ...asked, query: 'staging database' }
+      const replies = [
+        await settle(stub, stub.inject('knowledge/search', search, { orgId: DEFAULT_ORG_ID })),
+        await settle(stub, stub.inject('knowledge/list', asked, { orgId: DEFAULT_ORG_ID }))
+      ]
+      expect(replies.map((reply) => reply.type)).toEqual(['knowledge/search/ok', 'knowledge/list/ok'])
+      return replies.map((reply) => (reply.payload as { items: { title: string }[] }).items.map((item) => item.title))
+    }
+    // A daemon older than `withOutsiders` sends no flag, with people from outside as without.
+    for (const audience of [{}, { withOutsiders: false }, { withOutsiders: true }]) {
+      expect(await titles(reader, audience)).toEqual([['Staging runbook'], ['Staging runbook']])
+      expect(await titles(narrowed, audience)).toEqual([[], []])
+    }
+  })
+
   it('refuses a daemon that did not advertise the feature and an agent the connection does not serve', async () => {
     const quiet = buildWsHarness(prisma)
     const { stub: old } = await ready(quiet, [ORGANIZATION_KNOWLEDGE_FEATURE])

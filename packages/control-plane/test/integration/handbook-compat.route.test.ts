@@ -222,7 +222,7 @@ describe('record and entry behavior with topics present', () => {
 })
 
 describe('what an agent reads with topics present', () => {
-  it('leaves topic pages and People out with people from outside, in list and in search', async () => {
+  it('leaves topic pages out of list and search for every reader, and People out with people from outside', async () => {
     await record()
     const id = await topic()
     const reader = await agent()
@@ -234,8 +234,9 @@ describe('what an agent reads with topics present', () => {
     const kinds = (rows: { kind: string }[]) => rows.map((row) => row.kind).sort()
 
     const inside = await repo.listKnowledge(DEF_ORG, false, { agentId: reader })
-    expect(kinds(inside)).toEqual(['channels', 'organization', 'people', 'topic'])
-    expect(inside.find((row) => row.id === id)).toMatchObject({
+    expect(kinds(inside)).toEqual(['channels', 'organization', 'people'])
+    // The console's list, which names no reader, keeps them.
+    expect((await repo.listKnowledge(DEF_ORG)).find((row) => row.id === id)).toMatchObject({
       slug: 'releases',
       description: 'How and when releases go out',
       source: 'promotion',
@@ -244,16 +245,14 @@ describe('what an agent reads with topics present', () => {
     const outside = await repo.listKnowledge(DEF_ORG, false, { agentId: reader, withOutsiders: true })
     expect(kinds(outside)).toEqual(['channels', 'organization'])
 
-    const found = await repo.searchKnowledge(DEF_ORG, { query: 'Tuesdays', limit: 10, reader: { agentId: reader } })
-    expect(found.map((row) => [row.id, row.kind, row.slug, row.source])).toEqual([
-      [id, 'topic', 'releases', 'promotion']
-    ])
-    const withheld = await repo.searchKnowledge(DEF_ORG, {
-      query: 'Tuesdays',
-      limit: 10,
-      reader: { agentId: reader, withOutsiders: true }
-    })
-    expect(withheld).toEqual([])
+    for (const withOutsiders of [false, true])
+      expect(
+        await repo.searchKnowledge(DEF_ORG, {
+          query: 'Tuesdays',
+          limit: 10,
+          reader: { agentId: reader, withOutsiders }
+        })
+      ).toEqual([])
   })
 })
 
