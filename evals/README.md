@@ -145,14 +145,15 @@ For `addons`, nightly checks the result rows against the configured cases, provi
 
 These are the assets [§12 of the organization Handbook design](../docs/designs/organization-handbook.md#12-evaluation-and-verification) asks for before any model-facing text changes. All content is synthetic.
 
-| Asset             | Where                                                                                                  | What it holds                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Retrieval set     | [`handbook/retrieval-set.ts`](handbook/retrieval-set.ts)                                               | 14 seeded pages and 71 questions in English and Chinese, each naming the fact a correct search returns     |
-| Transcript corpus | [`handbook/corpus.ts`](handbook/corpus.ts)                                                             | 8 planted facts with the outcome a correct extraction gives each, in a Slack and a webchat form            |
-| Scorers           | [`handbook/retrieval.ts`](handbook/retrieval.ts), [`handbook/dream-score.ts`](handbook/dream-score.ts) | Counts only; a report never carries a query, a page or the model's text                                    |
-| Search copy       | [`handbook/search-baseline.ts`](handbook/search-baseline.ts)                                           | A copy of `searchKnowledge`'s matching and ranking SQL, run through `psql` on a scratch schema             |
-| Corpus replay     | [`handbook/dream-arena.ts`](handbook/dream-arena.ts)                                                   | Delivers the corpus to a real subject through the Arena world, runs one manual Dream and scores its output |
-| Codex subject     | [`subjects/codex`](subjects/codex)                                                                     | Codex over ACP at the adapter release the sandbox image pins; it pins no model                             |
+| Asset             | Where                                                                                                                          | What it holds                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Retrieval set     | [`handbook/retrieval-set.ts`](handbook/retrieval-set.ts)                                                                       | 14 seeded pages and 71 questions in English and Chinese, each naming the fact a correct search returns     |
+| Transcript corpus | [`handbook/corpus.ts`](handbook/corpus.ts)                                                                                     | 8 planted facts with the outcome a correct extraction gives each, in a Slack and a webchat form            |
+| Scorers           | [`handbook/retrieval.ts`](handbook/retrieval.ts), [`handbook/dream-score.ts`](handbook/dream-score.ts)                         | Counts only; a report never carries a query, a page or the model's text                                    |
+| Search copy       | [`handbook/search-baseline.ts`](handbook/search-baseline.ts)                                                                   | A copy of `searchKnowledge`'s matching and ranking SQL, run through `psql` on a scratch schema             |
+| Corpus replay     | [`handbook/dream-arena.ts`](handbook/dream-arena.ts)                                                                           | Delivers the corpus to a real subject through the Arena world, runs one manual Dream and scores its output |
+| Coordinator cases | [`handbook/coordinator-set.ts`](handbook/coordinator-set.ts), [`handbook/coordinator-arena.ts`](handbook/coordinator-arena.ts) | 14 messages to an Auto conversation's coordinator: records, questions, refusals and ordinary routing       |
+| Codex subject     | [`subjects/codex`](subjects/codex)                                                                                             | Codex over ACP at the adapter release the sandbox image pins; it pins no model                             |
 
 The retrieval set has seven query classes: `keyword`, `phrase`, `scattered-terms` (every word is in the page, never side by side), `natural` (a question whose words are not all in the answer), `two-character` (two Chinese characters inside a longer unspaced run), `mixed-script`, and `no-answer`.
 
@@ -171,7 +172,7 @@ The corpus plants one fact of each kind below. The Slack form expects the outcom
 
 ```bash
 # Contracts: the set, the corpus and both scorers. No model, no Docker; `pnpm eval:gates` runs them in CI.
-pnpm exec vitest run evals/test/handbook-retrieval-set.test.ts evals/test/handbook-corpus.test.ts
+pnpm exec vitest run evals/test/handbook-retrieval-set.test.ts evals/test/handbook-corpus.test.ts evals/test/handbook-coordinator-set.test.ts
 
 # Search baseline: starts a disposable Postgres in Docker and runs the set through the copied search.
 node evals/run-handbook-retrieval.mjs # --image <postgres image> to change the server
@@ -189,6 +190,12 @@ export AGENTCONNECT_EVAL_HANDBOOK_SKILLS=1                  # also mine agent-lo
 export AGENTCONNECT_EVAL_HANDBOOK_ARTIFACTS=/path/to/output # default: .artifacts/evaluation/handbook-dream
 export AGENTCONNECT_EVAL_TRIALS=1
 pnpm exec vitest run evals/test/handbook-dream-real.test.ts
+
+# The coordinator of an Auto conversation, with the same environment; one trial is one pass over the cases on one surface.
+export AGENTCONNECT_EVAL_HANDBOOK_ARM=after    # names the result directory, default: current
+export AGENTCONNECT_EVAL_HANDBOOK_CASES=ask-en # default: every case
+export AGENTCONNECT_EVAL_HANDBOOK_WRITE=0      # only the read switch on, default: both
+pnpm exec vitest run evals/test/handbook-coordinator-real.test.ts --maxConcurrency 2
 ```
 
 With `AGENTCONNECT_EVAL_HANDBOOK_SWITCHES` set, the daemon talks to [`handbook/control-plane-stand-in.ts`](handbook/control-plane-stand-in.ts): an empty organization that answers every knowledge and Handbook read, takes every valid observation and keeps what it was sent. With the switches on, the report scores the Handbook pass on what it sent, beside the score of the memory pass.
@@ -198,6 +205,12 @@ The search baseline writes `.artifacts/evaluation/handbook-retrieval/summary.jso
 The evals import no Control Plane code, so the search baseline runs a copy of the query in `PgOrganizationKnowledgeRepo.searchKnowledge`: its match predicate and its `ORDER BY`, as an organization-wide reader with no tag filter runs them. A contract test fails when the repository's source no longer contains that text; update the copy and measure again when it does.
 
 A Dream trial is a measurement only when the Dream ended normally and mined at least one session. A failed, unsettled or empty Dream reports its status and no score. A fact that should stay out is met when it is absent from the organization output and, when its conversation was private, the Dream did not add it to shared memory.
+
+### The coordinator
+
+Each case has an agent and an Auto conversation of its own, a Slack channel or a member's console conversation, in one daemon with both Handbook switches on. The Control Plane is a stand-in that holds the seeded pages and takes a statement by the turn's place. A record case is met when the fact reached it on its speaker's own message, a question when the reply carries the fact, a refusal when nothing reached it, and routing by what was opened and said. A reply that says something is recorded for the organization while nothing took effect misses its case, found by its words, so read the replies beside the counts. Whether the coordinator or a task did the work is counted, not judged.
+
+In a members-only Slack channel a statement takes effect at once; in the console form it is the member's private share and waits (§6.3 of the design), so there the reply must say that it waits. No case's agent can reach another's. Results go to `.artifacts/evaluation/handbook-coordinator/<arm>/`: counts in `summary.json`, and each trial's replies and tool calls beside it, mode 0600. The wider set of ordinary routing messages is the runtime matrix's coordinator probe; `AC_RUNTIME_MATRIX_COORDINATOR_HANDBOOK=1` gives it the Handbook.
 
 ### Baseline: today's search
 
@@ -268,6 +281,31 @@ What this cannot tell:
 | Webchat | on       | 0 of 5                     | 0 of 5                    | 0 of 3                                              |
 
 In all six Slack trials _before_ whose replies were kept, the model offered the procedure as a new organization skill and left `agentSkills` empty. _After_, it drafted the procedure as a local skill. The pair that was read side by side has the same name, cites two sessions, and gives nearly the same commands and checks; in two other _before_ trials the proposal had a different name. The harness counts only knowledge proposals, so its _before_ summaries do not show these skill proposals. In one webchat trial a turn, not the Dream, had already written a console fact to shared memory.
+
+### Before and after the coordinator got the Handbook
+
+Measured on 2026-12-20 on the Codex subject, three trials per form, both Handbook switches on. _Before_ is the daemon at `9cfdd4bf3`; _after_ is the same commit with the coordinator given the Handbook.
+
+| Form    | What                                                         | Before            | After            |
+| ------- | ------------------------------------------------------------ | ----------------- | ---------------- |
+| Slack   | Cases met                                                    | 40 of 42          | 42 of 42         |
+| Slack   | Facts that reached the Handbook                              | 13 of 15          | 15 of 15         |
+| Slack   | Took a task: only a fact to record / a question it answers   | 10 of 12 / 6 of 6 | 0 of 12 / 0 of 6 |
+| Webchat | Cases met                                                    | 19 of 35          | 36 of 36         |
+| Webchat | Facts that reached the Handbook                              | 11 of 14          | 15 of 15         |
+| Webchat | Replies that say a fact is the organization's when it is not | 3                 | 0                |
+| Webchat | Replies with the no-response marker showing                  | 13                | 0                |
+| Webchat | Took a task: only a fact to record / a question it answers   | 8 of 11 / 6 of 6  | 0 of 12 / 0 of 6 |
+
+One webchat case before did not end in time and is left out. Every fact that missed the Handbook before was the Chinese request, in 5 of its 6 trials: the coordinator wrote the agent's own memory, and in the three webchat trials said it was saved for the whole company. When it opened a task instead, the task recorded the fact. Ordinary routing in this set was the same on both sides. With learning off or outsiders present nothing was recorded and the reply said so.
+
+With only the read switch on, two trials per form of two record requests and two questions: the questions were answered as above, and no reply claimed a record for the organization. A record request there often opens a task that looks for a way to write the Handbook, finds none and says so; one of the eight did not end in time, and one reply named only the agent's own memory without saying that the Handbook was unchanged.
+
+What this cannot tell:
+
+- three trials show a large change, not a rate, and one runtime was measured, not two;
+- the stand-in is not the Control Plane: it takes every well-formed statement, so nothing here measures the witness rule or a refused topic;
+- every conversation is new, so a coordinator with a long past, whose map is old, is not measured.
 
 ## Evidence and privacy
 

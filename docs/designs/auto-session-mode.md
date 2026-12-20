@@ -523,8 +523,8 @@ now and the summary's first sentence states the current status.
 ### 5.4 The coordinator's limits
 
 - Only AgentConnect tools: `sendMessage` (the task actions and `replyToMessage`, plus `postMessage`
-  and `callAgent`), `ignoreMessage`, `listTasks`, `readTask`, `recall`, memory, and assistant mode's
-  follow-up tools.
+  and `callAgent`), `ignoreMessage`, `listTasks`, `readTask`, `recall`, memory, assistant mode's
+  follow-up tools, and the organization Handbook's where its switches are on.
   - `recall` keeps its parameters and the read rule, judged by every sender of the batch. Each excerpt
     carries its message id and, where the batch may read it, the task the message was handed to.
   - `postMessage` and `callAgent` run as they do in any session. `callAgent` always asks for an
@@ -534,8 +534,12 @@ now and the summary's first sentence states the current status.
     `watch`; `do` belongs to a task, so its `followUp` does not name that mode and says to hand such a
     message to a task. Its `listTasks` names its conversation's follow-ups, a
     reminder among them, and `stopTask` ends any of them or stops one of its tasks.
-  - A batch can hold several people's messages and reports, so `followUp`, `getToKnow` and
-    `stopTask`, which act for the person who asked, name that person's message by `messageId`. They act for its
+  - The Handbook's tools are `findKnowledge`, to answer a question from a fact instead of opening a
+    task for it, and `suggestKnowledge`, to record what a person asks to record for the organization
+    ([organization-handbook.md](organization-handbook.md) §5.1, §6.3). With the switches off it has
+    neither, and its prompt names neither.
+  - A batch can hold several people's messages and reports, so `followUp`, `getToKnow`, `stopTask` and
+    `suggestKnowledge`, which act for the person who asked, name that person's message by `messageId`. They act for its
     sender and answer in its thread; a report or an unknown id is refused. So a turn that holds only
     reports has no message to name, and the coordinator takes, starts or stops nothing in it.
 - A read-only runtime mode and no workspace (an empty directory). Anything that needs work becomes a
@@ -1561,6 +1565,13 @@ call: 36 / 36 turns of `ignore-streak`, 9 / 9 of the three single ignore scenari
 and empty reports of the batches, 54 calls in all. No turn wrote anything but the sentinel after
 them, the greeting that ends each streak was answered in text, and no run wrote text beside a call.
 Other runtimes were not rerun, and the probe cannot show a session of hundreds of turns.
+
+With the Handbook's section and tools (§5.4, organization-handbook.md §5.1) the probe runs under
+`AC_RUNTIME_MATRIX_COORDINATOR_HANDBOOK=1`; its Handbook answers nothing, and a statement to it fails
+the run. On `codex-acp` with a Terra model at low effort, 3 repetitions of 28 scenarios passed 82 / 84
+with the section and 81 / 84 without. One failure with it was a task opened for an unclear line of
+`ignore-streak`. Twelve more repetitions of that scenario passed 11 / 12 with the section and 9 / 12
+without, so it is not the section's doing. Other runtimes were not rerun.
 
 Two findings changed the design. A bare Slack timestamp as the message id was passed as a number by
 `qoder`, losing its trailing zeros, so ids carry a `msg-` prefix (§4.3). `github-copilot-cli` posted

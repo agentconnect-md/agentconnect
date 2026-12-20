@@ -1418,6 +1418,7 @@ import {
 import {
   coordinatorMessageId,
   coordinatorPrompt,
+  type CoordinatorHandbook,
   coordinatorSessionTools,
   renderCoordinatorBatch
 } from './auto-session/coordinator-prompt.js'
@@ -6786,14 +6787,14 @@ export class Daemon {
         const check = isCheckCoordinate(thread)
         // §5.15: organization research gets memory, knowledge, the channel listing and the code-host reads, nothing that posts.
         const research = isResearchCoordinate(thread)
-        // auto-session-mode.md §5.4: a coordinator gets its decision tools and memory, nothing that reads or works elsewhere.
+        // auto-session-mode.md §5.4: a coordinator gets its decision tools, memory and the Handbook, nothing that reads or works elsewhere.
         const coordinator = isCoordinatorCoordinate(thread)
         // notes.md §4.3: a notes run gets its two artifact tools and its own history read, nothing else.
         const notes = isNotesCoordinate(thread)
         const narrowed = check || research || coordinator || notes
         // A getting-to-know task (§5.13) gets only its own place's reads, memory reads and writes (§5.15), and recordCheck.
         if (notes) tools = notesTools()
-        else if (coordinator) tools = coordinatorSessionTools(tools)
+        else if (coordinator) tools = coordinatorSessionTools(tools, this.coordinatorHandbook())
         else if (isGettingToKnowCoordinate(thread)) tools = gettingToKnowTools(tools)
         else if (check) tools = checkTools(tools, { watch: this.followUpWatches.offered() })
         else if (research) tools = researchTools(this.researchBridgeTools(agent, tools))
@@ -11025,7 +11026,7 @@ export class Daemon {
       launch = assembled.launch
       policyFiles = assembled.policyFiles ?? []
       // qwen-code's plan mode refuses a tool that would ask before ACP sees it, so a qwen launch pre-allows the daemon's own by name.
-      launchRuntime = withQwenPlanPassTools(target, assembled.runtime)
+      launchRuntime = withQwenPlanPassTools(target, assembled.runtime, this.coordinatorHandbook())
       if (this.credentialProxy && !localProxyRoute && (proxied || guestCodehost)) {
         const cli = codeHostCliLaunch({
           hosts: this.credentialProxyHosts(agent.id),
@@ -11855,12 +11856,13 @@ export class Daemon {
     return { provenance, recorded }
   }
 
-  /** What the message that started a session's live turn supports, a witness or a private share, by the check a citation passes (§6.3); no tool consults it yet. */
+  /** What the message a turn's statement rests on supports, by the check a citation passes (§6.3): the one a coordinator's call names, else the one that started the turn. */
   async turnStartWitness(ctx: SessionContext): Promise<WitnessVerdict> {
     const live = this.liveTurn(ctx)
     const sessionId = live ? await this.store.outwardSessionIdFor(this.sessionKeyOf(ctx), ctx.agentId) : undefined
     if (!live || !sessionId) return { witness: false, refusal: 'unknown-session', authorClass: 'unknown' }
-    const ref = messageReferenceOf(live.msg, transcriptCoords(live.msg).ts)
+    const msg = ctx.forMessage ?? live.msg
+    const ref = messageReferenceOf(msg, transcriptCoords(msg).ts)
     return await this.witnesses.verify({ agentId: ctx.agentId, sessionId, ref })
   }
 
@@ -12909,6 +12911,7 @@ export class Daemon {
       ? this.gatewayForIntegration(at.integrationId)
       : undefined
     const selfName = selfAddress ? undefined : conn?.selfName
+    const handbook = this.coordinatorHandbook()
     return coordinatorPrompt({
       agentName: agent.displayName?.trim() || agent.name,
       platform: platformLabel(at.platform),
@@ -12920,7 +12923,8 @@ export class Daemon {
       // A room without threads keeps every follow-up at its root, so the coordinator places each one (§6.10).
       ...(threadlessRoom(at) ? { threadlessRoom: true } : {}),
       // Only assistant mode looks back at its quiet tasks (assistant-mode.md §5.20).
-      ...(assistantModeOn(agent) && at.platform !== 'webchat' ? { lookBack: true } : {})
+      ...(assistantModeOn(agent) && at.platform !== 'webchat' ? { lookBack: true } : {}),
+      ...(handbook ? { handbook } : {})
     })
   }
 
@@ -13980,6 +13984,11 @@ export class Daemon {
     )
   }
 
+  /** What a coordinator may do with the Handbook, by the same switches as any session; undefined changes nothing about it (§5.1, §6.3). */
+  private coordinatorHandbook(): CoordinatorHandbook | undefined {
+    return this.handbookWrites() ? 'write' : this.handbookReads() ? 'read' : undefined
+  }
+
   private handbookWriterInstance?: HandbookWriter
   /** The Handbook's write frames over the control socket, with the ledger that outlasts an outage. */
   private get handbookWriter(): HandbookWriter {
@@ -14046,12 +14055,14 @@ export class Daemon {
   private async stateToHandbook(ctx: SessionContext, input: HandbookStatementInput): Promise<HandbookStatementAnswer> {
     const key = this.sessionKeyOf(ctx)
     const live = this.liveTurn(ctx)
+    // A coordinator's turn can hold several people's messages, so its call names the one it acts for.
+    const msg = live && (ctx.forMessage ?? live.msg)
     const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
     const conversation = this.placePlatforms().includes(ctx.platform)
-    const headless = live?.msg.source === 'cron' && live.msg.headless === true
+    const headless = msg?.source === 'cron' && msg.headless === true
     let audience: MessageAudience | undefined
-    if (live && !headless) {
-      const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), live.msg)
+    if (msg && !headless) {
+      const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), msg)
       // A conversation that cannot be placed counts as one with outsiders.
       const answer = await this.memoryLayers
         .audienceOf(place)
@@ -14064,15 +14075,9 @@ export class Daemon {
     const turn = await statementTurn(
       {
         check: isCheckCoordinate(ctx.thread),
-        live: live !== undefined,
-        // Only the message that started the turn is judged: one folded in later proves nothing about who started it.
-        starter: !live
-          ? 'other'
-          : live.msg.source === 'cron'
-            ? 'schedule'
-            : typedByPerson(live.msg)
-              ? 'person'
-              : 'other',
+        live: msg !== undefined,
+        // One message is judged: one folded in later proves nothing about who started the turn.
+        starter: !msg ? 'other' : msg.source === 'cron' ? 'schedule' : typedByPerson(msg) ? 'person' : 'other',
         nobody: askers.nobody,
         headless,
         conversation,
@@ -14121,7 +14126,7 @@ export class Daemon {
     log: (message) => this.log.warn(message)
   })
 
-  /** What a new session's standing context gets from the Handbook (§5.1); a coordinator, which only routes, gets none. */
+  /** What a new session's standing context gets from the Handbook (§5.1), a coordinator's included. */
   private async handbookStandingFor(
     agentId: string,
     msg: NormalizedMessage,
@@ -14129,7 +14134,7 @@ export class Daemon {
     rec?: SessionRecord
   ): Promise<HandbookStanding | undefined> {
     const thread = sessionThreadOf(msg)
-    if (!this.handbookReads() || isCoordinatorCoordinate(thread)) return undefined
+    if (!this.handbookReads()) return undefined
     const place = this.memoryPlaceOf(
       agentId,
       {
