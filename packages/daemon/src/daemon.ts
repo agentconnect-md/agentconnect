@@ -14170,7 +14170,28 @@ export class Daemon {
       .audienceOf(place)
       .then((placed) => this.heldToMembersNow(place, placed, HANDBOOK_MEMBERS_WAIT_MS))
       .catch(() => undefined)
-    return handbookAudienceOf(answer)
+    const audience = handbookAudienceOf(answer)
+    // A 1:1 DM reads as its own person does: topic pages and the map are withheld from a guest or an outsider there too (§5.1).
+    return audience === 'members' && answer?.layer === 'person' ? await this.directReaderAudience(place) : audience
+  }
+
+  /** A 1:1 DM's audience for Handbook reads, by its person's standing now; the DM is never marked, and a console conversation is not asked about. */
+  private async directReaderAudience(place: MemoryPlace): Promise<HandbookAudience> {
+    const bot = this.outsidersBot(place.agentId, place)
+    if (bot === 'none') return 'members'
+    if (bot === 'unknown') return 'unknown'
+    // The memory rule's order for whom a DM is with: whoever typed here, else whom the platform names, else who opened it.
+    const named = async (): Promise<string | undefined> => {
+      const info = await this.gatewayForIntegration(bot)
+        ?.getChannelInfo(place.channel)
+        .catch(() => undefined)
+      return info && 'user' in info && typeof info.user === 'string' ? info.user : undefined
+    }
+    const person = personId(place.speaker) ? place.speaker : [await named(), place.opener].find(personId)
+    if (!person) return 'unknown'
+    const at = { channel: place.channel, direct: true }
+    const standing = await this.placeOutsiders.person(bot, person, at, HANDBOOK_MEMBERS_WAIT_MS)
+    return standing === 'member' ? 'members' : standing === 'outside' ? 'outsiders' : 'unknown'
   }
 
   /** Whether a session's conversation may hold outsiders, for People's audience rule: one not yet known counts, a DM never does, research never does (§5.16). */

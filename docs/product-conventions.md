@@ -1704,7 +1704,8 @@ asks the platform who is in it now: once a minute per conversation at most, on S
 conversations of up to 100 members, on Microsoft Teams up to 500, and on Mattermost by the
 channel's own guest count. A guest or an outside member found there makes the conversation
 external as a join does; when the platform cannot say, the Handbook treats the conversation as
-one whose audience is unknown. A member of another workspace of the same Enterprise Grid organization is not
+one whose audience is unknown. In a 1:1 DM the Handbook goes by its person instead: a guest or
+someone from outside gets no topic pages there. A member of another workspace of the same Enterprise Grid organization is not
 from outside, and having a console account or not plays no part. Before posting something no
 message from the conversation prompted, such as a scheduled run and its opening message, a report
 from a task, a post from another conversation or an approval card, the agent asks Slack
@@ -1712,7 +1713,7 @@ whether the conversation is shared now, at most once a minute per conversation. 
 detects outsiders this way, in assistant mode or not, and what it found applies wherever a rule
 names an external conversation. When Slack cannot answer, a post from another conversation waits
 for approval as in an external place. A share is lifted once Slack no longer reports it; a guest or
-an outside member never is. Slack is never asked about a 1:1 DM, which never turns external.
+an outside member never is. Slack is never asked whether a 1:1 DM is shared, and a 1:1 DM never turns external.
 
 Every agent, in assistant mode or not, replies in an external conversation as it does anywhere
 else: the reply streams under the working indicator, its other writes there go through, and a

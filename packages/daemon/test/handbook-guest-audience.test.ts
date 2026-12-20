@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { HandbookAudience } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
+import { HANDBOOK_TOPIC_WITHHELD } from '../src/handbook/reads.js'
+import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { PlaceOutsiders } from '../src/handbook/outsiders.js'
 import { confirmsInternalAudience, reportsOutsideMembers } from '../src/platforms/read-ports.js'
 import { conversationTrustLevel } from '../src/router/routing-rule.js'
@@ -34,7 +37,8 @@ function scaffold(integration: Record<string, unknown>): string {
     JSON.stringify({
       version: 1,
       controlPlane: { enabled: false },
-      runtimes: { claude: { command: 'node', args: ['unused'] } }
+      runtimes: { claude: { command: 'node', args: ['unused'] } },
+      features: { handbook: true }
     })
   )
   const dir = join(root, 'agents', AGENT)
@@ -416,6 +420,120 @@ describe('Mattermost: who is in a channel now', () => {
     const { d, place, external } = await mattermostDaemon(server)
     expect(await d.handbookAudienceAt(place(open.id))).toBe('unknown')
     expect(external(open.id)).toBe(false)
+  })
+})
+
+const MAP = '- refunds: When a refund needs approval (2 facts)'
+
+/** A Control Plane that serves the Handbook: the map and a topic page for members, and what it withholds from anyone else. */
+function serveHandbook(d: any) {
+  const calls = {
+    handbookMap: vi.fn(async (req: { audience: HandbookAudience }) =>
+      req.audience === 'members'
+        ? { withheld: false, text: MAP, shown: 1, total: 1 }
+        : { withheld: true, text: '', shown: 0, total: 1 }
+    ),
+    handbookTopic: vi.fn(async (req: { audience: HandbookAudience }) =>
+      req.audience === 'members' ? { status: 'not_found' } : { status: 'withheld' }
+    ),
+    knowledgeRecordRead: vi.fn(async () => ({ content: '' }))
+  }
+  const answers: Record<string | symbol, unknown> = { supportsServerFeature: () => true, ...calls }
+  d.cpClient = new Proxy(answers, { get: (target, name) => (name in target ? target[name] : () => undefined) })
+  return calls
+}
+
+/** What a 1:1 DM reads of the Handbook: the session-start map for a message its person typed, and a topic read from a session there. */
+function directReads(d: any, platform: string, channel: string) {
+  const start = (sender: string) =>
+    d.sessions.deps.handbookStandingFor(
+      AGENT,
+      { platform, channel, thread: channel, isDm: true, source: 'user', sender: { id: sender, isBot: false } },
+      INTEGRATION,
+      undefined
+    )
+  const topic = () => {
+    const session = { platform, channel, thread: channel, integrationId: INTEGRATION, isDm: true }
+    const ctx = {
+      agentId: AGENT,
+      ...session,
+      deliveryThread: channel,
+      tools: d.sessionBridgeTools(d.agents.get(AGENT), session)
+    } as SessionContext
+    return executeTool(ctx, 'findKnowledge', { topic: 'refunds' }, { ...(d.mcp.deps as OpsDeps), canRun: () => true })
+  }
+  return { start, topic }
+}
+
+describe('a 1:1 DM reads the Handbook as its own person does', () => {
+  it('on Slack: a guest gets no map and a withheld topic, a full member gets both, and a failed lookup reads unknown', async () => {
+    const { d, lookups, external } = await slackDaemon({
+      channels: {
+        ...PUBLIC,
+        D0GUEST: { id: 'D0GUEST', is_im: true, user: 'U0GUEST' },
+        D0PERSON: { id: 'D0PERSON', is_im: true, user: 'U0PERSON' },
+        D0NOBODY: { id: 'D0NOBODY', is_im: true, user: 'U0NOBODY' }
+      },
+      users: { U0PERSON: member('U0PERSON'), U0GUEST: guest('U0GUEST') }
+    })
+    const calls = serveHandbook(d)
+
+    const visitor = directReads(d, 'slack', 'D0GUEST')
+    expect(await visitor.start('U0GUEST')).toBeUndefined()
+    expect(calls.handbookMap).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'outsiders' }, expect.any(Number))
+    // No message is live in this read, so the DM's person is whom Slack says the DM is with.
+    expect(await visitor.topic()).toEqual({ status: 'withheld', message: HANDBOOK_TOPIC_WITHHELD })
+    expect(calls.handbookTopic).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'outsiders', slug: 'refunds' })
+    // A DM trusts its person: it is never marked as a place with outsiders.
+    expect(conversationTrustLevel(d.integrationConfigById(INTEGRATION), 'D0GUEST')).toBe('internal')
+    expect(external()).toBe(false)
+
+    const colleague = directReads(d, 'slack', 'D0PERSON')
+    expect((await colleague.start('U0PERSON'))?.map).toBe(MAP)
+    await colleague.topic()
+    expect(calls.handbookTopic).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'members', slug: 'refunds' })
+
+    // Slack names nobody for this account, so nothing vouches for the reader.
+    const stranger = directReads(d, 'slack', 'D0NOBODY')
+    expect(await stranger.start('U0NOBODY')).toBeUndefined()
+    expect(calls.handbookMap).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'unknown' }, expect.any(Number))
+    lookups.mockRejectedValue(new Error('ratelimited'))
+    expect(await stranger.topic()).toEqual({ status: 'withheld', message: HANDBOOK_TOPIC_WITHHELD })
+    expect(calls.handbookTopic).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'unknown', slug: 'refunds' })
+  })
+
+  it('on Mattermost: a guest gets no map and a withheld topic, a full member gets both, and a failed lookup reads unknown', async () => {
+    const { server, alice, visitor } = mattermostServer()
+    const dm = (seed: string, user: string) =>
+      server.addChannel({ id: fakeMmId(seed, 1), type: 'D', name: `${user}__${server.botUser.id}` }, [
+        server.botUser.id,
+        user
+      ])
+    const withGuest = dm('dmguest', visitor.id)
+    const withAlice = dm('dmalice', alice.id)
+    const gone = fakeMmId('gone', 1)
+    const withNobody = dm('dmgone', gone)
+    const { d, external } = await mattermostDaemon(server)
+    const calls = serveHandbook(d)
+
+    const guestReads = directReads(d, 'mattermost', withGuest.id)
+    expect(await guestReads.start(visitor.id)).toBeUndefined()
+    expect(calls.handbookMap).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'outsiders' }, expect.any(Number))
+    expect(await guestReads.topic()).toEqual({ status: 'withheld', message: HANDBOOK_TOPIC_WITHHELD })
+    expect(calls.handbookTopic).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'outsiders', slug: 'refunds' })
+    expect(external(withGuest.id)).toBe(false)
+
+    const aliceReads = directReads(d, 'mattermost', withAlice.id)
+    expect((await aliceReads.start(alice.id))?.map).toBe(MAP)
+    await aliceReads.topic()
+    expect(calls.handbookTopic).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'members', slug: 'refunds' })
+
+    // The server knows no such account, so the lookup fails and nothing vouches for the reader.
+    const nobodyReads = directReads(d, 'mattermost', withNobody.id)
+    expect(await nobodyReads.start(gone)).toBeUndefined()
+    expect(calls.handbookMap).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'unknown' }, expect.any(Number))
+    expect(await nobodyReads.topic()).toEqual({ status: 'withheld', message: HANDBOOK_TOPIC_WITHHELD })
+    expect(calls.handbookTopic).toHaveBeenLastCalledWith({ agentId: AGENT, audience: 'unknown', slug: 'refunds' })
   })
 })
 

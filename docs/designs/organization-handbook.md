@@ -310,11 +310,14 @@ channel statistics read on Mattermost, the roster's own roles on Teams (100 memb
 to 500), and on Slack one member listing of up to 100 members with one user lookup for each
 member not found to be a full member in the last ten minutes. A longer roster, a failed lookup
 and a member whose standing the platform does not report all read `unknown`. A guest or an
-outside person found this way makes the place external exactly as a join does. A 1:1 DM is not
-asked about: it is its person's, and that person's own standing is checked when their message
-is cited (§6.2).
+outside person found this way makes the place external exactly as a join does.
 
-By that rule a 1:1 DM and a console conversation are `members`. A session that is no
+A 1:1 DM is read as its own person would read it, by one lookup of that person on those
+platforms: `members` for a full member, `outsiders` for a guest or a person from outside, and
+`unknown` when the platform cannot say or the person cannot be told. The DM itself is never
+marked external. Their standing is checked again when their message is cited (§6.2).
+
+By that rule a full member's 1:1 DM and a console conversation are `members`. A session that is no
 conversation is `unknown`: a code host's, a hook's, a schedule's with no conversation behind it,
 or a session one agent opened with another on a chat platform. The last two carry the chat
 platform's name on a channel the daemon made up, so the platform's name alone does not tell them
