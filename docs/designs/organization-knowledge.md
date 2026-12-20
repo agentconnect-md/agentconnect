@@ -6,8 +6,8 @@
 > Handbook ([organization-handbook.md](organization-handbook.md)) is partly built beside this
 > design and supersedes §1–§14 and §16 when its phase 3 completes. Part of that phase is built:
 > **the suggestion queue is closed**, so nothing in §7 or §16 stores, accepts or publishes a
-> suggestion any more, and the console only reads, archives and restores an ordinary entry. Where
-> a section below is kept as the record of the closed path, it says so.
+> suggestion any more, and an ordinary entry is read-only: it is read, archived and restored, and
+> not created or edited. Where a section below is kept as the record of the closed path, it says so.
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -55,11 +55,10 @@ at `/[slug]/knowledge/[id]`. The entry page renders the current immutable
 Markdown with its provenance — source, proposing agent, author or reviewer, date
 — and lists every revision beside it; selecting an older revision renders it in
 place while the entry keeps pointing at the current one. Owners archive and
-restore from the entry page and set which agents read it. The console has no way
-to publish a document or a new revision of one; the routes of §12 still take
-both from an owner until the rest of the Handbook's phase 3 lands. An edit
-through them always creates a new immutable revision. Internal identifiers
-(digests, Dream and session ids) are not shown.
+restore from the entry page and set which agents read it. Nobody publishes a
+document or a new revision of one: the console has no way to, and the routes of
+§12 refuse both. Internal identifiers (digests, Dream and session ids) are not
+shown.
 
 The console has no list of suggestions, no pending count and no review.
 
@@ -75,8 +74,10 @@ Authorization is intentionally simple:
 
 - every organization member may read accepted knowledge and managed-skill
   metadata;
-- owners alone may create, edit, archive, or restore an organization artifact, and
-  alone set which agents read an entry (§15.1); nobody can accept a suggestion;
+- owners alone may archive or restore an organization artifact and edit a record
+  entry or a topic page, apart from a person's own People card (§15.5), and alone
+  set which agents read an entry (§15.1);
+  nobody can create or edit a document, or accept a suggestion;
 - agents have a read-only knowledge discovery tool, which returns only the
   entries the calling agent may read, and no tool that
   suggests an entry. The organization record (§15.2) stays
@@ -273,10 +274,10 @@ stages an `update`; offline or invented targets are dropped.
 
 ## 7. Suggestion lifecycle
 
-> **Closed.** The daemon still stages and syncs as §7.1 and §7.2 say, until its half of the
-> Handbook's phase 3. The Control Plane answers each candidate with a terminal decision and stores
-> none, and §7.3 no longer happens (organization-handbook.md §8). The rest of this section is the
-> record of how an accepted revision came to be.
+> **Closed.** The daemon still stages and syncs as §7.1 and §7.2 say; its half of the Handbook's
+> phase 3, which ends that, is in progress. The Control Plane answers each candidate with a
+> terminal decision and stores none, and §7.3 no longer happens (organization-handbook.md §8). The
+> rest of this section is the record of how an accepted revision came to be.
 
 ### 7.1 Local staging
 
@@ -534,20 +535,16 @@ DELETE /api/v1/orgs/:orgId/knowledge/:id/people/mine
 PUT    /api/v1/orgs/:orgId/knowledge/:id/people/:key
 DELETE /api/v1/orgs/:orgId/knowledge/:id/people/:key
 
-GET    /api/v1/orgs/:orgId/knowledge-suggestions?kind=&state=&query=
-GET    /api/v1/orgs/:orgId/knowledge-suggestions/:id/content
-POST   /api/v1/orgs/:orgId/knowledge-suggestions/:id/review
-
 GET    /api/v1/orgs/:orgId/managed-skills
 GET    /api/v1/orgs/:orgId/managed-skills/:id
 GET    /api/v1/orgs/:orgId/managed-skills/:id/revisions
 POST   /api/v1/orgs/:orgId/managed-skills/:id/archive
 ```
 
-The archive endpoints take `{ archived: boolean }`. The suggestion routes are kept
-until the rest of the Handbook's phase 3: the list returns what is retained,
-rejection takes `{ decision: "reject", reason? }`, and reading a body or
-accepting answers 409. The visibility pair takes and returns
+The archive endpoints take `{ archived: boolean }`. `POST /knowledge`
+always answers 409, and so does `PATCH` on an ordinary entry: documents are
+read-only, and the first route stays only to say so. The suggestion routes are
+deleted (organization-handbook.md §10). The visibility pair takes and returns
 `{ visibility, readers: string[] }` on the sharing routes' pattern
 (resource-visibility.md §5.8), owner-only, with `readers` intersected with the
 organization's agents; the `organization` route returns the record's status and
@@ -575,7 +572,6 @@ daemon converges without waiting for an unrelated agent edit or restart.
   context.
 - The Control Plane no longer advertises `knowledge-suggest-v1`, so an older
   daemon refuses `suggestKnowledge` with a reason and stages nothing.
-
 - Managed-skill enablement requires the target daemon feature. Existing Git
   sources and agent-local Dream skills are unaffected.
 - During the rollout that closes the queue, an older Control Plane replica can
@@ -787,9 +783,9 @@ released.
 > **Status:** built (2026-12-02) and **closed** by the Handbook's phase 3
 > (organization-handbook.md §8, §10). No agent is offered the tool of §16.1 as it is written here,
 > nothing is accepted without a reviewer, and the console has no Suggestions and no switch.
-> `autoPublishKnowledge` is still a column and still saved, and has no effect. What remains true
-> is the record: a revision published this way keeps its text and reads "Published by Atlas
-> without review". The subsections below say how it worked.
+> `autoPublishKnowledge` is gone from the agent routes and `updateAgent`; the column stays, unused,
+> until the deprecation window ends. What remains true is the record: a revision published this way
+> keeps its text and reads "Published by Atlas without review". The subsections below say how it worked.
 
 An agent that learns something worth sharing has nowhere to put it. Memory is
 its own, and knowledge enters only through an owner or a Dream candidate, which

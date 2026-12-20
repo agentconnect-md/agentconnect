@@ -331,11 +331,11 @@ a finding must show more than that.
   thread's current members, and a non-member under Members is admitted only as a recipient of that
   mail. The started thread's owner is fixed at the send and named to the Control Plane, which
   accepts a named console user only while they are an active member of the bot's organization.
-- **Knowledge published without review** (`organization-knowledge.md` §16): closed. The Control Plane
-  accepts no suggestion, with or without a reviewer, and an agent's `autoPublishKnowledge` has no
-  effect (`organization-handbook.md` §8, §10). What was published this way before stays readable by the
-  agents its visibility names and by every member, marked as published without review, until an owner
-  archives it.
+- **Knowledge published without review** (`organization-knowledge.md` §16): closed. The Control
+  Plane accepts no suggestion, with or without a reviewer; no route creates or edits a document;
+  and an agent's `autoPublishKnowledge` can no longer be set (`organization-handbook.md` §8, §10).
+  What was published this way before stays readable by the agents its visibility names and by every
+  member, marked as published without review, until an owner archives it.
 - **Handbook facts take effect without review** (`organization-handbook.md` §6.3–§6.5, §11): a
   daemon that advertises `handbook-write-v1` submits one-sentence observations for an agent it
   serves, and the Control Plane makes one a fact on a topic page, which every agent the page is

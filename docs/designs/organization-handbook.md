@@ -1,15 +1,14 @@
 # The Organization Handbook: One Knowledge Base That Maintains Itself
 
 > **Status:** Partly built (2026-12-20). The read side (phase 1) and the write side (phase 2) are
-> built on the Control Plane, the daemon and the console. The removal (phase 3) is in
-> progress: the suggestion queue is closed and the console offers no way to write a document,
-> while the daemon still stages what a Dream proposes and the Control Plane's routes still
-> take a document. Phases 4 and 5 are not started. The Handbook's frames are opt-in on each
-> daemon, with one switch for reads and one for writes, and learning starts off for an
-> existing organization (§13). This document says what the code does where it is built, and
-> says so where it is not. When phase 3 completes it supersedes organization-knowledge.md
-> §1–§14 and §16; §15 (the organization record) and §17 (the knowledge an agent reads) carry
-> over with the changes named below.
+> built on the Control Plane, the daemon and the console. The removal (phase 3) is built on the
+> Control Plane and the console: the suggestion queue is closed and a document is read-only. The
+> daemon's half is in progress, so a Dream still stages proposals that are rejected. Phases 4 and 5
+> are not started. The Handbook's frames are opt-in on each daemon, with one switch for reads and
+> one for writes, and learning starts off for an existing organization (§13). This document says
+> what the code does where it is built, and says so where it is not. When phase 3 completes it
+> supersedes organization-knowledge.md §1–§14 and §16; §15 (the organization record) and §17
+> (the knowledge an agent reads) carry over with the changes named below.
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -96,6 +95,9 @@ Five further gaps, found by reading the code:
   creates or edits a document (an ordinary entry) in AgentConnect, and the Library is no longer a
   place to write. Procedures and other long documents are kept in an outside system such as
   Notion (§10).
+- No route lets a person start a topic page, and the present state is accepted. Topic pages are
+  created only by promoted observations (§6.4), and a person edits and archives existing ones
+  (§9.1). §10 says what that leaves an organization without a witness.
 
 **Proposed here, for the owner to confirm:**
 
@@ -464,9 +466,10 @@ of:
 
 It names an existing topic, or proposes a new one with a one-line description.
 
-The list is meant to replace `organizationKnowledge` and `organizationSkills`. Until the daemon's
-half of phase 3 the memory pass still asks for both and stages what comes back. The Control Plane
-rejects each one and stores nothing (§8), so that part of the pass is work without a result.
+The list is meant to replace `organizationKnowledge` and `organizationSkills`. Until the
+daemon's half of phase 3 lands (§10) the memory pass still asks for both and stages what comes
+back. The Control Plane rejects each one and stores nothing (§8), so that part of the pass is
+work without a result.
 
 **What an item may rest on.** Evidence is a message, not a session. A Dream mines every session
 that uses the shared layer, and that includes sessions that are no conversation at all, a code
@@ -1029,7 +1032,7 @@ documents calls for it (§14, question 1).
 
 1. _At the upgrade, with no rewrite._ Every ordinary entry keeps its row, its `kind: entry`, its
    text, revisions, visibility and readers. The console lists it under Documents, and agents
-   find it as before. No console view edits it (§10).
+   find it as before. Nobody edits it (§10).
 2. _Afterwards, by a model._ An import pass reads a document and submits the statements in it
    as observations (§6.2), each with the document's title as its source, a form the fact line
    already has (`"Release process"`), and the date of the revision it was read from. The
@@ -1331,10 +1334,10 @@ lines that would be refused. When the page has moved on meanwhile it keeps what 
 offers a copy of it and a reload. An edit must be a topic page: every line that is not blank is
 a heading or a fact line ending in its source and date (§4.4), and a refused edit names the
 first line that is not. The page holds at most 16 KB. The name never changes. No act starts a
-topic: a page is created only when an observation takes effect (§6.4). Whether a person should
-have such an act is open (§14, question 15). An edit made against a revision that is no longer
-current is refused, and an archived topic refuses every act but its own restoring. There is no
-route that restores a whole earlier revision: sending that revision's text as an edit does it.
+topic: a page is created only when an observation takes effect (§6.4; _decided_, 2026-12-20,
+§3). An edit made against a revision that is no longer current is refused, and an archived topic
+refuses every act but its own restoring. There is no route that restores a whole earlier
+revision: sending that revision's text as an edit does it.
 
 **What can be undone.** Only an automatic change that added, brought back, disputed or retired a
 line, only while it is the last thing that happened to that line and the line is still as the
@@ -1409,16 +1412,31 @@ This is phase 3 (§13), and it is in progress.
 _Built:_
 
 - **The queue is closed,** by the order of §8 up to its third step. No suggestion is stored,
-  accepted or published, with or without review, and no Dream skill is packaged. The switch that
-  published an agent's suggestions without review has no effect.
+  accepted or published, with or without review, and no Dream skill is packaged. The suggestion
+  routes are deleted.
+- **Documents are read-only.** Creating one and publishing a revision of one are refused (409),
+  for a person and for an agent acting for one, and nothing is stored. Listing, reading with its
+  revisions, searching, archiving, restoring and choosing which agents read one stay. The route
+  that created one is kept for now only to give that answer. While replicas of both versions run,
+  an older one still accepts a write.
+- **The switch that published without review.** It is gone from the agent routes and the
+  `updateAgent` tool, and an update that names it is refused (400).
 - **The console.** The Library table, the Suggestions tab with its navigation count and Reject all,
   publishing and revising a document, and the switch on the agent's Memory tab are gone. Documents
   are read, archived and restored (§9.1).
 
-_Still to come:_ the daemon's half, the Control Plane's refusal to create or revise a document, and
-what waits for the deprecation window. Until the refusal lands an owner can still do both through
-the HTTP routes, and not in the console. The suggestion routes stay until then too: the list offers
-nothing to read or accept.
+_In progress:_ the daemon's half. With it a Dream's prompt and reply hold no organization
+knowledge and no organization skill, its memory pass is given no organization knowledge tool, and
+nothing is staged, synced or served. The upgrade deletes the bodies an earlier version staged (§8,
+step 4). `suggestKnowledge` is then offered only where both Handbook switches are on and the
+Control Plane takes Handbook writes; anywhere else a call to it is an error.
+
+_Waiting for the deprecation window:_ the refusing route, the `organization_suggestion` table, the
+`autoPublishKnowledge` column and the field an older daemon reads in the agent's spec, the
+suggestion frames, and the daemon store's table and column for what it staged.
+The window ends when no Control Plane replica from before the queue closed runs, when no supported
+daemon release sends `knowledge/suggestions/sync`, and when the `publication` backfill has run once
+more and the mark is read from it (§7.1).
 
 The whole list, built or not:
 
@@ -1466,13 +1484,11 @@ system, is done by hand later (§7.1).
 channel confirmed to hold only members, and only Slack, Microsoft Teams and Mattermost can
 confirm one (§6.2). No person can start a topic page (§9.1), and the import is not built (§7.1).
 So an organization whose agents are on none of those three platforms can have no topic page, and
-once the routes refuse a document it has no way to add knowledge beyond About, Channels and
-People; in the console it has none today. The same holds on the three platforms where an
-operator has not turned the daemon's write side on: the queue is closed, which ended the agents'
-old way to propose knowledge, and the new one is off until the gate of §13 is passed. Review
-asked that the rest of phase 3 wait until the write side is released, and until an owner can
-start a topic page or the organization's platform can supply a witness. The product owner has
-not decided this (§14, question 15).
+has no way to add knowledge beyond About, Channels and People. The same holds on the three
+platforms where an operator has not turned the daemon's write side on, and that switch stays off
+until the gate of §13 is passed. Review asked that the removal wait for another way to add
+knowledge. The product owner accepted the present state and chose no such route (_decided_,
+2026-12-20, §3).
 
 ## 11. Risks accepted
 
@@ -1533,8 +1549,10 @@ not decided this (§14, question 15).
   a daemon apart; upgrading it is the remedy. The first such build is the release candidate
   v2.22.0-rc.82, and no stable release up to v2.21.0 is one. Its document frames return no topic
   page (§5.3).
-- **A Dream still does work nobody takes.** Until the daemon's half of phase 3 the memory pass
-  proposes organization knowledge and skills that the Control Plane rejects (§6.2).
+- **Some organizations can add no topic page.** One whose platform supplies no witness, or whose
+  daemons do not write, has About, Channels and People and no other way to add knowledge (§10).
+- **A Dream still does work nobody takes.** Until the daemon's half of phase 3 lands the memory
+  pass proposes organization knowledge and skills that the Control Plane rejects (§6.2).
 - **A corrected fact can stand beside its correction.** A sentence stated on a turn does not
   retire the line it corrects (§6.5), so agents can read both until a Dream or an owner removes
   the old one.
@@ -1668,10 +1686,10 @@ Cases found in review that the tests must include:
    (§7.1, step 2).
 3. **Removal,** in the order of §8: Suggestions, the Library table and the creation and editing
    of ordinary entries, Dream organization skills, the per-agent switch, and the frames after
-   their deprecation window. No stored document is deleted (§10). _In progress:_ the queue is
-   closed and the console's part is done; the daemon's half, the refusal to create or edit a
-   document, and the frames, the table and the column remain (§10). Whether the refusal must
-   wait for another way to add knowledge is open (§10; §14, question 15). This phase amended
+   their deprecation window. No stored document is deleted (§10). _Built:_ the Control Plane's
+   half, with the closed queue and read-only documents, and the console's. _In progress:_ the
+   daemon's half. The frames, the table and the column wait for the window (§10). The removal
+   does not wait for another way to add knowledge (_decided_, 2026-12-20, §3). This phase amended
    organization-knowledge.md §3 invariant 1 and the threat model's entry "Knowledge published
    without review", which both described the suggestion path.
 4. **Memory links** (§4.3) and **use-driven staleness** (§6.5). Memory keeps its copy, and an
@@ -1736,10 +1754,6 @@ table or staged body is removed.
     organization's choice there, as learning is, and reach a pool daemon from the Control Plane?
 14. A session that is no conversation reads as `unknown` (§5.1). May a later version narrow this,
     for example for a code host's repository known to be private?
-15. Should a person be able to start a topic page? Today one is created only when an observation
-    takes effect (§9.1). Once documents can no longer be written this decides whether an
-    organization whose platform supplies no witness can add knowledge at all (§10), and whether
-    the refusal to write one has to wait.
-16. A correction stated on a turn cannot name the fact it corrects, because no read a session makes
+15. A correction stated on a turn cannot name the fact it corrects, because no read a session makes
     shows a fact's id, so both lines stand (§6.5, §11). Should `findKnowledge` show the id on a turn
     that may state a fact?
