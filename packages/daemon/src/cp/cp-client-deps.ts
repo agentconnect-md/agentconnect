@@ -151,6 +151,8 @@ export interface CpClientReadyHost {
   readiness(): ReadinessGate | undefined
   probeRuntimesAndEmit(): Promise<void>
   syncOrganizationSuggestions(): Promise<void>
+  /** Send the Handbook batches an outage left held (organization-handbook.md §8). */
+  flushHandbook?(): Promise<void>
   memoryConnections(): CpMemoryConnectionRegistry | undefined
   replayHookTerminalReports(): Promise<void>
   replayChannelSnapshots(): Promise<void>
@@ -388,6 +390,9 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
         .catch((err) =>
           host.log().warn(`cp: organization suggestion replay failed (${err instanceof Error ? err.name : 'unknown'})`)
         )
+      void host
+        .flushHandbook?.()
+        .catch((err) => host.log().warn(`cp: handbook replay failed (${err instanceof Error ? err.name : 'unknown'})`))
       host.cpClient()?.emitMemoryConnectionFacts(host.memoryConnections()?.facts() ?? [])
       // A READY connection is a reachable `control-plane` memory home: distill the turns that waited for it.
       host.wakeMemoryOutbox()

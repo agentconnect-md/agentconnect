@@ -18,6 +18,11 @@ import type {
   OrgSkillsOk
 } from '@agentconnect.md/protocol'
 import { HANDBOOK_LINES_UNAVAILABLE, handbookLineResult, handbookTopicResult } from '../../handbook/reads.js'
+import {
+  HANDBOOK_STATEMENT_ARGS,
+  type HandbookStatementAnswer,
+  type HandbookStatementInput
+} from '../../handbook/statement.js'
 
 /** The shared `tags` filter: absent, or an array of strings. */
 const tags = z.array(z.string('tags must be an array of strings'), 'tags must be an array of strings').optional()
@@ -148,6 +153,8 @@ export interface KnowledgeDeps {
   /** The Handbook's reads (organization-handbook.md §5.3); `audience` answers undefined for a session that reads none, which keeps every answer as it is without them. */
   handbook?: {
     audience(ctx: SessionContext): Promise<HandbookAudience | undefined>
+    /** Whether a search's lines carry their fact ids: only a Dream's Handbook pass, which names a fact to confirm or contradict it (§6.2). */
+    factIds?(ctx: SessionContext): boolean
     search(req: HandbookSearchReq): Promise<HandbookSearchOk>
     topic(req: HandbookTopicReq): Promise<HandbookTopicOk>
   }
@@ -158,6 +165,11 @@ export interface KnowledgeDeps {
   orgSkills?: (req: { requesterAgentId: string; query?: string; limit: number }) => Promise<OrgSkillsOk>
   /** Stage a suggestion from this turn, or reject with why the turn may not; resolves to whether it waits for review. */
   suggestKnowledge?: (ctx: SessionContext, input: KnowledgeSuggestionInput) => Promise<KnowledgeSuggestionAnswer>
+  /** A turn's statement to the Handbook (organization-handbook.md §6.3); `on` answers false where the daemon writes none, which keeps `suggestKnowledge` as it is. */
+  handbookStatement?: {
+    on(): boolean
+    state(ctx: SessionContext, input: HandbookStatementInput): Promise<HandbookStatementAnswer>
+  }
 }
 
 export async function findKnowledge(
@@ -205,7 +217,9 @@ async function findWithHandbook(
   ])
   return {
     items: documents.items,
-    lines: (lines?.lines ?? []).map(handbookLineResult),
+    lines: (lines?.lines ?? []).map((line) =>
+      deps.handbook!.factIds?.(ctx) ? { factId: line.factId, ...handbookLineResult(line) } : handbookLineResult(line)
+    ),
     ...(lines ? {} : { note: HANDBOOK_LINES_UNAVAILABLE })
   }
 }
@@ -247,6 +261,8 @@ export async function suggestKnowledge(
   args: Record<string, unknown>,
   deps: KnowledgeDeps
 ): Promise<unknown> {
+  if (deps.handbookStatement?.on())
+    return await deps.handbookStatement.state(ctx, parseArgs(HANDBOOK_STATEMENT_ARGS, args))
   if (!deps.suggestKnowledge) throw new Error('suggesting organization knowledge is not available in this session')
   const { id, revision, ...suggestion } = parseArgs(SUGGEST_KNOWLEDGE_ARGS, args)
   const target = id !== undefined && revision !== undefined ? { id, revision } : undefined
