@@ -1719,6 +1719,24 @@ export class MattermostConnection implements PlatformConnection {
     }
   }
 
+  /** One stats read answers for the whole channel: a share, else its guest count; rejects where the server reports no count. */
+  async outsideMemberReason(channel: string): Promise<PlaceExternalReason | null> {
+    const ch = await this.getChannelCached(channel)
+    if (!ch) throw new Error(`mattermost: channel ${channel} not found`)
+    if (ch.shared === true) return 'externallyShared'
+    const guests = (await this.client.getChannelStats(channel)).guest_count
+    if (typeof guests !== 'number') throw new Error('mattermost: the server reports no guest count for the channel')
+    return guests > 0 ? 'guestMember' : null
+  }
+
+  /** A guest account, or one another server's shared channel brought; rejects for a person the server does not know. */
+  async outsidePersonReason(user: string): Promise<PlaceExternalReason | null> {
+    const u = await this.getUserCached(user)
+    if (!u) throw new Error(`mattermost: user ${user} not found`)
+    if (u.remote_id) return 'externalMember'
+    return (u.roles ?? '').split(/\s+/).includes('system_guest') ? 'guestMember' : null
+  }
+
   async isFullMember(user: string): Promise<boolean> {
     try {
       const u = await this.getUserCached(user)

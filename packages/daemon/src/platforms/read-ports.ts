@@ -203,6 +203,8 @@ export interface PlatformReadPorts {
   readonly workspaceMembers?: boolean
   /** `getChannelInfo` says whether a conversation is shared with another organization now (`externalReason`). */
   readonly sharedConversations?: boolean
+  /** `outsideMemberReason` / `outsidePersonReason` say whether a conversation, or one person, is a guest's or an outsider's now, whenever they joined. */
+  readonly outsideMembers?: boolean
   /** `createCanvas` / `readCanvas` / `updateCanvas`: a platform-hosted rich-text page. */
   readonly canvas?: boolean
   /** `listBookmarks` / `addBookmark` / `removeBookmark`: the platform pins links in a channel. */
@@ -252,6 +254,7 @@ const READ_PORTS = new Map<string, PlatformReadPorts>([
       channelPrivacy: true,
       workspaceMembers: true,
       sharedConversations: true,
+      outsideMembers: true,
       scheduledMessages: true,
       canvas: true,
       bookmarks: true,
@@ -349,7 +352,8 @@ const READ_PORTS = new Map<string, PlatformReadPorts>([
       authoritativeMembers: true,
       channelPrivacy: true,
       workspaceMembers: true,
-      sharedConversations: true
+      sharedConversations: true,
+      outsideMembers: true
     }
   ],
   // History is served from the daemon's own records of the mail; a conversation's members are its current participants (email-integration.md §5.6).
@@ -382,6 +386,7 @@ const READ_PORTS = new Map<string, PlatformReadPorts>([
       channelPrivacy: true,
       workspaceMembers: true,
       sharedConversations: true,
+      outsideMembers: true,
       attachmentReadTool: MATTERMOST_ATTACHMENT_TOOL
     }
   ]
@@ -431,6 +436,11 @@ export function tellsWorkspaceMembers(platform: string): boolean {
 /** Does `platform`'s channel lookup report a share with another organization? Undeclared ⇒ no, so its places count as internal. */
 export function reportsSharedConversations(platform: string): boolean {
   return READ_PORTS.get(platform)?.sharedConversations === true
+}
+
+/** Does `platform` say whether a conversation holds a guest or an outsider now, whenever they joined? Undeclared ⇒ it cannot, so no audience there is confirmed for the Handbook. */
+export function reportsOutsideMembers(platform: string): boolean {
+  return READ_PORTS.get(platform)?.outsideMembers === true
 }
 
 /** Can `platform` confirm a public channel holds only the organization's members: it reports privacy, shares with another organization and guests? */

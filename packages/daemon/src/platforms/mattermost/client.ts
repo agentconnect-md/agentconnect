@@ -115,6 +115,12 @@ export interface MattermostChannel {
   shared?: boolean
 }
 
+export interface MattermostChannelStats {
+  channel_id?: string
+  member_count?: number
+  guest_count?: number
+}
+
 export interface MattermostChannelMember {
   channel_id: string
   user_id: string
@@ -664,6 +670,11 @@ export class MattermostClient {
       'GET',
       `/api/v4/channels/${encodeURIComponent(channelId)}/members?page=${page}&per_page=${perPage}`
     )
+  }
+
+  /** One channel's counts; the server sends `guest_count` though its published schema omits it. */
+  getChannelStats(channelId: string): Promise<MattermostChannelStats> {
+    return this.request<MattermostChannelStats>('GET', `/api/v4/channels/${encodeURIComponent(channelId)}/stats`)
   }
 
   getChannelMember(channelId: string, userId: string): Promise<MattermostChannelMember> {
