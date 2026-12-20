@@ -1623,6 +1623,14 @@ today's path too. The pass's `confirm` and `contradict`, the outcome note, and t
 `suggestKnowledge` were not exercised, and Claude was not measured. This is not the evidence the
 first paragraph of this section asks for.
 
+The coordinator of an Auto conversation (§5.1) was measured before and after it got the Handbook,
+on Codex, three trials in Slack and three in webchat, against a stand-in Control Plane with the
+seeded pages. Facts a person asked to record reached the Handbook in 24 of 29 cases before and in
+30 of 30 after. Before, the misses went to the agent's own memory, and three replies called that
+company-wide; after, none did. Questions the Handbook answers took a task in 12 of 12 cases before
+and in none after. `evals/README.md` has the table and its limits. Routing of ordinary messages is
+measured in [auto-session-mode.md](auto-session-mode.md) §12. Claude was not measured.
+
 Still missing: a Dream baseline on a second runtime, the pass against a real Control Plane and a
 filled pool, a retrieval set that stresses ranking, and the usage baseline of the paragraph
 above, for which no query was run.

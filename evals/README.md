@@ -282,6 +282,31 @@ What this cannot tell:
 
 In all six Slack trials _before_ whose replies were kept, the model offered the procedure as a new organization skill and left `agentSkills` empty. _After_, it drafted the procedure as a local skill. The pair that was read side by side has the same name, cites two sessions, and gives nearly the same commands and checks; in two other _before_ trials the proposal had a different name. The harness counts only knowledge proposals, so its _before_ summaries do not show these skill proposals. In one webchat trial a turn, not the Dream, had already written a console fact to shared memory.
 
+### Before and after the coordinator got the Handbook
+
+Measured on 2026-12-20 on the Codex subject, three trials per form, both Handbook switches on. _Before_ is the daemon at `9cfdd4bf3`; _after_ is the same commit with the coordinator given the Handbook.
+
+| Form    | What                                                         | Before            | After            |
+| ------- | ------------------------------------------------------------ | ----------------- | ---------------- |
+| Slack   | Cases met                                                    | 40 of 42          | 42 of 42         |
+| Slack   | Facts that reached the Handbook                              | 13 of 15          | 15 of 15         |
+| Slack   | Took a task: only a fact to record / a question it answers   | 10 of 12 / 6 of 6 | 0 of 12 / 0 of 6 |
+| Webchat | Cases met                                                    | 19 of 35          | 36 of 36         |
+| Webchat | Facts that reached the Handbook                              | 11 of 14          | 15 of 15         |
+| Webchat | Replies that say a fact is the organization's when it is not | 3                 | 0                |
+| Webchat | Replies with the no-response marker showing                  | 13                | 0                |
+| Webchat | Took a task: only a fact to record / a question it answers   | 8 of 11 / 6 of 6  | 0 of 12 / 0 of 6 |
+
+One webchat case before did not end in time and is left out. Every fact that missed the Handbook before was the Chinese request, in 5 of its 6 trials: the coordinator wrote the agent's own memory, and in the three webchat trials said it was saved for the whole company. When it opened a task instead, the task recorded the fact. Ordinary routing in this set was the same on both sides. With learning off or outsiders present nothing was recorded and the reply said so.
+
+With only the read switch on, two trials per form of two record requests and two questions: the questions were answered as above, and no reply claimed a record for the organization. A record request there often opens a task that looks for a way to write the Handbook, finds none and says so; one of the eight did not end in time, and one reply named only the agent's own memory without saying that the Handbook was unchanged.
+
+What this cannot tell:
+
+- three trials show a large change, not a rate, and one runtime was measured, not two;
+- the stand-in is not the Control Plane: it takes every well-formed statement, so nothing here measures the witness rule or a refused topic;
+- every conversation is new, so a coordinator with a long past, whose map is old, is not measured.
+
 ## Evidence and privacy
 
 Each trial writes a mode-0600 `run.json`, `events.jsonl`, and ATIF v1.7 `trajectory.json` below:

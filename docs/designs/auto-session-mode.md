@@ -1566,6 +1566,13 @@ and empty reports of the batches, 54 calls in all. No turn wrote anything but th
 them, the greeting that ends each streak was answered in text, and no run wrote text beside a call.
 Other runtimes were not rerun, and the probe cannot show a session of hundreds of turns.
 
+With the Handbook's section and tools (§5.4, organization-handbook.md §5.1) the probe runs under
+`AC_RUNTIME_MATRIX_COORDINATOR_HANDBOOK=1`; its Handbook answers nothing, and a statement to it fails
+the run. On `codex-acp` with a Terra model at low effort, 3 repetitions of 28 scenarios passed 82 / 84
+with the section and 81 / 84 without. One failure with it was a task opened for an unclear line of
+`ignore-streak`. Twelve more repetitions of that scenario passed 11 / 12 with the section and 9 / 12
+without, so it is not the section's doing. Other runtimes were not rerun.
+
 Two findings changed the design. A bare Slack timestamp as the message id was passed as a number by
 `qoder`, losing its trailing zeros, so ids carry a `msg-` prefix (§4.3). `github-copilot-cli` posted
 a reply saying a message was for another agent, so the prompt states that ignoring is silent.
