@@ -15,7 +15,7 @@ export type OrganizationSuggestionState = z.infer<typeof OrganizationSuggestionS
 export const OrganizationSuggestionSource = z.enum(['dream', 'agent'])
 export type OrganizationSuggestionSource = z.infer<typeof OrganizationSuggestionSource>
 
-/** Both sides index a knowledge suggestion an agent writes in a turn (§16.1): `source: 'agent'` is sent only when the peer advertises it. */
+/** A knowledge suggestion an agent writes in a turn (§16.1). This release's Control Plane no longer advertises it (organization-handbook.md §8); it and the suggestion frames stay for older peers. */
 export const KNOWLEDGE_SUGGEST_FEATURE = 'knowledge-suggest-v1'
 
 /** Pending suggestion JSON is pulled in bounded chunks so even the largest
