@@ -15,7 +15,11 @@ import {
   type HandbookObserveResult
 } from '../../packages/protocol/src/index.js'
 import { Daemon } from '../../packages/daemon/src/daemon.js'
-import { EvaluationEventCollector, type VirtualChannelInfo } from '../../packages/daemon/src/evaluation/index.js'
+import {
+  EvaluationEventCollector,
+  type DaemonEvaluationEnvironment,
+  type VirtualChannelInfo
+} from '../../packages/daemon/src/evaluation/index.js'
 import { messageReference } from '../../packages/daemon/src/messages/provenance.js'
 import { isCoordinatorCoordinate } from '../../packages/daemon/src/session/append-coordinate.js'
 import { prepareGameSubject, preflightRealSubject, type GameSubjectSpec } from '../games/subject.js'
@@ -46,6 +50,25 @@ class CoordinatorWorld extends ArenaWorld {
     private readonly shared: ReadonlySet<string>
   ) {
     super(topology)
+  }
+
+  /** Each case's agent is alone in its organization's reach, so one that passes a fact on to every agent cannot disturb another case. */
+  override buildEnvironment(options: Parameters<ArenaWorld['buildEnvironment']>[0] = {}): DaemonEvaluationEnvironment {
+    const environment = super.buildEnvironment(options)
+    const alone = { callPolicy: 'selected' as const, outboundPolicy: 'selected' as const }
+    const routes = environment.collaborationRoutes
+    return {
+      ...environment,
+      listAgents: async () => ({ platform: 'slack', agents: [] }),
+      collaborationRoutes: {
+        ...routes,
+        channels: routes.channels.map((channel) => ({
+          ...channel,
+          agents: channel.agents.map((agent) => ({ ...agent, ...alone }))
+        })),
+        agents: (routes.agents ?? []).map((agent) => ({ ...agent, ...alone }))
+      }
+    }
   }
 
   override channelInfo(channel: string): VirtualChannelInfo | undefined {
