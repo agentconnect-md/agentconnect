@@ -14183,10 +14183,7 @@ export class Daemon {
 
   /** A place's audience for Handbook reads; a session with no conversation (a code host's, a hook's, a schedule's) is unknown, since its output may be public. */
   private async handbookAudienceAt(place: MemoryPlace): Promise<HandbookAudience> {
-    const conversation =
-      this.placePlatforms().includes(place.platform) &&
-      (place.platform === 'webchat' || !isMintedChannel(place.channel))
-    if (!conversation) return 'unknown'
+    if (!this.placePlatforms().includes(place.platform) || isMintedChannel(place.channel)) return 'unknown'
     return handbookAudienceOf(await this.memoryLayers.audienceOf(place).catch(() => undefined))
   }
 

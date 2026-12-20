@@ -359,6 +359,10 @@ describe('with the switch on and a Control Plane that serves the Handbook', () =
     ['a generic webhook', { platform: 'hook', source: 'hook', channel: 'h3', thread: 'd1', headless: true }],
     ['a schedule with no conversation', fire],
     ['another agent with no conversation', { source: 'agent', channel: 'a2a:bot-b', thread: 'x1' }],
+    [
+      "another agent's session started from the console",
+      { platform: 'webchat', source: 'agent', channel: 'a2a:bot-b', thread: 'x2' }
+    ],
     ['a Dream', { platform: 'dream', source: 'agent', channel: 'dream', thread: 'dr1', headless: true }]
   ])('states unknown for %s, whatever the memory layers answer', async (_kind, over) => {
     const { daemon, calls, standing, find } = await boot(scaffold({ handbook: true }), every)
