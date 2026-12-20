@@ -11,7 +11,7 @@ import { useOrgs } from '@/lib/org-context'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { Toggle } from '@/components/ui'
 
-/** One row: the switch's name, one sentence on what turning it on does, and the switch or its state. Not drawn until the state is known. */
+/** The switch, or its state, beside its name in the Topics page's head; not drawn until the state is known. */
 export function HandbookLearning() {
   const t = useTranslations('Knowledge.handbook.learning')
   const { activeOrg, myRole } = useOrgs()
@@ -36,23 +36,16 @@ export function HandbookLearning() {
   }
 
   return (
-    <div className="card mt-3" data-handbook-learning>
-      <div className="flex items-start justify-between gap-4 px-4 py-3">
-        <div className="min-w-0">
-          <div className="font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">{t('title')}</div>
-          <div className="mt-[2px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
-            {t('description')}
-          </div>
-        </div>
+    <div className="flex min-w-0 flex-col gap-1 desktop:items-end" data-handbook-learning>
+      <div className="flex items-center gap-2 max-desktop:justify-between">
+        <span className="font-sans text-[13px] font-medium leading-normal text-(--text-secondary)">{t('title')}</span>
         {myRole === 'owner' ? (
-          <span className="mt-[2px] flex-none">
-            <Toggle
-              checked={on}
-              disabled={busy}
-              ariaLabel={t('title')}
-              onChange={(next) => (next ? setConfirming(true) : void save(false))}
-            />
-          </span>
+          <Toggle
+            checked={on}
+            disabled={busy}
+            ariaLabel={t('title')}
+            onChange={(next) => (next ? setConfirming(true) : void save(false))}
+          />
         ) : (
           <span
             data-learning-state
@@ -67,10 +60,7 @@ export function HandbookLearning() {
         )}
       </div>
       {error && !confirming && (
-        <div
-          role="alert"
-          className="border-t border-(--border-subtle) px-4 py-2 font-sans text-[12px] font-normal leading-normal text-(--status-error)"
-        >
+        <div role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--status-error)">
           {error}
         </div>
       )}

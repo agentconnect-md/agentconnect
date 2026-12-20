@@ -92,7 +92,8 @@ function ChangeRow({
   const actor = useActorLine()
   return (
     <div data-handbook-change={change.id} className="border-b border-(--border-subtle) px-4 py-[10px] last:border-b-0">
-      <div className="flex items-start gap-3">
+      {/* Undo stands beside the change on a phone and under it in a desktop's narrow rail. */}
+      <div className="flex items-start gap-3 desktop:flex-col desktop:gap-2">
         <div className={change.undone ? 'min-w-0 flex-1 opacity-60' : 'min-w-0 flex-1'}>
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-[2px] font-sans text-[13px] leading-normal">
             <span className="font-semibold text-(--text-primary)">{t(`kinds.${change.kind}`)}</span>
@@ -185,7 +186,7 @@ export function HandbookChanges({ topicId, stamp }: { topicId?: string; stamp?: 
   }
 
   return (
-    <div className={topicId ? 'card overflow-hidden' : 'card mt-3 overflow-hidden'} data-handbook-changes>
+    <div className="card overflow-hidden" data-handbook-changes>
       <div className="cardhead">
         <span className="cardtitle">{t('title')}</span>
       </div>

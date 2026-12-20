@@ -18,6 +18,7 @@ import {
   getOrganizationRecord,
   listOrganizationKnowledge,
   type HandbookFactDto,
+  type HandbookTopicDto,
   type KnowledgeKind,
   type OrganizationRecordDto
 } from '@/lib/api'
@@ -69,6 +70,16 @@ export function useRecordSummary(): (kind: RecordKind, content: string) => strin
     }
     return t('people', { count: p.entries.length })
   }
+}
+
+/** "2 topics · 5 facts", for the topics that are in use. */
+export function useTopicsSummary(): (topics: readonly HandbookTopicDto[]) => string {
+  const t = useTranslations('Knowledge.handbook.topics')
+  return (topics) =>
+    [
+      t('count', { count: topics.length }),
+      t('facts', { count: topics.reduce((sum, topic) => sum + topic.factCount, 0) })
+    ].join(' · ')
 }
 
 /** "Researched 17 Oct by Atlas", "Research running since 14:05", or "Not researched yet". */
@@ -249,6 +260,18 @@ export function topicDocument(facts: readonly HandbookFactDto[]): TopicDocument 
     })
   }
   return { sections, sources: notes.sources() }
+}
+
+/** The places several topic pages rest on, each once, the most cited first. */
+export function topicSources(topics: readonly Pick<HandbookTopicDto, 'sources'>[]): AboutSource[] {
+  const cited = new Map<string, { source: FactSource; lines: number }>()
+  for (const { source: raw, facts } of topics.flatMap((topic) => topic.sources)) {
+    const source = factSourceOf(raw)
+    const seen = cited.get(sourceKey(source))
+    if (seen) seen.lines += facts
+    else cited.set(sourceKey(source), { source, lines: facts })
+  }
+  return [...cited.values()].sort((a, b) => b.lines - a.lines).map((entry, at) => ({ ...entry, note: at + 1 }))
 }
 
 const CHANNEL_SOURCE = /^#[^\s,#][^,]*$/
@@ -452,8 +475,8 @@ export function AboutView({ doc, focus }: { doc: AboutDocument; focus: SourceFoc
 type SourceGroup = 'channel' | 'repository' | 'web' | 'knowledge' | 'self'
 const SOURCE_GROUPS: SourceGroup[] = ['channel', 'repository', 'web', 'knowledge', 'self']
 
-/** The sources rail beside About or a topic page: each group with its count, each source with its footnote and how many lines cite it. */
-export function AboutSourcesRail({ doc, focus }: { doc: Pick<AboutDocument, 'sources'>; focus: SourceFocus }) {
+/** The sources rail: each group with its count, each source with how many lines cite it, and its footnote where the document beside it has them (`focus`). */
+export function AboutSourcesRail({ doc, focus }: { doc: Pick<AboutDocument, 'sources'>; focus?: SourceFocus }) {
   const t = useTranslations('Knowledge.handbook')
   const { activeOrg, orgPath } = useOrgs()
   const record = useSWR(consoleKeys.organizationRecord(activeOrg?.id), () => getOrganizationRecord())
@@ -493,21 +516,27 @@ export function AboutSourcesRail({ doc, focus }: { doc: Pick<AboutDocument, 'sou
               {sources.map(({ note, source, lines }) => (
                 <div
                   key={note}
-                  id={`about-source-${note}`}
-                  tabIndex={0}
+                  {...(focus
+                    ? {
+                        id: `about-source-${note}`,
+                        tabIndex: 0,
+                        onMouseEnter: () => focus.onActive(note),
+                        onMouseLeave: () => focus.onActive(null),
+                        onFocus: () => focus.onActive(note),
+                        onBlur: () => focus.onActive(null)
+                      }
+                    : {})}
                   className={
-                    focus.active === note
+                    focus?.active === note
                       ? '-mx-2 flex items-center gap-2 rounded-sm bg-(--surface-active) px-2 py-[5px] outline-none'
                       : '-mx-2 flex items-center gap-2 rounded-sm px-2 py-[5px] outline-none focus-visible:bg-(--surface-hover)'
                   }
-                  onMouseEnter={() => focus.onActive(note)}
-                  onMouseLeave={() => focus.onActive(null)}
-                  onFocus={() => focus.onActive(note)}
-                  onBlur={() => focus.onActive(null)}
                 >
-                  <span className="w-4 flex-none text-right font-mono text-[10.5px] font-semibold leading-normal text-(--text-tertiary)">
-                    {note}
-                  </span>
+                  {focus && (
+                    <span className="w-4 flex-none text-right font-mono text-[10.5px] font-semibold leading-normal text-(--text-tertiary)">
+                      {note}
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-normal leading-normal text-(--text-primary)">
                     <SourceLabel
                       source={source}
