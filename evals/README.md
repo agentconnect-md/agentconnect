@@ -256,8 +256,9 @@ What this cannot tell:
 - three trials per cell show a large change, not a rate, and one runtime was measured, not two;
 - the stand-in is not the Control Plane: its pool is empty and it accepts every valid observation, so nothing here measures what becomes a fact;
 - the webchat form mines one session, the code host's, so it checks that the Dream still runs and stays quiet there, not what it extracts;
-- no turn was asked to use `suggestKnowledge`, so a turn's own statement is not measured;
-- with skill mining on, two trials per side in each form (Slack with the switches off, webchat with them on) drafted no skill on either side, so the corpus does not show whether an agent-local draft changed. The unit tests cover that path.
+- no turn was asked to use `suggestKnowledge`, so a turn's own statement is not measured.
+
+**With skill mining on, one result changed.** In the Slack form with the switches off, the same procedure is run in two channels. _Before_, Dream drafted no skill in 6 of 6 trials; _after_, it drafted the agent-local skill `build-docs-bundle` in 6 of 6, with the same six facts in memory. The trial records do not keep the model's raw reply, so they do not show where the procedure went before: whether the model left it out, or offered it as an organization skill that a check dropped. In the webchat form with the switches on, neither side drafted one, in two trials each. In one of those webchat trials a turn, not the Dream, had already written a console fact to shared memory.
 
 ## Evidence and privacy
 
