@@ -33,6 +33,7 @@ the picture it draws.
 - [daemon-cp-ws-protocol.md](designs/daemon-cp-ws-protocol.md) — The daemon ↔ CP WebSocket wire specification.
 - [api-versioning.md](designs/api-versioning.md) — The REST `/api/v1` versioning policy.
 - [high-availability.md](designs/high-availability.md) — The availability contract and proposed active-active CP replication for uninterrupted business traffic during CP-only upgrades.
+- [specs/](designs/specs/README.md) — TLA+ models of the concurrent protocols (duty lease, review publication lease, code-host status projection, sandbox launch fence), checked in CI.
 
 ### Chat platforms and ingress
 

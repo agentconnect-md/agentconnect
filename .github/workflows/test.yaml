@@ -42,6 +42,7 @@ jobs:
       microsandbox: ${{ steps.filter.outputs.microsandbox }}
       computer: ${{ steps.filter.outputs.computer }}
       computerImage: ${{ steps.filter.outputs.computerImage }}
+      specs: ${{ steps.filter.outputs.specs }}
     steps:
       # The files API instead of a checkout; release events run every leg.
       - name: Which suites can this diff reach?
@@ -50,7 +51,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          everything() { printf 'code=true\nwindows=true\nmicrosandbox=true\ncomputer=true\ncomputerImage=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
+          everything() { printf 'code=true\nwindows=true\nmicrosandbox=true\ncomputer=true\ncomputerImage=true\nspecs=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
           [ "${{ github.event_name }}" = 'pull_request' ] || everything
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename') || exit 1
           [ -n "$files" ] || { echo 'PR file list is empty' >&2; exit 1; }
@@ -66,6 +67,8 @@ jobs:
             echo "computer=$(any '^(packages/(computer|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.nvmrc$|tsconfig\.base\.json$|scripts/vitest-github-reporters\.ts$|\.github/workflows/test\.yaml$)')"
             # The image bundles protocol, connection and meeting from source and installs from the root manifests.
             echo "computerImage=$(any '^(packages/(computer|protocol|connection|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.pnpmfile\.mjs$|patches/|scripts/|\.dockerignore$|docker-bake\.hcl$|tsconfig\.base\.json$|\.github/workflows/test\.yaml$)')"
+            # The model checker reads the specifications alone, so nothing else can change its answer.
+            echo "specs=$(any '^(docs/designs/specs/|scripts/check-specs\.mjs$|\.github/workflows/test\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   # The static gate: lint, format, typecheck and the workspace build, in one job because they wanted
@@ -759,6 +762,32 @@ jobs:
           COMPUTER_IMAGE: agentconnect-computer:ci
         run: pnpm --filter @agentconnect.md/computer test:image
 
+  # Model-checks the TLA+ specifications on the runner image's own JDK; each configuration declares its result.
+  specs:
+    name: Protocol specs (TLA+)
+    needs: scope
+    if: ${{ needs.scope.outputs.specs == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Download the TLA+ tools
+        env:
+          TLA_VERSION: v1.8.0
+          TLA_SHA256: b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tla2tools.jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          echo "$TLA_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum --check
+          echo "TLA2TOOLS_JAR=$RUNNER_TEMP/tla2tools.jar" >> "$GITHUB_ENV"
+      - name: Check every specification
+        run: node scripts/check-specs.mjs
+
   # The ruleset's only CI check must need every job; `always()` keeps failed needs from skipping it.
   ci-ok:
     name: CI OK
@@ -775,7 +804,8 @@ jobs:
         integration,
         computer-xvfb,
         computer-licenses,
-        computer-image
+        computer-image,
+        specs
       ]
     if: ${{ always() }}
     runs-on: ubuntu-latest
