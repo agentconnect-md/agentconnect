@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG RUNTIME_SANDBOX_BASE=ghcr.io/agentconnect-md/runtime-sandbox:base-20261121-055758@sha256:59e7ce798cd7a2fb97ee1b451561b36b6bf5f892029c296f384cd05583f561a6
-ARG RUNTIME_SANDBOX_FULL_BASE=ghcr.io/agentconnect-md/runtime-sandbox-full:base-20261121-055758@sha256:6995a86217fe14745214f233ef496e0f4b3e52bf22db078bed75ae9986a33bc6
+ARG RUNTIME_SANDBOX_BASE=ghcr.io/agentconnect-md/runtime-sandbox:base-20261219-095319@sha256:238efd4294f9f51b33f021dae0d5d5414e868e5e73c8a56c146669db6b0d1a83
+ARG RUNTIME_SANDBOX_FULL_BASE=ghcr.io/agentconnect-md/runtime-sandbox-full:base-20261219-095319@sha256:f999908c1d124dffc587901c78d9dff068d8caafc44b5c67616dff16e5805106
 
 ARG AGENT_BROWSER_VERSION=0.45.1
 ARG CLAUDE_ACP_VERSION=0.118.1
@@ -13,7 +13,7 @@ ARG OPENCODE_VERSION=2.2.7
 
 # ───────────────────────────── shim builder ─────────────────────────────────
 # The shim build inlines its dependencies so runtime images need no daemon node_modules.
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS shim-builder
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS shim-builder
 WORKDIR /build
 ENV PNPM_HOME=/pnpm \
   PATH=/pnpm:$PATH
@@ -61,7 +61,7 @@ FROM scratch AS runtime-payload-digest-export
 COPY --from=runtime-payload-digest /payload-digest /
 
 # Both runtime images share the pinned CLI and its system extension, independent of each session's empty Azure state.
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS azure-cli
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS azure-cli
 ARG AZURE_CLI_VERSION=2.92.0
 ARG AZURE_CLI_SHA256_AMD64=ad0285eaf900cd5e91218e9ad6ac28ce2749d3f8d3fe17f397d7fbf4ca5a5457
 ARG AZURE_CLI_SHA256_ARM64=670627cb5338b95dd77d3bfc8f548b11fe125a723ebff647e245a27e241ddcb9
@@ -89,7 +89,7 @@ RUN set -eu; \
   rm -rf /var/lib/apt/lists/* /tmp/azure-cli.deb "/tmp/${wheel}"
 
 # Antigravity is the first, independently cached application layer in the full image.
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS antigravity
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS antigravity
 ARG ANTIGRAVITY_CLI_RELEASE=1.5.17-4823843970351104
 ARG ANTIGRAVITY_SHA512_AMD64=71a967aa16e0ab5d87196bcd6772130bdab55b2fd768cd24d21b1da401ff9f60280b976cad3dc14a2d646233b0eaf8caf87c490eed73044d54550cbb3d8d67d2
 ARG TARGETARCH
@@ -124,7 +124,7 @@ RUN curl --retry 5 -fsSL -o /tmp/muse-acp.tar.gz \
   && cp LICENSE NOTICE /out/licenses/muse-acp/
 
 # Other native harness downloads are independent of Antigravity and agent-browser.
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS full-native-runtimes
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS full-native-runtimes
 ARG OMP_VERSION=18.18.6
 ARG OMP_SHA256_AMD64=a8059b95de5eaba0b3fb6f7182842d661feae29cb2931cdbeba2986db4751ecb
 ARG DEVIN_VERSION=3000.14.30821

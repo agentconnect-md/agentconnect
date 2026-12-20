@@ -552,6 +552,14 @@ meetingService:
     s3CredentialsKey: MEETING_S3_CREDENTIALS
     # A static transcription key (§7.2); empty leaves MEETING_OPENAI_API_KEY_FILE unset.
     openaiApiKeyKey: ''
+  # Transcription through the deployment's key server and AI gateway, so it is billed (§7.2); empty url ⇒ the static key, or none.
+  keyServer:
+    # Where meeting-api asks for a per-meeting credential, e.g. http://keys.example-ns.svc:8080.
+    url: ''
+    # Audience of meeting-api's projected token there: one per hop, like daemonPool.keyServer.tokenAudience.
+    tokenAudience: ac-key-server
+  # Where transcription calls go (MEETING_OPENAI_BASE_URL); required with keyServer.url, e.g. http://gateway.example-ns.svc:8082/v1.
+  openaiBaseUrl: ''
   # The deployment's existing object store; meeting pods never reach it, they upload through meeting-api.
   s3:
     # https:// S3 API origin; required.
@@ -929,7 +937,7 @@ openConnector:
   # Optional immutable digest pin (sha256:…); wins over `tag` when set.
   digest: ''
   # Upstream release tag — the default pin, moved deliberately by chart releases; empty ⇒ mutable `latest` (manual installs only).
-  tag: 'v1.9.0'
+  tag: 'v1.12.1'
   # Fixed at 1 (single sqlite writer, Recreate strategy) — the template does not read a
   # replicas value.
   port: 3000
