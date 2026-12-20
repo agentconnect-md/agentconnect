@@ -376,6 +376,31 @@ describe('createRelayBrowserServer (browser webchat edge)', () => {
     ws.close()
   })
 
+  it.each([
+    ['the verdict says so', true, true],
+    ['the verdict does not', undefined, undefined],
+    ['the verdict says it is not known', false, undefined]
+  ])('tells the daemon a person signed in only where %s', async (_name, signedInPerson, expected) => {
+    const verified: RcVerifyResult = {
+      ok: true,
+      agentId: AGENT,
+      daemonId: DAEMON,
+      user: 'Ada Lovelace',
+      userId: 'user-1',
+      conversationId: RESUME,
+      ...(signedInPerson === undefined ? {} : { signedInPerson })
+    }
+    const { base, sent } = await start({ verify: async () => verified })
+    const ws = await dial(base, '?token=good&signedInPerson=true')
+    await nextFrame(ws, 'ready')
+    // The browser claims it every time; only the verdict counts.
+    ws.send(JSON.stringify({ text: 'hi', signedInPerson: true, payload: { signedInPerson: true } }))
+    await nextFrame(ws, 'ack')
+    expect(sent[0]?.payload).toMatchObject({ op: 'turn', userId: 'user-1' })
+    expect((sent[0]?.payload as { signedInPerson?: boolean }).signedInPerson).toBe(expected)
+    ws.close()
+  })
+
   it('omits the principal claim entirely when the CP verdict carries none', async () => {
     const { base, sent } = await start({
       verify: async () =>

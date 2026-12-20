@@ -44,6 +44,8 @@ export const AhpAttachmentAuthorization = z.strictObject({
   targetSessionId: z.string().min(1).max(256).optional(),
   // Behind `api-ahp-identities-v1`: the person's linked chat identities (`<platform>:<tenant>:<memberId>`), from the CP verdict.
   userIdentities: z.array(z.string().min(1).max(512)).max(8).optional(),
+  // Behind `api-ahp-signed-in-v1`: the user is a person who signed in interactively, from the CP verdict; absent means unknown.
+  signedInPerson: z.boolean().optional(),
   grant: AhpGrant
 })
 export type AhpAttachmentAuthorization = z.infer<typeof AhpAttachmentAuthorization>

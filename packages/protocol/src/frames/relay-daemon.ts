@@ -249,6 +249,8 @@ export const RelayWebchatOp = z.discriminatedUnion('op', [
       userPicture: z.string().url().max(2_048).optional(),
       // The author's linked chat identities (`<platform>:<tenant>:<memberId>`) from the verified CP verdict, so a continuation can address the author on its own platform.
       userIdentities: z.array(z.string().min(1).max(512)).max(8).optional(),
+      // The author is a person who signed in interactively, from the verified CP verdict and never the browser; absent means unknown.
+      signedInPerson: z.boolean().optional(),
       // New browsers allocate this before sending so a pre-ack reconnect can name
       // the exact turn. Optional for older clients; the daemon allocates a fallback.
       turnId: z.string().uuid().optional(),

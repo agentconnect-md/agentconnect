@@ -328,6 +328,8 @@ export const RcVerifyResult = z.object({
   userPicture: z.string().url().max(2_048).optional(),
   // A session continuation's author on the target session's platform (`<platform>:<tenant>:<memberId>`), from their linked accounts.
   userIdentities: z.array(z.string().min(1).max(512)).max(8).optional(),
+  // webchat-token only: the token's user is a person who signed in interactively; absent means unknown, never "not a person".
+  signedInPerson: z.boolean().optional(),
   agentId: z.string().uuid().optional(),
   conversationId: z.string().uuid().optional(),
   // The conversation's full roster (multi-agent webchat). Singular agentId/daemonId
