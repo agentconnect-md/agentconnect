@@ -159,10 +159,19 @@ export async function indexPageFacts(tx: Tx, pageId: string, now: Date): Promise
   if (!page || !revision || !isHandbookKind(page.kind)) return []
   const takesEvidence = page.kind === 'topic'
   const existing = (await tx.handbookFact.findMany({ where: { pageId } })).map(toIndexed)
+  // The revision this one replaces holds each line's `(web)` and `(inferred)` markers, which the index does not.
+  const replaced =
+    revision.revision > 1
+      ? await tx.organizationKnowledgeRevision.findUnique({
+          where: { knowledgeId_revision: { knowledgeId: pageId, revision: revision.revision - 1 } },
+          select: { content: true }
+        })
+      : null
   const plan = planFactIndex({
     takesEvidence,
     existing,
     lines: parseFactLines(page.kind, revision.content),
+    previous: replaced ? parseFactLines(page.kind, replaced.content) : [],
     writer: writerOfRevision(revision),
     now,
     newId: randomUUID
