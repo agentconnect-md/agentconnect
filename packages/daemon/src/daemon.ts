@@ -119,6 +119,7 @@ import {
   KNOWLEDGE_RECORD_FEATURE,
   KNOWLEDGE_SUGGEST_FEATURE,
   HANDBOOK_FEATURE,
+  HANDBOOK_WRITE_FEATURE,
   organizationSuggestionCanonical,
   type OrganizationSuggestionInfo,
   type OrganizationSuggestionsSyncReq,
@@ -452,7 +453,7 @@ import {
   steeredTranscriptText
 } from './daemon/steering-admission.js'
 import { recallQueryFromBlocks } from './memory/recall.js'
-import { maskableSecrets, maskSecretsDeep } from './session/secret-mask.js'
+import { maskableSecrets, maskSecretsDeep, maskSecretsInText } from './session/secret-mask.js'
 import { readCodeTasks } from './platforms/slack/code-tasks.js'
 import { monotonicTs } from './store/monotonic-ts.js'
 import { StoreRetentionSweeper, resolveStoreRetentionSettings } from './store/retention.js'
@@ -602,8 +603,25 @@ import {
   type AppRow,
   type LiveApp
 } from './mcp/apps/cards.js'
-import { toolsForIntegrations, GITHUB_REVIEW_TOOLS, KNOWLEDGE_TOOLS } from './mcp/tools.js'
+import {
+  toolsForIntegrations,
+  GITHUB_REVIEW_TOOLS,
+  HANDBOOK_FIND_KNOWLEDGE_TOOL,
+  KNOWLEDGE_TOOLS
+} from './mcp/tools.js'
 import { handbookAudienceOf, HandbookStandingSource, type HandbookStanding } from './handbook/reads.js'
+import { HandbookDreamPass, type HandbookPassExtraction, type HandbookPassInput } from './handbook/dream-pass.js'
+import { placeSource } from './handbook/observations.js'
+import {
+  HANDBOOK_STATEMENT_REFUSALS,
+  maskStatement,
+  statementAnswer,
+  statementTurn,
+  type HandbookStatementAnswer,
+  type HandbookStatementInput
+} from './handbook/statement.js'
+import { HandbookWriter, renderOutcomeNote } from './handbook/writer.js'
+import { redactEvaluationValue } from './evaluation/artifacts.js'
 import { codeHostEffectGuidance, codeHostEffectToolsFor } from './codehost/effect-tools.js'
 import {
   askerIdentity,
@@ -1401,6 +1419,7 @@ import {
   messageAudience,
   messageReferenceOf,
   provenanceOf,
+  type MessageAudience,
   type MessageProvenance
 } from './messages/provenance.js'
 import { WitnessVerifier, type PlaceStandingNow, type WitnessVerdict } from './messages/witness-verifier.js'
@@ -1803,9 +1822,29 @@ type DreamExtractionContext = {
   trigger: 'manual' | 'schedule' | 'auto'
   sessionIds: string[]
   inputDir: string
-  stagedStore: MemoryFs
   materializeInputs(): Promise<void>
-}
+} & (
+  | { pass?: undefined; /** The staged store the memory pass's tools write into. */ stagedStore: MemoryFs }
+  // The Handbook pass writes no memory, so it has no staged store.
+  | { pass: 'handbook' }
+)
+
+/** A Dream's two model passes (organization-handbook.md §6.2): each one's session channel, title and transcript lines. */
+const DREAM_PASSES = {
+  memory: {
+    channel: 'memory',
+    title: 'Memory dream',
+    started: 'Memory dream started.',
+    finished: 'Model extraction finished. The dream job is validating and staging the result.'
+  },
+  handbook: {
+    channel: 'handbook',
+    title: 'Handbook pass',
+    started: 'Handbook pass started.',
+    finished: 'Model extraction finished. The daemon is checking what it may send to the Handbook.'
+  }
+} as const
+type DreamPassChannel = (typeof DREAM_PASSES)[keyof typeof DREAM_PASSES]['channel']
 
 /** Identity of a desired Feishu connection: appId + gateway region + ingress mode — a region or mode change on the same appId yields a distinct connection for reuse-matching, mapping-eviction, and the in-flight guard. */
 /** The session-control selectors driven by `/models` `/effort` `/permission` + their tappable cards — single-char codes keep the inline-button `callback_data` (≤64 bytes) compact as `<code>:<optionIndex>`. */
@@ -1843,9 +1882,9 @@ function isLegacyBuiltinRoot(root: { path: string; sourceId: string; sourceKind:
   return root.sourceKind === 'agent' && isBuiltinMcpSkillName(root.path.slice(root.path.lastIndexOf('/') + 1))
 }
 
-/** The store row a memory dream executes under. */
-function dreamExecutionKey(agentId: string, dreamId: string): string {
-  return sessionKey('dream', 'memory', dreamId, agentId)
+/** The store row one of a dream's passes executes under; the memory pass's is the dream's own. */
+function dreamExecutionKey(agentId: string, dreamId: string, channel: DreamPassChannel = 'memory'): string {
+  return sessionKey('dream', channel, dreamId, agentId)
 }
 
 /** A session VM's environment id as `microsandboxPlacement` names it; the capture is the agent id. */
@@ -6172,6 +6211,7 @@ export class Daemon {
         (await this.knowledgeOutsiders(ctx)),
       handbook: {
         audience: (ctx) => this.handbookAudienceFor(ctx),
+        factIds: (ctx) => ctx.platform === 'dream' && ctx.channel === DREAM_PASSES.handbook.channel,
         search: async (req) => {
           const client = this.cpClient
           if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
@@ -6189,6 +6229,10 @@ export class Daemon {
         return client.orgSkills(req)
       },
       suggestKnowledge: (ctx, input) => this.suggestKnowledge(ctx, input),
+      handbookStatement: {
+        on: () => this.handbookWrites(),
+        state: (ctx, input) => this.stateToHandbook(ctx, input)
+      },
       // Agent→agent wake (§2.2). Same-daemon delivery only in P1; the daemon owns the
       // trusted caller identity + policy check + dispatch (a target elsewhere gets
       // reason:'not_local' — cross-daemon relay is P2).
@@ -9456,8 +9500,8 @@ export class Daemon {
   }
 
   /** The dream host's owner: its execution row's key, so its ACP id resolves to that row and nothing else. */
-  private dreamOwnerKey(agentId: string, dreamId: string): HostKey {
-    return sessionHostKey(agentId, dreamExecutionKey(agentId, dreamId))
+  private dreamOwnerKey(agentId: string, dreamId: string, channel: DreamPassChannel = 'memory'): HostKey {
+    return sessionHostKey(agentId, dreamExecutionKey(agentId, dreamId, channel))
   }
 
   /** A one-off dream host's environment goes with it — its VM and runtime home, or its srt shim — rather than waiting for the idle sweep. */
@@ -11357,6 +11401,8 @@ export class Daemon {
       KNOWLEDGE_RECORD_FEATURE,
       // Reads the Handbook (organization-handbook.md §5) only where the operator turned the switch on.
       ...(this.cfg.features.handbook ? [HANDBOOK_FEATURE] : []),
+      // Writes to it (§6) only with the second switch on as well: no write without the reads.
+      ...(this.cfg.features.handbook && this.cfg.features.handbookWrite ? [HANDBOOK_WRITE_FEATURE] : []),
       // organization-knowledge.md §16.1: stages a turn's knowledge suggestion and takes its decision back.
       KNOWLEDGE_SUGGEST_FEATURE,
       MEMORY_PERSON_LAYER_FEATURE,
@@ -13676,6 +13722,7 @@ export class Daemon {
     let tools = toolsForIntegrations(agent.integrations, {
       organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true,
       handbook: this.handbookReads(),
+      handbookWrite: this.handbookWrites(),
       suggestKnowledge: this.cpClient?.supportsServerFeature?.(KNOWLEDGE_SUGGEST_FEATURE) === true,
       decisions:
         !!agent.decisionIds?.length && this.cpClient?.supportsServerFeature?.(DECISION_TOOLS_V1_FEATURE) === true,
@@ -13946,6 +13993,135 @@ export class Daemon {
     return this.cfg.features.handbook && serves(HANDBOOK_FEATURE) && serves(ORGANIZATION_KNOWLEDGE_FEATURE)
   }
 
+  /** Whether this daemon writes to the Handbook: both switches on and a Control Plane that takes the writes (organization-handbook.md §6). */
+  private handbookWrites(): boolean {
+    return (
+      this.cfg.features.handbookWrite &&
+      this.handbookReads() &&
+      this.cpClient?.supportsServerFeature?.(HANDBOOK_WRITE_FEATURE) === true
+    )
+  }
+
+  private handbookWriterInstance?: HandbookWriter
+  /** The Handbook's write frames over the control socket, with the ledger that outlasts an outage. */
+  private get handbookWriter(): HandbookWriter {
+    const client = () => {
+      const connected = this.cpClient
+      if (!connected) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+      return connected
+    }
+    this.handbookWriterInstance ??= new HandbookWriter({
+      wire: {
+        available: () => this.handbookWrites(),
+        observe: (req) => client().handbookObserve(req),
+        pool: (req) => client().handbookPool(req),
+        outcomes: (req) => client().handbookOutcomes(req)
+      },
+      ledger: this.store.handbook,
+      now: () => this.clock.now(),
+      newId: () => randomUUID(),
+      log: this.log
+    })
+    return this.handbookWriterInstance
+  }
+
+  /** A sentence with the agent's secrets and anything shaped like a credential masked out. */
+  private maskHandbookText(agentId: string, text: string): string {
+    const masked = redactEvaluationValue(maskSecretsInText(text, maskableSecrets(this.agents.get(agentId))))
+    return typeof masked === 'string' ? masked : text
+  }
+
+  /** The name a fact's source gives a session's place: its display name, else the id its platform knows it by. */
+  private async handbookPlaceName(agentId: string, sessionId: string): Promise<string | undefined> {
+    const session = await this.store.getSessionByOutwardIdOnly(sessionId, agentId)
+    if (!session) return undefined
+    const names = await this.store.getDisplayNames([session.channel], session.transportScope)
+    return names.get(session.channel) ?? session.channel
+  }
+
+  private handbookDreamPassInstance?: HandbookDreamPass
+  /** A Dream's second pass (§6.2): it reads cited session files and the pool, and what it proposes is checked here before any of it is sent. */
+  private get handbookDreamPass(): HandbookDreamPass {
+    this.handbookDreamPassInstance ??= new HandbookDreamPass({
+      pool: (agentId) => this.handbookWriter.pool(agentId),
+      submit: (agentId, items) => this.handbookWriter.submit(agentId, items),
+      verify: (citation) => this.witnesses.verify(citation),
+      mask: (agentId, text) => this.maskHandbookText(agentId, text),
+      placeName: (agentId, sessionId) => this.handbookPlaceName(agentId, sessionId),
+      extract: (agentId, systemPrompt, prompt, signal, context: HandbookPassExtraction) =>
+        this.runDreamExtraction(agentId, systemPrompt, prompt, signal, { ...context, pass: 'handbook' }),
+      today: () => new Date(this.clock.now()).toISOString().slice(0, 10),
+      log: this.log
+    })
+    return this.handbookDreamPassInstance
+  }
+
+  /** Send the batches an outage left held for the agents this daemon serves; a reconnect and a gained duty call it. */
+  private async flushHandbook(agentIds?: readonly string[]): Promise<void> {
+    if (!this.handbookWrites()) return
+    await this.handbookWriter.flush(
+      (agentIds ?? [...this.agents.keys()]).filter((agentId) => this.servesAgent(agentId))
+    )
+  }
+
+  /** Record a fact a live turn states (§6.3): the turn's place and starter decide here whether anything is sent, and the Control Plane decides the rest. */
+  private async stateToHandbook(ctx: SessionContext, input: HandbookStatementInput): Promise<HandbookStatementAnswer> {
+    const key = this.sessionKeyOf(ctx)
+    const live = this.liveTurn(ctx)
+    const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
+    const conversation = this.placePlatforms().includes(ctx.platform)
+    const headless = live?.msg.source === 'cron' && live.msg.headless === true
+    let audience: MessageAudience | undefined
+    if (live && !headless) {
+      const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), live.msg)
+      // A conversation that cannot be placed counts as one with outsiders.
+      const answer = await this.memoryLayers
+        .audienceOf(place)
+        .catch(() => ({ layer: 'place' as const, external: true }))
+      audience = messageAudience(answer, conversation)
+    }
+    const sessionId = await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now())
+    let verdict: WitnessVerdict | undefined
+    const turn = await statementTurn(
+      {
+        check: isCheckCoordinate(ctx.thread),
+        live: live !== undefined,
+        // Only the message that started the turn is judged: one folded in later proves nothing about who started it.
+        starter: !live
+          ? 'other'
+          : live.msg.source === 'cron'
+            ? 'schedule'
+            : typedByPerson(live.msg)
+              ? 'person'
+              : 'other',
+        nobody: askers.nobody,
+        headless,
+        conversation,
+        ...(audience ? { audience } : {})
+      },
+      sessionId,
+      async () => (verdict = await this.turnStartWitness(ctx))
+    )
+    if ('refusal' in turn) throw new Error(turn.refusal)
+    // Only a witness's place names the line; anything else is the person's own word.
+    const source =
+      (verdict?.supports === 'witness' && placeSource(await this.handbookPlaceName(ctx.agentId, sessionId))) || 'self'
+    const item = {
+      kind: 'observe' as const,
+      key: 's1',
+      ...maskStatement(input, (text) => this.maskHandbookText(ctx.agentId, text)),
+      source,
+      evidence: []
+    }
+    const sent = await this.handbookWriter.state(ctx.agentId, turn, item).catch((err) => {
+      this.log.warn(
+        `handbook: agent "${ctx.agentId}" statement not sent (${err instanceof Error ? err.name : 'unknown'})`
+      )
+      throw new Error(HANDBOOK_STATEMENT_REFUSALS.unavailable)
+    })
+    return statementAnswer(sent.learning, sent.result)
+  }
+
   private readonly handbookStanding = new HandbookStandingSource({
     map: async (req, budgetMs) => {
       const client = this.cpClient
@@ -13996,7 +14172,10 @@ export class Daemon {
 
   /** The audience a session's Handbook reads state (§5.1); undefined where it reads none: the switch off, or a pass that writes memory. */
   private async handbookAudienceFor(ctx: SessionContext): Promise<HandbookAudience | undefined> {
-    if (!this.handbookReads() || ctx.platform === 'dream' || ctx.platform === 'distill') return undefined
+    if (!this.handbookReads() || ctx.platform === 'distill') return undefined
+    // A Dream's memory pass reads none; its Handbook pass cites only members' public messages, so it reads as members do.
+    if (ctx.platform === 'dream')
+      return ctx.channel === DREAM_PASSES.handbook.channel && this.handbookWrites() ? 'members' : undefined
     if (isResearchCoordinate(ctx.thread)) return 'members'
     const key = this.sessionKeyOf(ctx)
     const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
@@ -17385,7 +17564,12 @@ export class Daemon {
     const agent = this.agents.get(agentId)
     if (!agent) throw new Error(`unknown agent ${agentId}`)
     // Admitted once, under the outward id its execution row and milestones carry, before any credential or host exists.
-    const admission = await this.admitNewSession(agentId, dreamExecutionKey(agentId, context.dreamId), 'memory-dream')
+    const pass = DREAM_PASSES[context.pass ?? 'memory']
+    const admission = await this.admitNewSession(
+      agentId,
+      dreamExecutionKey(agentId, context.dreamId, pass.channel),
+      'memory-dream'
+    )
     if (!admission.admitted) {
       // Background maintenance loses nothing by waiting for its next run, so a refusal skips this one (memory-dreaming.md).
       this.log.info(`dream ${context.dreamId} for agent ${agentId} skipped: session admission ${admission.reason}`)
@@ -17406,11 +17590,15 @@ export class Daemon {
       }
       issued = {
         target,
-        grant: await this.modelSessions.issueKey(agent, target, internalSessionKey.dream(context.dreamId))
+        grant: await this.modelSessions.issueKey(
+          agent,
+          target,
+          context.pass ? internalSessionKey.handbookPass(context.dreamId) : internalSessionKey.dream(context.dreamId)
+        )
       }
     }
     let host: AcpHost
-    const dreamHostKey = this.dreamOwnerKey(agent.id, context.dreamId)
+    const dreamHostKey = this.dreamOwnerKey(agent.id, context.dreamId, pass.channel)
     try {
       host = await this.buildDreamHost(agent, context.inputDir, dreamHostKey, issued)
     } catch (error) {
@@ -17543,29 +17731,31 @@ export class Daemon {
     // await and immediately before dispatch so a canceled dream bails instead of
     // launching an uncancellable prompt.
     if (signal.aborted) throw new Error('dream extraction canceled before dispatch')
-    // Give the dream on-demand tools to browse existing org knowledge/skills
-    // (findKnowledge / listKnowledge / listOrgSkills) so it can choose update
-    // over duplicate-create — instead of pre-stuffing that context into the
-    // prompt. Those reads are org-scoped from the trusted agentId in this context.
-    // The token is unregistered in finally so a leaked token cannot outlive the
-    // one-off dream host.
-    // The dream writes its proposal through the SAME memory tools an agent uses,
-    // bound to the dream's staged store rather than the live one (#41). The topic-name
-    // rule its old JSON format enforced rides along on the binding.
-    const mcpToken = this.mcp.register({
+    // The memory pass reads organization knowledge on demand and writes through the agent's memory tools, bound to its staged store (#41); the token is unregistered in finally.
+    const coordinate = {
       agentId,
       platform: 'dream',
       isDm: false,
-      channel: 'memory',
       thread: context.dreamId,
-      deliveryThread: context.dreamId,
-      tools: [...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS],
-      memoryBinding: {
-        source: 'dream',
-        scope: { agentId, root: context.stagedStore },
-        topicPattern: DREAM_TOPIC_RE
-      }
-    })
+      deliveryThread: context.dreamId
+    }
+    // The Handbook pass gets the Handbook's reads and nothing that writes: no memory tool, no memory binding.
+    const mcpToken = context.pass
+      ? this.mcp.register({
+          ...coordinate,
+          channel: DREAM_PASSES.handbook.channel,
+          tools: [HANDBOOK_FIND_KNOWLEDGE_TOOL]
+        })
+      : this.mcp.register({
+          ...coordinate,
+          channel: DREAM_PASSES.memory.channel,
+          tools: [...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS],
+          memoryBinding: {
+            source: 'dream',
+            scope: { agentId, root: context.stagedStore },
+            topicPattern: DREAM_TOPIC_RE
+          }
+        })
     const mcpServers = this.mcpToolServerSpec(mcpToken, this.agents.get(agentId), undefined, owner)
     try {
       const sessionId = trusted
@@ -17582,7 +17772,10 @@ export class Daemon {
       ref.sessionId = sessionId
       // Redundant while the dream owns a dedicated host the gate already excludes, but it keeps one
       // rule: every session the daemon opens for itself is registered, synchronously, right here.
-      this.internalPassSessions.add(internalPassSlot.dream(agentId), pendingTurnKey(owner, sessionId))
+      this.internalPassSessions.add(
+        context.pass ? internalPassSlot.handbookPass(agentId) : internalPassSlot.dream(agentId),
+        pendingTurnKey(owner, sessionId)
+      )
       const modes = host.permissionModeOptions?.(sessionId)?.modes ?? host.permissionModeOptions?.()?.modes ?? []
       const readOnlyMode = this.readOnlyPassMode(agent.runtime, modes)
       await this.applyConfiguredRuntimeSettings(agent, host, sessionId, undefined, readOnlyMode)
@@ -17641,13 +17834,14 @@ export class Daemon {
     // apply, and persisting/pricing that override would be false observability.
     const model =
       modelOptions === null ? agent.runtimeOverrides?.model : selectedModel === 'default' ? undefined : selectedModel
-    const executionKey = dreamExecutionKey(agentId, context.dreamId)
+    const pass = DREAM_PASSES[context.pass ?? 'memory']
+    const executionKey = dreamExecutionKey(agentId, context.dreamId, pass.channel)
     const now = this.clock.now()
     await this.store.upsertSession({
       key: executionKey,
       agentId,
       platform: 'dream',
-      channel: 'memory',
+      channel: pass.channel,
       thread: context.dreamId,
       acpSessionId: sessionId,
       state: 'prompting',
@@ -17657,8 +17851,9 @@ export class Daemon {
       memoryProvider: 'managed'
     })
     await this.store.setObservedTurn(executionKey, agent.runtime, model ?? null)
-    await this.store.setSessionTitle(executionKey, 'Memory dream')
-    const dream = await this.store.getDream(agentId, context.dreamId)
+    await this.store.setSessionTitle(executionKey, pass.title)
+    // The Dream's record names its memory pass's session; the Handbook pass only has its own row.
+    const dream = context.pass ? undefined : await this.store.getDream(agentId, context.dreamId)
     if (dream) {
       await this.store.updateDream({
         ...dream,
@@ -17670,13 +17865,13 @@ export class Daemon {
       })
     }
     await this.store.appendTranscript({
-      channel: 'memory',
+      channel: pass.channel,
       thread: context.dreamId,
       admission: { agentId, sessionKey: executionKey },
       ts: monotonicTs(),
       sender: agentId,
       kind: 'text',
-      text: 'Memory dream started.'
+      text: pass.started
     })
     // Resolved before the start snapshot so the console shows the forced mode, not the agent's default (#2091).
     const modes = host.permissionModeOptions?.(sessionId)?.modes ?? host.permissionModeOptions?.()?.modes ?? []
@@ -17687,7 +17882,7 @@ export class Daemon {
       agentId,
       phase: 'start',
       platform: 'dream',
-      channel: 'memory',
+      channel: pass.channel,
       thread: context.dreamId,
       status: 'running',
       runtime: agent.runtime,
@@ -17717,7 +17912,7 @@ export class Daemon {
         sessionKey: executionKey,
         runtimeCostReported: false,
         builtinSystemToolCallIds: new Set(),
-        transcript: { channel: 'memory', thread: context.dreamId, recorder: new TranscriptRecorder() }
+        transcript: { channel: pass.channel, thread: context.dreamId, recorder: new TranscriptRecorder() }
       }
       this.memoryExtractionQuarantines.delete(key)
       this.memoryExtractionCollectors.set(key, collector)
@@ -17728,11 +17923,11 @@ export class Daemon {
         // re-expose them to the attacker-controlled extraction (task #36 A2).
         const text = trusted ? prompt : `${systemPrompt}\n\n${prompt}`
         await this.store.appendTranscript({
-          channel: 'memory',
+          channel: pass.channel,
           thread: context.dreamId,
           admission: { agentId, sessionKey: executionKey },
           ts: monotonicTs(),
-          sender: 'memory',
+          sender: pass.channel,
           recipient: agentId,
           kind: 'text',
           text
@@ -17805,17 +18000,15 @@ export class Daemon {
       // native cost/context snapshot before the terminal error. The CP upsert is
       // latest-wins, so the success path and this failure-safe path share one
       // idempotent emission point.
-      await this.emitStoredUsageReport(sessionId, agentId, 'dream', 'memory', executionKey)
+      await this.emitStoredUsageReport(sessionId, agentId, 'dream', pass.channel, executionKey)
       await this.store.appendTranscript({
-        channel: 'memory',
+        channel: pass.channel,
         thread: context.dreamId,
         admission: { agentId, sessionKey: executionKey },
         ts: monotonicTs(),
         sender: agentId,
         kind: 'text',
-        text: promptCompleted
-          ? 'Model extraction finished. The dream job is validating and staging the result.'
-          : 'Model extraction stopped before producing a result.'
+        text: promptCompleted ? pass.finished : 'Model extraction stopped before producing a result.'
       })
       await this.store.setSessionState(executionKey, 'idle', this.clock.now())
       await this.sessionMetadataOutbox.emitSessionMetadataSnapshot({
@@ -17824,7 +18017,7 @@ export class Daemon {
         agentId,
         phase: promptCompleted ? 'end' : 'problem',
         platform: 'dream',
-        channel: 'memory',
+        channel: pass.channel,
         thread: context.dreamId,
         status: promptCompleted ? 'completed' : signal.aborted ? 'canceled' : 'failed',
         runtime: agent.runtime,
@@ -18037,6 +18230,19 @@ export class Daemon {
       },
       withMemoryHome: (agentId, work) => this.withMemoryHome(agentId, work),
       onEvent: (event) => this.recordDreamLifecycle(event),
+      // Only where the operator turned both Handbook switches on; without them a Dream is exactly the memory pass.
+      ...(this.cfg?.features.handbook && this.cfg.features.handbookWrite
+        ? {
+            handbook: {
+              outcomes: (agentId: string) => this.handbookOutcomesFor(agentId),
+              pass: async (input: HandbookPassInput) => {
+                if (!this.handbookWrites()) return undefined
+                await this.handbookWriter.flush([input.dream.agentId])
+                return await this.handbookDreamPass.run(input)
+              }
+            }
+          }
+        : {}),
       log: this.log
     })
     this.dreamRunnerInstance = runner
@@ -18044,6 +18250,15 @@ export class Daemon {
     // left in flight, as the constructor used to.
     void runner.initialize().catch((err) => this.log.warn(`dream: startup recovery failed (${formatErr(err)})`))
     return runner
+  }
+
+  /** What became of the agent's earlier observations, as statuses for the next memory pass (§4.3); none when nothing changed or nothing can be read. */
+  private async handbookOutcomesFor(agentId: string): Promise<{ note: string; told(): Promise<void> } | undefined> {
+    if (!this.handbookWrites()) return undefined
+    await this.handbookWriter.pullOutcomes(agentId)
+    const rows = await this.store.handbook.untold(agentId)
+    const note = renderOutcomeNote(rows)
+    return note ? { note, told: () => this.store.handbook.markTold(agentId, rows) } : undefined
   }
 
   /** Whether Dream execution + staged-content operations are allowed on this
@@ -23600,6 +23815,7 @@ export class Daemon {
       drainSessionPurges: () => this.drainSessionPurges(),
       drainCronReports: () => this.cronReportOutbox.drainReports(),
       syncGainedSuggestions: (agentIds) => this.syncOrganizationSuggestions(agentIds),
+      flushGainedHandbook: (agentIds) => this.flushHandbook(agentIds),
       replayGainedSessionMetadata: (agentIds) => this.sessionMetadataOutbox.replayGainedSessionMetadata(agentIds),
       pendingInboxReplayAgents: () => this.pendingInboxReplayAgents,
       // After the registry write, not at the grant: admission is asynchronous and a grant is not held until it settles.
@@ -34448,7 +34664,10 @@ export class Daemon {
     const keys = [
       ...(await this.store.sessionKeysForAgent(agentId)).map((key) => sessionHostKey(agentId, key)),
       // A dream's host starts before its execution row exists, and a dream that fails first never writes one.
-      ...(await this.store.dreamIdsForAgent(agentId)).map((dreamId) => this.dreamOwnerKey(agentId, dreamId)),
+      ...(await this.store.dreamIdsForAgent(agentId)).flatMap((dreamId) => [
+        this.dreamOwnerKey(agentId, dreamId),
+        this.dreamOwnerKey(agentId, dreamId, DREAM_PASSES.handbook.channel)
+      ]),
       ...this.hostKeysForAgent(agentId),
       // An admitted turn may write the row and the directory in either order, so its key alone keeps the leaf.
       ...this.admittedSessionKeys(agentId).map((key) => sessionHostKey(agentId, key)),
@@ -36410,6 +36629,7 @@ export class Daemon {
       readiness: () => this.readiness,
       probeRuntimesAndEmit: () => this.runtimeFacts.probeAndEmit(),
       syncOrganizationSuggestions: () => this.syncOrganizationSuggestions(),
+      flushHandbook: () => this.flushHandbook(),
       memoryConnections: () => this.memoryConnections,
       replayHookTerminalReports: () => this.replayHookTerminalReports(),
       replayChannelSnapshots: () => this.replayChannelSnapshots(),

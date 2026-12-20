@@ -131,7 +131,11 @@ function withRecord(
   record: unknown = NO_RECORD
 ) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-    String(input).includes('/knowledge/organization') ? json(record) : answer(String(input), init)
+    String(input).includes('/knowledge/organization')
+      ? json(record)
+      : /\/handbook\/(changes|learning)/.test(String(input))
+        ? json({ message: 'Route not found' }, 404)
+        : answer(String(input), init)
   )
 }
 
@@ -719,7 +723,12 @@ describe('organization knowledge surface', () => {
       factCount: 6,
       disputedCount: 0,
       staleCount: 0,
-      reads: 4
+      reads: 4,
+      archivedAt: null,
+      pinned: false,
+      pinnedAt: null,
+      waiting: 0,
+      needsPerson: { disputedProtected: 0, waitingOnRetired: 0, full: false }
     }
     const asEntry = { ...KNOWLEDGE, id: 'topic-id', kind: 'topic', title: 'Release train', summary: null }
     const fetchMock = withRecord((url) =>

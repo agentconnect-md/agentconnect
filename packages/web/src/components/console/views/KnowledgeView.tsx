@@ -29,6 +29,8 @@ import {
   type RecordKind
 } from '@/components/console/handbook'
 import { HandbookTopics } from '@/components/console/HandbookTopics'
+import { HandbookLearning } from '@/components/console/HandbookLearning'
+import { HandbookChanges } from '@/components/console/HandbookChanges'
 import { AgentVisibilityCell } from '@/components/console/VisibilityField'
 import { MemoryConnectionsCard } from '@/components/console/MemoryConnectionsCard'
 import { SuggestionRow } from '@/components/console/SuggestionRow'
@@ -39,7 +41,7 @@ import { Button, Icon, Toggle } from '@/components/ui'
 type SuggestionState = 'pending' | 'accepted' | 'rejected'
 const SUGGESTION_STATES: SuggestionState[] = ['pending', 'accepted', 'rejected']
 const GRID = 'grid-cols-1 desktop:grid-cols-[2.2fr_1.1fr_1.3fr_0.6fr_0.9fr] gap-3'
-const HANDBOOK_GRID = 'grid-cols-[auto_minmax(0,1fr)] desktop:grid-cols-[auto_minmax(0,1fr)_1.3fr_0.9fr] gap-3'
+const HANDBOOK_GRID = 'grid-cols-[auto_minmax(0,1fr)] desktop:grid-cols-[auto_minmax(0,1fr)_140px_104px] gap-3'
 const REJECT_ALL_CONCURRENCY = 4
 
 /** Rejects each suggestion through the row's own route, a few at a time; answers the ids still waiting for a decision. */
@@ -227,6 +229,8 @@ function Handbook() {
         </div>
       )}
       <HandbookTopics />
+      <HandbookLearning />
+      <HandbookChanges />
     </section>
   )
 }

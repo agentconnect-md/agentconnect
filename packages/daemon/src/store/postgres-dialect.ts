@@ -438,7 +438,12 @@ export const canonicalColumns = [
   'mentionedAt',
   // transcript message provenance (organization-handbook.md §6.2)
   'messageRef',
-  'authorClass'
+  'authorClass',
+  // handbook_outbox, handbook_cursors, handbook_outcomes (organization-handbook.md §8)
+  'batchId',
+  'feedCursor',
+  'observationId',
+  'factId'
 ] as const
 
 /** Lower-cased column name → the camelCase spelling every row shape expects back. */

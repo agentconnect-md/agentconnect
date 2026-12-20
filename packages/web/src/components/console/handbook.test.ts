@@ -60,8 +60,8 @@ describe('topicDocument', () => {
       ['Rollback', [8, 9]]
     ])
     expect(doc.sections[0]!.lines).toEqual([
-      { line: 3, text: 'Fact 3', note: 1, date: '2026-12-10', disputed: false },
-      { line: 4, text: 'Fact 4', note: 2, date: '2026-11-19', disputed: true }
+      { line: 3, id: 'fact-3', text: 'Fact 3', note: 1, date: '2026-12-10', disputed: false },
+      { line: 4, id: 'fact-4', text: 'Fact 4', note: 2, date: '2026-11-19', disputed: true }
     ])
     expect(doc.sections[1]!.lines.map((line) => line.note)).toEqual([3, 1])
     // The retired line is no part of the page, so it cites nothing.
