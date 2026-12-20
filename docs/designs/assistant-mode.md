@@ -3152,6 +3152,8 @@ summaries when it builds the shared index, so a session sees them as it did when
 there; the Memory page does not show them (Console, below).
 
 **Console, Knowledge page** (_decided_). Two groups on one page, Handbook and Library.
+The organization Handbook has since removed the Library and Suggestions: what was in the Library is
+the Documents group at the end of the Handbook ([organization-handbook.md](organization-handbook.md) §9.1).
 
 - **Handbook** first: a group heading; a status line saying when research finished and which
   agent ran it ("Researched 17 Oct by Atlas", "Research running since 14:05", or "Not researched

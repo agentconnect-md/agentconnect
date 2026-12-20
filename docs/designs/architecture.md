@@ -141,8 +141,8 @@ is bounded and of a few kinds, chiefly these:
   [organization-handbook.md](organization-handbook.md)), and the lines kept in a topic page's
   history of changes and in its retired facts;
 - managed organization skills, each an approved bundle with its revisions, and, until the
-  Handbook's phase 3 removes them, the titles and summaries of pending suggestions, whose bodies
-  stay on the daemon ([organization-knowledge.md](organization-knowledge.md) §3);
+  Handbook's phase 3 drops their table, the titles and summaries of past suggestions, whose bodies
+  were never stored unless accepted ([organization-knowledge.md](organization-knowledge.md) §3);
 - managed agent memory whose home is the Control Plane
   ([memory-system-plan.md](memory-system-plan.md));
 - the Handbook's observations: single sentences an agent derived from a conversation, one line

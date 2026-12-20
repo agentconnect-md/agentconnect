@@ -331,45 +331,42 @@ a finding must show more than that.
   thread's current members, and a non-member under Members is admitted only as a recipient of that
   mail. The started thread's owner is fixed at the send and named to the Control Plane, which
   accepts a named console user only while they are an active member of the bot's organization.
-- **Knowledge published without review** (`organization-knowledge.md` §16): under an agent's
-  `autoPublishKnowledge`, text a model wrote from whatever the agent read reaches its later sessions
-  as knowledge, and every member in the Library, with no person reading it first. Only an owner turns
-  the switch on (both agent routes compare against the stored value in the writing transaction).
-  §16.1's turn rules are enforced by the daemon, so under the switch the daemon's operator is trusted
-  with publication as the agent's editors are. The controls are the mark decided once at a row's
-  first insert, the 50-per-24-hours limit, the off switch, and the rule that a row held for an owner
-  never re-enters the automatic path. A new entry is read by that agent alone until an owner widens
-  it, and an update lands only on an entry whose every revision this agent published without review.
-- **Handbook facts take effect without review** (`organization-handbook.md` §6.3–§6.5, §11): a daemon
-  that advertises `handbook-write-v1` submits one-sentence observations for an agent it serves, and
-  the Control Plane makes one a fact on a topic page, which every agent the page is visible to then
-  reads, with no person reading it first. The rule: a person stated it on their own turn in a
-  members-only public channel, or it has two pieces of evidence from different conversations, at
-  least one a witness (a message a person posted in such a channel). A person's private share counts
-  only as the second piece and never against a fact, and a scheduled run's sentence is no evidence.
-  That a message was a person's and its channel members-only is the daemon's report, so a daemon's
-  operator is trusted with publication for the whole organization, where the switch above trusts
-  them for one agent. What the Control Plane checks itself: the agent is served by the connection;
-  evidence counts for nothing when its own session row is missing for that agent or shows a hook's,
-  a code host's or a Dream's session or one with people from outside; a live turn is judged by the
-  stricter of the daemon's report and that row; conversations come from its own rows; one piece is
-  kept per target and message reference; an agent writes only to a topic it may read and starts one
-  only when it reads every entry; and a waiting sentence no witness stands behind is served to its
-  own agent alone. The controls are the organization's learning switch (owner-only, off for every
+- **Knowledge published without review** (`organization-knowledge.md` §16): closed. The Control Plane
+  accepts no suggestion, with or without a reviewer, and an agent's `autoPublishKnowledge` has no
+  effect (`organization-handbook.md` §8, §10). What was published this way before stays readable by the
+  agents its visibility names and by every member, marked as published without review, until an owner
+  archives it.
+- **Handbook facts take effect without review** (`organization-handbook.md` §6.3–§6.5, §11): a
+  daemon that advertises `handbook-write-v1` submits one-sentence observations for an agent it
+  serves, and the Control Plane makes one a fact on a topic page, which every agent the page is
+  visible to then reads, with no person reading it first. The rule: a person stated it on their own
+  turn in a members-only public channel, or it has two pieces of evidence from different
+  conversations, at least one a witness (a message a person posted in such a channel). A person's
+  private share counts only as the second piece and never against a fact, and a scheduled run's
+  sentence is no evidence. That a message was a person's and its channel members-only is the
+  daemon's report, so a daemon's operator is trusted with publication for the whole organization.
+  What the Control Plane checks itself: the agent is served by the connection; evidence counts for
+  nothing when its own session row is missing for that agent or shows a hook's, a code host's or a
+  Dream's session or one with people from outside; a live turn is judged by the stricter of the
+  daemon's report and that row; conversations come from its own rows; one piece is kept per target
+  and message reference; an agent writes only to a topic it may read and starts one only when it
+  reads every entry; and a waiting sentence no witness stands behind is served to its own agent
+  alone. The controls are the organization's learning switch (owner-only, off for every
   organization that existed before it; while off nothing is taken, promoted or served), 50 facts in
   any 24 hours and 200 waiting observations per agent, expiry after 30 days, a sentence of one line
   and 400 bytes that must read back as exactly one fact line, a person's protection (evidence marks
   a line a person wrote and never removes it, and never adds back one a person retired), and an
   owner's undo, retire and edit, with every change listed under Recent changes. On the daemon a
-  citation is proven from metadata recorded at ingestion and fails closed: an `external` audience is
-  never replaced, and a share lookup that throws or times out supports nothing. The `handbook/*`
+  citation is proven from metadata recorded at ingestion and fails closed: an `external` audience
+  is never replaced, and a share lookup that throws or times out supports nothing. The `handbook/*`
   reads withhold topic pages and the topic map from a conversation with people from outside or of
-  unknown audience, and the map enters a session as encoded, untrusted reference data. A session that
-  is no conversation (a code host's, a hook's, a schedule's) has an unknown audience, so a review on
-  a public repository reads neither, and the document frames `knowledge/search` and `knowledge/list`
-  never return a topic page. Those last two controls are in progress: until they land such a session
-  reads as among members, and the document frames leave topic pages out only when the daemon sends
-  `withOutsiders`. What a fact says is still a model's reading of what a member posted or pasted.
+  unknown audience, and the map enters a session as encoded, untrusted reference data. A session
+  that is no conversation (a code host's, a hook's, a schedule's, one agent's with another on a
+  chat platform) has an unknown audience, so a review on a public repository reads neither. The
+  document frames `knowledge/search` and `knowledge/list` never return a topic page, to a daemon of
+  any version. A daemon that predates the audience rule and has the Handbook on still reports such
+  a session as among members, and nothing on the wire tells it apart. What a fact says is still a
+  model's reading of what a member posted or pasted.
 - **Credentials never enter logs, telemetry, span names, error responses or transcripts**
   (`high-availability.md`, `observability` package). Plaintext keys are shown exactly once when minted.
   The Control Plane's and the relay's request logs and inbound HTTP spans carry the request path,
