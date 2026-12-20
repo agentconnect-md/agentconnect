@@ -2,7 +2,12 @@
 
 > **Status:** Implemented, with the 2026-10-17 revision (agent visibility on every entry and the
 > organization record, §15, decided in [assistant-mode.md](assistant-mode.md) §5.16), §16, and
-> the 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17).
+> the 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17). The organization
+> Handbook ([organization-handbook.md](organization-handbook.md)) is partly built beside this
+> design and supersedes §1–§14 and §16 when its phase 3 completes. Part of that phase is built:
+> **the suggestion queue is closed**, so nothing in §7 or §16 stores, accepts or publishes a
+> suggestion any more, and the console only reads, archives and restores an ordinary entry. Where
+> a section below is kept as the record of the closed path, it says so.
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -31,90 +36,71 @@ This design adds two centrally approved artifact kinds:
 Dream remains a proposal engine. It may stage candidates but can never publish
 organization content or enable a skill itself. An agent may also suggest
 knowledge in a turn, and an owner may let one agent's knowledge suggestions be
-accepted without review (§16); skills are always reviewed.
+accepted without review (§16); skills are always reviewed. The Control Plane no longer takes a
+suggestion of either kind (organization-handbook.md §8, §10).
 
 ## 2. Product contract
 
-The console gains a separate top-level **Knowledge** destination at
-`/[slug]/knowledge`, beside Tools & Skills. Since the 2026-10-17 revision the
-page has two groups (§15.5): **Handbook** first, the organization record's
-three entries under a status line, and **Library** below it, which is the
-Library and Suggestions described here, Suggestions staying a tab inside it. Every row in both groups has a
-visibility cell saying which agents read the entry.
+The console has a separate top-level **Knowledge** destination at
+`/[slug]/knowledge`, beside Tools & Skills. The page is the **Handbook**: the
+organization record's three entries under a status line (§15.5), the topic pages
+and their recent changes (organization-handbook.md §9.1), and **Documents**
+last, which are the ordinary entries this design publishes. Each of the three
+entries and each document has a visibility cell saying which agents read it.
 
-The **Library** lists accepted knowledge, with archived entries on request. A
-row shows title, summary, tags, current revision, the last update and the
-visibility cell, and opens the entry page at `/[slug]/knowledge/[id]`. The
-entry page renders the current immutable Markdown with its provenance — source,
-proposing agent,
-author or reviewer, date — and lists every revision beside it; selecting an
-older revision renders it in place while the entry keeps pointing at the
-current one. Owners publish new entries from the library and publish new
-revisions, archive, and restore from the entry page. Editing always creates a
-new immutable revision. Internal identifiers (digests, Dream and session ids)
-are not shown.
+**Documents** lists the ordinary entries, collapsed, with archived ones behind a
+row of their own; an organization with none sees no group. A row shows title,
+summary, tags, the last update and the visibility cell, and opens the entry page
+at `/[slug]/knowledge/[id]`. The entry page renders the current immutable
+Markdown with its provenance — source, proposing agent, author or reviewer, date
+— and lists every revision beside it; selecting an older revision renders it in
+place while the entry keeps pointing at the current one. Owners archive and
+restore from the entry page and set which agents read it. The console has no way
+to publish a document or a new revision of one; the routes of §12 still take
+both from an owner until the rest of the Handbook's phase 3 lands. An edit
+through them always creates a new immutable revision. Internal identifiers
+(digests, Dream and session ids) are not shown.
 
-**Suggestions** is an owner-only tab that lists Dream candidates by review
-state, with the pending count on the tab. Each row shows its title or skill
-name, the proposing agent, source-session count, creation time, and whether it
-updates an existing artifact. Opening a pending row is the inspection: the body
-— rendered Markdown or the complete file tree — is fetched from the source
-daemon the moment the row opens, never for rows nobody opens, and the two
-decisions sit beside it in the opened row rather than on the list. Acceptance
-carries the token that the fetch mints (§7.3), so `Accept` stays disabled until
-the complete body has rendered; opening a row is not a decision, so a stray
-second click on it only closes the row. Rejecting needs no body: it installs
-nothing, so it is available as soon as the row opens, even while the source
-daemon is offline (§7.4). A reviewed row keeps one
-line of outcome: the accepted revision, with the row linking to its entry, or
-the rejection and its reason. Rejected items remain in history.
-
-The pending count also sits on the Knowledge item of the console's navigation,
-for owners, so the queue is seen without opening the page. **Reject all**, on
-the pending list, rejects after one confirmation every suggestion listed when it
-was opened, each the same record a row's Reject makes, reviewer and time. A
-retry after a partial failure takes only the suggestions that failed, never one
-listed since.
+The console has no list of suggestions, no pending count and no review.
 
 Managed organization skills appear in the existing **Skills library** card on
 Tools & Skills, alongside Git-backed sources. A managed tile is labeled as an
 immutable managed bundle; opening it loads the revision history and shows the
-selected bundle's manifest, sizes, digest, and provenance. Knowledge/Organization
-contains organization knowledge only.
-Pending skill candidates remain reviewable from Knowledge/Suggestions;
-accepted bundles are never enabled automatically. An agent editor must select
+selected bundle's manifest, sizes, digest, and provenance. No
+new one can be made, since a Dream's proposal was the only source; accepted
+bundles are never enabled automatically. An agent editor must select
 each managed skill explicitly.
 
 Authorization is intentionally simple:
 
 - every organization member may read accepted knowledge and managed-skill
   metadata;
-- owners alone may create, edit, accept, reject, archive, or restore an
-  organization artifact, and alone set which agents read an entry (§15.1);
-  the one acceptance with no owner at the moment is a knowledge suggestion of
-  an agent an owner switched to automatic publication (§16);
+- owners alone may create, edit, archive, or restore an organization artifact, and
+  alone set which agents read an entry (§15.1); nobody can accept a suggestion;
 - agents have a read-only knowledge discovery tool, which returns only the
-  entries the calling agent may read, and a tool that suggests an entry or a
-  new revision of one (§16). A suggestion is published only by an owner's
-  acceptance or under §16's switch. The organization record (§15.2) stays
+  entries the calling agent may read, and no tool that
+  suggests an entry. The organization record (§15.2) stays
   apart: its three entries are written directly by the organization's
   assistant-mode agents through their memory tools, under rules the daemon
   enforces, and by nothing else.
 
 ## 3. Core invariants
 
-1. **Pending bodies stay at their source daemon.** PostgreSQL stores the bounded
-   suggestion index and terminal review state, not the unapproved body. If the
-   source daemon is offline, metadata remains visible but content and acceptance
-   report a clear unavailable state. The Control Plane reads a body to show it
-   to an owner or to accept it; under §16 an acceptance has no person behind
-   it, and reads the body the same way.
-2. **Accepted artifacts are central product content.** An artifact is accepted
-   by an owner or, for one agent's knowledge, under the switch of §16.
-   Knowledge Markdown and
+1. **An unreviewed body stays at its source daemon.** PostgreSQL holds the
+   bounded index and terminal state of past suggestions, never an unapproved
+   body, and the Control Plane no longer reads one: every candidate a daemon
+   still syncs gets a terminal decision and is not stored
+   (organization-handbook.md §8).
+2. **Accepted artifacts are central product content.** An artifact was accepted
+   by an owner or, for one agent's knowledge, under the switch of §16, while
+   the Control Plane took suggestions. Knowledge Markdown and
    bounded `.skill` ZIP revisions are stored in PostgreSQL. This is an explicit
    exception to the historical metadata-only rule; message, transcript, and
-   agent-memory bodies remain daemon-local.
+   agent-memory bodies remain daemon-local. The Handbook adds central content
+   that nobody accepted: a topic page's fact lines, written by its witness rule,
+   and the single sentences that wait for it with their evidence, which is
+   session ids and message references and never a message
+   (organization-handbook.md §6.4, §7).
 3. **Revisions are immutable.** A logical artifact points at its current
    revision. An update accepts only against the exact revision shown to Dream or
    the editor; stale updates fail with a conflict.
@@ -124,10 +110,13 @@ Authorization is intentionally simple:
    before searching, syncing, or serving a bundle.
 5. **No automatic prompt injection.** Version one exposes on-demand
    `findKnowledge`; it does not copy the whole library to every daemon or consume
-   the agent's standing context budget. The one exception is the organization
-   record for an assistant-mode agent, which keeps the three index lines it had
-   when the record was in its memory (§15.4); no other entry and no other agent
-   gets standing context from knowledge.
+   the agent's standing context budget. There are two exceptions. The
+   organization record for an assistant-mode agent keeps the three index lines
+   it had when the record was in its memory (§15.4). And on a daemon whose
+   Handbook switch is on, every agent's session starts with a Handbook block:
+   one line each for About and Channels among the organization's members, and
+   the topic map inside 4 KB (organization-handbook.md §5.1, §5.2). No ordinary
+   entry gets standing context.
 6. **No automatic skill activation.** Approval only creates a managed skill.
    Per-agent enablement is a separate human action.
 7. **An entry is read by the agents it is visible to.** `all` or a `selected`
@@ -135,7 +124,8 @@ Authorization is intentionally simple:
    those chosen for it (§17), never widen them. The Control Plane filters every
    agent read by the requesting agent it has proved, and the People entry is
    further withheld in conversations with outsiders by the daemon, which alone
-   knows a conversation's audience (§15.3).
+   knows a conversation's audience (§15.3). Handbook topic pages are withheld
+   there as well (organization-handbook.md §5.1).
 
 ## 4. Structured Dream output
 
@@ -282,6 +272,11 @@ targets, but the parser independently checks the same trusted binding before it
 stages an `update`; offline or invented targets are dropped.
 
 ## 7. Suggestion lifecycle
+
+> **Closed.** The daemon still stages and syncs as §7.1 and §7.2 say, until its half of the
+> Handbook's phase 3. The Control Plane answers each candidate with a terminal decision and stores
+> none, and §7.3 no longer happens (organization-handbook.md §8). The rest of this section is the
+> record of how an accepted revision came to be.
 
 ### 7.1 Local staging
 
@@ -434,7 +429,11 @@ issues `knowledge/search`, or `knowledge/list` for the query-less
 conversation holds people from outside the organization or its audience is not
 yet known (§15.3). The Control Plane answers only with entries the requesting
 agent may read, `selected` ones that list it and `all` ones within its own
-scope (§17), and leaves the People entry out when the flag is set. PostgreSQL search uses the `simple`
+scope (§17), and leaves the People entry out when the flag is set. A Handbook
+topic page is never among them, whatever the flag says (organization-handbook.md
+§5.3). A session that reads the Handbook is offered `findKnowledge` with
+`topic` beside `query` and gets matching fact lines beside these items
+(organization-handbook.md §5.3). PostgreSQL search uses the `simple`
 full-text configuration plus a case-insensitive title/content fallback. Ranking
 favors an exact/prefix title match, then full-text rank, then recency. A GIN
 expression
@@ -545,16 +544,20 @@ GET    /api/v1/orgs/:orgId/managed-skills/:id/revisions
 POST   /api/v1/orgs/:orgId/managed-skills/:id/archive
 ```
 
-The archive endpoints take `{ archived: boolean }`. Suggestion rejection takes
-`{ decision: "reject", reason? }`; acceptance takes
-`{ decision: "accept", snapshotToken }`, where the token comes from the content
-inspection response. The visibility pair takes and returns
+The archive endpoints take `{ archived: boolean }`. The suggestion routes are kept
+until the rest of the Handbook's phase 3: the list returns what is retained,
+rejection takes `{ decision: "reject", reason? }`, and reading a body or
+accepting answers 409. The visibility pair takes and returns
 `{ visibility, readers: string[] }` on the sharing routes' pattern
 (resource-visibility.md §5.8), owner-only, with `readers` intersected with the
 organization's agents; the `organization` route returns the record's status and
 its three entries; the `people` routes are described in §15.5, `mine` for the
 caller's own card and `:key` for owners. `GET /knowledge` and `GET /knowledge/:id`
-carry `visibility`, `readers` and `kind`.
+carry `visibility`, `readers` and `kind`. A Handbook topic page is a row of
+`kind: topic` on these routes: a member who does not read it is not shown it,
+`PATCH` takes the whole page in the topic shape with an optional `description`,
+and `archive` archives the topic. Its own routes are under `/handbook`
+(organization-handbook.md §9.1).
 
 The agent create/update DTO exposes managed-skill IDs and rejects an archived,
 missing, or cross-organization ID. Enabling a managed skill for an agent on an
@@ -570,14 +573,14 @@ daemon converges without waiting for an unrelated agent edit or restart.
 - A new daemon connected to an older control plane exposes `findKnowledge`, but
   its call returns a clear unavailable error and Dream continues without org
   context.
-- Suggestion acceptance requires a currently connected source daemon that
-  advertises the feature; otherwise the route returns 503.
+- The Control Plane no longer advertises `knowledge-suggest-v1`, so an older
+  daemon refuses `suggestKnowledge` with a reason and stages nothing.
+
 - Managed-skill enablement requires the target daemon feature. Existing Git
   sources and agent-local Dream skills are unaffected.
-- Automatic publication (§16.3) is decided by the Control Plane alone. A replica that predates
-  it inserts rows unmarked, the safe direction; an owner's acceptance of a marked row by such a
-  replica leaves the mark, so that one revision reads as published without review and stays open
-  to automatic updates until a person revises the entry. The window is the rollout itself.
+- During the rollout that closes the queue, an older Control Plane replica can
+  still write a pending row or accept one; the newer ones close pending rows at
+  start and every 15 minutes (organization-handbook.md §8).
 - The Control Plane is rolled out before the daemons. An assistant-mode
   agent's memory tools reach the three record names only through
   `knowledge-record-v1`; where the Control Plane does not advertise it, they
@@ -644,7 +647,8 @@ whose visibility is fixed (below) show "All agents" with no control.
 ### 15.2 The organization record
 
 Three entries, one set per organization, with a `kind` beside the ordinary
-`entry`; the console calls the set the Handbook:
+`entry`; the console calls the set the Handbook. A fourth kind, `topic`, is a
+Handbook topic page and is no record entry (organization-handbook.md §7):
 
 | Kind           | Entry    | Written as        | Visibility                                                              |
 | -------------- | -------- | ----------------- | ----------------------------------------------------------------------- |
@@ -668,7 +672,7 @@ and `knowledge/record/write` (§15.6); the entry's revision is the knowledge
 revision, so a stale write is refused with the current entry and the daemon
 re-reads and merges as it does for a shared-layer conflict. Every rule the
 daemon runs today (the shapes, §5.17's person and builder rules, the opt-out)
-runs before the write leaves it. The Control Plane proves the agent is placed on
+runs before the write leaves it. For a write the Control Plane proves the agent is placed on
 the daemon and in assistant mode, runs the shape check again, and records the
 writer kind (`research`, `getting-to-know`, `conversation`, `person`) and the agent on
 the revision as `source: agent`. The shape parser for `organization.md` and
@@ -698,8 +702,9 @@ no other entry has. The daemon alone knows a conversation's audience, so it
 applies the rule: it leaves People out of the standing injection (§15.4),
 refuses `getMemoryEntry` on `members.md` there with one line, and sends
 `withOutsiders: true` on `knowledge/search` and `knowledge/list`, which the
-Control Plane honours by leaving People out of both. A conversation whose audience is not yet known counts as
-one with outsiders. A DM never turns external, so the directory is always read
+Control Plane honours by leaving People out of both. Handbook topic pages follow
+a rule of their own (organization-handbook.md §5.1, §5.3). A conversation whose
+audience is not yet known counts as one with outsiders. A DM never turns external, so the directory is always read
 there.
 
 ### 15.4 The standing-injection exception
@@ -707,23 +712,27 @@ there.
 An assistant-mode agent keeps the standing injection of the three entries it had
 when they were files in its memory: one index line each, synthesized by the
 daemon from the record into the shared layer's index, with bodies read on
-demand through `getMemoryEntry`, People left out where §15.3 says. No other
-agent and no other entry gets standing context from knowledge: every other
+demand through `getMemoryEntry`, People left out where §15.3 says. Every other
 agent reaches the record through `findKnowledge`, subject to visibility, as it
 reaches any entry.
 
+On a daemon whose Handbook switch is on, every other agent also gets one line
+each for About and Channels at session start, in the Handbook's own block and
+only in a conversation among the organization's members
+(organization-handbook.md §5.1). The daemon reads the two entries with
+`knowledge/record/read` (§15.6). People is never one of them, and no ordinary
+entry gets standing context.
+
 ### 15.5 Console
 
-**Knowledge page.** Two groups on one page. **Handbook** first: a group
-heading, a status line saying when research finished and which agent ran it
-("Researched 17 Oct by Atlas", "Research running since 14:05", or "Not
-researched yet"), then three quiet rows with an icon, the entry's name, a
-one-line summary, the visibility cell and the last update. **Library** below
-it, with the Suggestions tab beside its own on its heading row and the table
-under it; Suggestions stays inside the Library group. Every row in both groups has a visibility cell: "All agents", or up to
-three agent marks followed by "+N" when there are more, with "N agents" beside
-them. There is no "Research again" button anywhere; research is asked for in the
-onboarding DM.
+**Knowledge page.** The **Handbook** group comes first: a group heading, a status
+line saying when research finished and which agent ran it ("Researched 17 Oct by
+Atlas", "Research running since 14:05", or "Not researched yet"), then three
+quiet rows with an icon, the entry's name, a one-line summary, the visibility
+cell and the last update. Under them are the topic pages and the Documents
+group (§2). A visibility cell reads "All agents", or up to three agent marks
+followed by "+N" when there are more, with "N agents" beside them. There is no
+"Research again" button anywhere; research is asked for in the onboarding DM.
 
 **File views**, opened from the Handbook rows in place of the raw Markdown
 render. About is rendered by section, each line's source as a chip and
@@ -749,7 +758,12 @@ tab (§17). The Memory tab does not mention the record.
 
 `knowledge-record-v1`, advertised by both sides (§11):
 
-- `knowledge/record/read { agentId, file }` → `knowledge/record/ok { id, revision, updatedAt, content, optOut: string[] }`;
+- `knowledge/record/read { agentId, file }` → `knowledge/record/ok { id, revision, updatedAt, content, optOut: string[] }`.
+  It answers an assistant-mode agent for the three files. It also answers any other agent for
+  `organization.md` and `channels.md` when the agent's daemon advertised `handbook-v1`: the
+  entry's visibility and the agent's own scope (§17) apply, the read creates no record, so an
+  organization without one is refused, and the reply carries no `optOut`. `members.md` is
+  refused to an agent outside assistant mode whoever People's readers are;
 - `knowledge/record/write { agentId, file, baseRevision, content, writerKind, optOut: { mark: string[], lift: string[] } }`
   → `knowledge/record/ok { id, revision, updatedAt }`, or `knowledge/record/conflict` with the current
   entry;
@@ -770,9 +784,12 @@ released.
 
 ## 16. Knowledge an agent writes, and automatic publication
 
-> **Status:** built (2026-12-02): §16.1, the switch (§16.2), acceptance without a reviewer
-> (§16.3) and what the owner sees (§16.4). Each subsection's **As built** paragraph records what
-> the implementation settled that the design left open.
+> **Status:** built (2026-12-02) and **closed** by the Handbook's phase 3
+> (organization-handbook.md §8, §10). No agent is offered the tool of §16.1 as it is written here,
+> nothing is accepted without a reviewer, and the console has no Suggestions and no switch.
+> `autoPublishKnowledge` is still a column and still saved, and has no effect. What remains true
+> is the record: a revision published this way keeps its text and reads "Published by Atlas
+> without review". The subsections below say how it worked.
 
 An agent that learns something worth sharing has nowhere to put it. Memory is
 its own, and knowledge enters only through an owner or a Dream candidate, which
@@ -783,6 +800,10 @@ which an agent suggests knowledge in a turn, and a switch by which an owner
 lets one agent's suggestions be published without review.
 
 ### 16.1 `suggestKnowledge`
+
+On a daemon whose Handbook write switch is on, an agent is offered a tool of this
+name that records one fact for the Handbook and follows the turn rules of
+organization-handbook.md §6.3. The rest of this section is the closed tool.
 
 It takes a title, Markdown content, an optional summary and tags and, to
 revise an entry, the `id` and `revision` `findKnowledge` returned for it. It
@@ -1038,8 +1059,8 @@ tools, which find nothing outside its scope.
 The agent page has no Knowledge tab. The Memory tab ends with a **Knowledge**
 card: its header links to the Knowledge page, a "Reads" row offers All knowledge
 or Chosen entries, under Chosen entries every entry all agents read is listed
-with a checkbox, the Handbook's first and the Library's by title, and §16.2's
-switch is its last row. A change is saved at once, and switching between the two
+with a checkbox, the Handbook's first and the documents by title.
+A change is saved at once, and switching between the two
 keeps the ticks, so a mis-click is undone by clicking back. Someone who may not edit the
 agent sees the choice and the chosen entries with no control; an agent in
 assistant mode shows All knowledge with no control. The Knowledge page's

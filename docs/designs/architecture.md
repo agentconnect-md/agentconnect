@@ -131,6 +131,26 @@ Its responsibilities are deliberately narrow:
 - **Registry/Auth**: daemon registration and health, routing policies, and authentication policies.
 - **Web UI**: configuration, editing, and runtime monitoring.
 
+**Content at rest.** The Control Plane's store is control-plane metadata. It holds no platform
+message body, no ACP `session/update` stream and no attachment bytes. The content it does hold
+is bounded and of a few kinds, chiefly these:
+
+- organization knowledge: the Handbook's pages (About, Channels, People, and topic pages of
+  fact lines) and the organization's documents, with their revisions
+  ([organization-knowledge.md](organization-knowledge.md),
+  [organization-handbook.md](organization-handbook.md)), and the lines kept in a topic page's
+  history of changes and in its retired facts;
+- managed organization skills, each an approved bundle with its revisions, and, until the
+  Handbook's phase 3 drops their table, the titles and summaries of past suggestions, whose bodies
+  were never stored unless accepted ([organization-knowledge.md](organization-knowledge.md) §3);
+- managed agent memory whose home is the Control Plane
+  ([memory-system-plan.md](memory-system-plan.md));
+- the Handbook's observations: single sentences an agent derived from a conversation, one line
+  of at most 400 bytes each with a topic and a source, waiting for evidence. Nobody has reviewed
+  them. One that does not take effect expires after 30 days, and its sentence is deleted then.
+  The evidence beside it is a session id and an opaque message reference, never a message
+  ([organization-handbook.md](organization-handbook.md) §6.4, §7).
+
 **Explicitly excluded**: it does not connect to Slack or Telegram, receive platform messages, or participate in the message loop. During CP outages, established work is limited by its [authority lifetimes](high-availability.md#authority-lifetimes) and CP-dependent operations. See the [member-set failure model](k8s-daemon-pool.md#13-failure-model-d13) and the proposed [CP rollout contract](high-availability.md#planned-rollout-and-reconnect-budget).
 
 ### 4.2 daemon
@@ -213,7 +233,9 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
   commands, status and metrics reports, and correlated requests that proxy
   bounded daemon-local session, tool-body, memory, or workspace data, or a page of
   a notes artifact's source conversation, to an authorized caller without
-  persistence.
+  persistence. Organization knowledge is read and written over it as well, and
+  the Handbook's observation frames carry single sentences and message
+  references that the Control Plane stores (§4.1).
 - **Excluded payloads**: live ACP update streams and platform ingress or reply
   traffic. Those messaging paths stay on the daemon or relay data plane.
 

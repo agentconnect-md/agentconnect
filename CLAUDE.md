@@ -43,8 +43,11 @@ public callback endpoint is required; the CP only orchestrates. Concretely:
   daemon. It does not persist message content.
 - The **Control Plane** does orchestration/registry/auth + serves the Web UI BFF. It
   stores **only control-plane metadata** — never message bodies, ACP `session/update`
-  streams, or attachment bytes. Managed agent memory with `home: control-plane` is
-  the one curated-content exception, like organization knowledge. Authorized BFF
+  streams, or attachment bytes. Managed agent memory with `home: control-plane` and
+  organization knowledge are the curated-content exceptions. The organization
+  Handbook adds one derived kind: single-sentence observations waiting for
+  evidence, whose evidence is session ids and opaque message references, never a
+  message ([organization-handbook.md](docs/designs/organization-handbook.md) §6.4). Authorized BFF
   operations may proxy bounded transcript, tool-body, memory, or workspace reads
   and workspace writes to the owning daemon without persisting their content.
 - daemon ↔ CP is a single **WebSocket** used primarily for control signaling

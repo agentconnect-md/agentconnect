@@ -357,7 +357,11 @@ The layout keeps machine configuration, per-agent desired state, durable runtime
     // Default true. Runs the `auto` session mode's coordinator and advertises
     // session-mode-auto-v1 (auto-session-mode.md §3.1). Set false to route `auto`
     // as Per thread and keep every session's task tools.
-    "autoSessionMode": true
+    "autoSessionMode": true,
+    // Default false. Reads the organization Handbook (organization-handbook.md §5); AC_HANDBOOK sets it where this file does not.
+    "handbook": false,
+    // Default false. Writes to it (organization-handbook.md §6); needs `handbook`; AC_HANDBOOK_WRITE sets it where this file does not.
+    "handbookWrite": false
   },
 
   // ---------- Local capacity/limits ----------
