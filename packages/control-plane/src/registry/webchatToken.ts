@@ -26,6 +26,8 @@ export interface WebchatTokenClaims {
   userPicture?: string
   /** A session continuation's author on the target session's platform, as `<platform>:<tenant>:<memberId>` keys. */
   userIdentities?: string[]
+  /** The minter is a person who signed in interactively; absent means unknown, as for a key, a delegated call or an older token. */
+  signedInPerson?: true
   agentId: string
   orgId: string
   conversationId: string
@@ -107,6 +109,7 @@ export class WebchatTokenService {
       user: claims.user,
       ...(claims.userPicture ? { userPicture: claims.userPicture } : {}),
       ...(claims.userIdentities?.length ? { userIdentities: claims.userIdentities } : {}),
+      ...(claims.signedInPerson ? { signedInPerson: claims.signedInPerson } : {}),
       agentId: claims.agentId,
       orgId: claims.orgId,
       conversationId: claims.conversationId,
@@ -133,6 +136,7 @@ export class WebchatTokenService {
         user,
         userPicture,
         userIdentities,
+        signedInPerson,
         agentId,
         orgId,
         conversationId,
@@ -157,6 +161,7 @@ export class WebchatTokenService {
         user: typeof user === 'string' ? user : sub,
         ...(typeof userPicture === 'string' ? { userPicture } : {}),
         ...(identities ? { userIdentities: identities } : {}),
+        ...(signedInPerson === true ? { signedInPerson } : {}),
         agentId,
         orgId,
         conversationId: conversationId.toLowerCase(),

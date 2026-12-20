@@ -70,6 +70,8 @@ export function webchatAuthorOf(op: {
   userIdentities?: string[]
   timeZone?: string
   callerRole?: ChatCallerRole
+  signedInPerson?: boolean
+  origin?: string
 }): WebchatAuthor {
   const name = op.user ?? 'webchat'
   const timeZone = knownTimeZone(op.timeZone)
@@ -79,7 +81,9 @@ export function webchatAuthorOf(op: {
     ...(op.userPicture ? { pictureUrl: op.userPicture } : {}),
     ...(op.userIdentities?.length ? { identities: op.userIdentities } : {}),
     ...(timeZone ? { timeZone } : {}),
-    ...(op.callerRole ? { callerRole: op.callerRole } : {})
+    ...(op.callerRole ? { callerRole: op.callerRole } : {}),
+    // A chat API's caller is a key, and a claim without the principal it is about proves nothing.
+    ...(op.signedInPerson === true && op.userId && op.origin === undefined ? { signedInPerson: true } : {})
   }
 }
 

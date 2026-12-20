@@ -153,6 +153,7 @@ export function createRelayBrowserServer(app: FastifyInstance, deps: RelayBrowse
           ...(result.userId ? { userId: result.userId } : {}),
           ...(result.userPicture ? { userPicture: result.userPicture } : {}),
           ...(result.userIdentities?.length ? { userIdentities: result.userIdentities } : {}),
+          ...(result.signedInPerson === true ? { signedInPerson: true } : {}),
           // Session-targeted continuation: verdict-only, never browser input.
           ...(result.targetSessionId ? { targetSessionId: result.targetSessionId } : {}),
           ...(result.remoteMcp ? { remoteMcp: result.remoteMcp } : {}),

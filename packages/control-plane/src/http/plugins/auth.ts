@@ -48,6 +48,11 @@ export function credentialKindOf(req: FastifyRequest): CredentialKind {
   return (req.apiKeyScopes?.length ?? 0) > 0 ? 'oauth_token' : 'api_key'
 }
 
+/** Whether a person signed in interactively: what `interactiveOnly` admits, less devAuth, whose fixed principal is nobody's sign-in. */
+export function isSignedInPerson(req: FastifyRequest): boolean {
+  return credentialKindOf(req) === 'interactive' && req.oidcSubject !== undefined
+}
+
 const ADMIN_ROLE = 'ADMIN'
 
 /** How long a deleted account's sign-in cutoff is kept: far beyond any access-token lifetime. */

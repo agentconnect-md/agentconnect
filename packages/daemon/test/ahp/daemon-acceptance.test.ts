@@ -44,6 +44,8 @@ import type {
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../../src/daemon.js'
 import type { AhpService, AhpServiceOptions } from '../../src/ahp/service.js'
+import type { LiveAppRegistry } from '../../src/mcp/apps/cards.js'
+import { transcriptChannelKey, type LocalStore } from '../../src/store/local-store.js'
 import { WAIT } from '../wait-support.js'
 
 const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -61,6 +63,8 @@ type Internals = {
   cpClient: unknown
   cpCollab: { replace(directory: unknown): void }
   handleRelayMsg(message: RdMsgWebchat, emit: (event: RdChatEvent) => void): Promise<RdAck> | RdAck
+  liveApps: LiveAppRegistry
+  store: LocalStore
 }
 
 // Only the control-plane metadata boundary is scripted; execution uses the actual Daemon, store and ACP child.
@@ -156,7 +160,11 @@ function scaffold() {
       .map((entry) => entry.params)
   return { root, methods, responses }
 }
-async function boot(root: string, metadata: ReturnType<typeof registry>) {
+async function boot(
+  root: string,
+  metadata: ReturnType<typeof registry>,
+  attested: Pick<AhpAttachmentAuthorization, 'signedInPerson'> = {}
+) {
   const daemon = new Daemon({ root })
   let started = false
   let stopped = false
@@ -208,7 +216,7 @@ async function boot(root: string, metadata: ReturnType<typeof registry>) {
     const attachmentId = randomUUID()
     const connectionId = randomUUID()
     const opened = internal.ahp.open(
-      { attachmentId, authorization: authorization() },
+      { attachmentId, authorization: { ...authorization(), ...attested } },
       { send: (message) => socket.send(message), close: () => socket.close() },
       connectionId
     )
@@ -317,6 +325,60 @@ describe('actual Daemon AHP acceptance with official SDK and an ACP process', ()
       read(edit.after!.content.uri.replace(Buffer.from(uri).toString('hex'), Buffer.from(`${uri}x`).toString('hex')))
     ).rejects.toMatchObject({ code: AhpErrorCodes.NotFound })
     expect(viewer.closed()).toBe(false)
+  })
+
+  it.each<[string, Pick<AhpAttachmentAuthorization, 'signedInPerson'>, 'person' | undefined]>([
+    ['is a person’s where the relay said one signed in', { signedInPerson: true }, 'person'],
+    ['proves nobody where it did not', {}, undefined],
+    ['proves nobody where it said that is not known', { signedInPerson: false }, undefined]
+  ])('a typed message %s, and an MCP App’s message never is', async (_name, attested, typed) => {
+    const files = scaffold()
+    const metadata = registry()
+    const host = await boot(files.root, metadata, attested)
+    const viewer = await host.connect()
+    await viewer.client.initialize({ clientId: 'viewer', protocolVersions: ['1.0.0'] })
+    await viewer.client.request('createSession', { channel: uri, provider: agentId })
+    await viewer.subscribe()
+    viewer.send(randomUUID(), 'typed by the reader')
+    await expect.poll(() => viewer.state()?.turns.length, WAIT).toBe(1)
+    const [binding] = await metadata
+      .list({ orgId, agentId, grant: 'fixture-grant', limit: 1 })
+      .then((found) => (found.ok ? found.sessions : []))
+    const session = (await host.internal.store.getSessionByOutwardId(binding!.sessionId!, agentId))!
+    host.internal.liveApps.open({
+      appId: 'app-1',
+      conversationId: binding!.conversationId,
+      agentId,
+      sessionKey: session.key,
+      server: 'server',
+      toolName: 'server__open',
+      openedAt: Date.now(),
+      stream: {} as never
+    })
+    await viewer.client.request(
+      'agentconnect/appRpc' as 'listSessions',
+      {
+        channel: chat,
+        appId: 'app-1',
+        callId: 'call-1',
+        rpc: { method: 'ui/message', text: 'posted by the page' }
+      } as never
+    )
+    await expect.poll(() => viewer.state()?.turns.length, WAIT).toBe(2)
+    const rows = await host.internal.store.dreamTranscriptText(
+      {
+        transcriptChannel: transcriptChannelKey(session.channel, session.transportScope),
+        coordinate: session.thread,
+        sessionKey: session.key,
+        agentId
+      },
+      50
+    )
+    const said = (text: string) => rows.find((row) => row.text === text)!
+    expect(said('typed by the reader').sender).toBe('fixture-user')
+    expect(said('typed by the reader').authorClass).toBe(typed)
+    expect(said('posted by the page').sender).toBe('fixture-user')
+    expect(said('posted by the page').authorClass).toBeUndefined()
   })
 
   it('serves the session workspace read-only and turns a fragment edit into whole-file snapshots', async () => {

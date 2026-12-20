@@ -116,6 +116,19 @@ describe('relay↔daemon wire — skeleton frame codec (shared-bot-relay.md §7.
     expect(decodedAck.ok).toBe(true)
   })
 
+  it('carries that a person signed in on a webchat turn, absent where nothing proves it', () => {
+    const turn = (extra: object) => {
+      const r = decodeRelayDaemonFrame(envelope('rd/msg', { ...turnMsg, payload: { ...turnMsg.payload, ...extra } }))
+      if (!r.ok || r.frame.type !== 'rd/msg' || r.frame.payload.source !== 'webchat') throw new Error('expected a turn')
+      return r.frame.payload.payload
+    }
+    expect(turn({ signedInPerson: true })).toMatchObject({ op: 'turn', signedInPerson: true })
+    expect(turn({})).not.toHaveProperty('signedInPerson')
+    // An MCP App's message is the page's, so its op has no place for the claim.
+    const app = { op: 'app_rpc', appId: 'a', callId: 'c', rpc: { method: 'ui/message', text: 'hi' } }
+    expect(turn({ ...app, signedInPerson: true })).not.toHaveProperty('signedInPerson')
+  })
+
   it('round-trips rd/msg webchat deliveries with and without remote-MCP entitlement', () => {
     const legacy = decodeRelayDaemonFrame(envelope('rd/msg', turnMsg))
     expect(legacy.ok).toBe(true)

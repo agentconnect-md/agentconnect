@@ -29,6 +29,8 @@ export const API_AHP_V1_FEATURE = 'api-ahp-v1'
 export const API_AHP_HANDSHAKE_V1_FEATURE = 'api-ahp-handshake-v1'
 // The daemon takes the attaching person's linked chat identities on an AHP authorization; the relay sends them only here.
 export const API_AHP_IDENTITIES_V1_FEATURE = 'api-ahp-identities-v1'
+// The daemon takes, on an AHP authorization, that the attaching person signed in interactively; the relay says so only here.
+export const API_AHP_SIGNED_IN_V1_FEATURE = 'api-ahp-signed-in-v1'
 // The daemon feature a protocol needs beyond the chat API itself; `ai-sdk-ui` shipped with it.
 export const AGENT_API_PROTOCOL_FEATURE: Readonly<Partial<Record<AgentApiProtocol, string>>> = {
   'ag-ui': API_AG_UI_V1_FEATURE,

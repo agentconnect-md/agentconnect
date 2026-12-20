@@ -229,6 +229,25 @@ describe('AHP client authority', () => {
     expect(await f.grants.verify(verified.ahpGrant.token)).toMatchObject({ protocol: 'ahp' })
   })
 
+  it('passes on that a person signed in for a browser token that says so, and never for a key', async () => {
+    const f = fixture()
+    const claims = {
+      protocol: 'ahp' as const,
+      orgId: 'org',
+      agentId: AGENT,
+      userId: 'user',
+      user: 'User',
+      conversationId: CONVERSATION
+    }
+    const verify = async (signedIn: { signedInPerson?: true }) =>
+      f.auth.verifyBrowser({ credential: (await f.tokens.mint({ ...claims, ...signedIn })).token })
+    expect(await verify({ signedInPerson: true })).toMatchObject({ ok: true, signedInPerson: true })
+    expect(await verify({})).not.toHaveProperty('signedInPerson')
+    const byKey = await f.auth.verifyKey({ credential: 'test-key', agentId: AGENT })
+    expect(byKey.ok).toBe(true)
+    expect(byKey).not.toHaveProperty('signedInPerson')
+  })
+
   it('binds browser authority to its existing conversation and keeps pre-turn slots owner-only', async () => {
     const f = fixture()
     const browser = await f.tokens.mint({

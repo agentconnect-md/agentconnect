@@ -45,7 +45,7 @@ export async function dispatchAhpAction(
     conversationId: binding.conversationId,
     sessionId: binding.sessionId,
     sessionUri: binding.sessionUri,
-    author: { id: auth.userId, name: auth.user },
+    author: { id: auth.userId, name: auth.user, ...(auth.signedInPerson ? { signedInPerson: true } : {}) },
     callerRole: auth.callerRole,
     callerApproves: auth.callerApproves,
     ...(!auth.conversationId ? { apiOrigin: true } : {}),

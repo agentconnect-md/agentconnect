@@ -436,6 +436,29 @@ describe('webchat session-targeted continuation — mirror identity', () => {
   })
 
   // The console retires its copy of this message by words and time, since no row carries the relay's post id (#4443).
+  it('never reads a turn continued into a channel as a person’s, so it can be no witness', async () => {
+    const { daemon, d } = await boot(() => 'ok')
+    const events: RdChatEvent[] = []
+    const text = 'we deploy on Tuesdays'
+    const payload = { op: 'turn' as const, text, user: 'Ada', userId: 'user-1', signedInPerson: true }
+    expect(await d.handleRelayMsg(turn(text, { payload }), (e) => events.push(e))).toMatchObject({ accepted: true })
+    await vi.waitFor(() => expect(events.some((e) => e.kind === 'done')).toBe(true), WAIT)
+    const real = daemon as any
+    const rows = await real.store.dreamTranscriptText(
+      {
+        transcriptChannel: transcriptChannelKey('C1', real.transportScopeForIntegrationIds(['int-a'])),
+        coordinate: '100.1',
+        sessionKey: KEY,
+        agentId: AGENT
+      },
+      50
+    )
+    const said = rows.find((row: { text: string }) => row.text === text)
+    expect(said).toMatchObject({ sender: 'user-1' })
+    expect(said).not.toHaveProperty('authorClass')
+    await daemon.stop()
+  })
+
   it("records the mirrored turn under the platform's message id, without the relay's post id", async () => {
     const { daemon, d } = await boot(() => 'ok')
     const events: RdChatEvent[] = []
