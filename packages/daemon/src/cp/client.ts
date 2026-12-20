@@ -124,6 +124,12 @@ import {
   type KnowledgeRecordReadReq,
   type KnowledgeRecordWriteReq,
   type HandbookMapOk,
+  type HandbookObserveOk,
+  type HandbookObserveReq,
+  type HandbookOutcomesOk,
+  type HandbookOutcomesReq,
+  type HandbookPoolOk,
+  type HandbookPoolReq,
   type HandbookMapReq,
   type HandbookSearchOk,
   type HandbookSearchReq,
@@ -232,6 +238,7 @@ import {
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
   HANDBOOK_FEATURE,
+  HANDBOOK_WRITE_FEATURE,
   AGENT_MEMORY_HISTORY_READ_V1_FEATURE,
   AGENT_MEMORY_STORE_V1_FEATURE,
   AGENT_MEMORY_STORE_OPERATION_ID_V1_FEATURE,
@@ -2468,6 +2475,42 @@ export class CpClient {
     this.requireReady(op)
     if (!this.supportsServerFeature(HANDBOOK_FEATURE))
       throw new WireError('INTERNAL', 'control plane does not serve the Handbook', false)
+  }
+
+  // One batch of observations, a Dream's or one live turn's; each item gets its own result (§8).
+  async handbookObserve(payload: HandbookObserveReq): Promise<HandbookObserveOk> {
+    this.requireHandbookWrite('handbook/observe')
+    const rep = await this.request('handbook/observe', payload)
+    if (rep.type !== 'handbook/observe/ok') {
+      throw new WireError('INTERNAL', `expected handbook/observe/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookObserveOk
+  }
+
+  // The pool entries one agent's Handbook pass may be served (§8).
+  async handbookPool(payload: HandbookPoolReq): Promise<HandbookPoolOk> {
+    this.requireHandbookWrite('handbook/pool')
+    const rep = await this.request('handbook/pool', payload)
+    if (rep.type !== 'handbook/pool/ok') {
+      throw new WireError('INTERNAL', `expected handbook/pool/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookPoolOk
+  }
+
+  // What became of an agent's own observations since a cursor, as statuses with no text (§8).
+  async handbookOutcomes(payload: HandbookOutcomesReq): Promise<HandbookOutcomesOk> {
+    this.requireHandbookWrite('handbook/outcomes')
+    const rep = await this.request('handbook/outcomes', payload)
+    if (rep.type !== 'handbook/outcomes/ok') {
+      throw new WireError('INTERNAL', `expected handbook/outcomes/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookOutcomesOk
+  }
+
+  private requireHandbookWrite(op: string): void {
+    this.requireReady(op)
+    if (!this.supportsServerFeature(HANDBOOK_WRITE_FEATURE))
+      throw new WireError('INTERNAL', 'control plane does not take Handbook writes', false)
   }
 
   async orgSkills(payload: OrgSkillsReq): Promise<OrgSkillsOk> {

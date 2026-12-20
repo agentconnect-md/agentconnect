@@ -959,6 +959,36 @@ export const SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
   )
 }
 
+// `suggestKnowledge` where the daemon writes to the Handbook (organization-handbook.md §6.3). Unevaluated beyond the run its pull request reports; behind `features.handbookWrite`.
+export const HANDBOOK_SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
+  name: 'suggestKnowledge',
+  description:
+    'Record one fact in the organization’s Handbook, which every agent of the organization reads. Pass one sentence that would still be true if a different agent read it, and the topic it belongs on. ' +
+    'A person’s statement in a public channel of the organization’s members takes effect at once. From a private conversation (a DM, webchat, a private channel or group DM) it waits until someone says the same in the open, so record from there only what its person asked to share. ' +
+    'Never credentials, one person’s private matters, or something only you concluded. The answer says what became of it.',
+  inputSchema: obj(
+    {
+      text: {
+        type: 'string',
+        minLength: 1,
+        description: 'The fact as one sentence that stands alone, with absolute dates; at most 400 bytes.'
+      },
+      topic: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 128,
+        description: 'An existing topic page’s name, as the topic map or findKnowledge gives it.'
+      },
+      topicDescription: {
+        type: 'string',
+        description:
+          'Only to open a new topic: one line saying what the page covers. The new name is lowercase words joined by hyphens.'
+      }
+    },
+    ['text', 'topic']
+  )
+}
+
 // Collaboration tools for every agent: `listAgents` finds org peers; calling one, or fanning out to N, is `sendMessage` `callAgent`.
 const LIST_AGENTS_INPUT_SCHEMA = () =>
   obj({
@@ -1181,6 +1211,8 @@ export function toolsForIntegrations(
     handbook?: boolean
     /** Toward a Control Plane that indexes a turn's knowledge suggestion (organization-knowledge.md §16.1). */
     suggestKnowledge?: boolean
+    /** The daemon writes to the Handbook (organization-handbook.md §6.3): `suggestKnowledge` records a fact instead of suggesting an entry. */
+    handbookWrite?: boolean
     decisions?: boolean
     currentPlatform?: string
     /** The console can show shared images, so a session with no IM integration still gets `shareFile`. */
@@ -1202,6 +1234,7 @@ export function toolsForIntegrations(
   add(MEMORY_TOOLS)
   if (options.organizationKnowledge && options.handbook) add([HANDBOOK_FIND_KNOWLEDGE_TOOL])
   if (options.organizationKnowledge) add(KNOWLEDGE_TOOLS)
+  if (options.organizationKnowledge && options.handbook && options.handbookWrite) add([HANDBOOK_SUGGEST_KNOWLEDGE_TOOL])
   if (options.organizationKnowledge && options.suggestKnowledge) add([SUGGEST_KNOWLEDGE_TOOL])
   if (options.decisions) add(DECISION_TOOLS)
   add(reach === 'delegate' ? COLLABORATION_TOOLS : collaborationTools(false))

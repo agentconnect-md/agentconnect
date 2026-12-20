@@ -28,6 +28,7 @@ import { NOTES_RECORD_SCHEMA, NotesRecords } from './notes-records.js'
 import { MEETING_INVITE_SCHEMA, MeetingInvites } from './meeting-invites.js'
 import { MEETING_SCHEMA, MeetingRecords } from './meetings.js'
 import { MEETING_SERVICE_SCHEMA, MeetingServiceState } from './meeting-service.js'
+import { HANDBOOK_LEDGER_SCHEMA, HandbookLedger } from './handbook-ledger.js'
 import { KNOWLEDGE_SUGGESTION_SCHEMA, KnowledgeSuggestions } from './knowledge-suggestions.js'
 import { SLACK_CHANNEL_INFO_SCHEMA, SlackChannelInfos } from './slack-channel-infos.js'
 import { WORK_CANVAS_SCHEMA, WorkCanvases } from './work-canvases.js'
@@ -3257,6 +3258,7 @@ export class LocalStore {
   /** The meeting service's meetings per session and its event wakes (google-meeting-service.md §8.1, §8.3). */
   readonly meetingService: MeetingServiceState
   readonly knowledgeSuggestions: KnowledgeSuggestions
+  readonly handbook: HandbookLedger
   readonly slackChannelInfos: SlackChannelInfos
   /** Each channel's Work page and each targeted cron's latest anchor (assistant-mode.md §5.19). */
   readonly workCanvases: WorkCanvases
@@ -3314,6 +3316,7 @@ export class LocalStore {
     this.meetingInvites = new MeetingInvites({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingService = new MeetingServiceState({ query: (sql, params) => this.db.query(sql, params) })
     this.knowledgeSuggestions = new KnowledgeSuggestions({ query: (sql, params) => this.db.query(sql, params) })
+    this.handbook = new HandbookLedger({ query: (sql, params) => this.db.query(sql, params) })
     this.slackChannelInfos = new SlackChannelInfos({ query: (sql, params) => this.db.query(sql, params) })
     this.workCanvases = new WorkCanvases({ query: (sql, params) => this.db.query(sql, params) })
     this.emailMessages = new EmailMessages({ query: (sql, params) => this.db.query(sql, params) })
@@ -3416,6 +3419,7 @@ export class LocalStore {
       ${MEETING_INVITE_SCHEMA}
       ${MEETING_SERVICE_SCHEMA}
       ${KNOWLEDGE_SUGGESTION_SCHEMA}
+      ${HANDBOOK_LEDGER_SCHEMA}
       ${SLACK_CHANNEL_INFO_SCHEMA}
       ${WORK_CANVAS_SCHEMA}
       ${EMAIL_MESSAGE_SCHEMA}
