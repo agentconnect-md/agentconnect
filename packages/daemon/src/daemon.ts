@@ -1821,12 +1821,12 @@ type DreamExtractionContext = {
   trigger: 'manual' | 'schedule' | 'auto'
   sessionIds: string[]
   inputDir: string
-  /** The staged store the memory pass's tools write into; the Handbook pass has none and writes nothing. */
-  stagedStore?: MemoryFs
-  /** Which pass this is; absent means the memory pass. */
-  pass?: 'handbook'
   materializeInputs(): Promise<void>
-}
+} & (
+  | { pass?: undefined; /** The staged store the memory pass's tools write into. */ stagedStore: MemoryFs }
+  // The Handbook pass writes no memory, so it has no staged store.
+  | { pass: 'handbook' }
+)
 
 /** A Dream's two model passes (organization-handbook.md §6.2): each one's session channel, title and transcript lines. */
 const DREAM_PASSES = {
@@ -17739,25 +17739,23 @@ export class Daemon {
       thread: context.dreamId,
       deliveryThread: context.dreamId
     }
-    if (!context.pass && !context.stagedStore) throw new Error('a memory dream needs its staged store')
     // The Handbook pass gets the Handbook's reads and nothing that writes: no memory tool, no memory binding.
-    const mcpToken =
-      context.stagedStore && !context.pass
-        ? this.mcp.register({
-            ...coordinate,
-            channel: DREAM_PASSES.memory.channel,
-            tools: [...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS],
-            memoryBinding: {
-              source: 'dream',
-              scope: { agentId, root: context.stagedStore },
-              topicPattern: DREAM_TOPIC_RE
-            }
-          })
-        : this.mcp.register({
-            ...coordinate,
-            channel: DREAM_PASSES.handbook.channel,
-            tools: [HANDBOOK_FIND_KNOWLEDGE_TOOL]
-          })
+    const mcpToken = context.pass
+      ? this.mcp.register({
+          ...coordinate,
+          channel: DREAM_PASSES.handbook.channel,
+          tools: [HANDBOOK_FIND_KNOWLEDGE_TOOL]
+        })
+      : this.mcp.register({
+          ...coordinate,
+          channel: DREAM_PASSES.memory.channel,
+          tools: [...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS],
+          memoryBinding: {
+            source: 'dream',
+            scope: { agentId, root: context.stagedStore },
+            topicPattern: DREAM_TOPIC_RE
+          }
+        })
     const mcpServers = this.mcpToolServerSpec(mcpToken, this.agents.get(agentId), undefined, owner)
     try {
       const sessionId = trusted
@@ -18233,7 +18231,7 @@ export class Daemon {
       withMemoryHome: (agentId, work) => this.withMemoryHome(agentId, work),
       onEvent: (event) => this.recordDreamLifecycle(event),
       // Only where the operator turned both Handbook switches on; without them a Dream is exactly the memory pass.
-      ...(this.cfg.features.handbook && this.cfg.features.handbookWrite
+      ...(this.cfg?.features.handbook && this.cfg.features.handbookWrite
         ? {
             handbook: {
               outcomes: (agentId: string) => this.handbookOutcomesFor(agentId),
