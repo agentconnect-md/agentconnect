@@ -283,8 +283,18 @@ block. The block is read where standing context is built, at a new session or a 
 on a warm turn. The read has 1.5 seconds; an answer is kept for 60 seconds per agent and
 audience, so sessions that start together ask once. When the read does not answer in that time,
 or the Control Plane is out of reach, the session starts without the block. A Dream's session
-and a per-turn distillation are not given the Handbook (§6.2), and a coordinator session, which
-only routes, gets no block.
+and a per-turn distillation are not given the Handbook (§6.2).
+
+**A coordinator is a session like any other here.** In Auto mode, the default, one coordinator
+session per conversation reads every message and may answer a short one itself
+([auto-session-mode.md](auto-session-mode.md) §4.2). So it gets the block and `findKnowledge`
+under the same audience rule, and with the write side on `suggestKnowledge` (§6.3). Its own
+instructions gain a short section that says when to use them, and that something is recorded for
+the organization only when a tool's answer says so. With the switches off neither the section nor
+the tools exist. An earlier version of this section gave it nothing because it "only routes". It
+does not: asked to record a rule for the whole company, it wrote its own memory and answered
+that the rule was recorded. The coordinator's session is long, so its map is as old as the
+session; `findKnowledge` always reads the current pages.
 
 **About and Channels for every agent.** Until this design, `knowledge/record/read` answered an
 assistant-mode agent only. It now answers any agent for `organization.md` and `channels.md` when
@@ -668,7 +678,10 @@ entering the pool as a private share. Making the row true is a follow-up on the 
 
 The daemon refuses the turns the table refuses without sending anything. It judges a turn by the
 one message that started it, so a message that joins the turn later proves nothing about who
-started it. The source it gives a statement is the channel when the message is a witness and
+started it. A coordinator's turn can hold several people's messages at once, so its call names the
+message it acts for by `messageId`, as its other tools that act for a person do, and that message
+is judged in place of the one that started the turn. A report or a message of an earlier turn is
+refused. The source it gives a statement is the channel when the message is a witness and
 `self` otherwise. The answer tells the agent what became of the sentence: in the Handbook,
 waiting and why, or counted as evidence. A refused call says why, and the agent may keep the note
 in the conversation's own memory layer, as today.

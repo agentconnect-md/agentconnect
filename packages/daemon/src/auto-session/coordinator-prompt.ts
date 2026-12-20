@@ -32,6 +32,32 @@ export interface CoordinatorPromptInput {
   threadlessRoom?: boolean
   /** An assistant-mode place, whose quiet tasks come back as look-back items (assistant-mode.md §5.20). */
   lookBack?: boolean
+  /** What the coordinator may do with the Handbook; absent where its switch is off, and then nothing names it. */
+  handbook?: CoordinatorHandbook
+}
+
+/** The Handbook as a coordinator has it (organization-handbook.md §5.1, §6.3): its facts read, or also stated. */
+export type CoordinatorHandbook = 'read' | 'write'
+
+/** How the coordinator uses the Handbook (organization-handbook.md §5.1, §6.3). */
+export function coordinatorHandbookPrompt(handbook: CoordinatorHandbook): string {
+  return [
+    '# The organization handbook',
+    'Every agent of the organization reads the Handbook. When a message asks for a fact it may hold, such as a rule, a ' +
+      'date or how things are done here, call findKnowledge before deciding, and when that answers the question, reply ' +
+      'yourself with the fact. Otherwise decide the message as any other, and never answer such a question by guessing.',
+    ...(handbook === 'write'
+      ? [
+          'When a person asks to record, note or share a fact for the organization, the company, everyone or every agent, ' +
+            "call suggestKnowledge with their message's id as messageId, then reply to their message with what its answer " +
+            'says became of the fact. It needs no task, and your memory is not the place for it. When the same message ' +
+            'also asks for work, do not call it: hand the message to a task, which does both.'
+        ]
+      : []),
+    'Call these tools without announcing it first: people read what you write, so write only the answer.',
+    "Say that something is recorded for the organization only when a tool's answer said so. When the answer says the " +
+      'fact waits or was not recorded, tell them that and why; what you keep in memory is a note of your own, so call it that.'
+  ].join('\n')
 }
 
 /** How the coordinator settles a look-back item (assistant-mode.md §5.20). */
@@ -258,18 +284,30 @@ const PLACE_TOOLS = new Set(['followUp', 'getToKnow', 'propose', 'stopTask'])
 // Every agent's read of another of its conversations, judged by the batch's senders (assistant-mode.md §5.18 ④).
 const READ_TOOLS = new Set(['recall'])
 
-/** Every AgentConnect tool name {@link coordinatorSessionTools} can keep, whatever the agent holds. */
-export function coordinatorToolNames(): string[] {
+// The Handbook's own tools, by what its switches allow; with them off a tool of the same name is the older one, which a coordinator never gets.
+const HANDBOOK_TOOLS: Record<CoordinatorHandbook, readonly string[]> = {
+  read: ['findKnowledge'],
+  write: ['findKnowledge', 'suggestKnowledge']
+}
+
+/** Every AgentConnect tool name {@link coordinatorSessionTools} can keep, whatever the agent holds; the Handbook's only where its switches allow them. */
+export function coordinatorToolNames(handbook?: CoordinatorHandbook): string[] {
   return [
     ...coordinatorTools().map((tool) => tool.name),
     ...Object.keys(MEMORY_TOOL_ACCESS_MODES),
     ...READ_TOOLS,
-    ...PLACE_TOOLS
+    ...PLACE_TOOLS,
+    ...(handbook ? HANDBOOK_TOOLS[handbook] : [])
   ]
 }
 
-/** The place tools that act for one person's request, so in a batch each call names that person's message by `messageId`. */
-export const COORDINATOR_MESSAGE_TOOLS: ReadonlySet<string> = new Set(['followUp', 'getToKnow', 'stopTask'])
+/** The tools that act for one person's request, so in a batch each call names that person's message by `messageId`. */
+export const COORDINATOR_MESSAGE_TOOLS: ReadonlySet<string> = new Set([
+  'followUp',
+  'getToKnow',
+  'stopTask',
+  'suggestKnowledge'
+])
 
 /** A place tool as the coordinator is offered it: one acting for a person names their message, and an offer may name the one it answers. */
 function placeTool(tool: ToolDescriptor): ToolDescriptor {
@@ -288,14 +326,18 @@ function placeTool(tool: ToolDescriptor): ToolDescriptor {
   }
 }
 
-/** A coordinator session's whole tool set: its decision tools, and the memory, `recall` and place tools among the session's own. */
-export function coordinatorSessionTools(tools: readonly ToolDescriptor[]): ToolDescriptor[] {
+/** A coordinator session's whole tool set: its decision tools, and the memory, `recall`, place and Handbook tools among the session's own. */
+export function coordinatorSessionTools(
+  tools: readonly ToolDescriptor[],
+  handbook?: CoordinatorHandbook
+): ToolDescriptor[] {
+  const handbookTools = handbook ? HANDBOOK_TOOLS[handbook] : []
   return [
     ...coordinatorTools(),
     ...tools.flatMap((tool) =>
       MEMORY_TOOL_ACCESS_MODES[tool.name] !== undefined || READ_TOOLS.has(tool.name)
         ? [tool]
-        : PLACE_TOOLS.has(tool.name)
+        : PLACE_TOOLS.has(tool.name) || handbookTools.includes(tool.name)
           ? [placeTool(tool)]
           : []
     )
@@ -323,11 +365,12 @@ function peersLine(input: CoordinatorPromptInput, place: string): string {
 /** The coordinator session's standing instructions. */
 export function coordinatorPrompt(input: CoordinatorPromptInput): string {
   const words = placeWords(input)
+  const handbookTools = input.handbook ? HANDBOOK_TOOLS[input.handbook].map((name) => `${name}, `).join('') : ''
   return [
     '# You are the coordinator',
     `${words.intro} You never do the work ` +
       'yourself: you have no workspace, and you must not read files, run commands, search the web, or use any tool other ' +
-      'than sendMessage, ignoreMessage, listTasks, readTask, stopTask, recall and the memory and follow-up tools you are given. For ' +
+      `than sendMessage, ignoreMessage, listTasks, readTask, stopTask, ${handbookTools}recall and the memory and follow-up tools you are given. For ` +
       'every delivered message you choose exactly one outcome:',
     '',
     '1. Hand it to an open task: sendMessage action "messageTask" with taskId and messageId. Use it when the message ' +
@@ -373,6 +416,7 @@ export function coordinatorPrompt(input: CoordinatorPromptInput): string {
       'another agent, use action "callAgent".',
     '',
     ...(input.lookBack ? [LOOK_BACK_PROMPT, ''] : []),
+    ...(input.handbook ? [coordinatorHandbookPrompt(input.handbook), ''] : []),
     '# Rules',
     '- Each call names its message by its id, copied exactly as a string, and each message gets at most one outcome.',
     '- A message marked mentions-you="yes" is addressed to you and must not be ignored.',

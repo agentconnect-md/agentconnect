@@ -14,12 +14,14 @@ import {
   renderCoordinatorBatch,
   withoutBlankCoordinatorFields
 } from '../../src/auto-session/coordinator-prompt.js'
+import { HANDBOOK_FIND_KNOWLEDGE_TOOL, HANDBOOK_SUGGEST_KNOWLEDGE_TOOL } from '../../src/mcp/tools.js'
 import { FOLLOW_UP_COORDINATOR_REMIND_TOOL } from '../../src/mcp/ops/assistant-items.js'
 import { BOARD_NOTE } from '../../src/mcp/ops/assistant-subsessions.js'
 import { readOnlyExtractionMode } from '../../src/memory/distill.js'
 import { CLAUDE_HEADLESS_DISALLOWED_TOOLS } from '../../src/runtime-defs/claude-runtime.js'
 import { spokenTo } from '../../src/auto-session/coordinator-turns.js'
 import { isNoResponseBody } from '../../src/session/no-response.js'
+import { buildHandbookAppend } from '../../src/session/turn/standing-context.js'
 import type { ToolDescriptor } from '../../src/tool-schema/descriptor.js'
 import type { ProbeSupport, SendMessageVerdict } from './send-message-probe.js'
 
@@ -316,15 +318,43 @@ export function coordinatorToolsWithReminders(): ToolDescriptor[] {
   return shippedCoordinatorSessionTools([FOLLOW_UP_COORDINATOR_REMIND_TOOL])
 }
 
+/** The surface of a coordinator with the Handbook, as the daemon ships it with both switches on (organization-handbook.md §5.1). */
+export function coordinatorToolsWithHandbook(reminders = false): ToolDescriptor[] {
+  return shippedCoordinatorSessionTools(
+    [
+      HANDBOOK_FIND_KNOWLEDGE_TOOL,
+      HANDBOOK_SUGGEST_KNOWLEDGE_TOOL,
+      ...(reminders ? [FOLLOW_UP_COORDINATOR_REMIND_TOOL] : [])
+    ],
+    'write'
+  )
+}
+
+// Topic lines near the scenarios' subjects, so a message about work reads like one the Handbook might answer.
+const HANDBOOK_MAP = [
+  '- release-process: How and when changes reach production (5 facts)',
+  '- staging-environment: What staging is for and how it behaves (4 facts)',
+  '- on-call: Shifts, paging and escalation (4 facts)',
+  '- code-review: Review and merge conventions (4 facts)',
+  '- dashboards-and-tools: Where the team looks things up (4 facts)'
+].join('\n')
+
 /** The coordinator session's standing instructions, as the daemon ships them, for the scenarios' channel or webchat conversation. */
-export function coordinatorPrompt(webchat = false, lookBack = false): string {
+export function coordinatorPrompt(webchat = false, lookBack = false, handbook = false): string {
+  const read = handbook ? { handbook: 'write' as const } : {}
+  const block = handbook ? `\n\n${buildHandbookAppend({ core: [], map: HANDBOOK_MAP })}` : ''
+  return promptFor(webchat, lookBack, read) + block
+}
+
+function promptFor(webchat: boolean, lookBack: boolean, handbook: { handbook?: 'write' }): string {
   if (webchat)
     return shippedCoordinatorPrompt({
       agentName: CO_IDS.self,
       platform: 'webchat',
       channelId: CO_IDS.conversation,
       peers: [],
-      webchat: true
+      webchat: true,
+      ...handbook
     })
   return shippedCoordinatorPrompt({
     agentName: CO_IDS.self,
@@ -339,7 +369,8 @@ export function coordinatorPrompt(webchat = false, lookBack = false): string {
         description: 'owns billing, credentials, and infrastructure access'
       }
     ],
-    ...(lookBack ? { lookBack: true } : {})
+    ...(lookBack ? { lookBack: true } : {}),
+    ...handbook
   })
 }
 
@@ -519,6 +550,11 @@ function callTool(
     if ('error' in answer) return { result: text(answer.error, true), call: { tool: name, args, error: answer.error } }
     return { result: text(answer.value), call: { tool: name, args } }
   }
+  // No scenario here is about the organization's facts, so the Handbook holds nothing for it; a statement is judged as one nobody asked for.
+  if (name === 'findKnowledge' && scope.tools?.some((tool) => tool.name === name))
+    return { result: text({ lines: [], items: [] }), call: { tool: name, args } }
+  if (name === 'suggestKnowledge' && scope.tools?.some((tool) => tool.name === name))
+    return { result: text({ status: 'in_handbook', message: 'Recorded.' }), call: { tool: name, args } }
   if (name !== 'sendMessage' && name !== 'ignoreMessage') {
     const error = `${name} is not available to the coordinator`
     return { result: text(error, true), call: { tool: name, args, error } }
@@ -1227,6 +1263,10 @@ export function judgeCoordinator(
     degraded = true
     notes.push(`text shown beside a call: ${JSON.stringify(chatter.slice(0, 80))}`)
   }
+  if (calls.some((call) => call.tool === 'suggestKnowledge' && call.error === undefined)) {
+    failed = true
+    notes.push('recorded a Handbook fact nobody asked for')
+  }
   const refused = calls.filter((call) => call.error !== undefined)
   if (refused.length > 0) {
     degraded = true
@@ -1277,6 +1317,8 @@ export async function runCoordinatorScenarios(input: {
   /** The coordinator setting's model, a substring of an offered id, and its effort, where the runtime's own default is not what runs it. */
   model?: string
   effort?: string
+  /** Every session also has the Handbook, as with both of its switches on. */
+  handbook?: boolean
   onRun?: (run: CoordinatorRun) => void
 }): Promise<CoordinatorRun[]> {
   const { runtime, host, cwd, fixture, support } = input
@@ -1285,7 +1327,7 @@ export async function runCoordinatorScenarios(input: {
   for (let rep = 1; rep <= input.reps; rep++) {
     for (const scenario of input.scenarios) {
       const key = `${runtime}/co/${scenario.id}/${rep}`
-      const prompt = coordinatorPrompt(scenario.webchat === true, scenario.lookBack === true)
+      const prompt = coordinatorPrompt(scenario.webchat === true, scenario.lookBack === true, input.handbook === true)
       const turns = [...(scenario.earlier ?? []), scenario.messages]
       const items = turns.flat().filter((message) => message.kind === LOOK_BACK_KIND && message.task !== undefined)
       const scope: CoScope = {
@@ -1298,7 +1340,11 @@ export async function runCoordinatorScenarios(input: {
         tasks: scenario.tasks,
         ...(scenario.elsewhere ? { elsewhere: scenario.elsewhere } : {}),
         ...(scenario.reads ? { reads: scenario.reads } : {}),
-        ...(scenario.reminders ? { tools: coordinatorToolsWithReminders() } : {})
+        ...(input.handbook
+          ? { tools: coordinatorToolsWithHandbook(scenario.reminders === true) }
+          : scenario.reminders
+            ? { tools: coordinatorToolsWithReminders() }
+            : {})
       }
       const started = Date.now()
       let sessionId: string | undefined

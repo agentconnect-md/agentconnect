@@ -414,15 +414,13 @@ describe('with the switch on and a Control Plane that serves the Handbook', () =
     }
   })
 
-  it('leaves the record lines of an assistant-mode agent where they are, and gives a coordinator and a memory pass nothing', async () => {
+  it('leaves the record lines of an assistant-mode agent where they are, gives a coordinator the same, and a memory pass nothing', async () => {
     const { daemon, calls, standing, find } = await boot(scaffold({ handbook: true, assistantMode: true }), every)
     try {
       // Its shared layer carries About, Channels and People already, so only the map is added.
       expect(await standing()).toEqual({ core: [], map: MAP })
       expect(calls.knowledgeRecordRead).not.toHaveBeenCalled()
-      calls.handbookMap.mockClear()
-      expect(await standing({ thread: coordinatorCoordinate(1_700_000_000_000) })).toBeUndefined()
-      expect(calls.handbookMap).not.toHaveBeenCalled()
+      expect(await standing({ thread: coordinatorCoordinate(1_700_000_000_000) })).toEqual({ core: [], map: MAP })
       // A Dream's memory pass and a distillation are given no Handbook text (§6.2): their search is today's.
       for (const platform of ['dream', 'distill'])
         expect(await find({ query: 'release' }, { platform, tools: KNOWLEDGE_TOOLS })).toEqual({ items: [DOCUMENT] })

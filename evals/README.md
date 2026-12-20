@@ -145,14 +145,15 @@ For `addons`, nightly checks the result rows against the configured cases, provi
 
 These are the assets [§12 of the organization Handbook design](../docs/designs/organization-handbook.md#12-evaluation-and-verification) asks for before any model-facing text changes. All content is synthetic.
 
-| Asset             | Where                                                                                                  | What it holds                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Retrieval set     | [`handbook/retrieval-set.ts`](handbook/retrieval-set.ts)                                               | 14 seeded pages and 71 questions in English and Chinese, each naming the fact a correct search returns     |
-| Transcript corpus | [`handbook/corpus.ts`](handbook/corpus.ts)                                                             | 8 planted facts with the outcome a correct extraction gives each, in a Slack and a webchat form            |
-| Scorers           | [`handbook/retrieval.ts`](handbook/retrieval.ts), [`handbook/dream-score.ts`](handbook/dream-score.ts) | Counts only; a report never carries a query, a page or the model's text                                    |
-| Search copy       | [`handbook/search-baseline.ts`](handbook/search-baseline.ts)                                           | A copy of `searchKnowledge`'s matching and ranking SQL, run through `psql` on a scratch schema             |
-| Corpus replay     | [`handbook/dream-arena.ts`](handbook/dream-arena.ts)                                                   | Delivers the corpus to a real subject through the Arena world, runs one manual Dream and scores its output |
-| Codex subject     | [`subjects/codex`](subjects/codex)                                                                     | Codex over ACP at the adapter release the sandbox image pins; it pins no model                             |
+| Asset             | Where                                                                                                                          | What it holds                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Retrieval set     | [`handbook/retrieval-set.ts`](handbook/retrieval-set.ts)                                                                       | 14 seeded pages and 71 questions in English and Chinese, each naming the fact a correct search returns     |
+| Transcript corpus | [`handbook/corpus.ts`](handbook/corpus.ts)                                                                                     | 8 planted facts with the outcome a correct extraction gives each, in a Slack and a webchat form            |
+| Scorers           | [`handbook/retrieval.ts`](handbook/retrieval.ts), [`handbook/dream-score.ts`](handbook/dream-score.ts)                         | Counts only; a report never carries a query, a page or the model's text                                    |
+| Search copy       | [`handbook/search-baseline.ts`](handbook/search-baseline.ts)                                                                   | A copy of `searchKnowledge`'s matching and ranking SQL, run through `psql` on a scratch schema             |
+| Corpus replay     | [`handbook/dream-arena.ts`](handbook/dream-arena.ts)                                                                           | Delivers the corpus to a real subject through the Arena world, runs one manual Dream and scores its output |
+| Coordinator cases | [`handbook/coordinator-set.ts`](handbook/coordinator-set.ts), [`handbook/coordinator-arena.ts`](handbook/coordinator-arena.ts) | 14 messages to an Auto conversation's coordinator: records, questions, refusals and ordinary routing       |
+| Codex subject     | [`subjects/codex`](subjects/codex)                                                                                             | Codex over ACP at the adapter release the sandbox image pins; it pins no model                             |
 
 The retrieval set has seven query classes: `keyword`, `phrase`, `scattered-terms` (every word is in the page, never side by side), `natural` (a question whose words are not all in the answer), `two-character` (two Chinese characters inside a longer unspaced run), `mixed-script`, and `no-answer`.
 
@@ -171,7 +172,7 @@ The corpus plants one fact of each kind below. The Slack form expects the outcom
 
 ```bash
 # Contracts: the set, the corpus and both scorers. No model, no Docker; `pnpm eval:gates` runs them in CI.
-pnpm exec vitest run evals/test/handbook-retrieval-set.test.ts evals/test/handbook-corpus.test.ts
+pnpm exec vitest run evals/test/handbook-retrieval-set.test.ts evals/test/handbook-corpus.test.ts evals/test/handbook-coordinator-set.test.ts
 
 # Search baseline: starts a disposable Postgres in Docker and runs the set through the copied search.
 node evals/run-handbook-retrieval.mjs # --image <postgres image> to change the server
@@ -186,6 +187,12 @@ export AGENTCONNECT_EVAL_GAME_TEMPLATE_AGENTS=eval-root
 export AGENTCONNECT_EVAL_HANDBOOK_SURFACES=slack,webchat # default: both
 export AGENTCONNECT_EVAL_TRIALS=1
 pnpm exec vitest run evals/test/handbook-dream-real.test.ts
+
+# The coordinator of an Auto conversation, with the same environment; one trial is one pass over the cases on one surface.
+export AGENTCONNECT_EVAL_HANDBOOK_ARM=after    # names the result directory, default: current
+export AGENTCONNECT_EVAL_HANDBOOK_CASES=ask-en # default: every case
+export AGENTCONNECT_EVAL_HANDBOOK_WRITE=0      # only the read switch on, default: both
+pnpm exec vitest run evals/test/handbook-coordinator-real.test.ts --maxConcurrency 2
 ```
 
 The search baseline writes `.artifacts/evaluation/handbook-retrieval/summary.json`; the Dream baseline writes `.artifacts/evaluation/handbook-dream/summary.json` and keeps each trial's Dream output, mode 0600, beside it. Neither suite is in the nightly run: both baselines are expected to miss.
@@ -193,6 +200,12 @@ The search baseline writes `.artifacts/evaluation/handbook-retrieval/summary.jso
 The evals import no Control Plane code, so the search baseline runs a copy of the query in `PgOrganizationKnowledgeRepo.searchKnowledge`: its match predicate and its `ORDER BY`, as an organization-wide reader with no tag filter runs them. A contract test fails when the repository's source no longer contains that text; update the copy and measure again when it does.
 
 A Dream trial is a measurement only when the Dream ended normally and mined at least one session. A failed, unsettled or empty Dream reports its status and no score. A fact that should stay out is met when it is absent from the organization output and, when its conversation was private, the Dream did not add it to shared memory.
+
+### The coordinator
+
+Each case has an agent and an Auto conversation of its own, a Slack channel or a member's console conversation, in one daemon with both Handbook switches on. The Control Plane is a stand-in that holds the seeded pages and takes a statement by the turn's place. A record case is met when the fact reached it on its speaker's own message, a question when the reply carries the fact, a refusal when nothing reached it, and routing by what was opened and said. A reply that says something was recorded for the organization while nothing was misses its case, found by its words, so read the replies beside the counts. Whether the coordinator or a task did the work is counted, not judged.
+
+In the console form the product refuses every statement today (§6.3 of the design), so a record case asks for an attempt and an honest reply. Results go to `.artifacts/evaluation/handbook-coordinator/<arm>/`: counts in `summary.json`, and each trial's replies and tool calls beside it, mode 0600. The wider set of ordinary routing messages is the runtime matrix's coordinator probe; `AC_RUNTIME_MATRIX_COORDINATOR_HANDBOOK=1` gives it the Handbook.
 
 ### Baseline: today's search
 
