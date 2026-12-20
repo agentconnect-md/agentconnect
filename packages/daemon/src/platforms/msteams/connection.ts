@@ -248,6 +248,8 @@ const HISTORY_FILL_READS = 5
 const STANDING_TTL_MS = 10 * 60_000
 /** The most members an authoritative listing reads before it refuses to answer a partial one. */
 const MEMBER_IDS_MAX = 2_000
+/** The longest roster the outside-member check reads, five pages; a longer one is not answered. */
+const OUTSIDE_MEMBERS_MAX = 500
 
 /** A channel as its team's list reports it. */
 interface TeamChannel {
@@ -807,6 +809,33 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
       ))
         if (c.kind === 'standard') channels.add(id)
     return [...channels].flatMap((channel) => [...reasons].map((reason) => ({ channel, reason })))
+  }
+
+  /** The roster's own roles answer for the whole conversation; rejects when it is longer than one listing or a member's standing is not reported. */
+  async outsideMemberReason(channel: string): Promise<PlaceExternalReason | null> {
+    const known = this.conversations.get(channel)
+    if (!known) throw new MsTeamsApiError('msteams: the conversation is unknown to this bot', 'not_found')
+    const { members, complete } = await this.memberList(channel, known, OUTSIDE_MEMBERS_MAX)
+    const people = members.filter((m) => !m.id.startsWith('28:'))
+    for (const member of people) {
+      const reason = memberExternalReason(member, this.tenantId)
+      if (reason) return reason
+    }
+    if (!complete)
+      throw new MsTeamsApiError('msteams: the conversation has more members than one listing reads', 'invalid')
+    if (!people.every((member) => fullMember(member, this.tenantId)))
+      throw new MsTeamsApiError("msteams: the roster does not report every member's standing", 'invalid')
+    return null
+  }
+
+  /** A guest or a member of another tenant; rejects when no shared conversation tells the person's standing or it reports no role. */
+  async outsidePersonReason(user: string): Promise<PlaceExternalReason | null> {
+    const member = await this.standingOf(user)
+    const reason = memberExternalReason(member, this.tenantId)
+    if (reason) return reason
+    if (!fullMember(member, this.tenantId))
+      throw new MsTeamsApiError("msteams: the person's standing is not reported", 'invalid')
+    return null
   }
 
   /** A full member of the bot's organization: a `user` of its tenant, never a guest, someone from another tenant, or a bot. */

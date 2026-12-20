@@ -917,6 +917,11 @@ const MEMBER_PAGE_CAP = 20
 const STANDING_LOOKUP_TTL_MS = 60_000
 const STANDING_LOOKUP_ENTRIES = 512
 const STANDING_LOOKUPS_IN_FLIGHT = 4
+/** The longest member list the outside-member check reads, in one `conversations.members` call; a longer one is not answered. */
+export const OUTSIDE_MEMBERS_MAX = 100
+/** How long a member that check found to be no guest is not asked about again, so a busy channel costs one listing a minute. */
+const OUTSIDE_CLEARED_TTL_MS = 10 * 60_000
+const OUTSIDE_CLEARED_ENTRIES = 4096
 /** The channel-name index lives five minutes, and a name it lacks lists anew at most every thirty seconds. */
 const CHANNEL_NAMES_TTL_MS = 5 * 60_000
 const CHANNEL_NAMES_RELIST_MS = 30_000
@@ -928,6 +933,14 @@ const SLACK_FILE_ORIGIN = 'https://files.slack.com'
 interface MemberStanding {
   reason: PlaceExternalReason | null
   fullMember: boolean
+  /** Whether Slack said enough to judge them: an account it names in a workspace, read by a bot that knows its own. */
+  told: boolean
+}
+
+/** Whether a `users.info` answer names an account and its workspace, so "no reason" means a member and not a missing answer. */
+function slackStandingTold(user: object, home: { teamId?: string }): boolean {
+  const member = user as { id?: string; team_id?: string; is_stranger?: boolean }
+  return !!home.teamId && !!member.id && !!member.team_id && member.is_stranger !== true
 }
 
 /** Send Markdown verbatim for Slack to render, with its plain text as the notification fallback. */
@@ -1487,6 +1500,8 @@ export class SlackConnection implements PlatformConnection {
   private enterpriseId = ''
   /** Each person's standing, by user, so a burst of joins and membership checks asks once per person. */
   private readonly standings = new Map<string, { at: number; standing: Promise<MemberStanding> }>()
+  /** When the outside-member check last found each member to be no guest and no outsider. */
+  private readonly outsideCleared = new Map<string, number>()
   private standingLookupsRunning = 0
   private readonly standingLookupWaiters: (() => void)[] = []
   /** Channel ids by name over the last `listChannels`, when that listing was started, and the one in flight. */
@@ -3319,7 +3334,11 @@ export class SlackConnection implements PlatformConnection {
         ...(this.teamId ? { teamId: this.teamId } : {}),
         ...(this.enterpriseId ? { enterpriseId: this.enterpriseId } : {})
       }
-      return { reason: slackMemberExternalReason(member, home), fullMember: slackFullMember(member, home) }
+      return {
+        reason: slackMemberExternalReason(member, home),
+        fullMember: slackFullMember(member, home),
+        told: slackStandingTold(member, home)
+      }
     })
     this.standings.delete(user)
     this.standings.set(user, { at: now, standing })
@@ -3372,6 +3391,41 @@ export class SlackConnection implements PlatformConnection {
   async memberName(user: string): Promise<string | undefined> {
     const profile = await this.getUserProfile(user).catch(() => undefined)
     return profile?.realName?.trim() || profile?.name?.trim() || undefined
+  }
+
+  /** One member listing and one `users.info` per member not cleared lately; rejects past OUTSIDE_MEMBERS_MAX members or when a member's standing cannot be told. */
+  async outsideMemberReason(channel: string): Promise<PlaceExternalReason | null> {
+    const res = await this.app.client.conversations.members({ channel, limit: OUTSIDE_MEMBERS_MAX + 1 })
+    const ids = res.members ?? []
+    if (ids.length > OUTSIDE_MEMBERS_MAX || res.response_metadata?.next_cursor)
+      throw new Error(`conversations.members: more than ${OUTSIDE_MEMBERS_MAX} members`)
+    const now = Date.now()
+    const asked = ids.filter((id) => {
+      const at = this.outsideCleared.get(id)
+      return id !== this.botUserId && (at === undefined || now - at >= OUTSIDE_CLEARED_TTL_MS)
+    })
+    const standings = await Promise.all(asked.map(async (id) => ({ id, ...(await this.memberStanding(id)) })))
+    const outside = standings.find((s) => s.reason)
+    if (outside?.reason) return outside.reason
+    if (standings.some((s) => !s.told)) throw new Error("users.info: a member's standing is not reported")
+    for (const { id } of standings) {
+      this.outsideCleared.delete(id)
+      this.outsideCleared.set(id, now)
+    }
+    while (this.outsideCleared.size > OUTSIDE_CLEARED_ENTRIES) {
+      const oldest = this.outsideCleared.keys().next().value
+      if (oldest === undefined) break
+      this.outsideCleared.delete(oldest)
+    }
+    return null
+  }
+
+  /** A guest or a member of another organization, by the joins' cached lookup; rejects when Slack cannot say. */
+  async outsidePersonReason(user: string): Promise<PlaceExternalReason | null> {
+    const standing = await this.memberStanding(user)
+    if (standing.reason) return standing.reason
+    if (!standing.told) throw new Error("users.info: the person's standing is not reported")
+    return null
   }
 
   /** A full member of this workspace: not a guest, not from another organization (assistant-mode.md §5.5); the joins' cached lookup, failing closed. */

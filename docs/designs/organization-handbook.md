@@ -286,8 +286,18 @@ block. The block is read where standing context is built, at a new session or a 
 on a warm turn. The read has 1.5 seconds; an answer is kept for 60 seconds per agent and
 audience, so sessions that start together ask once. When the read does not answer in that time,
 or the Control Plane is out of reach, the session starts without the block. A Dream's session
-and a per-turn distillation are not given the Handbook (§6.2), and a coordinator session, which
-only routes, gets no block.
+and a per-turn distillation are not given the Handbook (§6.2).
+
+**A coordinator is a session like any other here.** In Auto mode, the default, one coordinator
+session per conversation reads every message and may answer a short one itself
+([auto-session-mode.md](auto-session-mode.md) §4.2). So it gets the block and `findKnowledge`
+under the same audience rule, and with the write side on `suggestKnowledge` (§6.3). Its own
+instructions gain a short section that says when to use them, and that something is recorded for
+the organization only when a tool's answer says so. With the switches off neither the section nor
+the tools exist. An earlier version of this section gave it nothing because it "only routes". It
+does not: asked to record a rule for the whole company, it wrote its own memory and answered
+that the rule was recorded. The coordinator's session is long, so its map is as old as the
+session; `findKnowledge` always reads the current pages.
 
 **About and Channels for every agent.** Until this design, `knowledge/record/read` answered an
 assistant-mode agent only. It now answers any agent for `organization.md` and `channels.md` when
@@ -304,7 +314,23 @@ every Handbook read as `members`, `outsiders` or `unknown`, by the rule People h
 `outsiders`, one no platform has confirmed or whose audience cannot be read is `unknown`, and
 the rest is `members`. An `unknown` audience is served as `outsiders`.
 
-By that rule a 1:1 DM and a console conversation are `members`. A session that is no
+On a platform that can confirm a members-only channel (Slack, Microsoft Teams, Mattermost) a
+conversation is `members` only once the platform says it holds no guest and no person from
+outside now, whenever they joined: a join is reported only while the daemon is connected, so a
+guest who was already there would otherwise never be found. The daemon asks through one
+connection capability, at most once per place per minute, and waits 3 seconds for a read: one
+channel statistics read on Mattermost, the roster's own roles on Teams (100 members a page, up
+to 500), and on Slack one member listing of up to 100 members with one user lookup for each
+member not found to be a full member in the last ten minutes. A longer roster, a failed lookup
+and a member whose standing the platform does not report all read `unknown`. A guest or an
+outside person found this way makes the place external exactly as a join does.
+
+A 1:1 DM is read as its own person would read it, by one lookup of that person on those
+platforms: `members` for a full member, `outsiders` for a guest or a person from outside, and
+`unknown` when the platform cannot say or the person cannot be told. The DM itself is never
+marked external. Their standing is checked again when their message is cited (§6.2).
+
+By that rule a full member's 1:1 DM and a console conversation are `members`. A session that is no
 conversation is `unknown`: a code host's, a hook's, a schedule's with no conversation behind it,
 or a session one agent opened with another on a chat platform. The last two carry the chat
 platform's name on a channel the daemon made up, so the platform's name alone does not tell them
@@ -556,7 +582,9 @@ things:
   the organization's members), `private`, `unconfirmed` or `external`. The audience is asked
   once per place per minute and never on the ingress path: when it is not cached as the row is
   written it is resolved afterwards and stamped onto the row, and a lookup that fails leaves the
-  row with none. A sign of outside sharing always wins. A message the platform delivered as one
+  row with none. A place is recorded `members` only after the member check of §5.1 found no
+  guest and no outside person; one it found is `external`, and one it could not answer is
+  `unconfirmed`. A sign of outside sharing always wins. A message the platform delivered as one
   from a shared conversation, or a place the daemon already holds external, is recorded
   `external` without asking, `external` replaces any audience recorded for the same message, and
   nothing replaces `external`.
@@ -608,6 +636,14 @@ throws, cannot answer or takes longer than 10 seconds, the verdict is `audience-
 the message supports nothing, neither a witness nor a private share. A wrong witness reaches the
 whole organization and a refused one can be observed again, so this check also fails closed. A
 webchat conversation and a platform that reports no shares never make that lookup.
+
+Two more questions are asked of the platform before the answer, each failing closed the same
+way. The author is asked about first: a guest's or an outside person's own message supports
+nothing, wherever it was said (`author-outside`), marks its place external unless that is a 1:1
+DM, and an author the platform cannot vouch for supports nothing either (`author-unconfirmed`).
+Before a witness is answered the place's members are asked about by the check of §5.1, so a
+row recorded `members` is refused once a guest is found among them. A platform that has no
+guests to tell apart makes neither lookup.
 
 The message that starts a turn is checked the same way before a statement takes effect at once
 (§6.3).
@@ -681,7 +717,10 @@ too: it may stand in a members' channel, where the same proof would make a witne
 
 The daemon refuses the turns the table refuses without sending anything. It judges a turn by the
 one message that started it, so a message that joins the turn later proves nothing about who
-started it. The source it gives a statement is the channel when the message is a witness and
+started it. A coordinator's turn can hold several people's messages at once, so its call names the
+message it acts for by `messageId`, as its other tools that act for a person do, and that message
+is judged in place of the one that started the turn. A report or a message of an earlier turn is
+refused. The source it gives a statement is the channel when the message is a witness and
 `self` otherwise. The answer tells the agent what became of the sentence: in the Handbook,
 waiting and why, or counted as evidence. A refused call says why, and the agent may keep the note
 in the conversation's own memory layer, as today.
@@ -1666,6 +1705,14 @@ conversation is never mined. In the Slack trials the memory pass offered the sam
 path since removed. The pass's `confirm` and `contradict`, the outcome note, and the new wording
 of `suggestKnowledge` were not exercised, and Claude was not measured. This is not the evidence
 the first paragraph of this section asks for.
+
+The coordinator of an Auto conversation (§5.1) was measured before and after it got the Handbook,
+on Codex, three trials in Slack and three in webchat, against a stand-in Control Plane with the
+seeded pages. Facts a person asked to record reached the Handbook in 24 of 29 cases before and in
+30 of 30 after. Before, the misses went to the agent's own memory, and three replies called that
+company-wide; after, none did. Questions the Handbook answers took a task in 12 of 12 cases before
+and in none after. `evals/README.md` has the table and its limits. Routing of ordinary messages is
+measured in [auto-session-mode.md](auto-session-mode.md) §12. Claude was not measured.
 
 Still missing: a Dream baseline on a second runtime, the pass against a real Control Plane and a
 filled pool, a retrieval set that stresses ranking, and the usage baseline of the paragraph

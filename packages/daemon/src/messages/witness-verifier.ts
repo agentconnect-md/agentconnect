@@ -1,4 +1,5 @@
 // The daemon-side witness check (organization-handbook.md §6.2): what a cited message supports is proven from held metadata, or it supports nothing.
+import type { OutsidersNow, PersonStandingNow } from '../handbook/outsiders.js'
 import type { TranscriptSessionScope } from '../store/local-store.js'
 import {
   evidenceSupport,
@@ -22,6 +23,8 @@ export type WitnessRefusal =
   | 'no-conversation'
   | 'unknown-message'
   | 'author'
+  | 'author-outside'
+  | 'author-unconfirmed'
   | 'audience'
   | 'audience-unconfirmed'
 
@@ -68,7 +71,11 @@ export interface WitnessVerifierDeps {
   conversation(platform: string): boolean
   /** The session's place as known now, whatever its rows recorded: what the daemon has detected, then the platform's word on a share. */
   placeNow(agentId: string, session: CitedSession): Promise<PlaceStandingNow>
-  /** Overrides how long that answer is waited for. */
+  /** Whether the message's author is a guest or from outside now, where the platform tells; `member` where no platform has guests to tell. */
+  authorNow(agentId: string, session: CitedSession, sender: string): Promise<PersonStandingNow>
+  /** Whether the place holds a guest or an outside person now, whenever they joined; asked only before a witness is answered. */
+  outsidersNow(agentId: string, session: CitedSession): Promise<OutsidersNow>
+  /** Overrides how long each of those answers is waited for. */
   placeNowTimeoutMs?: number
   /** Whether an id names an agent this daemon knows, whatever a row recorded. */
   agent(id: string): boolean
@@ -113,11 +120,22 @@ export class WitnessVerifier {
       if (authorClass !== 'person') return refused('author', found)
       const supports = evidenceSupport({ ref: message.ref, authorClass, audience: message.audience })
       if (!supports) return refused('audience', found)
+      // A guest's or an outside person's own message is never evidence, wherever it was said; one the platform cannot vouch for proves nothing.
+      const author = await this.now(this.deps.authorNow(citation.agentId, session, message.sender))
+      if (author === 'outside')
+        return refused('author-outside', message.audience === 'private' ? found : { ...found, audience: 'external' })
+      if (author !== 'member') return refused('author-unconfirmed', found)
       // A row records what was known when it was written; outside sharing found since wins, so a stale answer never proves a witness.
-      const now = await this.placeNow(citation.agentId, session)
+      const now = await this.now(this.deps.placeNow(citation.agentId, session))
       if (now === 'external') return refused('audience', { ...found, audience: 'external' })
       // A wrong witness reaches the whole organization and a refused one can be observed again, so an audience nobody could confirm now proves nothing.
       if (now !== 'internal') return refused('audience-unconfirmed', found)
+      // A witness speaks for a members-only channel, so its members are asked about too: a guest who joined before this daemon connected was never reported.
+      if (supports === 'witness') {
+        const outsiders = await this.now(this.deps.outsidersNow(citation.agentId, session))
+        if (outsiders === 'present') return refused('audience', { ...found, audience: 'external' })
+        if (outsiders !== 'none') return refused('audience-unconfirmed', found)
+      }
       // A private share is evidence of its own class, never a witness.
       return { ...found, witness: supports === 'witness', supports }
     } catch {
@@ -125,14 +143,14 @@ export class WitnessVerifier {
     }
   }
 
-  /** The place's standing now; a lookup that throws or outlasts its wait reads `unknown`. */
-  private async placeNow(agentId: string, session: CitedSession): Promise<PlaceStandingNow> {
+  /** One answer about now; a lookup that throws or outlasts its wait reads `unknown`. */
+  private async now<T extends string>(answer: Promise<T>): Promise<T | 'unknown'> {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<PlaceStandingNow>((resolve) => {
+    const late = new Promise<'unknown'>((resolve) => {
       timer = setTimeout(() => resolve('unknown'), this.deps.placeNowTimeoutMs ?? PLACE_STANDING_TIMEOUT_MS)
     })
     try {
-      return await Promise.race([this.deps.placeNow(agentId, session), late])
+      return await Promise.race([answer, late])
     } catch {
       return 'unknown'
     } finally {

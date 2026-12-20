@@ -487,6 +487,18 @@ export class VirtualSlackConnection implements PlatformConnection {
     return profile !== undefined && profile.isBot !== true
   }
 
+  /** The simulated world has no guests and no outside members, so a channel this bot can see holds none; one it cannot see is refused. */
+  async outsideMemberReason(channel: string): Promise<PlaceExternalReason | null> {
+    visibleChannelInfo(this.world, this.integrationId, channel)
+    return null
+  }
+
+  /** A person the world knows is a member; one it does not know is nobody Slack could vouch for. */
+  async outsidePersonReason(user: string): Promise<PlaceExternalReason | null> {
+    if (!this.world.profile(user)) throw new Error('user_not_found')
+    return null
+  }
+
   // A simulated workspace deactivates no one.
   async memberGone(): Promise<boolean> {
     return false

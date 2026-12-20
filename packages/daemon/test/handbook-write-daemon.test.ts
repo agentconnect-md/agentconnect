@@ -132,7 +132,11 @@ async function boot(
         cancel: vi.fn(async () => {}),
         stop: vi.fn(async () => {})
       }) as any,
-    slackAppFactory: fakeSlackAppFactory({ teamId: 'T0EXAMPLE' })
+    // The person is a full member of that workspace, as Slack's own user lookup says.
+    slackAppFactory: fakeSlackAppFactory({
+      teamId: 'T0EXAMPLE',
+      users: { U0PERSON: { id: 'U0PERSON', team_id: 'T0EXAMPLE' } }
+    })
   })
   await daemon.start()
   const d = daemon as any
