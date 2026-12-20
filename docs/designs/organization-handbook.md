@@ -1451,11 +1451,12 @@ system, is done by hand later (§7.1).
 channel confirmed to hold only members, and only Slack, Microsoft Teams and Mattermost can
 confirm one (§6.2). No person can start a topic page (§9.1), and the import is not built (§7.1).
 So an organization whose agents are on none of those three platforms can have no topic page, and
-once documents can no longer be written it has no way to add knowledge beyond About, Channels and
-People. The same holds on the three platforms where an operator has not turned the daemon's write
-side on. Review asked that phase 3 wait until the write side is released, and until an owner can
-start a topic page or the organization's platform can supply a witness. The product owner has not
-decided this (§14, question 15).
+once documents can no longer be written it has no way to add knowledge beyond About, Channels
+and People. The same holds on the three platforms where an operator has not turned the daemon's
+write side on: closing the queue ends the agents' old way to propose knowledge, and the new one
+is off until the gates of §13 are passed. Review asked that phase 3 wait until the write side is
+released, and until an owner can start a topic page or the organization's platform can supply a
+witness. The product owner has not decided this (§14, question 15).
 
 ## 11. Risks accepted
 
@@ -1646,7 +1647,9 @@ Cases found in review that the tests must include:
    person manages the Handbook with; the daemon's half behind `features.handbookWrite`, with the
    Handbook pass, the checks and the statement on a turn; and the console for those routes (§9.1).
    The daemon's half has not run against a real Control Plane. The evaluation gate is not passed
-   (§12), so the write switch stays off until it is. _Left out:_ the document import (§7.1, step
+   (§12), so the write switch stays off until it is. It also stays off until the change to the
+   audience of §5.1 and the document frames of §5.3 has landed, since topic pages first exist when
+   a daemon writes. _Left out:_ the document import (§7.1, step
    2).
 3. **Removal,** in the order of §8: Suggestions, the Library table and the creation and editing
    of ordinary entries, Dream organization skills, the per-agent switch, and the frames after
@@ -1722,3 +1725,6 @@ table or staged body is removed.
     takes effect (§9.1). Once documents can no longer be written this decides whether an
     organization whose platform supplies no witness can add knowledge at all (§10), and whether
     phase 3 has to wait.
+16. A correction stated on a turn cannot name the fact it corrects, because no read a session makes
+    shows a fact's id, so both lines stand (§6.5, §11). Should `findKnowledge` show the id on a turn
+    that may state a fact?
