@@ -185,7 +185,7 @@ export function HandbookChanges({ topicId, stamp }: { topicId?: string; stamp?: 
   }
 
   return (
-    <div className="card overflow-hidden" data-handbook-changes>
+    <div className={topicId ? 'card overflow-hidden' : 'card mt-3 overflow-hidden'} data-handbook-changes>
       <div className="cardhead">
         <span className="cardtitle">{t('title')}</span>
       </div>
@@ -202,7 +202,7 @@ export function HandbookChanges({ topicId, stamp }: { topicId?: string; stamp?: 
       ))}
       {more && (
         <div className="px-4 py-2">
-          <Button variant="ghost" size="xs" disabled={loadingOlder} onClick={() => void read.setSize(read.size + 1)}>
+          <Button variant="ghost" size="xs" disabled={loadingOlder} onClick={() => void read.setSize(pages.length + 1)}>
             {loadingOlder ? t('loadingOlder') : t('older')}
           </Button>
         </div>

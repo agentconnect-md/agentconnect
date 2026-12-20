@@ -102,7 +102,7 @@ function TopicRow({ topic }: { topic: HandbookTopicDto }) {
 }
 
 /** A full-width row that opens or closes part of the list. */
-function FoldRow({
+export function FoldRow({
   open,
   label,
   onToggle,
