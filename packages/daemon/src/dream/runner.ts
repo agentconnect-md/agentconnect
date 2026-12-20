@@ -59,6 +59,7 @@ import {
   type DreamTranscriptSource,
   type DreamTranscriptSourceRow
 } from './dreamer.js'
+import { memoryPassOutcomeBlock, type HandbookPassInput } from '../handbook/dream-pass.js'
 import { acceptedDreamSkillSummaries, publishAcceptedDreamSkill } from '../skills/dream-skills.js'
 import { inspectLocalSkillSource } from '../skills/skill-source-snapshot.js'
 
@@ -255,6 +256,13 @@ export interface DreamRunnerDeps {
    *  work like a turn, so a cluster agent's sandbox is woken and bound before the store is read and
    *  kept from the idle sweep until the run (and any auto-adoption) settles. Identity when absent. */
   withMemoryHome?<T>(agentId: string, work: () => Promise<T>): Promise<T>
+  /** The Handbook write side (organization-handbook.md §6.2), present only while the operator's switch is on; absent, a Dream is exactly what it was. */
+  handbook?: {
+    /** Statuses of the agent's earlier observations for the memory pass's prompt; `told` marks them once the Dream completes. */
+    outcomes(agentId: string): Promise<{ note: string; told(): Promise<void> } | undefined>
+    /** The Handbook pass over the sessions a completed Dream mined. */
+    pass(input: HandbookPassInput): Promise<unknown>
+  }
   log: { info(msg: string): void; warn(msg: string): void }
   now?(): Date
   /** Grace period after a cancel before the runner ABANDONS the extraction and
@@ -311,6 +319,12 @@ function normalizeMemoryLine(line: string): string {
     .toLowerCase()
 }
 
+/** What a completed dream hands its Handbook pass: the sessions it mined and the outcome note its memory pass read. */
+interface MinedForHandbook {
+  transcripts: DreamTranscriptSource[]
+  outcomes?: string
+}
+
 export class DreamRunner {
   /** dreamId of the agent's in-flight dream — the one-at-a-time invariant. Held
    *  from `start`'s synchronous reservation until the run promise SETTLES (a
@@ -322,6 +336,9 @@ export class DreamRunner {
    *  aborts it so daemon.ts can drive the host's session-cancel path and the
    *  extraction promise settles promptly (releasing the reservation). */
   private readonly aborters = new Map<string, AbortController>()
+
+  /** Abort handle of a completed dream's Handbook pass, keyed by dreamId; a cancel of the job in flight stops it. */
+  private readonly passAborters = new Map<string, AbortController>()
 
   /** dreamId of the agent's background job — home acquisition, run, and any auto-adoption — the
    *  span a drain treats as in-flight work. Outlives the adoption reservation (`active`), which
@@ -460,6 +477,7 @@ export class DreamRunner {
     const dreamId = this.backgroundJobs.get(agentId)
     if (dreamId === undefined) return
     this.abandonedJobs.add(dreamId)
+    this.passAborters.get(dreamId)?.abort()
     try {
       await this.cancel(agentId, dreamId)
     } catch (err) {
@@ -661,12 +679,15 @@ export class DreamRunner {
     // sweep never suspends a cluster agent's sandbox under a dream. Auto-adopt runs only AFTER
     // the reservation is released — `adopt` refuses while a dream is in flight.
     void this.withMemoryHome(agentId, async () => {
+      let mined: MinedForHandbook | undefined
       try {
-        await this.run(dream, files, sources, aborter.signal)
+        mined = await this.run(dream, files, sources, aborter.signal)
       } finally {
         releaseReservation()
       }
       await this.maybeAutoAdopt(agentId, dream.dreamId)
+      // Last, so nothing the memory pass produced waits on a second model session.
+      if (mined) await this.handbookPass(dream, mined)
     })
       .catch(async (err: unknown) => {
         // `run` settles its own failures; a rejection here is the home not coming up before the
@@ -701,7 +722,7 @@ export class DreamRunner {
     files: { name: string; content: string }[],
     sources: { sessionId: string; key: string; channel: string; thread: string; transportScope?: string | null }[],
     signal: AbortSignal
-  ): Promise<void> {
+  ): Promise<MinedForHandbook | undefined> {
     const { agentId, dreamId } = dream
     try {
       // Skill mining reads the TRAJECTORY (which commands and files, in order),
@@ -754,7 +775,9 @@ export class DreamRunner {
       // target exists and is current is the CP's authority when the owner accepts
       // (updateKnowledge = getKnowledge + optimistic revision fence).
       // No tool lists agent-local skills, so the accepted ones are inlined like dismissed names (#1919).
-      const prompt = buildDreamExplorationPrompt({
+      // The one thing the memory pass is given from the Handbook: statuses with no text (§6.2), and only with the switch on.
+      const outcomes = await this.deps.handbook?.outcomes(agentId).catch(() => undefined)
+      const explorationPrompt = buildDreamExplorationPrompt({
         sessionIds: materializedSessionIds,
         mineSkills,
         ...(mineSkills
@@ -765,6 +788,7 @@ export class DreamRunner {
           : {}),
         ...(dream.instructions ? { instructions: dream.instructions } : {})
       })
+      const prompt = outcomes ? explorationPrompt + memoryPassOutcomeBlock(outcomes.note) : explorationPrompt
       await this.transition(agentId, dreamId, 'pending', { status: 'running' })
 
       // A cancel that landed before extraction wins: skip the expensive call.
@@ -927,6 +951,10 @@ export class DreamRunner {
         )
       })
       this.deps.log.info(`dream ${dreamId} completed for agent ${agentId} (${stagedTopics} staged topics)`)
+      if (!this.deps.handbook) return undefined
+      // Told only now: a Dream that failed wrote nothing from them, and its successor is given them again.
+      await outcomes?.told().catch(() => {})
+      return { transcripts, ...(outcomes ? { outcomes: outcomes.note } : {}) }
     } catch (err) {
       this.deps.log.warn(`dream ${dreamId} failed for agent ${agentId}: ${err instanceof Error ? err.name : 'unknown'}`)
       // Fail BOTH pending and running dreams terminally — a failure before the
@@ -942,6 +970,31 @@ export class DreamRunner {
           error: { type: 'pipeline_error', message: err instanceof Error ? err.message : 'unknown error' }
         })
       }
+      return undefined
+    }
+  }
+
+  /** Run the Handbook pass of a dream that completed; it holds no reservation and its failure changes nothing the dream did. */
+  private async handbookPass(dream: DreamInfo, mined: MinedForHandbook): Promise<void> {
+    const handbook = this.deps.handbook
+    if (!handbook || this.abandonedJobs.has(dream.dreamId)) return
+    const aborter = new AbortController()
+    this.passAborters.set(dream.dreamId, aborter)
+    try {
+      await handbook.pass({
+        dream: { dreamId: dream.dreamId, agentId: dream.agentId, trigger: dream.trigger },
+        transcripts: mined.transcripts,
+        staging: this.portsFor(dream.agentId).staging,
+        base: this.dreamDir(dream.agentId, dream.dreamId),
+        signal: aborter.signal,
+        ...(mined.outcomes ? { outcomes: mined.outcomes } : {})
+      })
+    } catch (err) {
+      this.deps.log.warn(
+        `dream ${dream.dreamId}: Handbook pass failed for agent ${dream.agentId} (${err instanceof Error ? err.name : 'unknown'})`
+      )
+    } finally {
+      this.passAborters.delete(dream.dreamId)
     }
   }
 

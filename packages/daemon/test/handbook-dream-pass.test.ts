@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { HandbookObservationItem, HandbookPoolItem } from '@agentconnect.md/protocol'
 import type { DreamTranscriptSource } from '../src/dream/dreamer.js'
 import {
-  HANDBOOK_PASS_AUDIT_FILE,
   HANDBOOK_PASS_INPUT_DIRNAME,
   HANDBOOK_PASS_SYSTEM_PROMPT,
   HandbookDreamPass,
@@ -159,7 +158,7 @@ describe('the pass', () => {
     expect(existsSync(join(root, 'memory-dreams/drm-1', HANDBOOK_PASS_INPUT_DIRNAME))).toBe(false)
   })
 
-  it('sends only what the checks kept, and leaves the counts beside the dream', async () => {
+  it('sends only what the checks kept, and leaves only counts behind', async () => {
     const { root, deps, run } = setup()
     const result = await run()
     expect(deps.submit).toHaveBeenCalledWith(AGENT, [
@@ -173,11 +172,11 @@ describe('the pass', () => {
       }
     ])
     expect(result).toMatchObject({ ran: true, kept: 1, outcome: { sent: true } })
-    const audit = JSON.parse(readFileSync(join(root, 'memory-dreams/drm-1', HANDBOOK_PASS_AUDIT_FILE), 'utf8'))
-    expect(audit.items).toHaveLength(1)
-    expect(audit.dropped.unevidenced).toBe(2)
-    expect(audit.refusedEvidence).toEqual({ audience: 1, 'not-shown': 1 })
-    expect(deps.log.info.mock.calls.flat().join(' ')).not.toContain('Tuesdays')
+    // What the pass leaves behind is one log line of counts: no file in staging, no sentence anywhere.
+    expect(deps.log.info.mock.calls.flat()).toEqual([
+      `handbook: pass of dream drm-1 for agent "${AGENT}": 1 kept; dropped: unevidenced 2; evidence refused: audience 1, not-shown 1`
+    ])
+    expect(readdirSync(join(root, 'memory-dreams/drm-1'))).toEqual([])
   })
 
   it('opens no session when no person’s message can be cited', async () => {
