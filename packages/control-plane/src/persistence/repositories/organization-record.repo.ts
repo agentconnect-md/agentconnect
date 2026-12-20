@@ -16,11 +16,11 @@ import type {
   OrganizationRecordWriteResult
 } from '../ports.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
-import { currentKnowledgeInclude, toKnowledge } from './organization-knowledge.repo.js'
+import { currentKnowledgeInclude, RECORD_KINDS, toKnowledge } from './organization-knowledge.repo.js'
 
 type Tx = Prisma.TransactionClient
 
-export const RECORD_KINDS = ['organization', 'channels', 'people'] as const satisfies readonly OrganizationRecordKind[]
+export { RECORD_KINDS }
 export const RECORD_TITLES: Record<OrganizationRecordKind, string> = {
   organization: 'About',
   channels: 'Channels',
@@ -251,7 +251,11 @@ export class PgOrganizationRecordRepo implements OrganizationRecordRepo {
                   sourceAgentId: input.provenance.sourceAgentId,
                   writerKind: writerKindColumn(input.provenance.writerKind)
                 }
-              : { source: 'manual' as const, createdByUserId: input.provenance.createdByUserId ?? null })
+              : {
+                  source: 'manual' as const,
+                  publication: 'manual' as const,
+                  createdByUserId: input.provenance.createdByUserId ?? null
+                })
           }
         })
       }

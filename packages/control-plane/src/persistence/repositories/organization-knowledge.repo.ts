@@ -16,6 +16,7 @@ import type {
   OrganizationArtifactProvenance,
   OrganizationKnowledgeRecord,
   OrganizationKnowledgeRepo,
+  OrganizationRecordKind,
   OrganizationKnowledgeRevisionRecord,
   OrganizationSuggestionRecord,
   OrganizationSuggestionSource,
@@ -34,10 +35,13 @@ import { bumpAgentsReferencingManagedSkill } from './organization-environment-fe
 export const RECORD_TARGET_REFUSAL =
   'About, Channels and People are written through organization.md, channels.md and members.md, not through suggestions'
 
+/** The organization record's kinds; every other kind, `topic` included, is no record entry. */
+export const RECORD_KINDS = ['organization', 'channels', 'people'] as const satisfies readonly OrganizationRecordKind[]
+
 type KnowledgeWithRevision = OrganizationKnowledge & { revisions: OrganizationKnowledgeRevision[] }
 type SkillWithRevision = ManagedSkill & { revisions: ManagedSkillRevision[] }
 
-/** The agents' read filter: entries visible to `agentId` within its own scope, People left out with outsiders (§15.1, §15.3, §17). */
+/** The agents' read filter: entries visible to `agentId` within its own scope; People and topic pages left out with outsiders (§15.1, §15.3, §17, organization-handbook.md §5.1). */
 function readerWhere(reader: KnowledgeReader | undefined) {
   if (!reader) return {}
   return {
@@ -45,7 +49,7 @@ function readerWhere(reader: KnowledgeReader | undefined) {
       { visibility: 'selected' as const, readers: { has: reader.agentId } },
       { visibility: 'all' as const, ...(reader.entryIds ? { id: { in: [...reader.entryIds] } } : {}) }
     ],
-    ...(reader.withOutsiders ? { kind: { not: 'people' as const } } : {})
+    ...(reader.withOutsiders ? { kind: { notIn: ['people' as const, 'topic' as const] } } : {})
   }
 }
 
@@ -73,6 +77,7 @@ function toKnowledgeRevision(row: OrganizationKnowledgeRevision): OrganizationKn
     tags: row.tags,
     digest: row.digest,
     source: row.source,
+    publication: row.publication,
     sourceAgentId: row.sourceAgentId,
     sourceDreamId: row.sourceDreamId,
     sourceCandidateId: row.sourceCandidateId,
@@ -100,11 +105,14 @@ export function toKnowledge(row: KnowledgeWithRevision): OrganizationKnowledgeRe
     visibility: row.visibility,
     readers: row.readers,
     readersFollowAssistantMode: row.readersFollowAssistantMode,
+    slug: row.slug,
+    description: row.description,
     content: revision.content,
     summary: revision.summary,
     tags: revision.tags,
     digest: revision.digest,
     source: revision.source,
+    publication: revision.publication,
     sourceAgentId: revision.sourceAgentId,
     sourceDreamId: revision.sourceDreamId,
     sourceCandidateId: revision.sourceCandidateId,
@@ -192,6 +200,8 @@ function toSuggestion(row: OrganizationSuggestion): OrganizationSuggestionRecord
 function provenanceData(provenance: OrganizationArtifactProvenance) {
   return {
     source: provenance.source,
+    // A person's own write, a restore included, is `manual`; nothing else is vouched for here (organization-handbook.md §7.1).
+    publication: provenance.source === 'manual' ? ('manual' as const) : ('unknown' as const),
     sourceAgentId: provenance.sourceAgentId ?? null,
     sourceDreamId: provenance.sourceDreamId ?? null,
     sourceCandidateId: provenance.sourceCandidateId ?? null,
@@ -344,6 +354,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
           tags: string[]
           digest: string
           source: OrganizationKnowledgeRecord['source']
+          publication: OrganizationKnowledgeRecord['publication']
           writerKind: OrganizationKnowledgeRevision['writerKind']
           sourceAgentId: string | null
           sourceDreamId: string | null
@@ -356,7 +367,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       >
     >(Prisma.sql`
       SELECT k.*,
-             r."content", r."summary", r."tags", r."digest", r."source",
+             r."content", r."summary", r."tags", r."digest", r."source", r."publication",
              r."sourceAgentId", r."sourceDreamId", r."sourceCandidateId",
              r."sourceSessionIds", r."createdByUserId", r."reviewedByUserId", r."writerKind",
              r."createdAt" AS "revisionCreatedAt"
@@ -371,7 +382,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
           OR (k."visibility" = 'selected' AND k."readers" @> ARRAY[${reader?.agentId ?? ''}]::text[])
           OR (k."visibility" = 'all' AND (${reader?.entryIds === undefined} OR k."id"::text = ANY(${[...(reader?.entryIds ?? [])]}::text[])))
         )
-        AND NOT (${reader?.withOutsiders === true} AND k."kind" = 'people')
+        AND NOT (${reader?.withOutsiders === true} AND k."kind" IN ('people', 'topic'))
         AND (
           k."title" ILIKE ${like}
           OR r."content" ILIKE ${like}
@@ -402,11 +413,14 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       visibility: row.visibility,
       readers: row.readers,
       readersFollowAssistantMode: row.readersFollowAssistantMode,
+      slug: row.slug,
+      description: row.description,
       content: row.content,
       summary: row.summary,
       tags: row.tags,
       digest: row.digest,
       source: row.source,
+      publication: row.publication,
       sourceAgentId: row.sourceAgentId,
       sourceDreamId: row.sourceDreamId,
       sourceCandidateId: row.sourceCandidateId,
@@ -617,7 +631,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
           ? []
           : (
               await tx.organizationKnowledge.findMany({
-                where: { id: { in: targetIds }, orgId, kind: { not: 'entry' } },
+                where: { id: { in: targetIds }, orgId, kind: { in: [...RECORD_KINDS] } },
                 select: { id: true }
               })
             ).map((row) => row.id)
@@ -872,6 +886,8 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       // A suggestion an agent wrote keeps that on the revision it becomes; a Dream's stays `dream`.
       const source = suggestion.source === 'agent' ? ('agent' as const) : ('dream' as const)
       const reviewedByUserId = mode.kind === 'review' ? (mode.reviewedByUserId ?? null) : null
+      // Kept on the revision so it outlives the suggestion; a review may have no reviewer (organization-handbook.md §7.1).
+      const publication = automatic ? ('automatic' as const) : ('reviewed' as const)
       let artifactId: string
       let revision: number
       if (suggestion.operation === 'create') {
@@ -889,6 +905,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
                 tags: body.tags,
                 digest: suggestion.digest,
                 source,
+                publication,
                 sourceAgentId: suggestion.sourceAgentId,
                 sourceDreamId: suggestion.dreamId,
                 sourceCandidateId: suggestion.candidateId,
@@ -932,6 +949,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
             tags: body.tags,
             digest: suggestion.digest,
             source,
+            publication,
             sourceAgentId: suggestion.sourceAgentId,
             sourceDreamId: suggestion.dreamId,
             sourceCandidateId: suggestion.candidateId,
