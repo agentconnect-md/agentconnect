@@ -903,6 +903,36 @@ export const KNOWLEDGE_TOOLS: ToolDescriptor[] = [
   }
 ]
 
+// `findKnowledge` as a session that reads the Handbook is offered it (organization-handbook.md §5.3); every other session keeps the descriptor above.
+export const HANDBOOK_FIND_KNOWLEDGE_TOOL: ToolDescriptor = {
+  name: 'findKnowledge',
+  description:
+    'Search organization knowledge on demand: the Handbook’s facts and the organization’s documents. Use this for shared conventions, architecture, runbooks, and decisions that may apply across agents. ' +
+    'With `query`, `lines` holds each matching Handbook fact with its page, source and date, and `items` holds matching documents as revisioned Markdown. ' +
+    'With `topic`, it returns that Handbook topic page whole. Pass `query` or `topic`, not both.',
+  inputSchema: obj({
+    query: { type: 'string', minLength: 1, maxLength: 4096, description: 'What shared knowledge to find.' },
+    topic: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 128,
+      description: 'A topic page’s name, as the topic map or a line’s `topic` gives it, to read that page whole.'
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 10,
+      description: 'Optional result count for lines and for documents (default 5).'
+    },
+    tags: {
+      type: 'array',
+      maxItems: 10,
+      items: { type: 'string', minLength: 1, maxLength: 64 },
+      description: 'Optional tags every document should match.'
+    }
+  })
+}
+
 // A turn's knowledge suggestion (organization-knowledge.md §16.1); apart from KNOWLEDGE_TOOLS, which a Dream and a check also read with.
 export const SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
   name: 'suggestKnowledge',
@@ -1147,6 +1177,8 @@ export function toolsForIntegrations(
   integrations: Integration[],
   options: {
     organizationKnowledge?: boolean
+    /** The session reads the Handbook (organization-handbook.md §5.3): `findKnowledge` also answers fact lines and topic pages. */
+    handbook?: boolean
     /** Toward a Control Plane that indexes a turn's knowledge suggestion (organization-knowledge.md §16.1). */
     suggestKnowledge?: boolean
     decisions?: boolean
@@ -1168,6 +1200,7 @@ export function toolsForIntegrations(
     }
   }
   add(MEMORY_TOOLS)
+  if (options.organizationKnowledge && options.handbook) add([HANDBOOK_FIND_KNOWLEDGE_TOOL])
   if (options.organizationKnowledge) add(KNOWLEDGE_TOOLS)
   if (options.organizationKnowledge && options.suggestKnowledge) add([SUGGEST_KNOWLEDGE_TOOL])
   if (options.decisions) add(DECISION_TOOLS)

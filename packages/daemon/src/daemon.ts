@@ -118,6 +118,7 @@ import {
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
   KNOWLEDGE_SUGGEST_FEATURE,
+  HANDBOOK_FEATURE,
   organizationSuggestionCanonical,
   type OrganizationSuggestionInfo,
   type OrganizationSuggestionsSyncReq,
@@ -293,7 +294,8 @@ import {
   type RuntimeStrategyEntries,
   type ChannelSessionMode,
   type WebchatRemoteMcpEntitlement,
-  type SessionAdmitRequest
+  type SessionAdmitRequest,
+  type HandbookAudience
 } from '@agentconnect.md/protocol'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
@@ -601,6 +603,7 @@ import {
   type LiveApp
 } from './mcp/apps/cards.js'
 import { toolsForIntegrations, GITHUB_REVIEW_TOOLS, KNOWLEDGE_TOOLS } from './mcp/tools.js'
+import { handbookAudienceOf, HandbookStandingSource, type HandbookStanding } from './handbook/reads.js'
 import { codeHostEffectGuidance, codeHostEffectToolsFor } from './codehost/effect-tools.js'
 import {
   askerIdentity,
@@ -6167,6 +6170,19 @@ export class Daemon {
       outsiders: async (ctx) =>
         this.cpClient?.supportsServerFeature?.(KNOWLEDGE_RECORD_FEATURE) === true &&
         (await this.knowledgeOutsiders(ctx)),
+      handbook: {
+        audience: (ctx) => this.handbookAudienceFor(ctx),
+        search: async (req) => {
+          const client = this.cpClient
+          if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+          return client.handbookSearch(req)
+        },
+        topic: async (req) => {
+          const client = this.cpClient
+          if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+          return client.handbookTopic(req)
+        }
+      },
       orgSkills: async (req) => {
         const client = this.cpClient
         if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
@@ -6609,6 +6625,8 @@ export class Daemon {
         return { ...scope, withOutsiders: withholdsPeople(audience) }
       },
       memoryGuidanceFor: (agentId, msg, integrationId, rec) => this.memoryGuidanceFor(agentId, msg, integrationId, rec),
+      handbookStandingFor: (agentId, msg, integrationId, rec) =>
+        this.handbookStandingFor(agentId, msg, integrationId, rec),
       store: this.store,
       // Must hand back a *started* host: handle() calls host.newSession() immediately,
       // which needs the ACP connection that start() establishes.
@@ -11337,6 +11355,8 @@ export class Daemon {
       MEMORY_ENTRIES_WRITE_V1_FEATURE,
       ORGANIZATION_KNOWLEDGE_FEATURE,
       KNOWLEDGE_RECORD_FEATURE,
+      // Reads the Handbook (organization-handbook.md §5) only where the operator turned the switch on.
+      ...(this.cfg.features.handbook ? [HANDBOOK_FEATURE] : []),
       // organization-knowledge.md §16.1: stages a turn's knowledge suggestion and takes its decision back.
       KNOWLEDGE_SUGGEST_FEATURE,
       MEMORY_PERSON_LAYER_FEATURE,
@@ -13655,6 +13675,7 @@ export class Daemon {
     })
     let tools = toolsForIntegrations(agent.integrations, {
       organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true,
+      handbook: this.handbookReads(),
       suggestKnowledge: this.cpClient?.supportsServerFeature?.(KNOWLEDGE_SUGGEST_FEATURE) === true,
       decisions:
         !!agent.decisionIds?.length && this.cpClient?.supportsServerFeature?.(DECISION_TOOLS_V1_FEATURE) === true,
@@ -13916,6 +13937,70 @@ export class Daemon {
       this.organizationRecords.set(agentId, port)
     }
     return port
+  }
+
+  /** Whether sessions read the Handbook: the operator's switch is on and the Control Plane serves it (organization-handbook.md §5). */
+  private handbookReads(): boolean {
+    const serves = (feature: string) => this.cpClient?.supportsServerFeature?.(feature) === true
+    // Its reads ride the knowledge tools, so a Control Plane must serve those too.
+    return this.cfg.features.handbook && serves(HANDBOOK_FEATURE) && serves(ORGANIZATION_KNOWLEDGE_FEATURE)
+  }
+
+  private readonly handbookStanding = new HandbookStandingSource({
+    map: async (req, budgetMs) => {
+      const client = this.cpClient
+      if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+      return client.handbookMap(req, budgetMs)
+    },
+    core: async (agentId, file) => {
+      const client = this.cpClient
+      if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+      return (await client.knowledgeRecordRead({ agentId, file })).content ?? ''
+    },
+    // Read through, since this field is set before the clock is.
+    clock: {
+      now: () => this.clock.now(),
+      setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
+      clearTimeout: (handle) => this.clock.clearTimeout(handle)
+    },
+    log: (message) => this.log.warn(message)
+  })
+
+  /** What a new session's standing context gets from the Handbook (§5.1); a coordinator, which only routes, gets none. */
+  private async handbookStandingFor(
+    agentId: string,
+    msg: NormalizedMessage,
+    integrationId?: string,
+    rec?: SessionRecord
+  ): Promise<HandbookStanding | undefined> {
+    const thread = sessionThreadOf(msg)
+    if (!this.handbookReads() || isCoordinatorCoordinate(thread)) return undefined
+    const place = this.memoryPlaceOf(
+      agentId,
+      {
+        platform: msg.platform,
+        channel: msg.channel,
+        transportScope: this.transportScopeForIntegrationIds(integrationId ? [integrationId] : [])
+      },
+      rec,
+      msg
+    )
+    const audience = isResearchCoordinate(thread)
+      ? 'members'
+      : handbookAudienceOf(await this.memoryLayers.audienceOf(place).catch(() => undefined))
+    // An agent whose shared layer carries the record keeps its lines there; any other reads About and Channels over the record frame, which a Control Plane serving the Handbook opens to it.
+    const core =
+      !this.organizationRecordFor(agentId) && this.cpClient?.supportsServerFeature?.(KNOWLEDGE_RECORD_FEATURE) === true
+    return this.handbookStanding.standing(agentId, audience, core)
+  }
+
+  /** The audience a session's Handbook reads state (§5.1); undefined where it reads none: the switch off, or a pass that writes memory. */
+  private async handbookAudienceFor(ctx: SessionContext): Promise<HandbookAudience | undefined> {
+    if (!this.handbookReads() || ctx.platform === 'dream' || ctx.platform === 'distill') return undefined
+    if (isResearchCoordinate(ctx.thread)) return 'members'
+    const key = this.sessionKeyOf(ctx)
+    const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
+    return handbookAudienceOf(await this.memoryLayers.audienceOf(place).catch(() => undefined))
   }
 
   /** Whether a session's conversation may hold outsiders, for People's audience rule: one not yet known counts, a DM never does, research never does (§5.16). */
