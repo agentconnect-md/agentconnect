@@ -44,7 +44,7 @@ const columns = async (table: string) =>
   ).map((row) => row.column_name)
 
 describe('the Handbook fact tables', () => {
-  it('carry the columns the data model names, and none of the write side has a table yet', async () => {
+  it('carry the columns the data model names, and the import has no table yet', async () => {
     expect(await columns('handbook_fact')).toEqual(
       [
         'id',
@@ -66,8 +66,7 @@ describe('the Handbook fact tables', () => {
     )
     expect(await columns('handbook_fact_location')).toEqual(['factId', 'line', 'revision'])
     expect(await columns('handbook_use')).toEqual(['agentId', 'day', 'pageId', 'reads'])
-    for (const table of ['handbook_observation', 'handbook_evidence', 'handbook_import_item'])
-      expect(await columns(table)).toEqual([])
+    expect(await columns('handbook_import_item')).toEqual([])
   })
 
   it('start a fact active with no history, and hold one fact per page, subject and key', async () => {

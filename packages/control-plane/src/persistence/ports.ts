@@ -9414,9 +9414,9 @@ export interface AgentSkillSourceStatusRepo {
 // (docs/designs/organization-knowledge.md)
 // ───────────────────────────────────────────────────────────────────────────
 
-/** `promotion` is a topic page revision the witness rule wrote (organization-handbook.md §7); readable, written by no release yet. */
+/** `promotion` is a topic page revision the witness rule wrote (organization-handbook.md §7). */
 export type OrganizationArtifactSource = 'manual' | 'dream' | 'agent' | 'migration' | 'promotion'
-/** `topic` is a Handbook topic page (organization-handbook.md §7); readable, written by no release yet. */
+/** `topic` is a Handbook topic page (organization-handbook.md §7). */
 export type OrganizationKnowledgeKind = 'entry' | 'organization' | 'channels' | 'people' | 'topic'
 export type OrganizationRecordKind = 'organization' | 'channels' | 'people'
 /** Who stood behind a revision (organization-handbook.md §7.1); `unknown` where no suggestion matches or the sources disagree. */
@@ -9679,11 +9679,13 @@ export interface HandbookTopicInput {
   visibility?: KnowledgeVisibilityInput
   /** Checked when the topic exists; a mismatch writes nothing. */
   expectedRevision?: number
+  /** Who stands behind the revision; unsaid, `manual` for a person's write and `unknown` for any other. */
+  publication?: OrganizationKnowledgePublication
 }
 
 /** The Handbook's read side (organization-handbook.md §5, §7): topic pages, the fact index and reads by day. */
 export interface HandbookRepo {
-  /** Store a topic page's next revision, or its first, and index its facts in the same transaction; null on a stale `expectedRevision`. No product path calls it in this release. */
+  /** Store a topic page's next revision, or its first, and index its facts in the same transaction; null on a stale `expectedRevision`. */
   putTopicPage(
     orgId: OrgId,
     input: HandbookTopicInput,
@@ -9716,6 +9718,148 @@ export interface HandbookRepo {
     limit?: number
     now?: Date
   }): Promise<{ pages: number; last: string | null }>
+}
+
+/** The organization's Handbook learning switch (organization-handbook.md §6.4). */
+export interface HandbookLearning {
+  enabled: boolean
+  changedAt: Date | null
+  changedByUserId: string | null
+}
+
+export type HandbookObservationStatus = 'pending' | 'effective' | 'expired' | 'refuted'
+export type HandbookObservationOrigin = 'dream' | 'stated' | 'private-share' | 'lead' | 'import'
+export type HandbookEvidenceClass = 'stated' | 'witness' | 'private-share' | 'imported'
+
+/** One piece of evidence the Control Plane already checked against its own session row. */
+export interface HandbookCountedEvidence {
+  class: 'stated' | 'witness' | 'private-share'
+  sessionId: string
+  messageRef: string
+  conversation: string
+}
+
+/** A sentence for the pool, as a turn or a Dream gave it. */
+export interface HandbookNewObservation {
+  text: string
+  topic: string
+  topicDescription?: string
+  source: string
+  /** `YYYY-MM-DD`. */
+  date: string
+  origin: HandbookObservationOrigin
+  /** The fact it would correct. */
+  replaces?: string
+}
+
+/** One item of a `handbook/observe`, with only the evidence that counts. */
+export interface HandbookSubmission {
+  agentId: string
+  /** The submitting agent as a reader of topic pages. */
+  reader: { agentId: string; entryIds?: readonly string[] }
+  now: Date
+  target:
+    | ({ kind: 'new' } & HandbookNewObservation)
+    | { kind: 'observation'; id: string }
+    | { kind: 'fact'; id: string }
+    | { kind: 'contradict'; factId: string; correction?: { text: string; source: string; date: string } }
+  evidence: readonly HandbookCountedEvidence[]
+}
+
+export type HandbookSubmitReason =
+  | 'learning_off'
+  | 'bad_shape'
+  | 'topic_description_required'
+  | 'topic_not_readable'
+  | 'not_found'
+  | 'core_entry'
+  | 'gone'
+  | 'pool_full'
+  | 'no_witness'
+  | 'needs_evidence'
+  | 'daily_limit'
+  | 'needs_person'
+  | 'topic_full'
+
+/** What became of one item: a fact now, waiting in the pool, evidence taken on a fact, or nothing. */
+export interface HandbookSubmitResult {
+  outcome: 'effective' | 'pending' | 'recorded' | 'refused'
+  reason?: HandbookSubmitReason
+  observationId?: string
+  factId?: string
+  /** The fact a confirm or contradict named, as the item left it. */
+  target?: { factId: string; status: HandbookFactStatus }
+  /** Pieces of evidence the item added to the count. */
+  counted: number
+}
+
+/** One pending observation as the pool serves it. */
+export interface HandbookPoolEntry {
+  id: string
+  sourceAgentId: string
+  text: string
+  topic: string
+  topicDescription: string | null
+  source: string
+  date: string
+  origin: HandbookObservationOrigin
+  replaces: string | null
+  /** Witnesses behind it: a person's message in a members-only public channel, cited or stated on. */
+  witnesses: number
+  createdAt: Date
+  expiresAt: Date
+  /** Its topic's page as the same statement read it, with what decides who reads it; null when the topic is new. */
+  page: { id: string; visibility: OrganizationKnowledgeVisibility; readers: string[] } | null
+}
+
+/** One of an agent's own observations as the outcome feed lists it; `position` is its place in the feed. */
+export interface HandbookOutcomeRow {
+  observationId: string
+  factId: string | null
+  topic: string
+  status: HandbookObservationStatus
+  factStatus: HandbookFactStatus | null
+  position: { tx: bigint; id: string }
+}
+
+/** The session columns the counting reads (organization-handbook.md §6.4). */
+export interface HandbookSessionFacts {
+  id: string
+  agentId: string
+  orgId: string
+  platform: string | null
+  tenantScope: string | null
+  channel: string | null
+  thread: string | null
+  hookKind: string | null
+  triggeredBy: string | null
+  visibility: string
+  externalProvider: string | null
+}
+
+/** The Handbook's write side (organization-handbook.md §6.3–§6.5, §7, §8): the learning switch, the pool, evidence, promotion and outcomes. */
+export interface HandbookPoolRepo {
+  learning(orgId: OrgId): Promise<HandbookLearning | null>
+  /** Turn the switch; null when the organization is gone. */
+  setLearning(orgId: OrgId, enabled: boolean, userId: string | null, now: Date): Promise<HandbookLearning | null>
+  /** Org-fenced: the session rows of the given ids, for the checks evidence passes. */
+  sessions(orgId: OrgId, ids: readonly string[]): Promise<HandbookSessionFacts[]>
+  /** Apply one item in one transaction: store its evidence once per target and message, apply the rule, and write the page revision, fact index and evidence links when it is met. */
+  submit(orgId: OrgId, submission: HandbookSubmission): Promise<HandbookSubmitResult>
+  /** Pending observations, not expired, that are the agent's own or have a witness, oldest first, none on an archived topic; the topic's reader rule is the caller's. */
+  pending(
+    orgId: OrgId,
+    input: { agentId: string; topics?: readonly string[]; patterns?: readonly string[]; limit: number; now: Date }
+  ): Promise<HandbookPoolEntry[]>
+  /** An agent's own observations changed after `after`, oldest change first; only changes no open transaction can still precede are listed. */
+  outcomes(
+    orgId: OrgId,
+    input: { agentId: string; after?: { tx: bigint; id: string }; limit: number }
+  ): Promise<HandbookOutcomeRow[]>
+  /** Delete the sentence and evidence of pending observations past their expiry, keeping each row as `expired`; returns how many. */
+  expireDue(now: Date, limit?: number): Promise<number>
+  /** Apply the rule again to pending observations whose evidence may meet it, least recently considered first, where learning is on. */
+  reconsiderDue(now: Date, limit?: number): Promise<{ considered: number; promoted: number }>
 }
 
 export type AcceptOrganizationSuggestionResult =

@@ -1,15 +1,23 @@
-// The Handbook's reads for the console (organization-handbook.md §9): the topic list, one topic page with its facts, and the map as one agent gets it.
+// The Handbook for the console (organization-handbook.md §6.4, §9): the topic list, one topic page with its facts, the map as one agent gets it, and the learning switch.
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import { Tag } from '../plugins/openapi.js'
 import type { HttpDeps } from '../deps.js'
-import { orgOf } from '../rbac.js'
+import { ctxOf, denyNonOwner, orgOf } from '../rbac.js'
 import { AgentId } from '../../domain/ids.js'
 import { chosenKnowledgeEntryIds } from '../../organization-knowledge/agent-scope.js'
 import { HandbookReads } from '../../organization-knowledge/handbook.js'
-import type { HandbookTopicRow } from '../../persistence/ports.js'
-import { ErrorDto, HandbookMapDto, HandbookMapQuery, HandbookTopicListDto, HandbookTopicPageDto } from '../dto/index.js'
+import type { HandbookLearning, HandbookTopicRow } from '../../persistence/ports.js'
+import {
+  ErrorDto,
+  HandbookLearningDto,
+  HandbookLearningPut,
+  HandbookMapDto,
+  HandbookMapQuery,
+  HandbookTopicListDto,
+  HandbookTopicPageDto
+} from '../dto/index.js'
 
 const TopicParam = z.object({ id: z.string().uuid() })
 
@@ -27,6 +35,14 @@ function topicDto(row: HandbookTopicRow) {
     disputedCount: row.disputedCount,
     staleCount: row.staleCount,
     reads: row.orgReads
+  }
+}
+
+function learningDto(learning: HandbookLearning) {
+  return {
+    enabled: learning.enabled,
+    changedAt: learning.changedAt?.toISOString() ?? null,
+    changedByUserId: learning.changedByUserId
   }
 }
 
@@ -150,6 +166,51 @@ export function organizationHandbookRoutes(deps: HttpDeps) {
             inMap: i < map.shown
           }))
         }
+      }
+    )
+
+    r.get(
+      '/handbook/learning',
+      {
+        schema: {
+          tags: [Tag.Knowledge],
+          summary: 'Get the Handbook learning switch',
+          description:
+            "Says whether the organization's Handbook learns by itself. While it is on, agents' Dreams and turns send one-sentence observations, taken from the organization's members-only public channels or shared by a person on their own turn, to the Control Plane, which makes one a fact on a topic page when a person stated it or two independent pieces of evidence stand behind it, with no review. While it is off, nothing is taken into the pool and nothing becomes a fact. An organization that existed before this switch starts with it off; a new one starts with it on.",
+          operationId: 'getHandbookLearning',
+          response: { 200: HandbookLearningDto, 404: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.repos.handbookPool) return unavailable(reply)
+        const learning = await deps.repos.handbookPool.learning(orgOf(req))
+        return learning ? learningDto(learning) : missing(reply, 'organization not found')
+      }
+    )
+
+    r.put(
+      '/handbook/learning',
+      {
+        schema: {
+          tags: [Tag.Knowledge],
+          summary: 'Turn Handbook learning on or off',
+          description:
+            'Owners only. Turning it on lets observations from every agent of the organization reach the Control Plane and take effect as facts without review. Turning it off stops every automatic change at once: observations already waiting stay where they are until they expire, and facts already on topic pages are kept.',
+          operationId: 'setHandbookLearning',
+          body: HandbookLearningPut,
+          response: { 200: HandbookLearningDto, 403: ErrorDto, 404: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (denyNonOwner(req, reply)) return
+        if (!deps.repos.handbookPool) return unavailable(reply)
+        const learning = await deps.repos.handbookPool.setLearning(
+          orgOf(req),
+          req.body.enabled,
+          ctxOf(req).userId,
+          new Date(deps.clock.now())
+        )
+        return learning ? learningDto(learning) : missing(reply, 'organization not found')
       }
     )
   }

@@ -282,6 +282,8 @@ export interface DaemonWsDeps {
   organizationRecord?: import('../persistence/ports.js').OrganizationRecordRepo
   /** The Handbook's reads: the topic map, a topic page and line search (organization-handbook.md §5); absent ⇒ `handbook-v1` is not advertised. */
   handbook?: import('../organization-knowledge/handbook.js').HandbookReads
+  /** The Handbook's write side: observations, the pool and outcomes (organization-handbook.md §6, §8); absent ⇒ `handbook-write-v1` is not advertised. */
+  handbookWrites?: import('../organization-knowledge/handbook-writes.js').HandbookWrites
   /** Revision-fenced sink for daemon external-memory conformance facts. */
   externalMemoryConnection?: ExternalMemoryConnectionRepo
   /** The `control-plane` memory home's op set (memory-evolution.md §3.2.1); absent ⇒ `memory/store` answers INTERNAL. */

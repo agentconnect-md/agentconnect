@@ -178,6 +178,7 @@ import {
   PgOrganizationKnowledgeRepo,
   PgOrganizationRecordRepo,
   PgHandbookRepo,
+  PgHandbookPoolRepo,
   PgOrganizationEnvironmentRepo,
   PgOrganizationEnvironmentResolver,
   PgOrganizationEnvironmentSecretStore,
@@ -277,6 +278,8 @@ import {
 import { AgentMemoryStagingSweeper } from './orchestrator/agentMemoryStagingSweeper.js'
 import { HandbookIndexSweeper } from './organization-knowledge/handbook-index-sweeper.js'
 import { HandbookReads } from './organization-knowledge/handbook.js'
+import { HandbookPoolSweeper } from './organization-knowledge/handbook-pool-sweeper.js'
+import { HandbookWrites } from './organization-knowledge/handbook-writes.js'
 import { AgentMemoryStoreService } from './agent-memory/store.service.js'
 import { HttpBotOrchestrator } from './orchestrator/httpBot.js'
 import { createSocketBotTenant } from './orchestrator/socketBotTenant.js'
@@ -773,6 +776,7 @@ export function buildContainer(
     organizationKnowledge: new PgOrganizationKnowledgeRepo(prisma),
     organizationRecord: new PgOrganizationRecordRepo(prisma),
     handbook: new PgHandbookRepo(prisma),
+    handbookPool: new PgHandbookPoolRepo(prisma),
     // Owns its transactions: every organization-environment write runs the design
     // §5 fence (org row → agent rows → re-read → validate → persist + bump
     // configRevision), so it must be the transaction owner, not a composed repo.
@@ -3170,6 +3174,7 @@ export function buildContainer(
       organizationKnowledge: repos.organizationKnowledge,
       organizationRecord: repos.organizationRecord,
       handbook: repos.handbook,
+      handbookPool: repos.handbookPool,
       organizationEnvironment: repos.organizationEnvironment,
       organizationEnvironmentSecret: repos.organizationEnvironmentSecret,
       organizationEnvironmentResolver: repos.organizationEnvironmentResolver,
@@ -3469,6 +3474,8 @@ export function buildContainer(
 
   // Indexes the Handbook pages the fact index has not seen (organization-handbook.md §7); armed only by `startBackground()`.
   const handbookIndexSweeper = new HandbookIndexSweeper(repos.handbook, clock, http.log)
+  // Expires the observation pool and applies the rule again to what a limit held back (§6.4); armed only by `startBackground()`.
+  const handbookPoolSweeper = new HandbookPoolSweeper(repos.handbookPool, clock, http.log)
 
   for (const err of pushConfigErrors) http.log.error({ err }, 'push: configuration unusable; that provider stays off')
   if (pushTransports.size > 0) http.log.info({ providers: [...pushTransports.keys()] }, 'push: direct delivery enabled')
@@ -4278,6 +4285,7 @@ export function buildContainer(
     }),
     organizationRecord: repos.organizationRecord,
     handbook: new HandbookReads(repos.handbook),
+    handbookWrites: new HandbookWrites(repos.handbookPool),
     externalMemoryConnection: repos.externalMemoryConnection,
     agentMemoryStore,
     agentMemoryTransaction,
@@ -4893,6 +4901,7 @@ export function buildContainer(
       pushWorker?.start()
       agentMemoryStagingSweeper.start()
       handbookIndexSweeper.start()
+      handbookPoolSweeper.start()
       githubRunReporter?.start()
       giteaStatusReporter.start()
       azureDevOpsStatusReporter.start()
@@ -4945,6 +4954,7 @@ export function buildContainer(
       const pushSettled = pushWorker?.stopAndSettle()
       agentMemoryStagingSweeper.stop()
       handbookIndexSweeper.stop()
+      handbookPoolSweeper.stop()
       githubApps?.stop()
       githubRunReporter?.stop()
       giteaStatusReporter.stop()

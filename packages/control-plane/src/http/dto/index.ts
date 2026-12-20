@@ -6460,3 +6460,15 @@ export const RegisteredComputerDto = z.object({
   /** The Computer channel (WebSocket) the desktop daemon dials with the key. */
   channelUrl: z.string()
 })
+
+export const HandbookLearningDto = z.object({
+  enabled: z
+    .boolean()
+    .describe(
+      'Whether the Handbook learns by itself. Off: the Control Plane takes no observation into the pool and makes nothing a fact.'
+    ),
+  changedAt: z.string().nullable().describe('When an owner last turned the switch; null when nobody has.'),
+  changedByUserId: z.string().nullable().describe('Who last turned it.')
+})
+
+export const HandbookLearningPut = z.object({ enabled: z.boolean() }).strict()

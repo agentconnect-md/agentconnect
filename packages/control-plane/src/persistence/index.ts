@@ -97,6 +97,7 @@ export { PgAgentSkillSourceStatusRepo } from './repositories/agent-skill-source-
 export { PgOrganizationKnowledgeRepo } from './repositories/organization-knowledge.repo.js'
 export { PgOrganizationRecordRepo } from './repositories/organization-record.repo.js'
 export { PgHandbookRepo } from './repositories/handbook.repo.js'
+export { PgHandbookPoolRepo } from './repositories/handbook-pool.repo.js'
 export {
   PgOrganizationEnvironmentRepo,
   PgOrganizationEnvironmentResolver,
