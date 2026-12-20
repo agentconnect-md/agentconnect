@@ -4,6 +4,7 @@ import { parse as parseYaml } from 'yaml'
 import { MAX_ORGANIZATION_SUGGESTION_BODY_BYTES, type SkillBundleTextFile } from '@agentconnect.md/protocol'
 import { MEMORY_FORMAT_GUIDANCE } from '../memory/frontmatter.js'
 import { READ_ONLY_MODE_MEMORY_WRITES_NOTE } from '../memory/distill.js'
+import { isCitable, type AuthorClass, type MessageAudience } from '../messages/provenance.js'
 
 /**
  * Pure dream-pipeline pieces (design: docs/designs/memory-dreaming.md §4–5):
@@ -99,7 +100,25 @@ export interface DreamTranscriptSource {
   /** Chronological rows. `kind: 'tool'` entries are tool TITLES (the command or
    *  path the agent ran) — never tool bodies, so raw output never reaches the
    *  prompt. Present only when the agent enabled skill mining. */
-  rows: { sender: string; text: string; kind?: string; input?: string }[]
+  rows: DreamTranscriptSourceRow[]
+}
+
+/** One mined row; a text row carries the provenance its ingestion recorded, which only an opted-in rendering shows. */
+export interface DreamTranscriptSourceRow {
+  sender: string
+  text: string
+  kind?: string
+  input?: string
+  /** The message's opaque reference, the citation a later Dream item names (organization-handbook.md §6.2). */
+  ref?: string
+  authorClass?: Exclude<AuthorClass, 'unknown'>
+  audience?: MessageAudience
+}
+
+/** How a session file is rendered; with nothing set the file is exactly what a Dream has always read. */
+export interface DreamSessionRenderOptions {
+  /** Show its citation beside each message a person posted, in any place; off by default. */
+  citations?: boolean
 }
 
 /** Input for the tool-driven exploration prompt (task #36): the memory snapshot
@@ -268,12 +287,20 @@ export function dreamSessionFileName(sessionId: string): string {
  * already secret-hygiene filtered upstream (`dreamTranscriptText`: user/agent
  * text plus tool titles + truncated inputs, never raw tool outputs).
  */
-export function renderDreamSessionFile(transcript: DreamTranscriptSource): string {
+export function renderDreamSessionFile(
+  transcript: DreamTranscriptSource,
+  options: DreamSessionRenderOptions = {}
+): string {
+  // Every person's message is citable, in any place; the daemon's check says later what the message supports.
+  const cited = (row: DreamTranscriptSourceRow): string =>
+    options.citations === true && isCitable({ ...row, authorClass: row.authorClass ?? 'unknown' })
+      ? ` [${row.ref}]`
+      : ''
   const rows = transcript.rows
     .map((row) =>
       row.kind === 'tool'
         ? `[tool] ${clamp(row.input ? `${row.text} ${row.input}` : row.text, MAX_ROW_BYTES)}`
-        : `${row.sender}: ${clamp(row.text, MAX_ROW_BYTES)}`
+        : `${row.sender}${cited(row)}: ${clamp(row.text, MAX_ROW_BYTES)}`
     )
     .join('\n')
   // Header carries the exact session id so the dreamer cites it regardless of

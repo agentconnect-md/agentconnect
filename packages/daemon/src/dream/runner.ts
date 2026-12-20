@@ -56,7 +56,8 @@ import {
   storeDigest,
   type DreamProposal,
   type DreamRevision,
-  type DreamTranscriptSource
+  type DreamTranscriptSource,
+  type DreamTranscriptSourceRow
 } from './dreamer.js'
 import { acceptedDreamSkillSummaries, publishAcceptedDreamSkill } from '../skills/dream-skills.js'
 import { inspectLocalSkillSource } from '../skills/skill-source-snapshot.js'
@@ -170,7 +171,7 @@ export interface DreamStorePort {
     limit: number,
     /** Include tool TITLES too — the trajectory skill mining reads (never bodies). */
     includeTools?: boolean
-  ): Promise<{ sender: string; text: string; kind?: string; input?: string }[]>
+  ): Promise<DreamTranscriptSourceRow[]>
 }
 
 export interface DreamExtractionResult {
