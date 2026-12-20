@@ -43,10 +43,10 @@ suggestion of either kind (organization-handbook.md §8, §10).
 
 The console has a separate top-level **Knowledge** destination at
 `/[slug]/knowledge`, beside Tools & Skills. The page is the **Handbook**: the
-organization record's three entries under a status line (§15.5), the topic pages
-and their recent changes (organization-handbook.md §9.1), and **Documents**
-last, which are the ordinary entries this design publishes. Each of the three
-entries and each document has a visibility cell saying which agents read it.
+organization record's three entries under a status line (§15.5), one row that
+opens the Topics page (organization-handbook.md §9.1), and **Documents** last,
+which are the ordinary entries this design publishes. Each of the three entries
+and each document has a visibility cell saying which agents read it.
 
 **Documents** lists the ordinary entries, collapsed, with archived ones behind a
 row of their own; an organization with none sees no group. A row shows title,
@@ -631,14 +631,14 @@ console's is not yet.
 Every entry carries `visibility: all | selected` and, under `selected`,
 `readers`, a list of agent ids. `all` is every agent of the organization.
 Existing entries become `all` when the column is added. Visibility is for
-agents: every member still reads the whole Library, and owners alone edit it
-and set the readers. The console reuses its per-resource visibility pattern
+agents: every member still reads every document, and owners alone set the
+readers. The console reuses its per-resource visibility pattern
 ([resource-visibility.md](resource-visibility.md) §11) with "All agents" and
 "Selected agents" in place of Everyone and Selected and the agent picker in
-place of the member picker; the control sits in the publish editor and on the
-entry page. Deleting an agent removes it from every `readers` list; a `selected`
-list left empty stays `selected` and reads "No agents". The two record entries
-whose visibility is fixed (below) show "All agents" with no control.
+place of the member picker; the control sits on the entry page. Deleting an
+agent removes it from every `readers` list; a `selected` list left empty stays
+`selected` and reads "No agents". The two record entries whose visibility is
+fixed (below) show "All agents" with no control.
 
 ### 15.2 The organization record
 
@@ -725,7 +725,7 @@ entry gets standing context.
 line saying when research finished and which agent ran it ("Researched 17 Oct by
 Atlas", "Research running since 14:05", or "Not researched yet"), then three
 quiet rows with an icon, the entry's name, a one-line summary, the visibility
-cell and the last update. Under them are the topic pages and the Documents
+cell and the last update. Under them are the Topics row and the Documents
 group (§2). A visibility cell reads "All agents", or up to three agent marks
 followed by "+N" when there are more, with "N agents" beside them. There is no
 "Research again" button anywhere; research is asked for in the onboarding DM.

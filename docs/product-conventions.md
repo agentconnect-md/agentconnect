@@ -2742,13 +2742,15 @@ agents, not people: every member reads every document. About and Channels are re
 all agents and offer no control; People's readers are described under "Organization record".
 Deleting an agent removes it from every list; a Selected list left empty reads "No agents".
 
-- **The Knowledge page** is the Handbook, above external memory: a heading, a status line saying when
-  research finished and which agent ran it, or that it is running, or that nothing has been
+- **The Knowledge page** is the Handbook, above external memory: a heading, a status line saying
+  when research finished and which agent ran it, or that it is running, or that nothing has been
   researched yet, then three quiet rows (icon, name, one-line summary, visibility, last update),
-  the topic pages, their recent changes, and Documents last. Every one of those three rows and
-  every document has a visibility cell: "All agents", or up to three agent
-  marks followed by "+N" when there are more, with "N agents" beside them. There is no "Research
-  again" button anywhere.
+  one row for Topics, and Documents last. The Topics row is there before the first topic, says how
+  many topics and facts there are, that learning is off where it is, and that a topic needs a
+  decision. It opens the Topics page, which holds the topics, where their facts came from, their
+  recent changes and the learning switch. Every one of the three rows and every document has a
+  visibility cell: "All agents", or up to three agent marks followed by "+N" when there are more,
+  with "N agents" beside them. There is no "Research again" button anywhere.
 - **Documents** are the entries published before topic pages. They are shown collapsed, with the
   archived ones under a fold of their own, and not at all where an organization has none. Any
   member reads one with its revisions; an owner archives it, restores it and changes which agents
