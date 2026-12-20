@@ -67,13 +67,13 @@ const ENTRY: OrganizationKnowledgeDto = {
   canManage: true
 }
 
-function revisionRows(current: number): OrganizationKnowledgeRevisionDto[] {
+function revisionRows(): OrganizationKnowledgeRevisionDto[] {
   return [
     {
       knowledgeId: ENTRY.id,
-      revision: current,
-      content: current === 2 ? '# Current' : '# Newly published',
-      summary: current === 2 ? 'Current summary' : 'New summary',
+      revision: 2,
+      content: '# Current',
+      summary: 'Current summary',
       tags: ['release'],
       digest: ENTRY.digest,
       source: 'manual',
@@ -117,7 +117,7 @@ function button(label: string): HTMLButtonElement {
   return found
 }
 
-// The editor's own footer button — a history row reads "Published by …", so scope the lookup to the dialog.
+// A dialog's own footer button, as a row may carry the same word.
 function dialogButton(label: string): HTMLButtonElement {
   const dialog = host.querySelector('[role="dialog"]')
   const found = dialog && [...dialog.querySelectorAll('button')].find((candidate) => candidate.textContent === label)
@@ -167,17 +167,10 @@ afterEach(async () => {
 })
 
 describe('knowledge entry page', () => {
-  it('renders the current revision, switches to an older one in place, and follows a revision published here', async () => {
-    let currentRevision = 2
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/revisions')) return json(revisionRows(currentRevision))
-      if (init?.method === 'PATCH') {
-        currentRevision = 3
-        return json({ ...ENTRY, currentRevision, content: '# Newly published' })
-      }
-      return json({ ...ENTRY, currentRevision, content: currentRevision === 2 ? '# Current' : '# Newly published' })
-    })
+  it('renders the current revision, switches to an older one in place, and offers an owner no new one', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) =>
+      json(String(input).endsWith('/revisions') ? revisionRows() : ENTRY)
+    )
     vi.stubGlobal('fetch', fetchMock)
     await render()
     await settleUntil(() => host.textContent?.includes('# Current') === true)
@@ -208,23 +201,16 @@ describe('knowledge entry page', () => {
     expect(host.textContent).not.toContain('Initial summary')
     expect(host.textContent).not.toContain('Viewing rev')
 
-    // Publishing from the page: the editor carries the current text, and the new revision takes over.
-    await act(async () => button('New revision').click())
-    expect(host.textContent).toContain('Publish rev 3')
-    await act(async () => dialogButton('Publish').click())
-    await settleUntil(() => host.textContent?.includes('# Newly published') === true)
-    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
-    expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({ title: 'Release policy', expectedRevision: 2 })
-    await settleUntil(() => host.textContent?.includes('rev 3') === true)
-    expect(host.textContent).not.toContain('Publish rev 3')
-    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/revisions'))).toHaveLength(2)
+    // A document is read, archived and restored; nobody writes one.
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent?.includes('New revision'))).toBe(false)
+    expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
   })
 
   it('archives and restores from the header', async () => {
     let archivedAt: string | null = null
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.endsWith('/revisions')) return json(revisionRows(2))
+      if (url.endsWith('/revisions')) return json(revisionRows())
       if (url.endsWith('/archive')) {
         archivedAt = (JSON.parse(String(init?.body)) as { archived: boolean }).archived
           ? '2026-08-01T00:00:00.000Z'
@@ -239,7 +225,6 @@ describe('knowledge entry page', () => {
 
     await act(async () => button('Archive').click())
     await settleUntil(() => host.textContent?.includes('Archived') === true)
-    expect([...host.querySelectorAll('button')].some((b) => b.textContent?.includes('New revision'))).toBe(false)
     await act(async () => button('Restore').click())
     await settleUntil(() => host.textContent?.includes('Archived') === false)
     const bodies = fetchMock.mock.calls
@@ -248,7 +233,7 @@ describe('knowledge entry page', () => {
     expect(bodies).toEqual([{ archived: true }, { archived: false }])
   })
 
-  it('shows a revision published without review with its agent, and says so where an owner widens the entry (§16.4)', async () => {
+  it('shows a revision published without review with its agent, and lets an owner widen the entry without claiming it is still kept up to date', async () => {
     const automatic = {
       ...ENTRY,
       currentRevision: 1,
@@ -260,7 +245,7 @@ describe('knowledge entry page', () => {
       visibility: 'selected' as const,
       readers: ['agent-1']
     }
-    const [, first] = revisionRows(2)
+    const [, first] = revisionRows()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) =>
@@ -275,7 +260,8 @@ describe('knowledge entry page', () => {
 
     await act(async () => button('Change').click())
     const dialog = host.querySelector('[role="dialog"]')
-    expect(dialog?.textContent).toContain('dreamer keeps it up to date without review for each')
+    expect(dialog?.textContent).toContain('Which agents read it')
+    expect(dialog?.textContent).not.toContain('without review')
   })
 
   it('offers no management actions to a member who cannot manage knowledge', async () => {
@@ -283,7 +269,7 @@ describe('knowledge entry page', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) =>
-        json(String(input).endsWith('/revisions') ? revisionRows(2) : { ...ENTRY, canManage: false })
+        json(String(input).endsWith('/revisions') ? revisionRows() : { ...ENTRY, canManage: false })
       )
     )
     await render()

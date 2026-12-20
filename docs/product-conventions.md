@@ -2729,18 +2729,23 @@ listed under Handbook on the Knowledge page.
 
 Every knowledge entry says which agents read it: **All agents**, or **Selected agents**, a list
 chosen with the agent picker, in the same control the console uses for who may see an agent, a
-daemon or a schedule. Owners set it in the publish editor and on the entry page. It is for
-agents, not people: every member reads the whole Library. About and Channels are read by
+daemon or a schedule. Owners set it on the entry page. It is for
+agents, not people: every member reads every document. About and Channels are read by
 all agents and offer no control; People's readers are described under "Organization record".
 Deleting an agent removes it from every list; a Selected list left empty reads "No agents".
 
-- **The Knowledge page** has two groups. Handbook first: a heading, a status line saying when
+- **The Knowledge page** is the Handbook, above external memory: a heading, a status line saying when
   research finished and which agent ran it, or that it is running, or that nothing has been
-  researched yet, then three quiet rows (icon, name, one-line summary, visibility, last update).
-  Library below it, with the Suggestions tab beside its own on its heading row and the table
-  under it. Every row in both groups has a visibility cell: "All agents", or up to three agent
+  researched yet, then three quiet rows (icon, name, one-line summary, visibility, last update),
+  the topic pages, their recent changes, and Documents last. Every one of those three rows and
+  every document has a visibility cell: "All agents", or up to three agent
   marks followed by "+N" when there are more, with "N agents" beside them. There is no "Research
   again" button anywhere.
+- **Documents** are the entries published before topic pages. They are shown collapsed, with the
+  archived ones under a fold of their own, and not at all where an organization has none. Any
+  member reads one with its revisions; an owner archives it, restores it and changes which agents
+  read it. The console has no way to write a new document or a new revision of one, and no queue
+  of suggestions.
 - **The three file views**, opened from the Handbook rows, render the entry rather than its
   Markdown: About as a document, the summary as a paragraph and each section as plain bullets,
   each line ending in a footnote number for its source, the lines not confirmed yet together at
@@ -2752,8 +2757,7 @@ Deleting an agent removes it from every list; a Selected list left empty reads "
   four fields with their sources. A person's own card carries Edit and Remove; no other card shows them a control.
   Owners edit and clear any entry. Revisions are listed beside the view, as on any entry page.
 - **The agent page** has no Knowledge tab. Its Memory tab ends with a Knowledge card: a link to
-  the Knowledge page, which knowledge the agent reads (below), and the switch that publishes its
-  suggestions without review. The Tools tab holds everything the Tools & Skills tab held, and the
+  the Knowledge page and which knowledge the agent reads (below). The Tools tab holds everything the Tools & Skills tab held, and the
   Memory tab does not mention the organization record.
 - **What one agent reads** is set on the agent, by anyone who may edit it: **All knowledge**, or
   **Chosen entries**, a checklist of the entries all agents read. An agent on chosen entries reads

@@ -721,8 +721,6 @@ export interface Agent {
   allowedTargetAgentIds: string[]
   /** #536: when true, the agent introduces itself to peers on a genuine channel join. */
   introduceOnJoin: boolean
-  /** Its knowledge suggestions are published without an owner's review (organization-knowledge.md §16.2). */
-  autoPublishKnowledge: boolean
   /** 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it; assistant mode reads all (§17). */
   knowledgeScope: AgentKnowledgeScope
   knowledgeEntryIds: string[]
@@ -1727,7 +1725,6 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'all',
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
-      autoPublishKnowledge: false,
       knowledgeScope: 'all',
       knowledgeEntryIds: [],
       execution: 'host',
@@ -1785,7 +1782,6 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'all',
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
-      autoPublishKnowledge: false,
       knowledgeScope: 'all',
       knowledgeEntryIds: [],
       execution: 'host',
@@ -1888,7 +1884,6 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'all',
       allowedTargetAgentIds: [],
       introduceOnJoin: true,
-      autoPublishKnowledge: false,
       knowledgeScope: 'all',
       knowledgeEntryIds: [],
       execution: 'host',
@@ -1974,7 +1969,6 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'selected',
       allowedTargetAgentIds: ['deploy'],
       introduceOnJoin: false,
-      autoPublishKnowledge: false,
       knowledgeScope: 'all',
       knowledgeEntryIds: [],
       execution: 'host',
@@ -2047,7 +2041,6 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'selected',
       allowedTargetAgentIds: ['review'],
       introduceOnJoin: false,
-      autoPublishKnowledge: false,
       knowledgeScope: 'all',
       knowledgeEntryIds: [],
       execution: 'host',

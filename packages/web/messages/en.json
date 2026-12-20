@@ -4291,14 +4291,7 @@
         "chosenEntries": "Chosen entries",
         "assistantReadsAll": "Assistant mode reads all knowledge",
         "noEntries": "No knowledge is shared with every agent yet",
-        "noneChosen": "No entries chosen",
-        "autoPublish": "Publish suggestions without review",
-        "on": "On",
-        "off": "Off",
-        "autoPublishConfirmTitle": "Publish {name}'s suggestions without review?",
-        "autoPublishConfirmBody": "Review keeps text a model wrote, from whatever {name} read, from reaching its later sessions as knowledge before anyone has read it. Without it, each suggestion is published at once: {name} alone finds a new entry through its knowledge tool, and every member of the organization can read it in the Library.",
-        "autoPublishConfirm": "Publish without review",
-        "saving": "Saving…"
+        "noneChosen": "No entries chosen"
       },
       "computers": {
         "title": "Computers",
@@ -5352,7 +5345,6 @@
     }
   },
   "Knowledge": {
-    "stateLabel": "Suggestion status",
     "memoryHistory": {
       "kinds": {
         "created": "Created",
@@ -5377,88 +5369,24 @@
       "loadOlder": "Load older changes"
     },
     "description": "What every agent can look up about your organization.",
-    "publish": "Publish",
-    "tabs": {
-      "library": "Library",
-      "suggestions": "Suggestions"
-    },
-    "includeArchived": "Include archived",
-    "columns": {
-      "title": "Title",
-      "tags": "Tags",
-      "revision": "Revision",
-      "updated": "Updated",
-      "visibility": "Agents"
-    },
     "revision": "rev {value}",
     "archived": "Archived",
-    "empty": {
-      "title": "No knowledge yet",
-      "description": "Publish a note, or accept a Dream suggestion."
-    },
-    "states": {
-      "pending": "Pending",
-      "accepted": "Accepted",
-      "rejected": "Rejected"
-    },
-    "emptySuggestions": "{state, select, pending {No pending suggestions} accepted {No accepted suggestions} other {No rejected suggestions}}",
-    "emptySuggestionsHint": "Agents and their Dreams suggest knowledge and skills here for review.",
-    "suggestionCount": "{count, plural, one {# suggestion} other {# suggestions}}",
-    "navCount": "{count, plural, one {# suggestion waiting for review} other {# suggestions waiting for review}}",
     "proposedBy": "Proposed by {name}",
-    "suggestedBy": "Suggested by {name} in a session",
-    "openSession": "Open session",
     "publishedBy": "Published by {name}",
     "reviewedBy": "reviewed by {name}",
     "removedAgent": "a removed agent",
-    "sessions": "{count, plural, one {# session} other {# sessions}}",
-    "update": "Update",
-    "replacesRevision": "Replaces rev {revision}",
-    "unavailable": "Unavailable",
-    "unavailableHint": "Can’t show or accept this while the proposing agent is offline. You can still reject it.",
-    "reject": "Reject",
-    "rejecting": "Rejecting…",
-    "rejectAll": {
-      "action": "Reject all",
-      "title": "Reject all pending suggestions?",
-      "body": "{count, plural, one {The pending suggestion moves} other {All # pending suggestions move}} to Rejected. A rejected suggestion can’t be accepted later.",
-      "failed": "{count, plural, one {# suggestion wasn’t rejected. Try again.} other {# suggestions weren’t rejected. Try again.}}"
-    },
-    "accept": "Accept",
-    "accepting": "Accepting…",
-    "acceptedAs": "Accepted as rev {revision}",
-    "rejectedLabel": "Rejected",
-    "loadSuggestionError": "Couldn't load this suggestion.",
-    "retry": "Retry",
-    "binary": "binary",
-    "binaryAsset": "Binary asset",
-    "filesCount": "{count, plural, one {# file} other {# files}}",
     "detail": {
       "notFoundTitle": "Knowledge not found",
       "notFoundPre": "No entry ",
       "notFoundPost": " in this organization. It may have been removed.",
       "backToKnowledge": "Back to knowledge",
       "searchKnowledge": "Search knowledge",
-      "newRevision": "New revision",
       "archive": "Archive",
       "restore": "Restore",
       "history": "History",
       "current": "Current",
       "viewingOlder": "Viewing rev {revision}.",
       "showCurrent": "Show current"
-    },
-    "editor": {
-      "createTitle": "Publish knowledge",
-      "revisionTitle": "Publish rev {value}",
-      "title": "Title",
-      "summary": "Summary",
-      "tags": "Tags",
-      "tagsPlaceholder": "architecture, runbook, deployment",
-      "content": "Content",
-      "close": "Close",
-      "cancel": "Cancel",
-      "publish": "Publish",
-      "publishing": "Publishing…"
     },
     "memoryConnections": {
       "title": "External memory",
@@ -5579,8 +5507,7 @@
       "close": "Close",
       "cancel": "Cancel",
       "save": "Save",
-      "saving": "Saving…",
-      "titleAutoPublished": "Which agents read it — {name} keeps it up to date without review for each"
+      "saving": "Saving…"
     },
     "handbook": {
       "title": "Handbook",
@@ -5715,7 +5642,7 @@
         "channel": "Channels",
         "repository": "Repositories",
         "web": "Web pages",
-        "knowledge": "Library docs",
+        "knowledge": "Documents",
         "self": "In their own words"
       },
       "citedLines": "{count, plural, one {# line} other {# lines}}",
@@ -5755,7 +5682,11 @@
       "person": "own entry"
     },
     "publishedWithoutReview": "Published by {name} without review",
-    "publishedAs": "Published without review as rev {revision}"
+    "documents": {
+      "title": "Documents",
+      "count": "{count, plural, one {# document} other {# documents}}",
+      "archivedCount": "{count, plural, one {# archived document} other {# archived documents}}"
+    }
   },
   "Usage": {
     "sourceLabel": "Usage source",
