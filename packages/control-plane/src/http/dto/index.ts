@@ -1904,7 +1904,7 @@ export const HandbookChangeDto = z.object({
   undoable: z
     .boolean()
     .describe(
-      'An automatic `fact_added`, `fact_disputed` or `fact_retired` that is the last change to its line, the line still as it left it, on a topic that is not archived.'
+      'An automatic `fact_added`, `fact_restored`, `fact_disputed` or `fact_retired` that is the last change to its line, the line still as it left it, on a topic that is not archived.'
     )
 })
 
