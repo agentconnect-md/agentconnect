@@ -301,6 +301,19 @@ every Handbook read as `members`, `outsiders` or `unknown`, by the rule People h
 `outsiders`, one no platform has confirmed or whose audience cannot be read is `unknown`, and
 the rest is `members`. An `unknown` audience is served as `outsiders`.
 
+On a platform that can confirm a members-only channel (Slack, Microsoft Teams, Mattermost) a
+conversation is `members` only once the platform says it holds no guest and no person from
+outside now, whenever they joined: a join is reported only while the daemon is connected, so a
+guest who was already there would otherwise never be found. The daemon asks through one
+connection capability, at most once per place per minute, and waits 3 seconds for a read: one
+channel statistics read on Mattermost, the roster's own roles on Teams (100 members a page, up
+to 500), and on Slack one member listing of up to 100 members with one user lookup for each
+member not found to be a full member in the last ten minutes. A longer roster, a failed lookup
+and a member whose standing the platform does not report all read `unknown`. A guest or an
+outside person found this way makes the place external exactly as a join does. A 1:1 DM is not
+asked about: it is its person's, and that person's own standing is checked when their message
+is cited (§6.2).
+
 By that rule a 1:1 DM and a console conversation are `members`. A session that is no
 conversation is `unknown`: a code host's, a hook's, a schedule's with no conversation behind it,
 or a session one agent opened with another on a chat platform. The last two carry the chat
@@ -554,7 +567,9 @@ things:
   the organization's members), `private`, `unconfirmed` or `external`. The audience is asked
   once per place per minute and never on the ingress path: when it is not cached as the row is
   written it is resolved afterwards and stamped onto the row, and a lookup that fails leaves the
-  row with none. A sign of outside sharing always wins. A message the platform delivered as one
+  row with none. A place is recorded `members` only after the member check of §5.1 found no
+  guest and no outside person; one it found is `external`, and one it could not answer is
+  `unconfirmed`. A sign of outside sharing always wins. A message the platform delivered as one
   from a shared conversation, or a place the daemon already holds external, is recorded
   `external` without asking, `external` replaces any audience recorded for the same message, and
   nothing replaces `external`.
@@ -604,6 +619,14 @@ verdict is `audience-unconfirmed` and the message supports nothing, neither a wi
 private share. A wrong witness reaches the whole organization and a refused one can be observed
 again, so this check also fails closed. A webchat conversation and a platform that reports no
 shares never make that lookup.
+
+Two more questions are asked of the platform before the answer, each failing closed the same
+way. The author is asked about first: a guest's or an outside person's own message supports
+nothing, wherever it was said (`author-outside`), marks its place external unless that is a 1:1
+DM, and an author the platform cannot vouch for supports nothing either (`author-unconfirmed`).
+Before a witness is answered the place's members are asked about by the check of §5.1, so a
+row recorded `members` is refused once a guest is found among them. A platform that has no
+guests to tell apart makes neither lookup.
 
 The message that starts a turn is checked the same way before a statement takes effect at once
 (§6.3).

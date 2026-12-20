@@ -70,7 +70,11 @@ async function boot(audience: { layer: 'shared' | 'person' | 'place'; external: 
         stop: vi.fn()
       }) as any,
     // A well-formed workspace id: the session source gate binds a channel session to its workspace.
-    slackAppFactory: fakeSlackAppFactory({ teamId: 'T0EXAMPLE' })
+    // The person is a full member of that workspace, as Slack's own user lookup says.
+    slackAppFactory: fakeSlackAppFactory({
+      teamId: 'T0EXAMPLE',
+      users: { U0PERSON: { id: 'U0PERSON', team_id: 'T0EXAMPLE' } }
+    })
   })
   await daemon.start()
   const d = daemon as any

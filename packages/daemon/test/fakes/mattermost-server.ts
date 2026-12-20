@@ -231,6 +231,8 @@ export class FakeMattermostServer {
   enablePostUsernameOverride: string | boolean | undefined
   enablePostIconOverride: string | boolean | undefined
   rejectIdentityOverride = false
+  /** A server from before guest accounts answers channel statistics without a guest count. */
+  reportsGuestCount = true
   requireMembershipToPost = false
   autoOpen = true
   refuseOpens = 0
@@ -452,6 +454,18 @@ export class FakeMattermostServer {
         })
       }
       return jsonResponse(200, { channel_id: chId, user_id: userId, roles: 'channel_user' })
+    }
+
+    const chStatsMatch = /^\/api\/v4\/channels\/([^/]+)\/stats$/.exec(path)
+    if (method === 'GET' && chStatsMatch) {
+      const members = [...(this.channelMembers.get(chStatsMatch[1]!) ?? [])]
+      // A guest's membership is what the real server counts, by the role its account holds.
+      const guests = members.filter((id) => (this.users.get(id)?.roles ?? '').split(/\s+/).includes('system_guest'))
+      return jsonResponse(200, {
+        channel_id: chStatsMatch[1],
+        member_count: members.length,
+        ...(this.reportsGuestCount ? { guest_count: guests.length } : {})
+      })
     }
 
     const chMembersMatch = /^\/api\/v4\/channels\/([^/]+)\/members$/.exec(path)

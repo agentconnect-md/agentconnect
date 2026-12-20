@@ -1698,7 +1698,13 @@ A room or group DM is external when the platform says people from outside the or
 in it. On Slack that is a Slack Connect conversation, read from the membership listing and from
 every event Slack delivers from the conversation, or a guest or a member of another organization
 joining it, found with one user lookup per join (a person who joins several conversations at once
-is looked up once). A member of another workspace of the same Enterprise Grid organization is not
+is looked up once). A join is seen only while the agent's daemon is connected, so before a
+conversation counts as holding only the organization's members for the Handbook, the agent also
+asks the platform who is in it now: once a minute per conversation at most, on Slack for
+conversations of up to 100 members, on Microsoft Teams up to 500, and on Mattermost by the
+channel's own guest count. A guest or an outside member found there makes the conversation
+external as a join does; when the platform cannot say, the Handbook treats the conversation as
+one whose audience is unknown. A member of another workspace of the same Enterprise Grid organization is not
 from outside, and having a console account or not plays no part. Before posting something no
 message from the conversation prompted, such as a scheduled run and its opening message, a report
 from a task, a post from another conversation or an approval card, the agent asks Slack
@@ -3050,8 +3056,9 @@ shown only to people the console shows a session of its conversation (see
 it; person and place layers are not dreamed. External memory is the shared layer alone: it
 captures only from conversations that use the shared layer, has no person layer, and saves
 an explicit write from anywhere else only when the person asks to remember it for everyone.
-Every agent detects a guest or an outside member who joins, so a Slack public channel they
-joined keeps a place layer of its own.
+Every agent detects a guest or an outside member who joins, and one already in a conversation
+when the Handbook asks who is in it, so a Slack public channel they are found in keeps a place
+layer of its own.
 
 The shared layer's `organization.md`, `channels.md` and `members.md` keep fixed shapes, whoever
 writes them, the console included. For an agent in assistant mode those three names are the

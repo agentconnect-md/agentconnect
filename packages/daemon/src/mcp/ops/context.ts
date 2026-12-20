@@ -150,6 +150,10 @@ export interface MessageGateway {
   listMemberIds?(channel: string): Promise<string[]>
   /** A full member of this bot's workspace, not a guest or an outsider; offered where the platform declares `workspaceMembers`. */
   isFullMember?(user: string): Promise<boolean>
+  /** Why a conversation holds a guest or a person from outside now, null when it holds none; rejects when the platform cannot say. Offered where the platform declares `outsideMembers`. */
+  outsideMemberReason?(channel: string): Promise<NonNullable<PlatformChannelInfo['externalReason']> | null>
+  /** Why one person is a guest or from outside, null for a full member; rejects when the platform cannot say. */
+  outsidePersonReason?(user: string): Promise<NonNullable<PlatformChannelInfo['externalReason']> | null>
   /** Whether the platform reports the account deactivated or gone; rejects when it cannot tell. */
   memberGone?(user: string): Promise<boolean>
   listChannels(options?: PlatformChannelListOptions): Promise<PlatformChannelRef[]>

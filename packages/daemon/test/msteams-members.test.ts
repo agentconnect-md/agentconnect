@@ -80,6 +80,50 @@ describe('Teams conversation members', () => {
     expect(await conn.listMembers(CHANNEL)).toEqual([{ id: BOB, name: 'Bob', isBot: false }])
   })
 
+  it('says from the roster’s own roles whether a conversation holds a guest or a person from another tenant', async () => {
+    const OTHER_TENANT = '33333333-3333-3333-3333-333333333333'
+    const alice = { id: '29:alice', aadObjectId: ALICE, name: 'Alice', userRole: 'user', tenantId: ZERO }
+    const roster = (bob: Record<string, unknown>) => {
+      const { conn, reads } = connection((url) =>
+        url.includes('/pagedmembers')
+          ? Response.json({ members: [alice, { id: '29:bob', aadObjectId: BOB, ...bob }, { id: '28:example-bot' }] })
+          : Response.json({})
+      )
+      conn.noteMessage(post())
+      return { conn, reads }
+    }
+    // Everyone was in the channel before the bot saw it: no join is ever reported for them.
+    const members = roster({ userRole: 'user', tenantId: ZERO })
+    expect(await members.conn.outsideMemberReason(CHANNEL)).toBeNull()
+    expect(members.reads.filter((url) => url.includes('/pagedmembers'))).toHaveLength(1)
+    expect(await members.conn.outsidePersonReason(BOB)).toBeNull()
+    expect(await roster({ userRole: 'guest', tenantId: ZERO }).conn.outsideMemberReason(CHANNEL)).toBe('guestMember')
+    const visitor = roster({ userRole: 'user', tenantId: OTHER_TENANT })
+    expect(await visitor.conn.outsideMemberReason(CHANNEL)).toBe('externalMember')
+    expect(await visitor.conn.outsidePersonReason(BOB)).toBe('externalMember')
+    // A member whose role the roster does not report is nobody the platform vouched for.
+    const unsaid = roster({})
+    await expect(unsaid.conn.outsideMemberReason(CHANNEL)).rejects.toThrow(/standing/)
+    await expect(unsaid.conn.outsidePersonReason(BOB)).rejects.toThrow(/standing/)
+  })
+
+  it('does not answer for a roster longer than five pages, and reads no further', async () => {
+    let page = 0
+    const { conn, reads } = connection((url) => {
+      if (!url.includes('/pagedmembers')) return Response.json({})
+      page += 1
+      const members = Array.from({ length: 100 }, (_, i) => ({
+        id: `29:member-${page}-${i}`,
+        userRole: 'user',
+        tenantId: ZERO
+      }))
+      return Response.json({ members, continuationToken: `page-${page + 1}` })
+    })
+    conn.noteMessage(post())
+    await expect(conn.outsideMemberReason(CHANNEL)).rejects.toThrow(/more members/)
+    expect(reads.filter((url) => url.includes('/pagedmembers'))).toHaveLength(5)
+  })
+
   it('reads nothing for a conversation the bot has not seen', async () => {
     const { conn, reads } = connection(() => Response.json({ members: [] }))
     expect(await conn.listMembers(CHANNEL)).toEqual([])

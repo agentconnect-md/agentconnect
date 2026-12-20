@@ -593,6 +593,7 @@ import {
 } from './mcp/apps/cards.js'
 import { toolsForIntegrations, GITHUB_REVIEW_TOOLS, HANDBOOK_FIND_KNOWLEDGE_TOOL } from './mcp/tools.js'
 import { handbookAudienceOf, HandbookStandingSource, type HandbookStanding } from './handbook/reads.js'
+import { HANDBOOK_MEMBERS_WAIT_MS, PlaceOutsiders, type OutsidersNow } from './handbook/outsiders.js'
 import { HandbookDreamPass, type HandbookPassExtraction, type HandbookPassInput } from './handbook/dream-pass.js'
 import { placeSource } from './handbook/observations.js'
 import {
@@ -867,6 +868,7 @@ import {
   offersDirectMessages,
   offersReadPort,
   platformLabel,
+  reportsOutsideMembers,
   reportsSharedConversations,
   tellsWorkspaceMembers,
   type PlatformConversationSeed
@@ -11718,10 +11720,64 @@ export class Daemon {
         ...place.kinds.map((k) => k ?? '')
       ].join('\u001f'),
     // A code host's or a hook's session is no conversation, so the layer rule's answer for it confirms no audience.
-    resolve: async (place) =>
-      messageAudience(await this.memoryLayers.audienceOf(place), this.placePlatforms().includes(place.platform)),
+    resolve: async (place) => {
+      const answer = await this.memoryLayers.audienceOf(place)
+      // Only a members-only answer is worth a member lookup here: it alone makes a witness, and a busy private place would pay for nothing.
+      const held = answer.layer === 'shared' ? await this.heldToMembersNow(place, answer) : answer
+      return messageAudience(held, this.placePlatforms().includes(place.platform))
+    },
     now: () => this.clock.now()
   })
+
+  /** The platform's word on who is in a place now, whenever they joined (organization-handbook.md §6.4); a guest found marks the place as a join does. */
+  private readonly placeOutsiders = new PlaceOutsiders({
+    place: (integrationId) => {
+      const gateway = this.gatewayForIntegration(integrationId)
+      return gateway && 'outsideMemberReason' in gateway
+        ? async (channel) => await gateway.outsideMemberReason(channel)
+        : undefined
+    },
+    person: (integrationId) => {
+      const gateway = this.gatewayForIntegration(integrationId)
+      return gateway && 'outsidePersonReason' in gateway
+        ? async (user) => await gateway.outsidePersonReason(user)
+        : undefined
+    },
+    found: (integrationId, channel, reason) => this.placeTrust.detected([integrationId], channel, reason),
+    now: () => this.clock.now()
+  })
+
+  /** The bot whose platform tells guests and outsiders apart, for a conversation of this agent's; `none` where there is nothing to ask, `unknown` where there is and nobody can be asked. */
+  private outsidersBot(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): string | 'none' | 'unknown' {
+    if (place.platform === 'webchat' || !this.placePlatforms().includes(place.platform)) return 'none'
+    // A platform that confirms a members-only channel without telling its members now confirms nothing for the Handbook.
+    if (!reportsOutsideMembers(place.platform)) return confirmsInternalAudience(place.platform) ? 'unknown' : 'none'
+    return this.integrationIdForTransportScope(agentId, place.platform, place.transportScope) ?? 'unknown'
+  }
+
+  /** Whether a conversation that is not a 1:1 DM holds a guest or an outside person now; `waitMs` bounds this caller's wait. */
+  private async conversationOutsidersNow(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null },
+    waitMs?: number
+  ): Promise<OutsidersNow> {
+    const bot = this.outsidersBot(agentId, place)
+    return bot === 'none' || bot === 'unknown' ? bot : await this.placeOutsiders.place(bot, place.channel, waitMs)
+  }
+
+  /** The layer rule's answer held to the place's members now: a guest or an outsider makes it external, and a platform that cannot say leaves it unconfirmed. */
+  private async heldToMembersNow(place: MemoryPlace, answer: PlaceAudience, waitMs?: number): Promise<PlaceAudience> {
+    // A 1:1 DM and a console conversation are their person's: no roster is asked about, and the author check judges that person.
+    if (answer.external || answer.confirmed !== true || answer.layer === 'person') return answer
+    const outsiders = await this.conversationOutsidersNow(place.agentId, place, waitMs)
+    if (outsiders === 'none') return answer
+    // Neither answer is a members-only channel, so the shared layer's reading goes with it.
+    const layer = answer.layer === 'shared' ? 'place' : answer.layer
+    return outsiders === 'present' ? { ...answer, layer, external: true } : { ...answer, layer, confirmed: false }
+  }
 
   /** The witness check over what this daemon holds about its messages; anything it cannot prove supports nothing (§6.2). */
   readonly witnesses = new WitnessVerifier({
@@ -11730,6 +11786,14 @@ export class Daemon {
     message: async (scope, ref) => await this.store.transcriptMessageByRef(scope, ref),
     conversation: (platform) => this.placePlatforms().includes(platform),
     placeNow: async (agentId, session) => await this.conversationStandingNow(agentId, session),
+    authorNow: async (agentId, session, sender) => {
+      const bot = this.outsidersBot(agentId, session)
+      if (bot === 'none') return 'member'
+      if (bot === 'unknown') return 'unknown'
+      const direct = (await this.store.getSession(session.key))?.conversationKind === 'dm'
+      return await this.placeOutsiders.person(bot, sender, { channel: session.channel, direct })
+    },
+    outsidersNow: async (agentId, session) => await this.conversationOutsidersNow(agentId, session),
     agent: (id) => this.agents.has(id)
   })
 
@@ -13991,7 +14055,8 @@ export class Daemon {
       // A conversation that cannot be placed counts as one with outsiders.
       const answer = await this.memoryLayers
         .audienceOf(place)
-        .catch(() => ({ layer: 'place' as const, external: true }))
+        .then((placed) => this.heldToMembersNow(place, placed, HANDBOOK_MEMBERS_WAIT_MS))
+        .catch((): PlaceAudience => ({ layer: 'place', external: true }))
       audience = messageAudience(answer, conversation)
     }
     const sessionId = await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now())
@@ -14101,7 +14166,11 @@ export class Daemon {
       this.placePlatforms().includes(place.platform) &&
       (place.platform === 'webchat' || !isMintedChannel(place.channel))
     if (!conversation) return 'unknown'
-    return handbookAudienceOf(await this.memoryLayers.audienceOf(place).catch(() => undefined))
+    const answer = await this.memoryLayers
+      .audienceOf(place)
+      .then((placed) => this.heldToMembersNow(place, placed, HANDBOOK_MEMBERS_WAIT_MS))
+      .catch(() => undefined)
+    return handbookAudienceOf(answer)
   }
 
   /** Whether a session's conversation may hold outsiders, for People's audience rule: one not yet known counts, a DM never does, research never does (§5.16). */

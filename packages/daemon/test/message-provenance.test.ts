@@ -33,7 +33,12 @@ import {
   type MessageAudience,
   type MessageProvenance
 } from '../src/messages/provenance.js'
-import { WitnessVerifier, type CitedSession, type PlaceStandingNow } from '../src/messages/witness-verifier.js'
+import {
+  WitnessVerifier,
+  type CitedSession,
+  type PlaceStandingNow,
+  type WitnessVerifierDeps
+} from '../src/messages/witness-verifier.js'
 import { ingestInboundTranscript } from '../src/session/turn/transcript-ingest.js'
 import { LocalStore, SCHEMA_VERSION, type TranscriptEntry } from '../src/store/local-store.js'
 import { openTestStore, tempStorePath, usingPostgresStore } from './store-support.js'
@@ -641,8 +646,16 @@ describe('witness verifier', () => {
     },
     'session-peer': { agentId: PEER, key: scope(PEER).sessionKey, platform: 'slack', channel: CHANNEL, thread: THREAD }
   }
-  const verifierOver = (store: LocalStore, agents: string[] = [AGENT, PEER], external: string[] = []) =>
+  const verifierOver = (
+    store: LocalStore,
+    agents: string[] = [AGENT, PEER],
+    external: string[] = [],
+    now: Partial<Pick<WitnessVerifierDeps, 'authorNow' | 'outsidersNow'>> = {}
+  ) =>
     new WitnessVerifier({
+      authorNow: async () => 'member',
+      outsidersNow: async () => 'none',
+      ...now,
       session: async (agentId, sessionId) =>
         sessions[sessionId]?.agentId === agentId ? sessions[sessionId] : undefined,
       transcriptChannel: (session) => session.channel,
@@ -804,10 +817,90 @@ describe('witness verifier', () => {
       },
       conversation: () => true,
       placeNow: async () => 'internal',
+      authorNow: async () => 'member',
+      outsidersNow: async () => 'none',
       agent: () => false
     })
     const ref = messageReference({ platform: 'slack', channel: CHANNEL, messageId: '10.1' })
     expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref })).toMatchObject({ witness: false })
+  })
+
+  it('refuses a guest’s or an outside person’s own message, and one whose author the platform cannot vouch for', async () => {
+    const store = await openTestStore()
+    const witness = stamped(CHANNEL, '10.1', 'person', 'members')
+    const share = stamped('D0DM', '10.2', 'person', 'private')
+    await store.appendTranscript(row('10.1', 'U0GUEST', witness))
+    await store.appendTranscript(row('10.2', 'U0GUEST', share, { channel: 'D0DM', thread: 'D0DM' }))
+    const asked: string[] = []
+    const guest = verifierOver(store, [AGENT, PEER], [], {
+      authorNow: async (_agentId, session, sender) => {
+        asked.push(`${session.channel}:${sender}`)
+        return 'outside'
+      }
+    })
+    expect(await guest.verify({ agentId: AGENT, sessionId: SESSION, ref: witness.ref })).toEqual({
+      witness: false,
+      refusal: 'author-outside',
+      sessionId: SESSION,
+      reference: witness.ref,
+      authorClass: 'person',
+      audience: 'external'
+    })
+    // A 1:1 DM is not a place that turns external, so its recorded audience stands beside the refusal.
+    const dm = await guest.verify({ agentId: AGENT, sessionId: 'session-dm', ref: share.ref })
+    expect(dm).toMatchObject({ witness: false, refusal: 'author-outside', audience: 'private' })
+    expect(dm.supports).toBeUndefined()
+    expect(asked).toEqual([`${CHANNEL}:U0GUEST`, 'D0DM:U0GUEST'])
+    for (const authorNow of [
+      async () => 'unknown' as const,
+      async () => {
+        throw new Error('platform lookup failed')
+      }
+    ]) {
+      const unsure = verifierOver(store, [AGENT, PEER], [], { authorNow })
+      expect(await unsure.verify({ agentId: AGENT, sessionId: SESSION, ref: witness.ref })).toMatchObject({
+        witness: false,
+        refusal: 'author-unconfirmed',
+        audience: 'members'
+      })
+    }
+    await store.close()
+  })
+
+  it('refuses a witness once a guest is found among the place’s members, and when its members cannot be told', async () => {
+    const store = await openTestStore()
+    const witness = stamped(CHANNEL, '10.1', 'person', 'members')
+    const share = stamped('D0DM', '10.2', 'person', 'private')
+    await store.appendTranscript(row('10.1', 'U0PERSON', witness))
+    await store.appendTranscript(row('10.2', 'U0PERSON', share, { channel: 'D0DM', thread: 'D0DM' }))
+    let asked = 0
+    const found = verifierOver(store, [AGENT, PEER], [], {
+      outsidersNow: async () => {
+        asked += 1
+        return 'present'
+      }
+    })
+    expect(await found.verify({ agentId: AGENT, sessionId: SESSION, ref: witness.ref })).toEqual({
+      witness: false,
+      refusal: 'audience',
+      sessionId: SESSION,
+      reference: witness.ref,
+      authorClass: 'person',
+      audience: 'external'
+    })
+    // Only a witness speaks for a members-only channel, so a private share never asks about its place's members.
+    expect(await found.verify({ agentId: AGENT, sessionId: 'session-dm', ref: share.ref })).toMatchObject({
+      witness: false,
+      supports: 'private-share'
+    })
+    expect(asked).toBe(1)
+    const unsure = verifierOver(store, [AGENT, PEER], [], { outsidersNow: async () => 'unknown' })
+    expect(await unsure.verify({ agentId: AGENT, sessionId: SESSION, ref: witness.ref })).toMatchObject({
+      witness: false,
+      refusal: 'audience-unconfirmed',
+      audience: 'members'
+    })
+    await store.close()
   })
 
   it('refuses a row recorded as members-only once its place is known to hold people from outside', async () => {
@@ -863,6 +956,8 @@ describe('witness verifier', () => {
           return await placeNow()
         },
         placeNowTimeoutMs: 20,
+        authorNow: async () => 'member',
+        outsidersNow: async () => 'none',
         agent: () => false
       })
       expect(await verifier.verify({ agentId: AGENT, sessionId: SESSION, ref: witness.ref })).toEqual({
