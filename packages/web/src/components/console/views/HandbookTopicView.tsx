@@ -140,8 +140,11 @@ export default function HandbookTopicView({ id }: { id: string }) {
     try {
       await run()
     } catch (cause) {
-      const conflict = cause instanceof ApiError && cause.status === 409
-      setError(conflict ? (refused ?? t('changed')) : cause instanceof Error ? cause.message : String(cause))
+      if (cause instanceof ApiError && cause.status === 409) {
+        // `refused` explains the act on a topic in use; one archived meanwhile refuses every act for that reason instead.
+        const now = await page.mutate().catch(() => undefined)
+        setError(refused && !now?.archivedAt ? refused : t('changed'))
+      } else setError(cause instanceof Error ? cause.message : String(cause))
     }
     await refresh()
     setBusy(null)
