@@ -2,7 +2,11 @@
 
 > **Status:** Implemented, with the 2026-10-17 revision (agent visibility on every entry and the
 > organization record, §15, decided in [assistant-mode.md](assistant-mode.md) §5.16), §16, and
-> the 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17).
+> the 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17). The organization
+> Handbook ([organization-handbook.md](organization-handbook.md)) is partly built beside this
+> design and supersedes §1–§14 and §16 when its phase 3 completes. Until then this document
+> describes running code, and where the Handbook already changes a statement here, the statement
+> says so.
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -114,7 +118,11 @@ Authorization is intentionally simple:
    Knowledge Markdown and
    bounded `.skill` ZIP revisions are stored in PostgreSQL. This is an explicit
    exception to the historical metadata-only rule; message, transcript, and
-   agent-memory bodies remain daemon-local.
+   agent-memory bodies remain daemon-local. The Handbook adds central content
+   that nobody accepted: a topic page's fact lines, written by its witness rule,
+   and the single sentences that wait for it with their evidence, which is
+   session ids and message references and never a message
+   (organization-handbook.md §6.4, §7).
 3. **Revisions are immutable.** A logical artifact points at its current
    revision. An update accepts only against the exact revision shown to Dream or
    the editor; stale updates fail with a conflict.
@@ -124,10 +132,13 @@ Authorization is intentionally simple:
    before searching, syncing, or serving a bundle.
 5. **No automatic prompt injection.** Version one exposes on-demand
    `findKnowledge`; it does not copy the whole library to every daemon or consume
-   the agent's standing context budget. The one exception is the organization
-   record for an assistant-mode agent, which keeps the three index lines it had
-   when the record was in its memory (§15.4); no other entry and no other agent
-   gets standing context from knowledge.
+   the agent's standing context budget. There are two exceptions. The
+   organization record for an assistant-mode agent keeps the three index lines
+   it had when the record was in its memory (§15.4). And on a daemon whose
+   Handbook switch is on, every agent's session starts with a Handbook block:
+   one line each for About and Channels among the organization's members, and
+   the topic map inside 4 KB (organization-handbook.md §5.1, §5.2). No ordinary
+   entry gets standing context.
 6. **No automatic skill activation.** Approval only creates a managed skill.
    Per-agent enablement is a separate human action.
 7. **An entry is read by the agents it is visible to.** `all` or a `selected`
@@ -135,7 +146,8 @@ Authorization is intentionally simple:
    those chosen for it (§17), never widen them. The Control Plane filters every
    agent read by the requesting agent it has proved, and the People entry is
    further withheld in conversations with outsiders by the daemon, which alone
-   knows a conversation's audience (§15.3).
+   knows a conversation's audience (§15.3). Handbook topic pages are withheld
+   there as well (organization-handbook.md §5.1).
 
 ## 4. Structured Dream output
 
@@ -434,7 +446,10 @@ issues `knowledge/search`, or `knowledge/list` for the query-less
 conversation holds people from outside the organization or its audience is not
 yet known (§15.3). The Control Plane answers only with entries the requesting
 agent may read, `selected` ones that list it and `all` ones within its own
-scope (§17), and leaves the People entry out when the flag is set. PostgreSQL search uses the `simple`
+scope (§17), and leaves the People entry and Handbook topic pages out when the
+flag is set. A session that reads the Handbook is offered `findKnowledge` with
+`topic` beside `query` and gets matching fact lines beside these items
+(organization-handbook.md §5.3). PostgreSQL search uses the `simple`
 full-text configuration plus a case-insensitive title/content fallback. Ranking
 favors an exact/prefix title match, then full-text rank, then recency. A GIN
 expression
@@ -554,7 +569,11 @@ inspection response. The visibility pair takes and returns
 organization's agents; the `organization` route returns the record's status and
 its three entries; the `people` routes are described in §15.5, `mine` for the
 caller's own card and `:key` for owners. `GET /knowledge` and `GET /knowledge/:id`
-carry `visibility`, `readers` and `kind`.
+carry `visibility`, `readers` and `kind`. A Handbook topic page is a row of
+`kind: topic` on these routes: a member who does not read it is not shown it,
+`PATCH` takes the whole page in the topic shape with an optional `description`,
+and `archive` archives the topic. Its own routes are under `/handbook`
+(organization-handbook.md §9.1).
 
 The agent create/update DTO exposes managed-skill IDs and rejects an archived,
 missing, or cross-organization ID. Enabling a managed skill for an agent on an
@@ -644,7 +663,8 @@ whose visibility is fixed (below) show "All agents" with no control.
 ### 15.2 The organization record
 
 Three entries, one set per organization, with a `kind` beside the ordinary
-`entry`; the console calls the set the Handbook:
+`entry`; the console calls the set the Handbook. A fourth kind, `topic`, is a
+Handbook topic page and is no record entry (organization-handbook.md §7):
 
 | Kind           | Entry    | Written as        | Visibility                                                              |
 | -------------- | -------- | ----------------- | ----------------------------------------------------------------------- |
@@ -668,7 +688,7 @@ and `knowledge/record/write` (§15.6); the entry's revision is the knowledge
 revision, so a stale write is refused with the current entry and the daemon
 re-reads and merges as it does for a shared-layer conflict. Every rule the
 daemon runs today (the shapes, §5.17's person and builder rules, the opt-out)
-runs before the write leaves it. The Control Plane proves the agent is placed on
+runs before the write leaves it. For a write the Control Plane proves the agent is placed on
 the daemon and in assistant mode, runs the shape check again, and records the
 writer kind (`research`, `getting-to-know`, `conversation`, `person`) and the agent on
 the revision as `source: agent`. The shape parser for `organization.md` and
@@ -698,7 +718,7 @@ no other entry has. The daemon alone knows a conversation's audience, so it
 applies the rule: it leaves People out of the standing injection (§15.4),
 refuses `getMemoryEntry` on `members.md` there with one line, and sends
 `withOutsiders: true` on `knowledge/search` and `knowledge/list`, which the
-Control Plane honours by leaving People out of both. A conversation whose audience is not yet known counts as
+Control Plane honours by leaving People, and Handbook topic pages, out of both. A conversation whose audience is not yet known counts as
 one with outsiders. A DM never turns external, so the directory is always read
 there.
 
@@ -707,10 +727,16 @@ there.
 An assistant-mode agent keeps the standing injection of the three entries it had
 when they were files in its memory: one index line each, synthesized by the
 daemon from the record into the shared layer's index, with bodies read on
-demand through `getMemoryEntry`, People left out where §15.3 says. No other
-agent and no other entry gets standing context from knowledge: every other
+demand through `getMemoryEntry`, People left out where §15.3 says. Every other
 agent reaches the record through `findKnowledge`, subject to visibility, as it
 reaches any entry.
+
+On a daemon whose Handbook switch is on, every other agent also gets one line
+each for About and Channels at session start, in the Handbook's own block and
+only in a conversation among the organization's members
+(organization-handbook.md §5.1). The daemon reads the two entries with
+`knowledge/record/read` (§15.6). People is never one of them, and no ordinary
+entry gets standing context.
 
 ### 15.5 Console
 
@@ -749,7 +775,12 @@ tab (§17). The Memory tab does not mention the record.
 
 `knowledge-record-v1`, advertised by both sides (§11):
 
-- `knowledge/record/read { agentId, file }` → `knowledge/record/ok { id, revision, updatedAt, content, optOut: string[] }`;
+- `knowledge/record/read { agentId, file }` → `knowledge/record/ok { id, revision, updatedAt, content, optOut: string[] }`.
+  It answers an assistant-mode agent for the three files. It also answers any other agent for
+  `organization.md` and `channels.md` when the agent's daemon advertised `handbook-v1`: the
+  entry's visibility and the agent's own scope (§17) apply, the read creates no record, so an
+  organization without one is refused, and the reply carries no `optOut`. `members.md` is
+  refused to an agent outside assistant mode whoever People's readers are;
 - `knowledge/record/write { agentId, file, baseRevision, content, writerKind, optOut: { mark: string[], lift: string[] } }`
   → `knowledge/record/ok { id, revision, updatedAt }`, or `knowledge/record/conflict` with the current
   entry;
