@@ -80,6 +80,7 @@ import {
   CODEHOST_REVIEW_V1_FEATURE,
   codeHostHookMetadataOf,
   isCodeHostProvider,
+  isMintedChannel,
   pickCodeHostHookMembers,
   GITLAB_COM_V1_FEATURE,
   GITLAB_INSTANCE_V1_FEATURE,
@@ -14161,9 +14162,7 @@ export class Daemon {
       rec,
       msg
     )
-    const audience = isResearchCoordinate(thread)
-      ? 'members'
-      : handbookAudienceOf(await this.memoryLayers.audienceOf(place).catch(() => undefined))
+    const audience = isResearchCoordinate(thread) ? 'members' : await this.handbookAudienceAt(place)
     // An agent whose shared layer carries the record keeps its lines there; any other reads About and Channels over the record frame, which a Control Plane serving the Handbook opens to it.
     const core =
       !this.organizationRecordFor(agentId) && this.cpClient?.supportsServerFeature?.(KNOWLEDGE_RECORD_FEATURE) === true
@@ -14179,6 +14178,16 @@ export class Daemon {
     if (isResearchCoordinate(ctx.thread)) return 'members'
     const key = this.sessionKeyOf(ctx)
     const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
+    return this.handbookAudienceAt(place)
+  }
+
+  /** A place's audience for Handbook reads; a session with no conversation (a code host's, a hook's, a schedule's) is unknown, since its output may be public. */
+  private async handbookAudienceAt(place: MemoryPlace): Promise<HandbookAudience> {
+    // On webchat a minted channel is a console conversation's own delegate or sub-session: no other platform can open one there.
+    const conversation =
+      this.placePlatforms().includes(place.platform) &&
+      (place.platform === 'webchat' || !isMintedChannel(place.channel))
+    if (!conversation) return 'unknown'
     return handbookAudienceOf(await this.memoryLayers.audienceOf(place).catch(() => undefined))
   }
 

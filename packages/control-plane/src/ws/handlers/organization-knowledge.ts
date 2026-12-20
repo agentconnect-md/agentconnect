@@ -318,8 +318,7 @@ export const handleOrgSkills: Handler = async (frame, conn, deps) => {
   })
 }
 
-/** Reconnect/completion inventory upsert. Only agents this member currently SERVES may
- * publish metadata; CP review state stays authoritative. */
+/** The suggestion queue is closed (organization-handbook.md §8): a candidate an older daemon still sends is answered with a terminal decision, stored nowhere and read by nothing. */
 export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, deps) => {
   if (!isFrame('knowledge/suggestions/sync')(frame)) return
   const daemon = await featureDaemon(frame.id, conn, deps)
@@ -334,56 +333,43 @@ export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, de
     conn.sendError(frame.id, 'INTERNAL', 'organization knowledge is unavailable', true)
     return
   }
-  // Authority is the live seam, never `agent.daemonId`: a pool agent names no machine, so
-  // placement equality would silently empty the inventory of the very members that dream.
-  const resolver = deps.placementResolver ?? PLACEMENT_ONLY
-  const claimed = new Set(
-    frame.payload.suggestions
-      .filter((suggestion) => suggestion.state === 'proposed')
-      .map((suggestion) => suggestion.sourceAgentId)
-  )
-  const allowed = new Set<string>()
-  const switchedOn = new Set<string>()
-  for (const agent of await deps.agent.list(orgId)) {
-    if (!claimed.has(String(agent.id))) continue
-    if (!(await resolver.mayAct(agent, conn.daemonId))) continue
-    allowed.add(String(agent.id))
-    if (agent.autoPublishKnowledge) switchedOn.add(String(agent.id))
-  }
-  // An agent-written suggestion is indexed only from a daemon that takes its decisions back (§16.1).
+  // A daemon takes a turn suggestion's decision back only while it advertises them.
   const agentWritten = daemon.capabilities.features.includes(KNOWLEDGE_SUGGEST_FEATURE)
   const proposed = frame.payload.suggestions.filter(
-    (suggestion) =>
-      suggestion.state === 'proposed' &&
-      allowed.has(suggestion.sourceAgentId) &&
-      (suggestion.source !== 'agent' || (agentWritten && suggestion.kind === 'knowledge'))
+    (suggestion) => suggestion.state === 'proposed' && (suggestion.source !== 'agent' || agentWritten)
   )
-  const records = await repo.syncSuggestions(orgId, conn.daemonId, proposed)
-  const decides = daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
+  if (proposed.length === 0) {
+    conn.replyTo(frame, 'knowledge/suggestions/sync/ok', { decisions: [] })
+    return
+  }
+  // Authority is the live seam, never `agent.daemonId`: a pool agent names no machine.
+  const resolver = deps.placementResolver ?? PLACEMENT_ONLY
+  const claimed = new Set(proposed.map((suggestion) => suggestion.sourceAgentId))
+  const allowed = new Set<string>()
+  for (const agent of await deps.agent.list(orgId)) {
+    if (!claimed.has(String(agent.id))) continue
+    if (await resolver.mayAct(agent, conn.daemonId)) allowed.add(String(agent.id))
+  }
+  const decided = await repo.settleSuggestions(
+    orgId,
+    proposed.filter((suggestion) => allowed.has(suggestion.sourceAgentId)),
+    new Date(deps.clock.now())
+  )
+  // An older daemon awaits a whole new sync inside each Dream decision it applies, so one per reply drains its backlog in N syncs, not N².
+  const firstDream = decided.find((row) => row.source !== 'agent')
   conn.replyTo(frame, 'knowledge/suggestions/sync/ok', {
-    decisions: decides
-      ? records
-          .filter((row) => row.state !== 'pending')
+    decisions: daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
+      ? decided
+          .filter((row) => row.source === 'agent' || row === firstDream)
           .map((row) => ({
             sourceAgentId: row.sourceAgentId,
             dreamId: row.dreamId,
             candidateId: row.candidateId,
             ...(row.source === 'agent' ? { source: 'agent' as const } : {}),
-            state: row.state as 'accepted' | 'rejected'
+            state: row.state
           }))
       : []
   })
-  // §16.3: answered, the inventory's marked rows of agents still switched on are published without review.
-  const marked = records.filter(
-    (row) => row.autoPublish && row.state === 'pending' && switchedOn.has(row.sourceAgentId)
-  )
-  if (decides && marked.length > 0 && deps.knowledgeAutoPublish) {
-    void deps.knowledgeAutoPublish
-      .afterSync(orgId, conn.daemonId, marked)
-      .catch((err: unknown) =>
-        deps.log.warn?.({ err, daemonId: conn.daemonId }, 'organization suggestion automatic publication failed')
-      )
-  }
 }
 
 /** Download one immutable ZIP revision only for an agent that explicitly has

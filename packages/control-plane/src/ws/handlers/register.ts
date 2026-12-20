@@ -69,7 +69,6 @@ import {
   KNOWLEDGE_RECORD_FEATURE,
   HANDBOOK_FEATURE,
   HANDBOOK_WRITE_FEATURE,
-  KNOWLEDGE_SUGGEST_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
   GITCRED_GITHUB_V2_FEATURE,
   GITCRED_PROVIDER_V2_FEATURE,
@@ -256,9 +255,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       CRON_REPORT_ACK_FEATURE,
       // This CP stores a `skipped` run outcome, so a daemon reports a gated fire instead of leaving it to the reaper.
       CRON_RUN_SKIPPED_FEATURE,
+      // `knowledge-suggest-v1` is not listed: the suggestion queue is closed (organization-handbook.md §8).
       ORGANIZATION_KNOWLEDGE_FEATURE,
-      // organization-knowledge.md §16.1: this CP indexes a knowledge suggestion an agent writes in a turn.
-      KNOWLEDGE_SUGGEST_FEATURE,
       // assistant-mode.md §5.16: this CP serves `knowledge/record/*` and honours `withOutsiders` on the knowledge reads.
       ...(deps.organizationRecord ? [KNOWLEDGE_RECORD_FEATURE] : []),
       // organization-handbook.md §8: this CP serves the Handbook's reads; a daemon sends no `handbook/*` frame without it.

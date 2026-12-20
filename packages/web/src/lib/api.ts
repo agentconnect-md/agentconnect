@@ -468,7 +468,6 @@ export interface AgentDto {
   outboundPolicy: AgentCallPolicy // which peer agents this agent may discover/call
   allowedTargetAgentIds: string[] // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join
-  autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent on an older CP
   knowledgeScope?: AgentKnowledgeScope // 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it (§17); absent on an older CP
   knowledgeEntryIds?: string[] // the entries chosen for it; kept but not read under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null or absent ⇒ the platform default (Auto where the daemon reads it, else @-mentions)
@@ -1292,8 +1291,6 @@ export interface UpdateAgentInput {
   pause?: boolean | null
   /** #536: self-introduce to peers on a genuine channel join (default off). */
   introduceOnJoin?: boolean
-  /** Its knowledge suggestions are published without review; turning it on is an owner's (403 otherwise). */
-  autoPublishKnowledge?: boolean
   /** Which knowledge it reads; the chosen entries are kept but not read under `all` (organization-knowledge.md §17). */
   knowledgeScope?: AgentKnowledgeScope
   knowledgeEntryIds?: string[]
@@ -2419,7 +2416,6 @@ export function agentFromDto(d: AgentDto): Agent {
     allowedTargetAgentIds: d.allowedTargetAgentIds ?? [],
     // Unset (older CP) reads as off — the product default.
     introduceOnJoin: d.introduceOnJoin ?? false,
-    autoPublishKnowledge: d.autoPublishKnowledge ?? false,
     knowledgeScope: d.knowledgeScope ?? 'all',
     knowledgeEntryIds: d.knowledgeEntryIds ?? [],
     newConversationMode: d.newConversationMode ?? null,
@@ -9452,7 +9448,7 @@ export interface OrganizationKnowledgeDto {
   sourceSessionIds: string[]
   createdByUserId: string | null
   reviewedByUserId: string | null
-  /** The current revision was published without review; its agent keeps the entry up to date (§16.3). Absent on an older CP. */
+  /** The current revision was published without review, by `sourceAgentId` (§16.3). Absent on an older CP. */
   autoPublished?: boolean
   archivedAt: string | null
   createdAt: string
@@ -9531,53 +9527,6 @@ export interface ManagedSkillRevisionDto {
   createdAt: string
 }
 
-export interface OrganizationSuggestionDto {
-  id: string
-  sourceAgentId: string
-  sourceAgentName: string | null
-  sourceDaemonId: string | null
-  dreamId: string
-  candidateId: string
-  /** `agent`: written by the agent in a turn, `sessionIds` naming that session (organization-knowledge.md §16.1). */
-  source: 'dream' | 'agent'
-  /** Published without review: its agent's switch was on when it was indexed (§16.3). Absent on an older CP. */
-  autoPublish?: boolean
-  kind: 'knowledge' | 'skill'
-  operation: 'create' | 'update'
-  targetArtifactId: string | null
-  targetRevision: number | null
-  title: string
-  summary: string | null
-  tags: string[]
-  digest: string
-  contentBytes: number
-  sessionIds: string[]
-  state: 'pending' | 'accepted' | 'rejected'
-  contentAvailable: boolean
-  reviewedAt: string | null
-  reviewReason: string | null
-  acceptedArtifactId: string | null
-  acceptedArtifactRevision: number | null
-  createdAt: string
-  updatedAt: string
-}
-
-export type OrganizationSuggestionContentDto =
-  | {
-      kind: 'knowledge'
-      digest: string
-      snapshotToken: string
-      content: string
-      summary: string | null
-      tags: string[]
-    }
-  | {
-      kind: 'skill'
-      digest: string
-      snapshotToken: string
-      files: Array<{ path: string; encoding: 'utf8' | 'base64'; content: string }>
-    }
-
 export function listOrganizationKnowledge(includeArchived = false): Promise<OrganizationKnowledgeDto[]> {
   return apiGet<OrganizationKnowledgeDto[]>(
     `${orgBase()}/knowledge?includeArchived=${includeArchived ? 'true' : 'false'}`
@@ -9592,17 +9541,7 @@ export function listOrganizationKnowledgeRevisions(id: string): Promise<Organiza
   return apiGet<OrganizationKnowledgeRevisionDto[]>(`${orgBase()}/knowledge/${encodeURIComponent(id)}/revisions`)
 }
 
-export function createOrganizationKnowledge(input: {
-  title: string
-  content: string
-  summary?: string
-  tags?: string[]
-  visibility?: KnowledgeVisibility
-  readers?: string[]
-}): Promise<OrganizationKnowledgeDto> {
-  return apiPost<OrganizationKnowledgeDto>(`${orgBase()}/knowledge`, input)
-}
-
+/** Saves a core entry or a topic page; a document takes no new revision (organization-handbook.md §8). */
 export function updateOrganizationKnowledge(
   id: string,
   input: {
@@ -9871,48 +9810,6 @@ export function listManagedSkillRevisions(id: string): Promise<ManagedSkillRevis
 
 export function setManagedSkillArchived(id: string, archived: boolean): Promise<ManagedSkillDto> {
   return apiPost<ManagedSkillDto>(`${orgBase()}/managed-skills/${encodeURIComponent(id)}/archive`, { archived })
-}
-
-export function listOrganizationSuggestions(
-  filters: {
-    kind?: 'knowledge' | 'skill'
-    state?: 'pending' | 'accepted' | 'rejected'
-    query?: string
-  } = {}
-): Promise<OrganizationSuggestionDto[]> {
-  const params = new URLSearchParams()
-  if (filters.kind) params.set('kind', filters.kind)
-  if (filters.state) params.set('state', filters.state)
-  if (filters.query?.trim()) params.set('query', filters.query.trim())
-  const query = params.toString()
-  return apiGet<OrganizationSuggestionDto[]>(`${orgBase()}/knowledge-suggestions${query ? `?${query}` : ''}`)
-}
-
-export function fetchOrganizationSuggestionContent(id: string): Promise<OrganizationSuggestionContentDto> {
-  return apiGet<OrganizationSuggestionContentDto>(
-    `${orgBase()}/knowledge-suggestions/${encodeURIComponent(id)}/content`
-  )
-}
-
-export function reviewOrganizationSuggestion(
-  id: string,
-  decision: 'accept',
-  snapshotToken: string
-): Promise<OrganizationSuggestionDto>
-export function reviewOrganizationSuggestion(
-  id: string,
-  decision: 'reject',
-  reason?: string
-): Promise<OrganizationSuggestionDto>
-export function reviewOrganizationSuggestion(
-  id: string,
-  decision: 'accept' | 'reject',
-  detail?: string
-): Promise<OrganizationSuggestionDto> {
-  return apiPost<OrganizationSuggestionDto>(`${orgBase()}/knowledge-suggestions/${encodeURIComponent(id)}/review`, {
-    decision,
-    ...(decision === 'accept' ? { snapshotToken: detail } : detail?.trim() ? { reason: detail.trim() } : {})
-  })
 }
 
 function memoryEntryUrl(agentId: string, suffix: string, channelKey?: string, query: Record<string, string> = {}) {

@@ -117,7 +117,6 @@ import { GithubRepoIdentityService } from './github/repo-identity.js'
 import { GithubUserAuthzService } from './github/user-authz.js'
 import { RepositoryGrantReattestor, strictRepoAccessLookups } from './github/repository-grant-reattestor.js'
 import { type Clock, systemClock } from './domain/clock.js'
-import { KnowledgeAutoPublisher } from './organization-knowledge/auto-publish.js'
 import { K8sHttp } from '@agentconnect.md/k8s-client'
 import { PgDaemonAdmissionRepo } from './persistence/repositories/daemon-admission.repo.js'
 import { ClusterDaemonIdentityService, ClusterWorkloadIdentityService, loadClusterAccess } from './cluster/index.js'
@@ -280,6 +279,7 @@ import { AgentMemoryStagingSweeper } from './orchestrator/agentMemoryStagingSwee
 import { HandbookIndexSweeper } from './organization-knowledge/handbook-index-sweeper.js'
 import { HandbookReads } from './organization-knowledge/handbook.js'
 import { HandbookPoolSweeper } from './organization-knowledge/handbook-pool-sweeper.js'
+import { SuggestionCloser } from './organization-knowledge/suggestion-closer.js'
 import { HandbookWrites } from './organization-knowledge/handbook-writes.js'
 import { AgentMemoryStoreService } from './agent-memory/store.service.js'
 import { HttpBotOrchestrator } from './orchestrator/httpBot.js'
@@ -3479,6 +3479,8 @@ export function buildContainer(
   const handbookIndexSweeper = new HandbookIndexSweeper(repos.handbook, clock, http.log)
   // Expires the observation pool and applies the rule again to what a limit held back (§6.4); armed only by `startBackground()`.
   const handbookPoolSweeper = new HandbookPoolSweeper(repos.handbookPool, clock, http.log)
+  // Closes the suggestion rows still pending (organization-handbook.md §8 step 2); armed only by `startBackground()`.
+  const suggestionCloser = new SuggestionCloser(repos.organizationKnowledge, clock, http.log)
 
   for (const err of pushConfigErrors) http.log.error({ err }, 'push: configuration unusable; that provider stays off')
   if (pushTransports.size > 0) http.log.info({ providers: [...pushTransports.keys()] }, 'push: direct delivery enabled')
@@ -4280,12 +4282,6 @@ export function buildContainer(
     hookPause,
     agent: repos.agent,
     organizationKnowledge: repos.organizationKnowledge,
-    knowledgeAutoPublish: new KnowledgeAutoPublisher({
-      repo: repos.organizationKnowledge,
-      control: sender,
-      clock,
-      log: { warn: (obj, message) => http.log.warn(obj, message) }
-    }),
     organizationRecord: repos.organizationRecord,
     handbook: new HandbookReads(repos.handbook),
     handbookWrites: new HandbookWrites(repos.handbookPool),
@@ -4905,6 +4901,7 @@ export function buildContainer(
       agentMemoryStagingSweeper.start()
       handbookIndexSweeper.start()
       handbookPoolSweeper.start()
+      suggestionCloser.start()
       githubRunReporter?.start()
       giteaStatusReporter.start()
       azureDevOpsStatusReporter.start()
@@ -4958,6 +4955,7 @@ export function buildContainer(
       agentMemoryStagingSweeper.stop()
       handbookIndexSweeper.stop()
       handbookPoolSweeper.stop()
+      suggestionCloser.stop()
       githubApps?.stop()
       githubRunReporter?.stop()
       giteaStatusReporter.stop()

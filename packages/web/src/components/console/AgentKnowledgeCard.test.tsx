@@ -78,7 +78,6 @@ async function render(
             id: 'agent-a',
             name: 'support',
             displayName: 'Support',
-            autoPublishKnowledge: false,
             knowledgeScope: scope,
             knowledgeEntryIds: ids,
             ...(over.assistant ? { assistantMode: { enabled: true } as never } : {})
@@ -121,7 +120,7 @@ describe('which knowledge an agent reads (organization-knowledge.md §17)', () =
     await render('all')
     expect(segment('All knowledge')?.getAttribute('aria-checked')).toBe('true')
     expect(host.querySelector('[data-knowledge-entries]')).toBeNull()
-    expect(host.querySelector('[data-knowledge-auto-publish]')).not.toBeNull()
+    expect(host.querySelector('[role="switch"]')).toBeNull()
   })
 
   it('switches with the stored entries kept, and saves each entry it checks', async () => {
