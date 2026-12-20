@@ -258,7 +258,16 @@ What this cannot tell:
 - the webchat form mines one session, the code host's, so it checks that the Dream still runs and stays quiet there, not what it extracts;
 - no turn was asked to use `suggestKnowledge`, so a turn's own statement is not measured.
 
-**With skill mining on, one result changed.** In the Slack form with the switches off, the same procedure is run in two channels. _Before_, Dream drafted no skill in 6 of 6 trials; _after_, it drafted the agent-local skill `build-docs-bundle` in 6 of 6, with the same six facts in memory. The trial records do not keep the model's raw reply, so they do not show where the procedure went before: whether the model left it out, or offered it as an organization skill that a check dropped. In the webchat form with the switches on, neither side drafted one, in two trials each. In one of those webchat trials a turn, not the Dream, had already written a console fact to shared memory.
+**With skill mining on, a procedure moved from an organization proposal to a local draft.** In the Slack form the same procedure, building a docs bundle, is run in two channels. 40 trials, 20 per side; the last 24 also kept the model's raw reply, through a temporary line that is not in the harness.
+
+| Form    | Switches | Local skill drafts, before | Local skill drafts, after | Organization skill proposals, before (replies kept) |
+| ------- | -------- | -------------------------- | ------------------------- | --------------------------------------------------- |
+| Slack   | off      | 0 of 9 trials              | 9 of 9                    | 3 of 3                                              |
+| Slack   | on       | 0 of 3                     | 3 of 3                    | 3 of 3                                              |
+| Webchat | off      | 0 of 3                     | 0 of 3                    | 0 of 3                                              |
+| Webchat | on       | 0 of 5                     | 0 of 5                    | 0 of 3                                              |
+
+In all six Slack trials _before_ whose replies were kept, the model offered the procedure as a new organization skill and left `agentSkills` empty. _After_, it drafted the procedure as a local skill. The pair that was read side by side has the same name, cites two sessions, and gives nearly the same commands and checks; in two other _before_ trials the proposal had a different name. The harness counts only knowledge proposals, so its _before_ summaries do not show these skill proposals. In one webchat trial a turn, not the Dream, had already written a console fact to shared memory.
 
 ## Evidence and privacy
 
