@@ -97,8 +97,6 @@ export interface DutyConvergeHost {
   catchUpMissedSchedules(agentIds: string[]): Promise<void>
   drainSessionPurges(): Promise<void>
   drainCronReports(): Promise<void>
-  /** Index the suggestions staged for agents this member now serves, so an owner can review them here. */
-  syncGainedSuggestions?(agentIds: readonly string[]): Promise<void>
   /** Send the Handbook batches a prior holder left held for agents this member now serves. */
   flushGainedHandbook?(agentIds: readonly string[]): Promise<void>
   replayGainedSessionMetadata(agentIds: readonly string[]): Promise<void>
@@ -368,8 +366,6 @@ export class DutyCoordinator {
       void this.host.drainSessionPurges()
       // Cron outcomes a prior holder left unacknowledged are this member's to send too.
       void this.host.drainCronReports()
-      // A prior holder's staged suggestions are reviewed through this member now.
-      void this.host.syncGainedSuggestions?.(result.agentsGained).catch(() => undefined)
       void this.host.flushGainedHandbook?.(result.agentsGained).catch(() => undefined)
     }
     // Same for the session-metadata outbox: a snapshot the previous holder parked is this member's to emit.

@@ -10,9 +10,7 @@ import type {
   DreamListReq,
   DreamSkillReadReq,
   DreamSkillReviewReq,
-  DreamStartReq,
-  OrganizationSuggestionReadReq,
-  OrganizationSuggestionReviewReq
+  DreamStartReq
 } from '@agentconnect.md/protocol'
 import { DreamStateError, DreamViolationError } from '../../dream/runner.js'
 import type { DreamReader } from '../dream-reader.js'
@@ -109,20 +107,6 @@ export const dreamSkillDismiss: ControlHandler<DreamControlDeps> = (frame: AnyFr
     .skillDismiss(frame.payload as DreamSkillReviewReq)
     .then((state) => wire.reply(frame, 'memory/dream/skill/dismiss/ok', state))
     .catch((err) => dreamError(wire, frame.id, 'memory/dream/skill/dismiss', err))
-}
-
-export const knowledgeSuggestionRead: ControlHandler<DreamControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.dreamReader
-    .organizationSuggestionRead(frame.payload as OrganizationSuggestionReadReq)
-    .then((content) => wire.reply(frame, 'knowledge/suggestion/content', content))
-    .catch((err) => dreamError(wire, frame.id, 'knowledge/suggestion/read', err))
-}
-
-export const knowledgeSuggestionReview: ControlHandler<DreamControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.dreamReader
-    .organizationSuggestionReview(frame.payload as OrganizationSuggestionReviewReq)
-    .then((ack) => wire.reply(frame, 'ack', ack))
-    .catch((err) => dreamError(wire, frame.id, 'knowledge/suggestion/review', err))
 }
 
 /** Unknown agent/dream/path → BAD_PAYLOAD; a legal request against the wrong

@@ -150,7 +150,6 @@ export interface CpClientRegistrationHost {
 export interface CpClientReadyHost {
   readiness(): ReadinessGate | undefined
   probeRuntimesAndEmit(): Promise<void>
-  syncOrganizationSuggestions(): Promise<void>
   /** Send the Handbook batches an outage left held (organization-handbook.md §8). */
   flushHandbook?(): Promise<void>
   memoryConnections(): CpMemoryConnectionRegistry | undefined
@@ -386,11 +385,6 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       host.readiness()?.refresh()
       void host.probeRuntimesAndEmit()
       void host
-        .syncOrganizationSuggestions()
-        .catch((err) =>
-          host.log().warn(`cp: organization suggestion replay failed (${err instanceof Error ? err.name : 'unknown'})`)
-        )
-      void host
         .flushHandbook?.()
         .catch((err) => host.log().warn(`cp: handbook replay failed (${err instanceof Error ? err.name : 'unknown'})`))
       host.cpClient()?.emitMemoryConnectionFacts(host.memoryConnections()?.facts() ?? [])
@@ -595,7 +589,7 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       (id) => host.agents().has(id) && (!host.dutyCoordinator().dutyEnforced() || host.duties().holdsAgent(id))
     ),
     memoryReader: createMemoryReader((id) => host.memoryHomePortsFor(id), host.memory()),
-    dreamReader: createDreamReader(host.dreamRunner(), host.store().knowledgeSuggestions),
+    dreamReader: createDreamReader(host.dreamRunner()),
     decisionEvaluator: host.decisionEvaluator(),
     decisionEvaluations: host.decisionEvaluations(),
     decisionModelEvaluations: host.decisionModelEvaluations(),

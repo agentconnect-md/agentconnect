@@ -558,7 +558,7 @@ describe.skipIf(usingPostgresStore())('store migration', () => {
     old.exec('DROP TABLE transcript_provenance_floor')
     for (const column of ['messageRef', 'authorClass', 'audience'])
       old.exec(`ALTER TABLE transcript DROP COLUMN ${column}`)
-    old.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 1}`)
+    old.exec('PRAGMA user_version = 96')
     old.close()
 
     store = await LocalStore.open(path)

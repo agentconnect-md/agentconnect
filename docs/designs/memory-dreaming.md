@@ -2,8 +2,8 @@
 
 > Status: D-1 shipped (protocol, daemon runner, CP REST, console config); D-2
 > shipped (auto-accept policy, distillation rebase, scheduled dreams); D-3
-> shipped (reviewed skill mining). Organization-wide Dream proposals extend
-> this lifecycle in [organization-knowledge.md](organization-knowledge.md).
+> shipped (reviewed skill mining). What a Dream tells the organization is a
+> separate pass, [organization-handbook.md](organization-handbook.md) §6.2.
 > Prerequisites: [memory-evolution.md](memory-evolution.md),
 > [memory-system-plan.md](memory-system-plan.md),
 > [architecture.md](architecture.md),
@@ -207,10 +207,8 @@ schedule as manual-only, while absent `autoAdopt` and `mineSkills` normalize to
 the product default (`true`); an explicit `false` is the durable opt-out.
 Auto-adopt is text-only and reversible; mined skills are still proposals that need
 explicit approval before install, so `mineSkills` only surfaces candidates.
-`autoAdopt` covers the agent's own memory store only: a dream's organization
-knowledge candidates wait for an owner's review unless the agent's
-`autoPublishKnowledge` is on
-([organization-knowledge.md](organization-knowledge.md) §16).
+`autoAdopt` covers the agent's own memory store only; the dream described here
+proposes nothing to the organization.
 
 `memory-settings.ts` (console) grows a **Background memory** section rendered
 only when the Managed provider is selected, presenting the two mechanisms as
@@ -316,7 +314,7 @@ interface DreamRecord {
    must be able to keep in full is not. Staging then
    generates the index from those files' `description` headers, so the index a
    human reviews is byte-for-byte the one adoption installs. Parse the returned
-   JSON (§5) for the review queue only — skills and organization suggestions,
+   JSON (§5) for the review queue only — skill candidates,
    validated per §7, and the `revisions` list (§5) — and stage candidates to
    `memory-dreams/<dreamId>/skills/<name>/`. Each revision names a snapshot
    topic and a change: `corrected` must cite a mined session and be written,
@@ -372,7 +370,7 @@ Turning dreaming off — `dreaming.enabled: false`, or a provider other than
 marked `discarded`, so a removal that fails is retried. The duty holder runs
 this on the live change, at boot, and when it takes an agent over, since the
 change may have landed while no daemon held the agent. An agent with nothing
-to retire is not woken. Unreviewed skill and organization candidates keep
+to retire is not woken. Unreviewed skill candidates keep
 their own lifecycle (§7).
 
 ## 5. The dream prompt
@@ -433,8 +431,7 @@ with the same injection posture and a six-phase pipeline:
   never written by the model.
 - The JSON reply carries only the review queue:
   `{"agentSkills":[{"name":"...","description":"...","skill":"<SKILL.md body>",
-"scripts":[{"path":"...","content":"..."}]}],"organizationKnowledge":[],
-"organizationSkills":[],"revisions":[{"path":"deploys.md",
+"scripts":[{"path":"...","content":"..."}]}],"revisions":[{"path":"deploys.md",
 "change":"corrected|dropped|moved","why":"contradicted|transient|expired|secret",
 "note":"one line a reviewer reads","sessionIds":["..."],"into":["..."]}]}` —
   skills present only when mining is enabled. `why` is the retention reason of
@@ -481,7 +478,7 @@ are pruned to the most recent one on each successful adoption. Adoption also
 drops the adopted dream's `input/` and staged store, which is live now, keeping
 only its `revisions.json`, and removes every earlier adopted dream's staging:
 like the backup, one adoption's explanation is kept, until the next. Pending
-skill and organization candidates keep their own staging (§7). This trim is
+skill candidates keep their own staging (§7). This trim is
 best effort after the swap and never fails an adoption.
 
 `autoAdopt` runs the same path immediately on completion without content
@@ -551,11 +548,11 @@ Skill review states are independent of store adoption: a user can adopt the
 consolidated store while dismissing every skill, or accept a skill from a
 dream whose store proposal was discarded.
 
-Organization-wide knowledge and skill proposals use a second, owner-reviewed
-lifecycle described in `organization-knowledge.md`. Their bounded bodies remain
-daemon-local while pending, are never covered by memory auto-adopt, and become
-central immutable artifacts only after explicit acceptance. Agent-local skill
-acceptance described above remains unchanged.
+A dream proposes no organization knowledge and no organization skill. An
+upgraded daemon deletes the bodies an earlier version staged for them
+([organization-handbook.md](organization-handbook.md) §8), when it next holds
+the agent's memory home: at boot, on taking the agent over, or at its next
+dream. The memory store and skill candidates beside them stay.
 
 ## 8. Interaction with auto-distillation
 
@@ -749,8 +746,7 @@ person sees by waiting; see [org-session-policy.md, Enforcement](org-session-pol
 - **Auto-installing mined skills** — skills are always human-reviewed (§7);
   no unattended path is planned.
 - **Unreviewed cross-agent skill sharing** — Dream cannot publish or enable a
-  shared skill. The reviewed organization proposal path is specified separately
-  in `organization-knowledge.md`.
+  shared skill.
 
 ## 12. Phasing
 

@@ -54,9 +54,9 @@ import {
   listOrgSkills,
   LIST_ORG_SKILLS_ARGS,
   suggestKnowledge,
-  SUGGEST_KNOWLEDGE_ARGS,
   type KnowledgeDeps
 } from './ops/knowledge.js'
+import { HANDBOOK_STATEMENT_ARGS } from '../handbook/statement.js'
 import {
   deleteMemory,
   DELETE_MEMORY_ARGS,
@@ -447,7 +447,7 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['listChannelAgents', LIST_AGENTS_ARGS],
   ['findKnowledge', FIND_KNOWLEDGE_ARGS],
   ['listKnowledge', LIST_KNOWLEDGE_ARGS],
-  ['suggestKnowledge', SUGGEST_KNOWLEDGE_ARGS],
+  ['suggestKnowledge', HANDBOOK_STATEMENT_ARGS],
   ['listDecisions', LIST_DECISIONS_ARGS],
   ['evaluateDecision', EVALUATE_DECISION_ARGS],
   ['listOrgSkills', LIST_ORG_SKILLS_ARGS],

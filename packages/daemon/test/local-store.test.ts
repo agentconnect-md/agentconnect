@@ -4651,6 +4651,43 @@ describe.skipIf(pg)('decision table migrations', () => {
   })
 })
 
+// organization-handbook.md §8: v98 deletes the bodies a turn's knowledge suggestion staged; the emptied table stays for a pool member not yet upgraded.
+describe.skipIf(pg)('the v97 → v98 staged knowledge suggestions', () => {
+  const upgradeFrom97 = async (prepare: (db: DatabaseSync) => void) => {
+    const path = join(mkdtempSync(join(tmpdir(), 'ac-schema-v97-')), 'local.sqlite')
+    await (await LocalStore.open(path)).close()
+    const old = new DatabaseSync(path)
+    prepare(old)
+    old.exec('PRAGMA user_version = 97')
+    old.close()
+    await (await LocalStore.open(path)).close()
+    const check = new DatabaseSync(path)
+    const version = (check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+    expect(version).toBe(SCHEMA_VERSION)
+    const table = check.prepare("SELECT name FROM sqlite_master WHERE name = 'knowledge_suggestions'").get()
+    const rows = table ? check.prepare('SELECT * FROM knowledge_suggestions').all() : undefined
+    check.close()
+    return rows
+  }
+
+  it('deletes every staged body and keeps the table an older member still reads', async () => {
+    const rows = await upgradeFrom97((db) =>
+      db.exec(`
+        CREATE TABLE knowledge_suggestions (
+          agentId TEXT NOT NULL, candidateId TEXT NOT NULL, sessionId TEXT NOT NULL,
+          info TEXT NOT NULL, body TEXT NOT NULL, createdAt TEXT NOT NULL, PRIMARY KEY (agentId, candidateId)
+        );
+        INSERT INTO knowledge_suggestions VALUES ('a1', 'c1', 's1', '{}', 'a staged body', '2026-12-01');
+      `)
+    )
+    expect(rows).toEqual([])
+  })
+
+  it('upgrades a store that never had the table, and creates none', async () => {
+    expect(await upgradeFrom97(() => {})).toBeUndefined()
+  })
+})
+
 // message-intake.md §4.3: v27 adds a router verdict's frozen target set.
 describe.skipIf(pg)('the v26 → v27 router targets column', () => {
   it('adds targetsJson to a v26 store without touching its verdicts', async () => {

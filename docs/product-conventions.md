@@ -2704,25 +2704,17 @@ listed under Handbook on the Knowledge page.
 - **Who writes it.** Only the organization's assistant-mode agents, through their memory tools
   under the names `organization.md`, `channels.md` and `members.md`: organization research, a
   getting-to-know task in an internal public channel, that channel's conversation when a person states a
-  fact, and a person for their own People entry. Every other knowledge entry is published by an
-  owner or accepted from a suggestion, a Dream's or one an agent makes (below). Owners edit any of the three on
+  fact, and a person for their own People entry. Owners edit any of the three on
   the Knowledge page, line by line, and may clear one; a save that does not fit the shape is
   refused at the failing line.
-- **What an agent suggests.** Any agent suggests an ordinary entry, or a new revision of one,
-  with `suggestKnowledge`; never a record entry or a skill. A turn may suggest where it may write
-  the shared layer (see "Memory layers"), with one difference: a scheduled run that reads as a
-  person may suggest unless it is anchored to a conversation with people from outside. A run with
-  no person behind it (a schedule that records none, a hook, a task's report, another agent's
-  message) and a follow-up's check may not. A refused call says why, and the agent may keep the
-  note in the conversation's own layer. The tool tells the model to suggest from a private
-  conversation only what its person asked to share. A suggestion waits in Suggestions, listed
-  with the agent and the session it came from, until an owner accepts or rejects it; an agent
-  holds at most 50 waiting, and past that the tool is refused. An owner may switch review off
-  for one agent (`autoPublishKnowledge`, off by default, and only an owner turns it on after a
-  confirmation): that agent's knowledge suggestions, its Dream's included, are then published at
-  once, a new entry read by that agent alone until an owner widens it and by every member in the
-  Library, at most 50 a day. Its updates land only on an entry it published that way and no
-  person has revised since; anything else waits for an owner, and the tool's answer says which.
+- **What an agent offers the organization.** Facts for the Handbook, one sentence at a time, and
+  only on a daemon with both Handbook switches on (`features.handbook` and
+  `features.handbookWrite`, off by default). `suggestKnowledge` states one from a turn, and a
+  Dream sends what it learned in a pass of its own
+  ([organization-handbook.md](designs/organization-handbook.md) §6). Anywhere else the tool is not
+  offered, and a call to it is an error: an agent is never told that a fact was recorded or is
+  waiting when nothing will read it. An agent proposes no document and no organization skill, in a
+  turn or in a Dream, and nothing it offers waits for an owner's review.
 - **Who reads it.** Every agent of the organization finds About and Channels with
   `findKnowledge`, unless it reads only chosen entries and they are not among them. People is read by the organization's assistant-mode agents: switching an
   agent's assistant mode on adds it to People's readers until a person edits that list by hand,
@@ -2891,7 +2883,7 @@ switching the setting, reaches the runs that already happened. A deleted schedul
 its Everyone runs to the organization and its Selected runs to organization owners only.
 No one re-classifies such a session; it changes on the schedule. The audience covers the
 run's transcript and what it adds to the agent's shared memory, not what the run posts or
-a knowledge suggestion it makes.
+a fact it states for the Handbook.
 
 Usage summaries have a separate governance permission: organization Owners can
 attribute the organization's complete persisted usage by Agent, model, source,

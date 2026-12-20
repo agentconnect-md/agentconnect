@@ -24,7 +24,7 @@ const ROWS: DreamTranscriptSourceRow[] = [
   { sender: 'a1', text: 'Noted.', authorClass: 'agent' }
 ]
 const NOTE = '- release-train: 1 took effect'
-const PROPOSAL = JSON.stringify({ agentSkills: [], organizationKnowledge: [], organizationSkills: [] })
+const PROPOSAL = JSON.stringify({ agentSkills: [] })
 
 /** The store a Dream needs, with one mined session. */
 class FakeStore implements DreamStorePort {
@@ -51,6 +51,7 @@ class FakeStore implements DreamStorePort {
   async organizationSuggestionDreams(): Promise<DreamInfo[]> {
     return []
   }
+  async forgetOrganizationSuggestions(): Promise<void> {}
   async openDreams(): Promise<DreamInfo[]> {
     return []
   }
