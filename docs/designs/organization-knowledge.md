@@ -1,13 +1,14 @@
 # Organization Knowledge and Dream Suggestions
 
 > **Status:** Implemented, with the 2026-10-17 revision (agent visibility on every entry and the
-> organization record, §15, decided in [assistant-mode.md](assistant-mode.md) §5.16), §16, and
-> the 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17). The organization
+> organization record, §15, decided in [assistant-mode.md](assistant-mode.md) §5.16), §16, and the
+> 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17). The organization
 > Handbook ([organization-handbook.md](organization-handbook.md)) is partly built beside this
-> design and supersedes §1–§14 and §16 when its phase 3 completes. Part of that phase is built:
-> **the suggestion queue is closed**, so nothing in §7 or §16 stores, accepts or publishes a
-> suggestion any more, and the console only reads, archives and restores an ordinary entry. Where
-> a section below is kept as the record of the closed path, it says so.
+> design and supersedes §1–§14 and §16 when its phase 3 completes. That phase is built except for
+> what waits for its deprecation window: **the suggestion queue is closed**, so nothing in §4, §6,
+> §7 or §16 proposes, stores, accepts or publishes a suggestion any more, and an ordinary entry is
+> read-only: it is read, archived and restored, and not created or edited. Where a section below is
+> kept as the record of the closed path, it says so.
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -36,17 +37,18 @@ This design adds two centrally approved artifact kinds:
 Dream remains a proposal engine. It may stage candidates but can never publish
 organization content or enable a skill itself. An agent may also suggest
 knowledge in a turn, and an owner may let one agent's knowledge suggestions be
-accepted without review (§16); skills are always reviewed. The Control Plane no longer takes a
-suggestion of either kind (organization-handbook.md §8, §10).
+accepted without review (§16); skills are always reviewed. Neither happens any
+more: a Dream proposes nothing for the organization, and the Control Plane
+takes no suggestion of either kind (organization-handbook.md §8, §10).
 
 ## 2. Product contract
 
 The console has a separate top-level **Knowledge** destination at
 `/[slug]/knowledge`, beside Tools & Skills. The page is the **Handbook**: the
-organization record's three entries under a status line (§15.5), the topic pages
-and their recent changes (organization-handbook.md §9.1), and **Documents**
-last, which are the ordinary entries this design publishes. Each of the three
-entries and each document has a visibility cell saying which agents read it.
+organization record's three entries under a status line (§15.5), one row that
+opens the Topics page (organization-handbook.md §9.1), and **Documents** last,
+which are the ordinary entries this design publishes. Each of the three entries
+and each document has a visibility cell saying which agents read it.
 
 **Documents** lists the ordinary entries, collapsed, with archived ones behind a
 row of their own; an organization with none sees no group. A row shows title,
@@ -55,11 +57,10 @@ at `/[slug]/knowledge/[id]`. The entry page renders the current immutable
 Markdown with its provenance — source, proposing agent, author or reviewer, date
 — and lists every revision beside it; selecting an older revision renders it in
 place while the entry keeps pointing at the current one. Owners archive and
-restore from the entry page and set which agents read it. The console has no way
-to publish a document or a new revision of one; the routes of §12 still take
-both from an owner until the rest of the Handbook's phase 3 lands. An edit
-through them always creates a new immutable revision. Internal identifiers
-(digests, Dream and session ids) are not shown.
+restore from the entry page and set which agents read it. Nobody publishes a
+document or a new revision of one: the console has no way to, and the routes of
+§12 refuse both. Internal identifiers (digests, Dream and session ids) are not
+shown.
 
 The console has no list of suggestions, no pending count and no review.
 
@@ -75,8 +76,10 @@ Authorization is intentionally simple:
 
 - every organization member may read accepted knowledge and managed-skill
   metadata;
-- owners alone may create, edit, archive, or restore an organization artifact, and
-  alone set which agents read an entry (§15.1); nobody can accept a suggestion;
+- owners alone may archive or restore an organization artifact and edit a record
+  entry or a topic page, apart from a person's own People card (§15.5), and alone
+  set which agents read an entry (§15.1);
+  nobody can create or edit a document, or accept a suggestion;
 - agents have a read-only knowledge discovery tool, which returns only the
   entries the calling agent may read, and no tool that
   suggests an entry. The organization record (§15.2) stays
@@ -128,6 +131,11 @@ Authorization is intentionally simple:
    there as well (organization-handbook.md §5.1).
 
 ## 4. Structured Dream output
+
+> **Closed.** A Dream no longer returns `organizationKnowledge` or `organizationSkills`. Its memory
+> pass returns the agent's own skill drafts and `revisions`, and what it learned for the
+> organization goes through a pass of its own (organization-handbook.md §6.2). This section is the
+> record of the earlier contract.
 
 The new Dream JSON contract names every output class explicitly:
 
@@ -250,6 +258,9 @@ safe extraction and digest verification before caching or installing it.
 
 ## 6. Organization context during Dream
 
+> **Closed.** The memory pass is given no organization knowledge and no managed-skill binding,
+> since it proposes nothing for the organization (organization-handbook.md §10).
+
 Before an extraction session starts, the daemon issues a bounded
 `knowledge/search` request using transcript-derived terms. The control plane:
 
@@ -273,10 +284,10 @@ stages an `update`; offline or invented targets are dropped.
 
 ## 7. Suggestion lifecycle
 
-> **Closed.** The daemon still stages and syncs as §7.1 and §7.2 say, until its half of the
-> Handbook's phase 3. The Control Plane answers each candidate with a terminal decision and stores
-> none, and §7.3 no longer happens (organization-handbook.md §8). The rest of this section is the
-> record of how an accepted revision came to be.
+> **Closed.** A daemon stages and syncs nothing, and an upgraded one deletes what an earlier
+> version staged. A daemon not yet upgraded still sends candidates; the Control Plane answers each
+> with a terminal decision and stores none (organization-handbook.md §8). This section is the record
+> of how an accepted revision came to be.
 
 ### 7.1 Local staging
 
@@ -534,20 +545,16 @@ DELETE /api/v1/orgs/:orgId/knowledge/:id/people/mine
 PUT    /api/v1/orgs/:orgId/knowledge/:id/people/:key
 DELETE /api/v1/orgs/:orgId/knowledge/:id/people/:key
 
-GET    /api/v1/orgs/:orgId/knowledge-suggestions?kind=&state=&query=
-GET    /api/v1/orgs/:orgId/knowledge-suggestions/:id/content
-POST   /api/v1/orgs/:orgId/knowledge-suggestions/:id/review
-
 GET    /api/v1/orgs/:orgId/managed-skills
 GET    /api/v1/orgs/:orgId/managed-skills/:id
 GET    /api/v1/orgs/:orgId/managed-skills/:id/revisions
 POST   /api/v1/orgs/:orgId/managed-skills/:id/archive
 ```
 
-The archive endpoints take `{ archived: boolean }`. The suggestion routes are kept
-until the rest of the Handbook's phase 3: the list returns what is retained,
-rejection takes `{ decision: "reject", reason? }`, and reading a body or
-accepting answers 409. The visibility pair takes and returns
+The archive endpoints take `{ archived: boolean }`. `POST /knowledge`
+always answers 409, and so does `PATCH` on an ordinary entry: documents are
+read-only, and the first route stays only to say so. The suggestion routes are
+deleted (organization-handbook.md §10). The visibility pair takes and returns
 `{ visibility, readers: string[] }` on the sharing routes' pattern
 (resource-visibility.md §5.8), owner-only, with `readers` intersected with the
 organization's agents; the `organization` route returns the record's status and
@@ -575,7 +582,6 @@ daemon converges without waiting for an unrelated agent edit or restart.
   context.
 - The Control Plane no longer advertises `knowledge-suggest-v1`, so an older
   daemon refuses `suggestKnowledge` with a reason and stages nothing.
-
 - Managed-skill enablement requires the target daemon feature. Existing Git
   sources and agent-local Dream skills are unaffected.
 - During the rollout that closes the queue, an older Control Plane replica can
@@ -635,14 +641,14 @@ console's is not yet.
 Every entry carries `visibility: all | selected` and, under `selected`,
 `readers`, a list of agent ids. `all` is every agent of the organization.
 Existing entries become `all` when the column is added. Visibility is for
-agents: every member still reads the whole Library, and owners alone edit it
-and set the readers. The console reuses its per-resource visibility pattern
+agents: every member still reads every document, and owners alone set the
+readers. The console reuses its per-resource visibility pattern
 ([resource-visibility.md](resource-visibility.md) §11) with "All agents" and
 "Selected agents" in place of Everyone and Selected and the agent picker in
-place of the member picker; the control sits in the publish editor and on the
-entry page. Deleting an agent removes it from every `readers` list; a `selected`
-list left empty stays `selected` and reads "No agents". The two record entries
-whose visibility is fixed (below) show "All agents" with no control.
+place of the member picker; the control sits on the entry page. Deleting an
+agent removes it from every `readers` list; a `selected` list left empty stays
+`selected` and reads "No agents". The two record entries whose visibility is
+fixed (below) show "All agents" with no control.
 
 ### 15.2 The organization record
 
@@ -729,7 +735,7 @@ entry gets standing context.
 line saying when research finished and which agent ran it ("Researched 17 Oct by
 Atlas", "Research running since 14:05", or "Not researched yet"), then three
 quiet rows with an icon, the entry's name, a one-line summary, the visibility
-cell and the last update. Under them are the topic pages and the Documents
+cell and the last update. Under them are the Topics row and the Documents
 group (§2). A visibility cell reads "All agents", or up to three agent marks
 followed by "+N" when there are more, with "N agents" beside them. There is no
 "Research again" button anywhere; research is asked for in the onboarding DM.
@@ -787,9 +793,9 @@ released.
 > **Status:** built (2026-12-02) and **closed** by the Handbook's phase 3
 > (organization-handbook.md §8, §10). No agent is offered the tool of §16.1 as it is written here,
 > nothing is accepted without a reviewer, and the console has no Suggestions and no switch.
-> `autoPublishKnowledge` is still a column and still saved, and has no effect. What remains true
-> is the record: a revision published this way keeps its text and reads "Published by Atlas
-> without review". The subsections below say how it worked.
+> `autoPublishKnowledge` is gone from the agent routes and `updateAgent`; the column stays, unused,
+> until the deprecation window ends. What remains true is the record: a revision published this way
+> keeps its text and reads "Published by Atlas without review". The subsections below say how it worked.
 
 An agent that learns something worth sharing has nowhere to put it. Memory is
 its own, and knowledge enters only through an owner or a Dream candidate, which
