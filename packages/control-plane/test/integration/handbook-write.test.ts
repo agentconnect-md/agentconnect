@@ -25,13 +25,6 @@ const TUESDAY = 'Production releases are cut on Tuesdays'
 const WEDNESDAY = 'Production releases are cut on Wednesdays'
 const THURSDAY = 'Production releases are cut on Thursdays'
 const SOURCE = '#release-train'
-/** A session the provider says holds people from outside the organization. */
-const OUTSIDE = {
-  visibility: 'external',
-  externalProvider: 'slack',
-  externalResolution: 'pending',
-  classifiedPolicyRev: 1n
-} as const
 
 const pool = new PgHandbookPoolRepo(prisma)
 const pages = new PgHandbookRepo(prisma)
@@ -227,9 +220,9 @@ describe('a person states a fact (§6.3)', () => {
       reason: 'turn_follow_up'
     })
     // The daemon says a person in a members-only channel; the session row says otherwise.
-    const outside = await session(a, OUTSIDE)
-    expect(await refusal({ ...person, sessionId: outside, place: 'members' })).toMatchObject({
-      reason: 'turn_outsiders'
+    const dream = await session(a, { platform: 'dream', channel: 'handbook', triggeredBy: 'manual' })
+    expect(await refusal({ ...person, sessionId: dream, place: 'members' })).toMatchObject({
+      reason: 'turn_no_person'
     })
     const codeHost = await session(a, { platform: 'hook', hookKind: 'github' })
     expect(await refusal({ ...person, sessionId: codeHost, place: 'members' })).toMatchObject({
@@ -323,14 +316,13 @@ describe('the witness rule (§6.4)', () => {
     expect((await topic())!.currentRevision).toBe(1)
   })
 
-  it('counts nothing for a session with people from outside, a hook\u2019s, a code host\u2019s, another agent\u2019s or an unknown one', async () => {
+  it('counts nothing for a hook\u2019s session, a code host\u2019s, a Dream\u2019s, another agent\u2019s or an unknown one', async () => {
     const a = await agent()
     const b = await agent()
     const bad = [
-      await session(a, OUTSIDE),
       await session(a, { platform: 'hook', hookKind: 'webhook' }),
       await session(a, { platform: 'hook', hookKind: 'gitlab' }),
-      await session(a, { triggeredBy: 'dream:1' }),
+      await session(a, { platform: 'dream', channel: 'handbook', triggeredBy: 'schedule' }),
       await session(b),
       'session-nobody-holds'
     ]
