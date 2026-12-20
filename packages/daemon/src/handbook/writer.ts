@@ -38,6 +38,9 @@ export type HandbookBatchOutcome =
 /** Feed pages read in one pull, so an agent long away catches up over several Dreams instead of one long read. */
 const MAX_OUTCOME_PAGES = 5
 
+/** How long a reply saying learning is off stops a turn's statements before one is sent again to ask. */
+export const HANDBOOK_LEARNING_RECHECK_MS = 10 * 60_000
+
 /** Frame refusals that a retry cannot change; anything else is treated as an outage. */
 const PERMANENT_CODES: readonly string[] = ['BAD_PAYLOAD', 'SCOPE_DENIED', 'UNAUTHORIZED', 'NOT_FOUND']
 
@@ -61,7 +64,21 @@ export class HandbookWriter {
   /** One flush at a time: two would send the same held batch twice. */
   private flushing: Promise<void> | undefined
 
+  /** When a reply last said an agent's organization has learning off; any reply saying it is on clears it. */
+  private readonly learningOff = new Map<string, number>()
+
   constructor(private readonly deps: HandbookWriterDeps) {}
+
+  private noteLearning(agentId: string, learning: boolean): void {
+    if (learning) this.learningOff.delete(agentId)
+    else this.learningOff.set(agentId, this.deps.now())
+  }
+
+  /** Whether a reply said learning is off recently enough that asking again is not due. */
+  private learningStopped(agentId: string): boolean {
+    const at = this.learningOff.get(agentId)
+    return at !== undefined && this.deps.now() - at <= HANDBOOK_LEARNING_RECHECK_MS
+  }
 
   /** Send one checked batch from a Dream's Handbook pass; it is held first, so an outage or a restart loses nothing. */
   async submit(agentId: string, items: HandbookObservationItem[]): Promise<HandbookBatchOutcome> {
@@ -109,6 +126,7 @@ export class HandbookWriter {
       return { sent: false, held: !permanent, reason }
     }
     await this.deps.ledger.release(batch.batchId)
+    this.noteLearning(batch.agentId, reply.learning)
     await this.note(batch.agentId, batch.items, reply.items)
     this.deps.log.info(
       reply.learning
@@ -118,13 +136,15 @@ export class HandbookWriter {
     return { sent: true, learning: reply.learning, results: reply.items }
   }
 
-  /** One live turn's statement (§6.3), sent at once and never held: the caller's tool call answers with what the Control Plane said. */
+  /** One live turn's statement (§6.3), sent at once and never held; nothing is sent while a recent reply said learning is off. */
   async state(
     agentId: string,
     turn: HandbookTurn,
     item: HandbookObservationItem
   ): Promise<{ learning: boolean; result: HandbookObserveResult | undefined }> {
+    if (this.learningStopped(agentId)) return { learning: false, result: undefined }
     const reply = await this.deps.wire.observe({ agentId, turn, items: [item] })
+    this.noteLearning(agentId, reply.learning)
     await this.note(agentId, [item], reply.items)
     return { learning: reply.learning, result: reply.items.find((result) => result.key === item.key) }
   }
@@ -156,6 +176,7 @@ export class HandbookWriter {
     if (!this.deps.wire.available()) return undefined
     try {
       const reply = await this.deps.wire.pool({ agentId, limit: HANDBOOK_POOL_MAX_ITEMS })
+      this.noteLearning(agentId, reply.learning)
       return reply.learning ? reply.observations : undefined
     } catch (err) {
       this.deps.log.warn(`handbook: agent "${agentId}" pool not read (${reasonOf(err)})`)

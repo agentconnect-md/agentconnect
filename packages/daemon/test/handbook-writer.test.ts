@@ -7,7 +7,13 @@ import type {
   HandbookOutcomesOk,
   HandbookPoolOk
 } from '@agentconnect.md/protocol'
-import { HandbookWriter, describeResults, renderOutcomeNote, type HandbookWirePort } from '../src/handbook/writer.js'
+import {
+  HANDBOOK_LEARNING_RECHECK_MS,
+  HandbookWriter,
+  describeResults,
+  renderOutcomeNote,
+  type HandbookWirePort
+} from '../src/handbook/writer.js'
 import { messageReference } from '../src/messages/provenance.js'
 import {
   HANDBOOK_LEDGER_SCHEMA,
@@ -194,6 +200,42 @@ describe('a turn’s statement', () => {
     wire.observe.mockRejectedValueOnce(outage())
     await expect(writer.state(AGENT, turn, item)).rejects.toThrow('socket closed')
     expect(await ledger.held([AGENT], at())).toEqual([])
+  })
+})
+
+describe('while the organization has learning off', () => {
+  const off: HandbookObserveOk = {
+    learning: false,
+    items: [{ key: 's1', outcome: 'refused', reason: 'learning_off', counted: 0 }]
+  }
+  const turn = { sessionId: 'ses-1', starter: 'person', place: 'members', messageRef: REF } as const
+  const statement = { ...observe('s1'), evidence: [] }
+
+  it('a turn’s statement is not sent again until the recheck window passes', async () => {
+    const { writer, wire, advance } = await setup()
+    wire.observe.mockResolvedValueOnce(off)
+    expect(await writer.state(AGENT, turn, statement)).toMatchObject({ learning: false })
+    expect(await writer.state(AGENT, turn, statement)).toEqual({ learning: false, result: undefined })
+    expect(wire.observe).toHaveBeenCalledTimes(1)
+    // Another agent's organization is its own question.
+    expect(await writer.state(OTHER, turn, statement)).toMatchObject({ learning: true })
+    advance(HANDBOOK_LEARNING_RECHECK_MS + 1)
+    expect(await writer.state(AGENT, turn, statement)).toMatchObject({ learning: true })
+    expect(wire.observe).toHaveBeenCalledTimes(3)
+  })
+
+  it('a later reply that says learning is on lifts the stop at once', async () => {
+    const { writer, wire } = await setup()
+    wire.observe.mockResolvedValueOnce(off)
+    await writer.state(AGENT, turn, statement)
+    expect(await writer.pool(AGENT)).toEqual([])
+    expect(await writer.state(AGENT, turn, statement)).toMatchObject({ learning: true })
+    // And a pool that says off stops a statement as an observe reply does.
+    wire.pool.mockResolvedValueOnce({ learning: false, observations: [] })
+    expect(await writer.pool(AGENT)).toBeUndefined()
+    wire.observe.mockClear()
+    expect(await writer.state(AGENT, turn, statement)).toEqual({ learning: false, result: undefined })
+    expect(wire.observe).not.toHaveBeenCalled()
   })
 })
 
