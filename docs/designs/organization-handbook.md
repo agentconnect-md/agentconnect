@@ -1667,7 +1667,7 @@ path since removed. The pass's `confirm` and `contradict`, the outcome note, and
 of `suggestKnowledge` were not exercised, and Claude was not measured. This is not the evidence
 the first paragraph of this section asks for.
 
-Still missing: a Dream baseline on a second runtime, the corpus against a real Control Plane and a
+Still missing: a Dream baseline on a second runtime, the pass against a real Control Plane and a
 filled pool, a retrieval set that stresses ranking, and the usage baseline of the paragraph
 above, for which no query was run.
 
