@@ -182,43 +182,6 @@ describe('record and entry behavior with topics present', () => {
     })
     expect(byPerson).toMatchObject({ outcome: 'written', entry: { publication: 'manual', source: 'manual' } })
   })
-
-  it('publishes, revises and restores an ordinary entry as before, each revision manual', async () => {
-    await topic()
-    const a = app()
-    const first = '# Incident response\nPage the primary on-call.'
-    const created = await a.app.inject({
-      method: 'POST',
-      url: `${ORG}/knowledge`,
-      payload: { title: 'Incident response', content: first, tags: [] }
-    })
-    expect(created.statusCode).toBe(201)
-    const { id } = created.json() as { id: string }
-    expect(created.json()).toMatchObject({ kind: 'entry', source: 'manual', currentRevision: 1 })
-
-    const revised = await a.app.inject({
-      method: 'PATCH',
-      url: `${ORG}/knowledge/${id}`,
-      payload: { expectedRevision: 1, title: 'Incident response', content: `${first}\nThen the commander.`, tags: [] }
-    })
-    expect(revised.statusCode).toBe(200)
-    // A restore is the first revision's text published again by a person.
-    const restored = await a.app.inject({
-      method: 'PATCH',
-      url: `${ORG}/knowledge/${id}`,
-      payload: { expectedRevision: 2, title: 'Incident response', content: first, tags: [] }
-    })
-    expect(restored.json()).toMatchObject({ currentRevision: 3, digest: sha(first), source: 'manual' })
-    const archived = await a.app.inject({
-      method: 'POST',
-      url: `${ORG}/knowledge/${id}/archive`,
-      payload: { archived: true }
-    })
-    expect(archived.statusCode).toBe(200)
-
-    expect(await publications(id)).toEqual(['manual', 'manual', 'manual'])
-    expect((await prisma.organizationKnowledge.findUniqueOrThrow({ where: { id } })).kind).toBe('entry')
-  })
 })
 
 describe('what an agent reads with topics present', () => {

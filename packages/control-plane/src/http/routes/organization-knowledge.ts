@@ -7,7 +7,7 @@ import { ctxOf, denyNonOwner, orgOf } from '../rbac.js'
 import { actRefused, handbookViewerOf, memberReadsKnowledge } from '../handbook-access.js'
 import { topicShapeRefusal } from '../../organization-knowledge/handbook-page-text.js'
 import { viewerReadsTopic } from '../../organization-knowledge/handbook-viewer.js'
-import { AgentId, type OrgId } from '../../domain/ids.js'
+import type { OrgId } from '../../domain/ids.js'
 import { OptedOutError } from '../../persistence/repositories/organization-record.repo.js'
 import {
   changedPeopleKeys,
@@ -21,11 +21,9 @@ import type {
   ManagedSkillRecord,
   ManagedSkillRevisionRecord,
   OrganizationKnowledgeRecord,
-  OrganizationKnowledgeRevisionRecord,
-  OrganizationSuggestionRecord
+  OrganizationKnowledgeRevisionRecord
 } from '../../persistence/ports.js'
 import {
-  CreateOrganizationKnowledgeBody,
   ErrorDto,
   IdParam,
   ManagedSkillDto,
@@ -34,11 +32,6 @@ import {
   OrganizationKnowledgeDto,
   OrganizationKnowledgeListDto,
   OrganizationKnowledgeRevisionListDto,
-  OrganizationSuggestionContentDto,
-  OrganizationSuggestionDto,
-  OrganizationSuggestionListDto,
-  OrganizationSuggestionListQuery,
-  ReviewOrganizationSuggestionBody,
   SetOrganizationArtifactArchivedBody,
   UpdateOrganizationKnowledgeBody
 } from '../dto/index.js'
@@ -88,37 +81,6 @@ function skillDto(row: ManagedSkillRecord, canManage: boolean) {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     canManage
-  }
-}
-
-function suggestionDto(row: OrganizationSuggestionRecord, sourceAgentName: string | null) {
-  return {
-    id: row.id,
-    sourceAgentId: row.sourceAgentId,
-    sourceAgentName,
-    sourceDaemonId: row.sourceDaemonId,
-    dreamId: row.dreamId,
-    candidateId: row.candidateId,
-    source: row.source,
-    autoPublish: row.autoPublish,
-    kind: row.kind,
-    operation: row.operation,
-    targetArtifactId: row.targetArtifactId,
-    targetRevision: row.targetRevision,
-    title: row.title,
-    summary: row.summary,
-    tags: row.tags,
-    digest: row.digest,
-    contentBytes: row.contentBytes,
-    sessionIds: row.sessionIds,
-    state: row.state,
-    contentAvailable: false,
-    reviewedAt: row.reviewedAt?.toISOString() ?? null,
-    reviewReason: row.reviewReason,
-    acceptedArtifactId: row.acceptedArtifactId,
-    acceptedArtifactRevision: row.acceptedArtifactRevision,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString()
   }
 }
 
@@ -173,12 +135,12 @@ function unavailable(reply: FastifyReply) {
   })
 }
 
-/** The queue is closed, so a suggestion is neither read nor accepted (organization-handbook.md §8). */
-function suggestionsClosed(reply: FastifyReply) {
+/** A document is read, archived and restored, and nothing writes one (organization-handbook.md §10). */
+function documentsClosed(reply: FastifyReply) {
   return reply.code(409).send({
     error: 'Conflict',
     statusCode: 409,
-    message: 'organization knowledge no longer takes suggestions; this one was not published'
+    message: 'documents are read-only: they can be read, archived and restored, but not created or edited'
   })
 }
 
@@ -282,37 +244,20 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       }
     )
 
+    // An answer for API clients and consoles loaded before documents became read-only; it goes with the deprecation window.
     r.post(
       '/knowledge',
       {
         schema: {
           tags: [Tag.Knowledge],
-          summary: 'Publish organization knowledge manually',
+          summary: 'Create a document (no longer possible)',
           description:
-            'Publishes the first immutable revision of an owner-authored organization knowledge entry. `visibility` and `readers` say which agents read it; every agent does by default.',
+            'Always refused (409), and nothing is stored: documents are read-only. What the organization knows is written as facts on Handbook topic pages.',
           operationId: 'createOrganizationKnowledge',
-          body: CreateOrganizationKnowledgeBody,
-          response: { 201: OrganizationKnowledgeDto, 403: ErrorDto, 503: ErrorDto }
+          response: { 409: ErrorDto }
         }
       },
-      async (req, reply) => {
-        if (denyNonOwner(req, reply)) return
-        if (!repo) return unavailable(reply)
-        const { visibility, readers, ...body } = req.body
-        // Readers are kept to the organization's agents, as the visibility route keeps them.
-        const known = new Set((await deps.repos.agent.list(orgOf(req))).map((agent) => String(agent.id)))
-        const row = await repo.createKnowledge(
-          orgOf(req),
-          {
-            ...body,
-            ...(visibility
-              ? { visibility: { visibility, readers: [...new Set(readers ?? [])].filter((id) => known.has(id)) } }
-              : {})
-          },
-          { source: 'manual', createdByUserId: ctxOf(req).userId }
-        )
-        return reply.code(201).send(knowledgeDto(row, true))
-      }
+      async (_req, reply) => documentsClosed(reply)
     )
 
     r.get(
@@ -342,7 +287,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
           tags: [Tag.Knowledge],
           summary: 'Publish a new immutable knowledge revision',
           description:
-            "Publishes an owner-authored revision using optimistic revision fencing. An organization record entry (About, Channels, People) keeps its title and must fit its shape; 400 names the line that failed. Removing a person from People keeps them out of it until they write their entry themselves, and a person who did so cannot be written back (409); owner changes to People are audited without content. A Handbook topic page is written as the person's revision (publication `manual`): every line must be a heading or a fact line that ends in its source and date, and the page holds at most 16 KB (400 otherwise); a line left as it was keeps its fact and whose it was, a line the person added, changed or brought back becomes theirs, which evidence can dispute but never retire, and a line they removed is retired as theirs, which the automation does not add back. `description` sets the line the topic map shows. An archived topic refuses the edit (409).",
+            "Publishes an owner-authored revision of an organization record entry or a Handbook topic page, using optimistic revision fencing. A document is read-only and refuses every edit (409), its archive state and its versions unchanged. An organization record entry (About, Channels, People) keeps its title and must fit its shape; 400 names the line that failed. Removing a person from People keeps them out of it until they write their entry themselves, and a person who did so cannot be written back (409); owner changes to People are audited without content. A Handbook topic page is written as the person's revision (publication `manual`): every line must be a heading or a fact line that ends in its source and date, and the page holds at most 16 KB (400 otherwise); a line left as it was keeps its fact and whose it was, a line the person added, changed or brought back becomes theirs, which evidence can dispute but never retire, and a line they removed is retired as theirs, which the automation does not add back. `description` sets the line the topic map shows. An archived topic refuses the edit (409).",
           operationId: 'updateOrganizationKnowledge',
           params: IdParam,
           body: UpdateOrganizationKnowledgeBody,
@@ -383,26 +328,14 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
           const row = await repo.getKnowledge(orgOf(req), existing.id)
           return row ? knowledgeDto(row, true) : missing(reply)
         }
+        if (!isRecordKind(existing.kind)) return documentsClosed(reply)
         if (description !== undefined)
           return reply.code(400).send({
             error: 'Bad Request',
             statusCode: 400,
             message: 'only a Handbook topic page has a description'
           })
-        if (isRecordKind(existing.kind))
-          return updateRecordEntry(req, reply, existing, existing.kind, expectedRevision, body.content)
-        const row = await repo.updateKnowledge(orgOf(req), req.params.id, expectedRevision, body, {
-          source: 'manual',
-          createdByUserId: ctxOf(req).userId
-        })
-        if (!row) {
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            message: 'knowledge changed since it was loaded; refresh before publishing'
-          })
-        }
-        return knowledgeDto(row, true)
+        return updateRecordEntry(req, reply, existing, existing.kind, expectedRevision, body.content)
       }
     )
 
@@ -555,106 +488,6 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         // effort; register/ok remains the durable reconnect backstop.
         await fanOutManagedSkill(orgOf(req), row.id)
         return skillDto(row, true)
-      }
-    )
-
-    // The console still calls these three; they go with its Suggestions views (organization-handbook.md §10).
-    r.get(
-      '/knowledge-suggestions',
-      {
-        schema: {
-          tags: [Tag.Knowledge],
-          summary: 'List retained suggestions',
-          description:
-            'Lists the metadata of suggestions made before organization knowledge stopped taking them. None can be read or accepted any more.',
-          operationId: 'listOrganizationKnowledgeSuggestions',
-          querystring: OrganizationSuggestionListQuery,
-          response: { 200: OrganizationSuggestionListDto, 403: ErrorDto, 503: ErrorDto }
-        }
-      },
-      async (req, reply) => {
-        if (denyNonOwner(req, reply)) return
-        if (!repo) return unavailable(reply)
-        const rows = await repo.listSuggestions(orgOf(req), req.query)
-        const names = new Map<string, string | null>()
-        await Promise.all(
-          [...new Set(rows.map((row) => row.sourceAgentId))].map(async (id) => {
-            const agent = await deps.repos.agent.get(orgOf(req), AgentId(id))
-            names.set(id, agent?.displayName ?? agent?.name ?? null)
-          })
-        )
-        return rows.map((row) => suggestionDto(row, names.get(row.sourceAgentId) ?? null))
-      }
-    )
-
-    r.get(
-      '/knowledge-suggestions/:id/content',
-      {
-        schema: {
-          tags: [Tag.Knowledge],
-          summary: 'Read one suggestion body',
-          description:
-            'Always refused (409) for a retained suggestion: organization knowledge no longer takes suggestions.',
-          operationId: 'readOrganizationKnowledgeSuggestion',
-          params: IdParam,
-          response: {
-            200: OrganizationSuggestionContentDto,
-            403: ErrorDto,
-            404: ErrorDto,
-            409: ErrorDto,
-            503: ErrorDto
-          }
-        }
-      },
-      async (req, reply) => {
-        if (denyNonOwner(req, reply)) return
-        if (!repo) return unavailable(reply)
-        if (!(await repo.getSuggestion(orgOf(req), req.params.id))) return missing(reply, 'suggestion not found')
-        return suggestionsClosed(reply)
-      }
-    )
-
-    r.post(
-      '/knowledge-suggestions/:id/review',
-      {
-        schema: {
-          tags: [Tag.Knowledge],
-          summary: 'Reject one suggestion',
-          description:
-            'Records an owner’s rejection of a suggestion still pending. An acceptance is always refused (409): organization knowledge no longer takes suggestions.',
-          operationId: 'reviewOrganizationKnowledgeSuggestion',
-          params: IdParam,
-          body: ReviewOrganizationSuggestionBody,
-          response: {
-            200: OrganizationSuggestionDto,
-            400: ErrorDto,
-            403: ErrorDto,
-            404: ErrorDto,
-            409: ErrorDto,
-            503: ErrorDto
-          }
-        }
-      },
-      async (req, reply) => {
-        if (denyNonOwner(req, reply)) return
-        if (!repo) return unavailable(reply)
-        const suggestion = await repo.getSuggestion(orgOf(req), req.params.id)
-        if (!suggestion) return missing(reply, 'suggestion not found')
-        if (req.body.decision === 'accept') return suggestionsClosed(reply)
-        if (suggestion.state !== 'pending') {
-          return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: 'suggestion is already reviewed' })
-        }
-        // Its daemon learns of it from the reply to its next sync (§8).
-        const rejected = await repo.rejectSuggestion(orgOf(req), suggestion.id, ctxOf(req).userId, req.body.reason)
-        if (rejected.state !== 'rejected') {
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            message: 'suggestion was reviewed concurrently; refresh before retrying'
-          })
-        }
-        const agent = await deps.repos.agent.get(orgOf(req), AgentId(suggestion.sourceAgentId))
-        return suggestionDto(rejected, agent?.displayName ?? agent?.name ?? null)
       }
     )
   }
