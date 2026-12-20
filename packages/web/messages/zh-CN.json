@@ -5588,7 +5588,7 @@
       "emptyTopic": "暂无事实",
       "topics": {
         "title": "主题",
-        "facts": "{count} 条事实",
+        "facts": "{count, plural, other {# 条事实}}",
         "disputed": "{count} 条有争议",
         "reader": "以 Agent 的视角查看",
         "allAgents": "所有 Agent",
