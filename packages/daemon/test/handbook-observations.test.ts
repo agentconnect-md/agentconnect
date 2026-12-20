@@ -174,6 +174,16 @@ describe('an observe item', () => {
     expect(checked.dropped.malformed).toBe(1)
   })
 
+  it('is dropped when its topic’s name holds a secret, which no page can be named by', async () => {
+    const { ctx } = context()
+    const checked = await checkObservations(
+      { observations: [observe({ topic: `deploy-${'sk-'}${'a1'.repeat(10)}` }), observe()] },
+      ctx
+    )
+    expect(checked.items.map((item) => ('topic' in item ? item.topic : undefined))).toEqual(['release-train'])
+    expect(checked.dropped).toMatchObject({ malformed: 1 })
+  })
+
   it('has secrets masked out of every text that leaves', async () => {
     const { ctx } = context()
     const checked = await checkObservations(

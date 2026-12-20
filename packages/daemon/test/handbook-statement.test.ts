@@ -5,6 +5,7 @@ import {
   HANDBOOK_STATEMENT_ANSWERS,
   HANDBOOK_STATEMENT_ARGS,
   HANDBOOK_STATEMENT_REFUSALS,
+  maskStatement,
   statementAnswer,
   statementTurn,
   type StatementTurn
@@ -205,5 +206,34 @@ describe('the arguments', () => {
     expect(parse({ text: 'x', topic: 'release-train', topicDescription: 'y'.repeat(201) }).success).toBe(false)
     // An existing page may have any name; only a new one must fit the rule.
     expect(parse({ text: 'x', topic: 'Release Train' }).success).toBe(true)
+  })
+})
+
+describe('masking a statement', () => {
+  const mask = (text: string) => text.replaceAll('hunter', '[credential:redacted]')
+
+  it('covers the sentence and a new topic’s description, and leaves the rest alone', () => {
+    expect(maskStatement({ text: 'key hunter', topic: 't', topicDescription: 'about hunter' }, mask)).toEqual({
+      text: 'key [credential:redacted]',
+      topic: 't',
+      topicDescription: 'about [credential:redacted]'
+    })
+    expect(maskStatement({ text: 'plain', topic: 't', topicDescription: undefined }, mask)).toEqual({
+      text: 'plain',
+      topic: 't'
+    })
+  })
+
+  it('refuses a topic named by a secret, and a text the mask makes longer than the wire takes', () => {
+    expect(() => maskStatement({ text: 'x', topic: 'hunter', topicDescription: undefined }, mask)).toThrow(
+      HANDBOOK_STATEMENT_REFUSALS.credential_topic
+    )
+    const long = (bytes: number) => `${'y'.repeat(bytes - 6)}hunter`
+    expect(() => maskStatement({ text: long(400), topic: 't', topicDescription: undefined }, mask)).toThrow(
+      HANDBOOK_STATEMENT_REFUSALS.masked_too_long
+    )
+    expect(() => maskStatement({ text: 'x', topic: 't', topicDescription: long(200) }, mask)).toThrow(
+      HANDBOOK_STATEMENT_REFUSALS.masked_too_long
+    )
   })
 })

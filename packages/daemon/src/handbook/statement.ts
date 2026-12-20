@@ -98,8 +98,28 @@ export const HANDBOOK_STATEMENT_REFUSALS = {
     'Not recorded: no topic page has that name. Pass an existing topic’s name, or add `topicDescription` to open a new one.',
   topic_not_readable: `Not recorded: this agent does not read that topic, or may not open a new one. ${KEEP}`,
   pool_full: `Not recorded: this agent already has as many statements waiting as the Handbook holds for one agent. ${KEEP}`,
+  credential_topic: 'Not recorded: the topic holds what looks like a credential. Name the page by its subject.',
+  masked_too_long:
+    'Not recorded: with its credential masked the text is too long. Say it again without the credential.',
   refused: `Not recorded: the Handbook did not take it. ${KEEP}`
 } as const
+
+/** The statement with secrets masked out of every text that leaves; throws where the mask leaves nothing the Handbook can take. */
+export function maskStatement(
+  input: HandbookStatementInput,
+  mask: (text: string) => string
+): { text: string; topic: string; topicDescription?: string } {
+  // A topic's name is its page's address, so it is refused rather than changed.
+  if (mask(input.topic) !== input.topic) throw new Error(HANDBOOK_STATEMENT_REFUSALS.credential_topic)
+  const text = mask(input.text)
+  const topicDescription = input.topicDescription === undefined ? undefined : mask(input.topicDescription)
+  if (
+    bytes(text) > HANDBOOK_OBSERVATION_MAX_BYTES ||
+    bytes(topicDescription ?? '') > HANDBOOK_TOPIC_DESCRIPTION_MAX_BYTES
+  )
+    throw new Error(HANDBOOK_STATEMENT_REFUSALS.masked_too_long)
+  return { text, topic: input.topic, ...(topicDescription ? { topicDescription } : {}) }
+}
 
 const REFUSAL_OF: Partial<Record<HandbookObserveReason, string>> = {
   learning_off: HANDBOOK_STATEMENT_REFUSALS.learning_off,

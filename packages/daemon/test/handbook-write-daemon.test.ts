@@ -394,13 +394,17 @@ describe('a statement made in a turn (§6.3)', () => {
         // Assembled here so no token-shaped literal sits in the repository.
         text: `The deploy bot signs in with ${['xoxb', '1234567890', 'abcdefghij'].join('-')}`,
         topic: 'deploy-bot',
-        topicDescription: 'How the deploy bot is run'
+        topicDescription: `How the deploy bot signs in with ${['xoxb', '1234567890', 'abcdefghij'].join('-')}`
       })
       expect(observed[0]!.items[0]).toMatchObject({
         text: 'The deploy bot signs in with [credential:redacted]',
         topic: 'deploy-bot',
-        topicDescription: 'How the deploy bot is run'
+        topicDescription: 'How the deploy bot signs in with [credential:redacted]'
       })
+      // A name is a page's address, so one that holds a credential is refused whole rather than masked.
+      await expect(state({ ...STATEMENT, topic: ['xoxb', '1234567890', 'abcdefghij'].join('-') })).rejects.toThrow(
+        HANDBOOK_STATEMENT_REFUSALS.credential_topic
+      )
       await expect(state({ text: 'two\nlines', topic: 'release-train' })).rejects.toThrow('one line')
       await expect(state({ text: 'x'.repeat(401), topic: 'release-train' })).rejects.toThrow('400 bytes')
       await expect(state({ text: 'Releases are cut on Tuesdays' })).rejects.toThrow('topic')

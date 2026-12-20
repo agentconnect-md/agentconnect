@@ -614,6 +614,7 @@ import { HandbookDreamPass, type HandbookPassExtraction, type HandbookPassInput 
 import { placeSource } from './handbook/observations.js'
 import {
   HANDBOOK_STATEMENT_REFUSALS,
+  maskStatement,
   statementAnswer,
   statementTurn,
   type HandbookStatementAnswer,
@@ -14108,9 +14109,7 @@ export class Daemon {
     const item = {
       kind: 'observe' as const,
       key: 's1',
-      text: this.maskHandbookText(ctx.agentId, input.text),
-      topic: input.topic,
-      ...(input.topicDescription ? { topicDescription: input.topicDescription } : {}),
+      ...maskStatement(input, (text) => this.maskHandbookText(ctx.agentId, text)),
       source,
       evidence: []
     }

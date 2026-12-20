@@ -168,7 +168,8 @@ export async function checkObservations(reply: unknown, ctx: ObservationCheckCon
     if (row?.kind === 'observe') {
       const text = sentence(row.text, HANDBOOK_OBSERVATION_MAX_BYTES)
       const topic = oneLine(row.topic)
-      if (typeof text === 'string' || !topic || bytes(topic) > 128) {
+      // A topic's name is its page's address, so one that holds a secret is refused rather than changed.
+      if (typeof text === 'string' || !topic || bytes(topic) > 128 || ctx.mask(topic) !== topic) {
         drop(typeof text === 'string' ? text : 'malformed')
         continue
       }
