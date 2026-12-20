@@ -484,6 +484,7 @@ export class PgCodeHostReviewLeaseRepo implements CodeHostReviewLeaseRepo {
     return { outcome: 'not_owner' }
   }
 
+  // Modelled in docs/designs/specs/review-lease; change both together.
   /**
    * Re-run the release classification for one lease under the caller's subject lock.
    *

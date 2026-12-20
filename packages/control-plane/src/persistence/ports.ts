@@ -4954,9 +4954,11 @@ export interface HookRepo {
     errorCode: string,
     keepWriteMutex?: boolean
   ): Promise<boolean>
+  /** Stop retrying and clear the write mutex; only the lease owner may, or a lapsed worker frees its successor's write. */
   blockProjection(
     projectionId: string,
     generation: bigint,
+    leaseOwner: string,
     errorCode: string,
     keepWriteMutex?: boolean
   ): Promise<boolean>
@@ -5151,6 +5153,16 @@ export interface CodeHostRunProjectionWriterRepo extends CodeHostRunProjectionRe
     leaseUntil: Date,
     limit?: number
   ): Promise<CodeHostRunProjectionRecord[]>
+  /** Arm the mutex on a claimed row; unlike `beginWrite`, refused once another worker has taken or settled the claim. */
+  beginClaimedWrite(
+    projectionId: string,
+    generation: bigint,
+    leaseOwner: string,
+    writeMarker: string,
+    writePhase: string,
+    startedAt: Date,
+    leaseUntil: Date
+  ): Promise<boolean>
   /** Release the lease for a later pass, with or without the write mutex (an ambiguous write keeps it). */
   retryWrite(
     projectionId: string,
@@ -5160,8 +5172,14 @@ export interface CodeHostRunProjectionWriterRepo extends CodeHostRunProjectionRe
     errorCode: string,
     keepWriteMutex?: boolean
   ): Promise<boolean>
-  /** A definitive refusal: leave the due set until the next generation, keeping only a serialized cleanup due. */
-  blockWrite(projectionId: string, generation: bigint, errorCode: string, keepWriteMutex?: boolean): Promise<boolean>
+  /** A definitive refusal by the lease owner: leave the due set until the next generation, keeping only a serialized cleanup due. */
+  blockWrite(
+    projectionId: string,
+    generation: bigint,
+    leaseOwner: string,
+    errorCode: string,
+    keepWriteMutex?: boolean
+  ): Promise<boolean>
   /** Nothing left to publish: drop the row out of the due set instead of claiming it again and again. */
   settleWrite(projectionId: string, generation: bigint, leaseOwner: string): Promise<boolean>
 }
