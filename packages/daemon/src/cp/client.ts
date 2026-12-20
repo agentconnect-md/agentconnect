@@ -2805,6 +2805,7 @@ export class CpClient {
     this.noteLeasesRenewed()
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   /** A renewal restarts the countdown of EVERY group this member holds — `renewHeld` renews by holder with no id
    *  filter, so one confirmation genuinely does refresh them all, and the per-group map collapses back to a single
    *  value after each one. It is also where the map is pruned: the daemon's digest is the authoritative held set. */

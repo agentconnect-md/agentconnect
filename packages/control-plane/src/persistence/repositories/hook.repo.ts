@@ -3117,6 +3117,7 @@ export class PgHookRepo implements HookRepo {
     return changed.count === 1
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async claimDueReviewProjections(
     leaseOwner: string,
     now: Date,
@@ -3150,6 +3151,7 @@ export class PgHookRepo implements HookRepo {
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async beginProjectionWrite(
     projectionId: string,
     generation: bigint,
@@ -3176,6 +3178,7 @@ export class PgHookRepo implements HookRepo {
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async completeProjectionWrite(input: ProjectionWriteResultInput): Promise<boolean> {
     return this.transaction(async (tx) => {
       const current = await this.lockReviewProjectionById(tx, input.projectionId)
@@ -3220,6 +3223,7 @@ export class PgHookRepo implements HookRepo {
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async advancePendingReviewProjection(
     projectionId: string,
     generation: bigint,
@@ -3286,6 +3290,7 @@ export class PgHookRepo implements HookRepo {
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async retryProjectionWrite(
     projectionId: string,
     generation: bigint,
@@ -3314,6 +3319,7 @@ export class PgHookRepo implements HookRepo {
 
   /** Nothing left to publish: drop the row out of the due set instead of leaving it to be
    *  claimed, re-written, and claimed again. Not a failure, so `lastErrorCode` clears too. */
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async settleReviewProjection(projectionId: string, generation: bigint, leaseOwner: string): Promise<boolean> {
     return this.transaction(async (tx) => {
       const current = await this.lockReviewProjectionById(tx, projectionId)
@@ -3336,18 +3342,20 @@ export class PgHookRepo implements HookRepo {
     })
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   async blockProjection(
     projectionId: string,
     generation: bigint,
+    leaseOwner: string,
     errorCode: string,
     keepWriteMutex = false
   ): Promise<boolean> {
     return this.transaction(async (tx) => {
       const current = await this.lockReviewProjectionById(tx, projectionId)
-      if (!current || current.generation !== generation) return false
+      if (!current || current.generation !== generation || current.leaseOwner !== leaseOwner) return false
       const cleanupPending = current.tombstonedAt !== null && current.pendingIntent !== null
       const changed = await tx.hookReviewProjection.updateMany({
-        where: { id: projectionId, generation },
+        where: { id: projectionId, generation, leaseOwner },
         data: {
           lastErrorCode: errorCode,
           // A definitive old-write failure may clear its marker, but cannot

@@ -229,6 +229,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
     return rows.map((r) => toRecord(r, members.get(r.id) ?? []))
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   async vacateIneligible(orgId: OrgId): Promise<string[]> {
     // The placement fence, stated as the eligibility predicate read from the holder's side: a
     // lease survives exactly as long as its holder may still hold every agent in the group. An
@@ -368,6 +369,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
     })
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   async claimVacant(
     holder: DaemonId,
     max: number,
@@ -482,6 +484,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
     return [...byAgent.values()]
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   async renewHeld(holder: DaemonId, now: Date, leaseMs: number): Promise<string[]> {
     const expiresAt = new Date(now.getTime() + leaseMs)
     return withTx(this.prisma, async (tx) => {
@@ -503,6 +506,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
     })
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   async release(holder: DaemonId, groupIds: string[]): Promise<void> {
     if (groupIds.length === 0) return
     // Vacate immediately but keep `term` — monotonicity is the whole token.

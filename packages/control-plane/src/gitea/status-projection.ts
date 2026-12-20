@@ -246,7 +246,14 @@ export interface GiteaStatusReporterLog {
 export interface GiteaStatusReporterDeps {
   projections: Pick<
     CodeHostRunProjectionWriterRepo,
-    'claimDue' | 'beginWrite' | 'completeWrite' | 'retryWrite' | 'blockWrite' | 'settleWrite' | 'advancePending' | 'get'
+    | 'claimDue'
+    | 'beginClaimedWrite'
+    | 'completeWrite'
+    | 'retryWrite'
+    | 'blockWrite'
+    | 'settleWrite'
+    | 'advancePending'
+    | 'get'
   >
   bindings: Pick<GiteaRepositoryBindingRepo, 'byRepo'>
   connections: Pick<GiteaConnectionRepo, 'get'>
@@ -376,7 +383,7 @@ export class GiteaStatusReporter {
     // A tombstone is cleanup-only authority: it resolves a status a removed hook left pending and mints nothing otherwise.
     if (row.tombstonedAt !== null && !inFlight && row.observedState !== 'queued' && row.observedState !== 'running') {
       if (row.pendingIntent !== null) await this.advancePending(row)
-      else await this.deps.projections.blockWrite(row.id, row.generation, 'cleanup_not_needed')
+      else await this.deps.projections.blockWrite(row.id, row.generation, this.workerId, 'cleanup_not_needed')
       return
     }
 
@@ -406,7 +413,7 @@ export class GiteaStatusReporter {
     const spec = giteaStatusSpec(row, await this.consoleUrl(row))
     const marker = randomUUID()
     const now = new Date(this.deps.clock.now())
-    const taken = await this.deps.projections.beginWrite(
+    const taken = await this.deps.projections.beginClaimedWrite(
       row.id,
       row.generation,
       this.workerId,
@@ -424,6 +431,7 @@ export class GiteaStatusReporter {
     }
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   /** Proven by a newer row than last observed with the sent state and description; absent past the grace window, it never landed. */
   private async reconcileAmbiguous(
     row: CodeHostRunProjectionRecord,
@@ -494,6 +502,7 @@ export class GiteaStatusReporter {
     if (advanced) this.rerunRequested = true
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   private async handleWriteError(row: CodeHostRunProjectionRecord, err: unknown, connectionId: string): Promise<void> {
     if (isGiteaAuthRejection(err)) {
       // A received rejection is a definite non-effect; the connection's §4.3 path degrades the bindings.
@@ -507,7 +516,12 @@ export class GiteaStatusReporter {
     }
     if (err instanceof GiteaApiError && !err.retryable && err.status !== 0) {
       // A received non-retryable response proves this request did not mutate.
-      await this.deps.projections.blockWrite(row.id, row.generation, errorLabel(err, 'gitea_write_denied'))
+      await this.deps.projections.blockWrite(
+        row.id,
+        row.generation,
+        this.workerId,
+        errorLabel(err, 'gitea_write_denied')
+      )
       return
     }
     // A transport failure or a 5xx may or may not have applied the effect: keep the marker and reconcile.
@@ -519,7 +533,7 @@ export class GiteaStatusReporter {
       await this.retry(row, code, true)
       return
     }
-    await this.deps.projections.blockWrite(row.id, row.generation, code)
+    await this.deps.projections.blockWrite(row.id, row.generation, this.workerId, code)
   }
 
   private async retry(

@@ -16,7 +16,15 @@ import {
   tombstoneCodeHostRunProjections
 } from '../../src/persistence/repositories/code-host-projection.repo.js'
 import { PgHookRepo } from '../../src/persistence/repositories/hook.repo.js'
-import type { UpsertCodeHostRunProjectionInput } from '../../src/persistence/ports.js'
+import type { CodeHostRunProjectionWriterRepo, UpsertCodeHostRunProjectionInput } from '../../src/persistence/ports.js'
+import { AzureDevOpsApiClient } from '../../src/azure-devops/api.js'
+import {
+  AzureDevOpsStatusReporter,
+  type AzureDevOpsStatusReporterDeps
+} from '../../src/azure-devops/status-projection.js'
+import { GiteaApiClient } from '../../src/gitea/api.js'
+import { GiteaStatusReporter, type GiteaStatusReporterDeps } from '../../src/gitea/status-projection.js'
+import { FakeClock } from '../fakes/fake-clock.js'
 
 const NOW = new Date('2026-07-07T00:00:00.000Z')
 const LATER = new Date('2026-07-07T00:01:00.000Z')
@@ -415,7 +423,7 @@ describe('code-host run projection ledger (gitlab-com-integration.md §16)', () 
     const opened = await upsert({ ...(await owner()), provider: 'gitea' })
     await ledger.claimDue('gitea', WORKER, NOW, LATER)
     const marker = randomUUID()
-    expect(await ledger.beginWrite(opened.id, 1n, WORKER, marker, 'create', NOW, LATER)).toBe(true)
+    expect(await ledger.beginClaimedWrite(opened.id, 1n, WORKER, marker, 'create', NOW, LATER)).toBe(true)
 
     // An ambiguous write keeps its marker; the lease goes so a later pass (any worker) may reconcile it.
     expect(await ledger.retryWrite(opened.id, 1n, WORKER, LATER, 'ambiguous_write', true)).toBe(true)
@@ -433,10 +441,12 @@ describe('code-host run projection ledger (gitlab-com-integration.md §16)', () 
     expect(row).toMatchObject({ writeMarker: null, writePhase: null, attempts: 2 })
 
     // A definitive refusal leaves the due set for this generation.
-    expect(await ledger.blockWrite(opened.id, 1n, 'gitea_write_denied')).toBe(true)
+    await ledger.claimDue('gitea', WORKER, LATER, new Date(LATER.getTime() + 30_000))
+    expect(await ledger.blockWrite(opened.id, 2n, WORKER, 'x')).toBe(false)
+    expect(await ledger.blockWrite(opened.id, 1n, 'someone-else', 'x')).toBe(false)
+    expect(await ledger.blockWrite(opened.id, 1n, WORKER, 'gitea_write_denied')).toBe(true)
     row = (await ledger.get(opened.id))!
     expect(row).toMatchObject({ nextAttemptAt: null, leaseOwner: null, lastErrorCode: 'gitea_write_denied' })
-    expect(await ledger.blockWrite(opened.id, 2n, 'x')).toBe(false)
   })
 
   it('a block keeps a tombstone serialized behind the refused write due, and a settle clears only a quiet row', async () => {
@@ -446,10 +456,10 @@ describe('code-host run projection ledger (gitlab-com-integration.md §16)', () 
     const opened = await upsert({ hookId, agentId, provider: 'gitea' })
     await ledger.claimDue('gitea', WORKER, NOW, LATER)
     const marker = randomUUID()
-    await ledger.beginWrite(opened.id, 1n, WORKER, marker, 'create', NOW, LATER)
+    await ledger.beginClaimedWrite(opened.id, 1n, WORKER, marker, 'create', NOW, LATER)
     // The hook goes mid-write: the cleanup rides as pending intent behind the held marker.
     await tombstone([hookId])
-    expect(await ledger.blockWrite(opened.id, 1n, 'repo_authorization')).toBe(true)
+    expect(await ledger.blockWrite(opened.id, 1n, WORKER, 'repo_authorization')).toBe(true)
     const parked = (await ledger.get(opened.id))!
     expect(parked.pendingIntent).toMatchObject({ desiredState: 'skipped', tombstoned: true })
     expect(parked.nextAttemptAt).toEqual(LATER)
@@ -458,7 +468,7 @@ describe('code-host run projection ledger (gitlab-com-integration.md §16)', () 
     const quiet = await upsert({ ...(await owner()), provider: 'gitea', headSha: NEXT_HEAD })
     await ledger.claimDue('gitea', WORKER, NOW, LATER)
     const written = randomUUID()
-    await ledger.beginWrite(quiet.id, 1n, WORKER, written, 'create', NOW, LATER)
+    await ledger.beginClaimedWrite(quiet.id, 1n, WORKER, written, 'create', NOW, LATER)
     expect(
       await ledger.completeWrite({
         projectionId: quiet.id,
@@ -671,4 +681,145 @@ describe('projection cleanup rides the owner lifecycle, not a route', () => {
     expect(await repo().upsert(input(subject))).toBeNull()
     expect(await prisma.codeHostRunProjection.count({ where: { hookId: subject.hookId } })).toBe(0)
   })
+})
+
+/** One reporter instance whose binding lookup the test controls; its status write answers when `send` does. */
+interface ReporterSetup {
+  ledger: CodeHostRunProjectionWriterRepo
+  workerId: string
+  at: number
+  bound: () => Promise<boolean>
+  send: () => Promise<Response>
+}
+
+function giteaReporter({ ledger, workerId, at, bound, send }: ReporterSetup) {
+  const binding = { connectionId: 'connection-1', repoPath: 'example-group/example-project' }
+  return new GiteaStatusReporter({
+    projections: ledger,
+    bindings: {
+      byRepo: async () => ((await bound()) ? binding : null)
+    } as unknown as GiteaStatusReporterDeps['bindings'],
+    connections: {
+      get: async () => ({ id: 'connection-1', botUserId: 7n })
+    } as unknown as GiteaStatusReporterDeps['connections'],
+    tokens: { withToken: async () => 'gitea-token', onAuthRejected: async () => {} },
+    api: new GiteaApiClient('https://gitea.example.test', send),
+    clock: new FakeClock(at),
+    workerId
+  })
+}
+
+function azureDevOpsReporter({ ledger, workerId, at, bound, send }: ReporterSetup) {
+  const binding = { connectionId: 'connection-1', projectId: 'project-1', repositoryId: 'repository-1', createdAt: NOW }
+  const fetchImpl = async (_url: string, init?: RequestInit) =>
+    init?.method === 'POST' ? send() : Response.json({ value: [] })
+  return new AzureDevOpsStatusReporter({
+    projections: ledger,
+    bindings: {
+      listForRepo: async () => ((await bound()) ? [binding] : [])
+    } as unknown as AzureDevOpsStatusReporterDeps['bindings'],
+    connections: {
+      get: async () => ({ id: 'connection-1', organization: 'example-org', identityId: 'identity-1' })
+    } as unknown as AzureDevOpsStatusReporterDeps['connections'],
+    service: { withApi: async (_connection, call) => call('azure-devops-token') },
+    api: new AzureDevOpsApiClient({ fetch: fetchImpl, devOpsBaseUrl: 'https://dev.azure.example.test' }),
+    clock: new FakeClock(at),
+    workerId
+  })
+}
+
+function gate() {
+  let open!: () => void
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { open, opened }
+}
+
+describe('two reporters overlapping during a rolling update', () => {
+  it.each([
+    ['gitea', giteaReporter],
+    ['azure-devops', azureDevOpsReporter]
+  ] as const)('%s: a reporter whose lease lapsed cannot free its successor’s write', async (provider, build) => {
+    const ledger = repo()
+    const { id } = await upsert({ ...(await owner()), provider })
+    const oldLooking = gate()
+    const unbindOld = gate()
+    const sent = gate()
+    const answer = gate()
+    let writes = 0
+    const send = async () => {
+      writes += 1
+      sent.open()
+      await answer.opened
+      return Response.json({ id: 100 + writes }, { status: 201 })
+    }
+
+    const bound = async () => {
+      oldLooking.open()
+      await unbindOld.opened
+      return false
+    }
+    const outgoing = build({ ledger, workerId: 'outgoing', at: NOW.getTime(), bound, send }).tick()
+    await oldLooking.opened
+    const incoming = build({
+      ledger,
+      workerId: 'incoming',
+      at: NOW.getTime() + 61_000,
+      bound: async () => true,
+      send
+    }).tick()
+    await sent.opened
+    const inFlight = (await ledger.get(id))!
+    expect(inFlight).toMatchObject({ leaseOwner: 'incoming', writePhase: 'create' })
+
+    unbindOld.open()
+    await outgoing
+    expect(await ledger.get(id)).toMatchObject({
+      leaseOwner: 'incoming',
+      writeMarker: inFlight.writeMarker,
+      lastErrorCode: null
+    })
+
+    answer.open()
+    await incoming
+    expect(await ledger.get(id)).toMatchObject({ observedState: 'queued', noteId: '101', writeMarker: null })
+    expect(writes).toBe(1)
+  })
+
+  it.each([
+    ['gitea', giteaReporter],
+    ['azure-devops', azureDevOpsReporter]
+  ] as const)(
+    '%s: a reporter whose lease lapsed cannot publish what its successor published',
+    async (provider, build) => {
+      const ledger = repo()
+      const { id } = await upsert({ ...(await owner()), provider })
+      const oldLooking = gate()
+      const resumeOld = gate()
+      let writes = 0
+      const send = async () => Response.json({ id: 100 + ++writes }, { status: 201 })
+
+      const bound = async () => {
+        oldLooking.open()
+        await resumeOld.opened
+        return true
+      }
+      const outgoing = build({ ledger, workerId: 'outgoing', at: NOW.getTime(), bound, send }).tick()
+      await oldLooking.opened
+      await build({
+        ledger,
+        workerId: 'incoming',
+        at: NOW.getTime() + 61_000,
+        bound: async () => true,
+        send
+      }).tick()
+      expect(await ledger.get(id)).toMatchObject({ observedState: 'queued', noteId: '101', leaseOwner: null })
+
+      resumeOld.open()
+      await outgoing
+      expect(writes).toBe(1)
+      expect(await ledger.get(id)).toMatchObject({ observedState: 'queued', noteId: '101', nextAttemptAt: null })
+    }
+  )
 })

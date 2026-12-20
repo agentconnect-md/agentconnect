@@ -486,7 +486,12 @@ export class GithubRunReporter {
       if (pending && (pending.desiredState === 'neutral' || pending.desiredState === 'failure')) {
         await this.advancePending(projection)
       } else {
-        await this.deps.hooks.blockProjection(projection.id, projection.generation, 'invalid_tombstone_state')
+        await this.deps.hooks.blockProjection(
+          projection.id,
+          projection.generation,
+          this.workerId,
+          'invalid_tombstone_state'
+        )
       }
       return
     }
@@ -527,7 +532,13 @@ export class GithubRunReporter {
       // repeating the old Check write; otherwise merely release a doorbell
       // wake. Only the next generation performs another association read.
       if (projection.pendingIntent !== null) await this.advancePending(projection)
-      else await this.deps.hooks.blockProjection(projection.id, projection.generation, settledAssociationError)
+      else
+        await this.deps.hooks.blockProjection(
+          projection.id,
+          projection.generation,
+          this.workerId,
+          settledAssociationError
+        )
       return
     }
 
@@ -827,6 +838,7 @@ export class GithubRunReporter {
     return null
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   private async reconcileAmbiguous(
     projection: HookReviewProjectionRecord,
     token: string,
@@ -1014,9 +1026,15 @@ export class GithubRunReporter {
       )
       return
     }
-    await this.deps.hooks.blockProjection(projection.id, projection.generation, errorLabel(err, 'repo_authorization'))
+    await this.deps.hooks.blockProjection(
+      projection.id,
+      projection.generation,
+      this.workerId,
+      errorLabel(err, 'repo_authorization')
+    )
   }
 
+  // Modelled in docs/designs/specs/check-projection; change both together.
   private async handleWriteError(
     projection: HookReviewProjectionRecord,
     err: unknown,
@@ -1053,7 +1071,12 @@ export class GithubRunReporter {
       return
     }
     // A received non-retryable response proves this request did not mutate.
-    await this.deps.hooks.blockProjection(projection.id, projection.generation, errorLabel(err, 'github_write_denied'))
+    await this.deps.hooks.blockProjection(
+      projection.id,
+      projection.generation,
+      this.workerId,
+      errorLabel(err, 'github_write_denied')
+    )
   }
 
   private async blockOrHoldAmbiguous(projection: HookReviewProjectionRecord, code: string): Promise<void> {
@@ -1061,7 +1084,7 @@ export class GithubRunReporter {
       await this.retry(projection, code, true)
       return
     }
-    await this.deps.hooks.blockProjection(projection.id, projection.generation, code)
+    await this.deps.hooks.blockProjection(projection.id, projection.generation, this.workerId, code)
   }
 
   private async retry(

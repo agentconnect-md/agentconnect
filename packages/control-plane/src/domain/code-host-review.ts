@@ -48,6 +48,7 @@ export type CodeHostReviewLockReason = 'records_outstanding' | 'ambiguous_unreso
 export type CodeHostReviewTransferVerdict =
   { transfer: true; condition: CodeHostReviewTransferCondition } | { transfer: false; lock: CodeHostReviewLockReason }
 
+// Modelled in docs/designs/specs/review-lease; change both together.
 /**
  * May publication authority move off the current attempt?
  *
@@ -92,6 +93,7 @@ export interface CodeHostReviewLeaseState {
   leaseUntil: Date | null
 }
 
+// Modelled in docs/designs/specs/review-lease; change both together.
 /**
  * What one acquisition request may do to the current row. A live lease held by
  * another attempt is ordinary contention (`held`, retryable) and never locks;
@@ -132,6 +134,7 @@ export function phaseAfterSettle(
 export type CodeHostReviewRelease =
   { kind: 'release' } | { kind: 'lock' } | { kind: 'retain'; reason: CodeHostReviewLockReason }
 
+// Modelled in docs/designs/specs/review-lease; change both together.
 /**
  * May a reported terminal outcome actually clear ownership?
  *
