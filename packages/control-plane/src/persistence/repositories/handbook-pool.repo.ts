@@ -618,7 +618,6 @@ export class PgHandbookPoolRepo implements HandbookPoolRepo {
         thread: true,
         hookKind: true,
         triggeredBy: true,
-        visibility: true,
         externalProvider: true
       }
     })

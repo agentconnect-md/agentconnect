@@ -35,7 +35,6 @@ function session(over: Partial<SessionFacts> = {}): SessionFacts {
     thread: '1700000000.000100',
     hookKind: null,
     triggeredBy: 'U1',
-    visibility: 'org',
     externalProvider: null,
     ...over
   }
@@ -113,7 +112,7 @@ describe('what evidence against a fact does (§6.5, §7)', () => {
 describe("a session's standing from the Control Plane's own row (§6.4)", () => {
   it('counts a conversation the agent had in its own organization', () => {
     expect(sessionStanding(session(), AGENT, ORG)).toBe('ok')
-    expect(sessionStanding(session({ platform: 'webchat', visibility: 'private' }), AGENT, ORG)).toBe('ok')
+    expect(sessionStanding(session({ platform: 'webchat' }), AGENT, ORG)).toBe('ok')
     // A schedule's run delivered into a conversation can hold a person's later messages.
     expect(sessionStanding(session({ triggeredBy: 'cron:1' }), AGENT, ORG)).toBe('ok')
   })
@@ -130,18 +129,14 @@ describe("a session's standing from the Control Plane's own row (§6.4)", () => 
     expect(sessionStanding(session({ triggeredBy: 'hook:abc' }), AGENT, ORG)).toBe('hook')
     expect(sessionStanding(session({ platform: 'hook', hookKind: 'github' }), AGENT, ORG)).toBe('code-host')
     expect(sessionStanding(session({ platform: 'hook', hookKind: 'azure_devops' }), AGENT, ORG)).toBe('code-host')
-    expect(sessionStanding(session({ externalProvider: 'gitlab', visibility: 'external' }), AGENT, ORG)).toBe(
-      'code-host'
-    )
-    expect(sessionStanding(session({ triggeredBy: 'dream:1' }), AGENT, ORG)).toBe('dream')
+    expect(sessionStanding(session({ externalProvider: 'gitlab' }), AGENT, ORG)).toBe('code-host')
+    for (const triggeredBy of ['manual', 'schedule', 'auto'])
+      expect(sessionStanding(session({ platform: 'dream', triggeredBy }), AGENT, ORG)).toBe('dream')
   })
 
-  it('counts nothing where people from outside are, settled or not', () => {
-    expect(sessionStanding(session({ visibility: 'external', externalProvider: 'slack' }), AGENT, ORG)).toBe(
-      'outsiders'
-    )
-    expect(sessionStanding(session({ externalProvider: 'slack' }), AGENT, ORG)).toBe('outsiders')
-    expect(sessionStanding(session({ visibility: 'external' }), AGENT, ORG)).toBe('outsiders')
+  it('counts a chat platform\u2019s channel, which every real one is bound to whoever is in it', () => {
+    for (const externalProvider of ['slack', 'feishu', 'discord'])
+      expect(sessionStanding(session({ externalProvider }), AGENT, ORG)).toBe('ok')
   })
 
   it('takes the conversation from the row: two sessions of one thread are one, two threads are two', () => {
@@ -178,7 +173,6 @@ describe("§6.3's turn table", () => {
   it('row 4: a conversation with people from outside never submits, whoever started the turn', () => {
     for (const starter of ['person', 'schedule-person', 'schedule', 'hook', 'agent', 'follow-up'] as const)
       expect(verdict(starter, 'external')).toEqual({ refused: 'turn_outsiders' })
-    expect(verdict('person', 'members', 'outsiders')).toEqual({ refused: 'turn_outsiders' })
   })
 
   it("row 5: a code host's session never submits, whoever's comment started it", () => {
