@@ -18,6 +18,19 @@ describe('isClaudeRuntimeDef', () => {
     expect(isClaudeRuntimeDef({ command: 'codex-acp', args: [], env: [] })).toBe(false)
     expect(isClaudeRuntimeDef({ command: 'npx', args: ['opencode', 'acp'], env: [] })).toBe(false)
   })
+
+  it('reads the launched program, not a folder that happens to carry the name', () => {
+    const installed = (root: string, pkg: string) => ({
+      command: 'node',
+      args: [`${root}/runtimes/${pkg}/node_modules/${pkg.split('@2')[0]}/dist/index.js`],
+      env: []
+    })
+    expect(isClaudeRuntimeDef(installed('/home/claude/.agentconnect', '@agentconnect.md/codex-acp@2.16.1'))).toBe(false)
+    expect(isClaudeRuntimeDef({ command: '/tmp/claude-501/bin/opencode', args: ['acp'], env: [] })).toBe(false)
+    expect(isClaudeRuntimeDef({ command: 'C:\\Users\\Claude\\codex-acp.cmd', args: [], env: [] })).toBe(false)
+    expect(isClaudeRuntimeDef(installed('/srv/daemon', '@agentclientprotocol/claude-agent-acp@2.0.0'))).toBe(true)
+    expect(isClaudeRuntimeDef({ command: '/usr/local/bin/claude', args: [], env: [] })).toBe(true)
+  })
 })
 
 describe('augmentClaudeEfforts', () => {
