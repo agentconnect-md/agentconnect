@@ -1,6 +1,6 @@
 'use client'
 
-// An agent's knowledge settings on its Memory tab (organization-knowledge.md §17, §16.2): which entries it reads, and whether its suggestions skip review.
+// Which knowledge an agent reads, on its Memory tab (organization-knowledge.md §17).
 
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import Link from 'next/link'
@@ -13,7 +13,6 @@ import { useConsoleData } from '@/lib/data-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useOrgs } from '@/lib/org-context'
 import { isRecordKind, RECORD_KINDS, useRecordName, useRecordSummary } from '@/components/console/handbook'
-import { AgentKnowledgeSwitch } from '@/components/console/AgentKnowledgeSwitch'
 import { LoadingState } from '@/components/marks'
 
 type Choice = { scope: AgentKnowledgeScope; ids: string[] }
@@ -23,7 +22,7 @@ const segOn =
 const segOff =
   'flex cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent px-3 font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary) disabled:cursor-default'
 
-/** The entries a choice can name: every one all agents read, the Handbook's first, then the Library by title. */
+/** The entries a choice can name: every one all agents read, the Handbook's first, then the documents by title. */
 export function choosableEntries(entries: readonly OrganizationKnowledgeDto[]): OrganizationKnowledgeDto[] {
   const rank = (entry: OrganizationKnowledgeDto) => (isRecordKind(entry.kind) ? RECORD_KINDS.indexOf(entry.kind) : 3)
   return entries
@@ -35,10 +34,7 @@ export function AgentKnowledgeCard({
   agent,
   canEdit
 }: {
-  agent: Pick<
-    Agent,
-    'id' | 'name' | 'displayName' | 'autoPublishKnowledge' | 'knowledgeScope' | 'knowledgeEntryIds' | 'assistantMode'
-  >
+  agent: Pick<Agent, 'id' | 'name' | 'displayName' | 'knowledgeScope' | 'knowledgeEntryIds' | 'assistantMode'>
   canEdit: boolean
 }) {
   const t = useTranslations('Agents.detail.knowledge')
@@ -100,7 +96,7 @@ export function AgentKnowledgeCard({
           {t('openKnowledge')}
         </Link>
       </div>
-      <div className="flex items-center justify-between gap-4 border-b border-(--border-subtle) px-4 py-3">
+      <div className="flex items-center justify-between gap-4 border-b border-(--border-subtle) px-4 py-3 last:border-b-0">
         <span className="font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">{t('reads')}</span>
         {editable ? (
           <RadioGroup
@@ -132,7 +128,7 @@ export function AgentKnowledgeCard({
       </div>
       {error && (
         <div
-          className="border-b border-(--border-subtle) px-4 py-2 font-sans text-[12px] font-normal leading-normal text-(--status-error)"
+          className="border-b border-(--border-subtle) px-4 py-2 font-sans text-[12px] font-normal leading-normal text-(--status-error) last:border-b-0"
           role="alert"
         >
           {error}
@@ -140,15 +136,18 @@ export function AgentKnowledgeCard({
       )}
       {shown.scope === 'selected' &&
         (library.isLoading && !library.data ? (
-          <div className="border-b border-(--border-subtle)">
+          <div className="border-b border-(--border-subtle) last:border-b-0">
             <LoadingState size={20} padding={16} />
           </div>
         ) : listed.length === 0 ? (
-          <div className="border-b border-(--border-subtle) px-4 py-3 font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+          <div className="border-b border-(--border-subtle) px-4 py-3 font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary) last:border-b-0">
             {editable ? t('noEntries') : t('noneChosen')}
           </div>
         ) : (
-          <div className="max-h-[360px] overflow-y-auto border-b border-(--border-subtle)" data-knowledge-entries>
+          <div
+            className="max-h-[360px] overflow-y-auto border-b border-(--border-subtle) last:border-b-0"
+            data-knowledge-entries
+          >
             {listed.map((entry) => (
               <label
                 key={entry.id}
@@ -180,7 +179,6 @@ export function AgentKnowledgeCard({
             ))}
           </div>
         ))}
-      <AgentKnowledgeSwitch agent={agent} />
     </div>
   )
 }
