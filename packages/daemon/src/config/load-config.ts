@@ -60,6 +60,11 @@ export function retiredKeyError(raw: unknown): string | undefined {
   return undefined
 }
 
+/** Turns `features.handbook` on (`true` or `1`) where the config file does not state it. */
+export const HANDBOOK_ENV = 'AC_HANDBOOK'
+/** Turns `features.handbookWrite` on (`true` or `1`) where the config file does not state it. */
+export const HANDBOOK_WRITE_ENV = 'AC_HANDBOOK_WRITE'
+
 export function loadConfig(
   opts: {
     root?: string
@@ -151,6 +156,12 @@ export function loadConfig(
     }
     cfg.security.workspaceGitAllowedOrigins = parsed.data
   }
+
+  // The two Handbook switches, for a daemon born with no config file: on by env where the file states nothing.
+  const declaredFeatures = (raw as { features?: Record<string, unknown> } | null)?.features
+  const envOn = (name: string): boolean => ['true', '1'].includes(process.env[name]?.trim().toLowerCase() ?? '')
+  if (declaredFeatures?.handbook === undefined && envOn(HANDBOOK_ENV)) cfg.features.handbook = true
+  if (declaredFeatures?.handbookWrite === undefined && envOn(HANDBOOK_WRITE_ENV)) cfg.features.handbookWrite = true
 
   cfg.agentsDir = o.agentsDir ?? cfg.agentsDir ?? defaultAgentsDir(root)
   return cfg

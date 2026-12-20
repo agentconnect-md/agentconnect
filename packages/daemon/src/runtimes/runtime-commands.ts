@@ -75,7 +75,9 @@ export const internalPassSlot = {
   commit: (agentId: string, sessionId: string) => `commit:${agentId}:${sessionId}`,
   /** Per agent, not per dream: a dream can fail before the discard in its own finally, and its
    *  dedicated host keeps it out of the gate whether or not this entry is current. */
-  dream: (agentId: string) => `dream:${agentId}`
+  dream: (agentId: string) => `dream:${agentId}`,
+  /** A Dream's Handbook pass, which may still run when the agent's next Dream opens its own session. */
+  handbookPass: (agentId: string) => `handbook:${agentId}`
 }
 
 /** The ACP sessions the daemon opens for its OWN passes — distillation, the commit-message wand, a

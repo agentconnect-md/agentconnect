@@ -33,6 +33,7 @@ function standingDenied(error: unknown): boolean {
  *  behind it. Constructors rather than literals so the `internal:` namespace has one owner. */
 export const internalSessionKey = {
   dream: (dreamId: string) => `internal:dream:${dreamId}`,
+  handbookPass: (dreamId: string) => `internal:handbook:${dreamId}`,
   memory: (agentId: string) => `internal:memory:${agentId}`,
   commit: (agentId: string, nonce: string) => `internal:commit:${agentId}:${nonce}`
 }

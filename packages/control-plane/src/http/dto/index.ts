@@ -102,7 +102,8 @@ import {
   MeetingTranscriptSegment,
   NotesSourceMeetingReq,
   PersonRemarkName,
-  MeetingJoinMode
+  MeetingJoinMode,
+  HandbookTopicDescription
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
@@ -1669,10 +1670,11 @@ export const OrganizationEnvironmentAgentParam = z.object({
 // ── organization Knowledge + managed Agent Skills ─────────────────────────
 
 export const OrganizationArtifactSourceDto = z.enum(['manual', 'dream', 'agent', 'migration', 'promotion'])
+export const OrganizationKnowledgePublicationDto = z.enum(['manual', 'reviewed', 'automatic', 'unknown'])
 export const OrganizationKnowledgeKindDto = z
   .enum(['entry', 'organization', 'channels', 'people', 'topic'])
   .describe(
-    '`entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record (About, Channels, People); `topic` is a Handbook topic page, which is read-only here.'
+    '`entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record (About, Channels, People); `topic` is a Handbook topic page.'
   )
 export const OrganizationKnowledgeVisibilityDto = z
   .enum(['all', 'selected'])
@@ -1748,9 +1750,45 @@ export const HandbookTopicDto = z.object({
     .describe('Facts in the current revision that are neither retired nor stale.'),
   disputedCount: z.number().int().nonnegative(),
   staleCount: z.number().int().nonnegative(),
-  reads: z.number().int().nonnegative().describe("Every agent's reads of the page in the last 30 days.")
+  reads: z.number().int().nonnegative().describe("Every agent's reads of the page in the last 30 days."),
+  archivedAt: z.string().nullable().describe('When an owner archived the topic; null while it is in use.'),
+  pinned: z.boolean().describe("Whether an owner keeps the topic above the cut-off of every reader's map."),
+  pinnedAt: z.string().nullable().describe('Since when; pins hold their place in the order they were made.'),
+  waiting: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe(
+      'Observations waiting to join the page that have not expired: for more evidence, for a person, or held by the daily limit or the page size. A count only; a waiting sentence is shown nowhere.'
+    ),
+  needsPerson: z
+    .object({
+      disputedProtected: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          "Disputed lines a person's edit or restore protects: no evidence retires one, so it stays marked until a person removes the marker or the line."
+        ),
+      waitingOnRetired: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          'Waiting observations that say what a fact a person retired said. The automation does not add such a line back; restoring the fact does.'
+        ),
+      full: z
+        .boolean()
+        .describe(
+          'The page is at its size limit: a fact line of the greatest length no longer fits inside 16 KB, so observations for it are held until a person makes room.'
+        )
+    })
+    .describe('What on this topic waits for a person; the automation does not resolve any of it.')
 })
 export const HandbookTopicListDto = z.array(HandbookTopicDto)
+export const HandbookTopicListQuery = z.object({
+  includeArchived: z.stringbool().default(false).describe('Also list archived topics, which no agent reads.')
+})
 
 export const HandbookFactDto = z.object({
   id: z.string().uuid().describe('Stable across rewrites of the page; a reworded line is a new fact.'),
@@ -1769,11 +1807,120 @@ export const HandbookFactDto = z.object({
   lastConfirmedAt: z.string().nullable()
 })
 
+export const HandbookRetiredFactDto = z.object({
+  id: z.string().uuid(),
+  section: z.string().describe('The section the line stood under; empty before the first.'),
+  text: z.string(),
+  source: z.string(),
+  date: z.string(),
+  retiredAt: z.string().nullable(),
+  retiredBy: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('person'), userId: z.string() }),
+      z.object({ kind: z.literal('evidence') })
+    ])
+    .nullable()
+    .describe(
+      'A person, whose retirement the automation never reverses, or evidence against the line; null when it is not known.'
+    )
+})
+
 export const HandbookTopicPageDto = HandbookTopicDto.omit({ reads: true }).extend({
   content: z.string().describe("The current revision's text, which is what agents read."),
   source: OrganizationArtifactSourceDto,
   createdAt: z.string(),
-  facts: z.array(HandbookFactDto).describe('The facts of the current revision, in line order.')
+  facts: z.array(HandbookFactDto).describe('The facts of the current revision, in line order.'),
+  retiredFacts: z
+    .array(HandbookRetiredFactDto)
+    .describe('The facts that left the page and were not brought back, most recently retired first.')
+})
+
+export const HandbookPinBody = z.object({ pinned: z.boolean() }).strict()
+
+export const HandbookChangeKindDto = z.enum([
+  'topic_created',
+  'topic_edited',
+  'topic_archived',
+  'topic_unarchived',
+  'fact_added',
+  'fact_changed',
+  'fact_disputed',
+  'fact_retired',
+  'fact_restored'
+])
+
+export const HandbookChangeDto = z.object({
+  id: z.string().uuid(),
+  at: z.string(),
+  kind: HandbookChangeKindDto.describe(
+    '`fact_added`: a line took effect. `fact_disputed`: it was marked disputed. `fact_retired`: it left the page. `fact_restored`: a retired line came back. `fact_changed`: its source, date or markers changed, a cleared dispute included. `topic_created`, `topic_archived`, `topic_unarchived`: the page itself. `topic_edited`: a person wrote a revision that changed no fact.'
+  ),
+  topic: z.object({
+    id: z.string().uuid(),
+    slug: z.string(),
+    title: z.string(),
+    archived: z.boolean()
+  }),
+  fact: z
+    .object({
+      id: z.string().uuid().nullable(),
+      text: z.string(),
+      source: z.string().describe('The source label the line carries, as written on it.'),
+      date: z.string(),
+      status: HandbookFactStatusDto.nullable().describe("The fact's state now, which may have moved on since.")
+    })
+    .nullable()
+    .describe('The line as the change left it; null for a change to the page alone.'),
+  revision: z.number().int().positive().nullable().describe('The page revision the change wrote; null for an archive.'),
+  publication: OrganizationKnowledgePublicationDto.describe(
+    "`manual` for a person's act in the console; `automatic` for a change nobody reviewed, a person's statement in a channel included."
+  ),
+  actor: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('person'), userId: z.string() }),
+    z.object({
+      kind: z.literal('automatic'),
+      agentId: z
+        .string()
+        .uuid()
+        .nullable()
+        .describe(
+          'The agent whose submission applied the change; null when there is none or the caller cannot see it.'
+        ),
+      evidence: z
+        .object({
+          stated: z.number().int().nonnegative().describe('Statements a person made on their own turn in a channel.'),
+          witnesses: z.number().int().nonnegative().describe("People's messages in members-only public channels."),
+          privateShares: z
+            .number()
+            .int()
+            .nonnegative()
+            .describe('Sentences a person shared from a private conversation.')
+        })
+        .describe('How many pieces of evidence the change rested on, by class; never a message.')
+    })
+  ]),
+  undoes: z.string().uuid().nullable().describe('The change this one reversed.'),
+  undone: z.object({ at: z.string(), byUserId: z.string().nullable() }).nullable(),
+  undoable: z
+    .boolean()
+    .describe(
+      'An automatic `fact_added`, `fact_restored`, `fact_disputed` or `fact_retired` that is the last change to its line, the line still as it left it, on a topic that is not archived.'
+    )
+})
+
+export const HandbookChangeListDto = z.object({
+  items: z.array(HandbookChangeDto),
+  cursor: z.string().nullable().describe('Pass it back to read the older changes; null when none was listed.'),
+  more: z.boolean()
+})
+
+export const HandbookChangesQuery = z.object({
+  cursor: z
+    .string()
+    .regex(/^\d{1,19}$/)
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  topicId: z.string().uuid().optional().describe('Only the changes of this topic.')
 })
 
 export const HandbookMapQuery = z.object({
@@ -1801,7 +1948,11 @@ export const HandbookMapDto = z.object({
     .array(
       HandbookTopicDto.extend({
         readerReads: z.number().int().nonnegative().describe("This reader's reads of the page in the last 30 days."),
-        inMap: z.boolean()
+        inMap: z
+          .boolean()
+          .describe(
+            'False below the cut-off; a pinned topic is below it only when the pins before it used the budget up.'
+          )
       })
     )
     .describe("Every topic the reader may read, in the order of this reader's map.")
@@ -1837,7 +1988,10 @@ export const CreateOrganizationKnowledgeBody = OrganizationKnowledgeBodyBase.ext
 }).strict()
 
 export const UpdateOrganizationKnowledgeBody = OrganizationKnowledgeBodyBase.extend({
-  expectedRevision: z.number().int().positive()
+  expectedRevision: z.number().int().positive(),
+  description: HandbookTopicDescription.nullable()
+    .optional()
+    .describe('A Handbook topic page only: the line the topic map shows. Any other entry refuses it.')
 }).strict()
 
 export const KnowledgeVisibilityDto = z.object({

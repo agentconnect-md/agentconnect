@@ -40,6 +40,11 @@ function topic(slug: string, over: Partial<HandbookTopicDto> = {}): HandbookTopi
     disputedCount: 0,
     staleCount: 0,
     reads: 0,
+    archivedAt: null,
+    pinned: false,
+    pinnedAt: null,
+    waiting: 0,
+    needsPerson: { disputedProtected: 0, waitingOnRetired: 0, full: false },
     ...over
   }
 }
@@ -289,5 +294,86 @@ describe('the Handbook Topics group', () => {
     await act(async () => choices[2]!.click())
     expect(mocks.replace).toHaveBeenLastCalledWith('/knowledge?reader=agent-beta', { scroll: false })
     expect(document.querySelector('[data-reader-sheet]')).toBeNull()
+  })
+
+  it('says what waits and what needs a person, and stays quiet on a topic with neither', async () => {
+    stubFetch([
+      topic('releases', {
+        pinned: true,
+        waiting: 2,
+        needsPerson: { disputedProtected: 0, waitingOnRetired: 1, full: true }
+      }),
+      topic('pricing')
+    ])
+    await render()
+    await settleUntil(() => rows().length === 2)
+
+    const [releases, pricing] = rows()
+    expect(releases!.querySelector('[aria-label="Pinned"]')).not.toBeNull()
+    expect(releases!.textContent).toContain('2 waiting')
+    const marker = releases!.querySelector('[data-needs-person]')!
+    expect(marker.textContent).toBe('Needs a person')
+    expect(marker.getAttribute('title')).toContain('This page is full.')
+    expect(pricing!.querySelector('[aria-label="Pinned"]')).toBeNull()
+    expect(pricing!.querySelector('[data-needs-person]')).toBeNull()
+    expect(pricing!.textContent).not.toContain('waiting')
+  })
+
+  it("says what the order is while no reader is picked, and not over one agent's map", async () => {
+    stubFetch(TOPICS, { 'agent-atlas': mapOf(['pricing', 'office', 'releases'], 2, 2150) })
+    await render()
+    await settleUntil(() => rows().length === 3)
+    expect(host.querySelector('[data-topic-order]')!.textContent).toBe('Most read by agents first')
+
+    mocks.search = 'reader=agent-atlas'
+    await render()
+    await settleUntil(() => cutOffs().length === 1)
+    expect(host.querySelector('[data-topic-order]')).toBeNull()
+  })
+
+  it('folds a long list, saying how many hidden topics need a person, and opens it', async () => {
+    const many = Array.from({ length: 12 }, (_, at) =>
+      topic(`topic-${at}`, at === 11 ? { needsPerson: { disputedProtected: 1, waitingOnRetired: 0, full: false } } : {})
+    )
+    stubFetch(many)
+    await render()
+    await settleUntil(() => rows().length === 8)
+
+    const fold = () => host.querySelector<HTMLButtonElement>('[data-topic-fold]')!
+    expect(fold().textContent).toBe('Show all 12 topics · 1 needs a person')
+    expect(fold().getAttribute('aria-expanded')).toBe('false')
+    await act(async () => fold().click())
+    expect(rows()).toHaveLength(12)
+    expect(fold().textContent).toBe('Show fewer')
+  })
+
+  it("never folds a topic in the reader's context: the fold comes after the cut-off", async () => {
+    mocks.search = 'reader=agent-atlas'
+    const many = Array.from({ length: 14 }, (_, at) => topic(`topic-${at}`))
+    const map = { ...mapOf([], 10, 4000), topics: many.map((row, at) => ({ ...row, readerReads: 0, inMap: at < 10 })) }
+    stubFetch(many, { 'agent-atlas': map })
+    await render()
+    await settleUntil(() => cutOffs().length === 1)
+
+    expect(rows()).toHaveLength(10)
+    expect(cutOffs()[0]!.textContent).toContain('Found by search only')
+    expect(cutOffs()[0]!.nextElementSibling?.hasAttribute('data-topic-fold')).toBe(true)
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-topic-fold]')!.click())
+    expect(rows()).toHaveLength(14)
+    expect(cutOffs()).toHaveLength(1)
+    expect(cutOffs()[0]!.previousElementSibling?.getAttribute('href')).toBe('/knowledge/topic-9-id')
+  })
+
+  it('keeps archived topics behind a toggle, out of the list and its counts', async () => {
+    const fetchMock = stubFetch([...TOPICS, topic('offsites', { archivedAt: '2026-12-19T09:00:00.000Z' })])
+    await render()
+    await settleUntil(() => rows().length === 3)
+
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/handbook/topics?includeArchived=true')
+    const toggle = host.querySelector<HTMLButtonElement>('[data-topic-archived]')!
+    expect(toggle.textContent).toBe('1 archived topic')
+    await act(async () => toggle.click())
+    expect(rows()).toHaveLength(4)
+    expect(rows()[3]!.textContent).toContain('OffsitesArchived')
   })
 })

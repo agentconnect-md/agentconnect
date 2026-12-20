@@ -1,4 +1,4 @@
-// The readers-first release (organization-handbook.md §7, §7.1): a topic page and a `promotion` revision are read as what they are, nothing writes one, and every write records who stood behind it.
+// The readers-first release (organization-handbook.md §7, §7.1): a topic page and a `promotion` revision are read as what they are, a person's edit of one is `manual`, and every write records who stood behind it.
 import { createHash, randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
@@ -118,28 +118,30 @@ describe('a topic page over REST', () => {
     expect(visibility.json()).toMatchObject({ visibility: 'all', canManage: true })
   })
 
-  it('refuses a new revision and an archive, and writes nothing', async () => {
+  it("takes a person's revision as `manual` and an archive, which the readers-first release refused", async () => {
     const id = await topic()
     const a = app()
+    const content = `${TOPIC_TEXT}\n- Hotfixes ship from the release branch (#release-train, 2026-12-11)\n`
 
     const patched = await a.app.inject({
       method: 'PATCH',
       url: `${ORG}/knowledge/${id}`,
-      payload: { expectedRevision: 1, title: 'Releases', content: '# Releases\n\nRewritten', tags: [] }
+      payload: { expectedRevision: 1, title: 'Releases', content, tags: [] }
     })
-    expect(patched.statusCode).toBe(409)
-    expect(patched.json()).toMatchObject({ message: expect.stringContaining('topic page is read-only') })
+    expect(patched.statusCode, patched.body).toBe(200)
+    expect(patched.json()).toMatchObject({ kind: 'topic', source: 'manual', content })
+    expect((await publications(id)).at(-1)).toBe('manual')
     const archived = await a.app.inject({
       method: 'POST',
       url: `${ORG}/knowledge/${id}/archive`,
       payload: { archived: true }
     })
-    expect(archived.statusCode).toBe(409)
-    expect(archived.json()).toMatchObject({ message: expect.stringContaining('topic page is read-only') })
+    expect(archived.statusCode, archived.body).toBe(200)
 
     const row = await prisma.organizationKnowledge.findUniqueOrThrow({ where: { id }, include: { revisions: true } })
-    expect(row).toMatchObject({ currentRevision: 1, archivedAt: null })
-    expect(row.revisions).toHaveLength(1)
+    expect(row.currentRevision).toBe(2)
+    expect(row.archivedAt).not.toBeNull()
+    expect(row.revisions).toHaveLength(2)
   })
 })
 

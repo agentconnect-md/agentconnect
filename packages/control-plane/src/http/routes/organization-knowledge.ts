@@ -9,6 +9,9 @@ import type { ZodTypeProvider } from '../plugins/zod.js'
 import { Tag } from '../plugins/openapi.js'
 import type { HttpDeps } from '../deps.js'
 import { ctxOf, denyNonOwner, orgOf } from '../rbac.js'
+import { actRefused, handbookViewerOf, memberReadsKnowledge } from '../handbook-access.js'
+import { topicShapeRefusal } from '../../organization-knowledge/handbook-page-text.js'
+import { viewerReadsTopic } from '../../organization-knowledge/handbook-viewer.js'
 import { AgentId, DaemonId, type OrgId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { ProtocolError } from '../../domain/errors.js'
@@ -175,15 +178,6 @@ function missing(reply: FastifyReply, message = 'organization artifact not found
   return reply.code(404).send({ error: 'Not Found', statusCode: 404, message })
 }
 
-/** A topic page is written by no route of this release (organization-handbook.md §7). */
-function topicReadOnly(reply: FastifyReply) {
-  return reply.code(409).send({
-    error: 'Conflict',
-    statusCode: 409,
-    message: 'a Handbook topic page is read-only in this release'
-  })
-}
-
 function unavailable(reply: FastifyReply) {
   return reply.code(503).send({
     error: 'Service Unavailable',
@@ -304,7 +298,8 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         schema: {
           tags: [Tag.Knowledge],
           summary: 'List accepted organization knowledge',
-          description: 'Lists the current accepted knowledge revision visible to every member of the organization.',
+          description:
+            'Lists the current accepted knowledge revision of every entry, visible to every member of the organization. A Handbook topic page narrowed to chosen agents is listed only for an owner and for a member who can see one of those agents.',
           operationId: 'listOrganizationKnowledge',
           querystring: IncludeArchivedQuery,
           response: { 200: OrganizationKnowledgeListDto, 503: ErrorDto }
@@ -314,7 +309,11 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         if (!repo) return unavailable(reply)
         const rows = await repo.listKnowledge(orgOf(req), req.query.includeArchived)
         const canManage = ctxOf(req).role === 'owner'
-        return rows.map((row) => knowledgeDto(row, canManage))
+        // A topic page narrowed to chosen agents is listed for a member who can see one of them.
+        const viewer = rows.some((row) => row.kind === 'topic') ? await handbookViewerOf(deps, req) : undefined
+        return rows
+          .filter((row) => row.kind !== 'topic' || !viewer || viewerReadsTopic(viewer, row))
+          .map((row) => knowledgeDto(row, canManage))
       }
     )
 
@@ -366,7 +365,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       async (req, reply) => {
         if (!repo) return unavailable(reply)
         const row = await repo.getKnowledge(orgOf(req), req.params.id)
-        if (!row) return missing(reply)
+        if (!row || !(await memberReadsKnowledge(deps, req, row))) return missing(reply)
         return knowledgeDto(row, ctxOf(req).role === 'owner')
       }
     )
@@ -378,7 +377,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
           tags: [Tag.Knowledge],
           summary: 'Publish a new immutable knowledge revision',
           description:
-            'Publishes an owner-authored revision using optimistic revision fencing. An organization record entry (About, Channels, People) keeps its title and must fit its shape; 400 names the line that failed. Removing a person from People keeps them out of it until they write their entry themselves, and a person who did so cannot be written back (409); owner changes to People are audited without content. A Handbook topic page is read-only here (409).',
+            "Publishes an owner-authored revision using optimistic revision fencing. An organization record entry (About, Channels, People) keeps its title and must fit its shape; 400 names the line that failed. Removing a person from People keeps them out of it until they write their entry themselves, and a person who did so cannot be written back (409); owner changes to People are audited without content. A Handbook topic page is written as the person's revision (publication `manual`): every line must be a heading or a fact line that ends in its source and date, and the page holds at most 16 KB (400 otherwise); a line left as it was keeps its fact and whose it was, a line the person added, changed or brought back becomes theirs, which evidence can dispute but never retire, and a line they removed is retired as theirs, which the automation does not add back. `description` sets the line the topic map shows. An archived topic refuses the edit (409).",
           operationId: 'updateOrganizationKnowledge',
           params: IdParam,
           body: UpdateOrganizationKnowledgeBody,
@@ -397,10 +396,36 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         if (!repo) return unavailable(reply)
         const existing = await repo.getKnowledge(orgOf(req), req.params.id)
         if (!existing) return missing(reply)
-        const { expectedRevision, ...body } = req.body
+        const { expectedRevision, description, ...body } = req.body
+        if (isTopicKind(existing.kind)) {
+          if (!deps.repos.handbookActs) return unavailable(reply)
+          const refusal = topicShapeRefusal(body.content)
+          if (refusal) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: refusal })
+          // The topic's lock is taken and the revision checked under it, so the edit and a promotion never write over each other.
+          const edited = await deps.repos.handbookActs.editTopic(
+            orgOf(req),
+            existing.id,
+            {
+              expectedRevision,
+              title: body.title,
+              content: body.content,
+              ...(description !== undefined ? { description } : {})
+            },
+            ctxOf(req).userId,
+            new Date(deps.clock.now())
+          )
+          if (!edited.ok) return actRefused(reply, edited)
+          const row = await repo.getKnowledge(orgOf(req), existing.id)
+          return row ? knowledgeDto(row, true) : missing(reply)
+        }
+        if (description !== undefined)
+          return reply.code(400).send({
+            error: 'Bad Request',
+            statusCode: 400,
+            message: 'only a Handbook topic page has a description'
+          })
         if (isRecordKind(existing.kind))
           return updateRecordEntry(req, reply, existing, existing.kind, expectedRevision, body.content)
-        if (isTopicKind(existing.kind)) return topicReadOnly(reply)
         const row = await repo.updateKnowledge(orgOf(req), req.params.id, expectedRevision, body, {
           source: 'manual',
           createdByUserId: ctxOf(req).userId
@@ -431,7 +456,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       async (req, reply) => {
         if (!repo) return unavailable(reply)
         const existing = await repo.getKnowledge(orgOf(req), req.params.id)
-        if (!existing) return missing(reply)
+        if (!existing || !(await memberReadsKnowledge(deps, req, existing))) return missing(reply)
         return (await repo.listKnowledgeRevisions(existing.id)).map(knowledgeRevisionDto)
       }
     )
@@ -443,7 +468,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
           tags: [Tag.Knowledge],
           summary: 'Archive or restore organization knowledge',
           description:
-            "Archives or restores an organization knowledge entry without deleting its revisions. The organization record's entries and a Handbook topic page refuse it (409).",
+            "Archives or restores an organization knowledge entry without deleting its revisions. The organization record's entries refuse it (409). An archived Handbook topic page leaves the topic list, the map and search; no observation is taken for it and none becomes a fact on it, and what waits for it is held until the topic is restored or the observation expires.",
           operationId: 'archiveOrganizationKnowledge',
           params: IdParam,
           body: SetOrganizationArtifactArchivedBody,
@@ -462,7 +487,20 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
             statusCode: 409,
             message: 'the organization record is not archived; clear an entry instead'
           })
-        if (isTopicKind(existing.kind)) return topicReadOnly(reply)
+        if (isTopicKind(existing.kind)) {
+          if (!deps.repos.handbookActs) return unavailable(reply)
+          // Under the topic's lock, where a promotion reads the archive state it must respect.
+          const archived = await deps.repos.handbookActs.setArchived(
+            orgOf(req),
+            existing.id,
+            req.body.archived,
+            ctxOf(req).userId,
+            new Date(deps.clock.now())
+          )
+          if (!archived.ok) return actRefused(reply, archived)
+          const after = await repo.getKnowledge(orgOf(req), existing.id)
+          return after ? knowledgeDto(after, true) : missing(reply)
+        }
         const row = await repo.setKnowledgeArchived(orgOf(req), req.params.id, req.body.archived, ctxOf(req).userId)
         return knowledgeDto(row, true)
       }

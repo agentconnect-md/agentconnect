@@ -148,9 +148,10 @@ function Fact({ fact, text }: { fact: FactLine; text?: string }) {
   )
 }
 
-/** One line as a document shows it: its text and its source's footnote number; a topic's line also carries its date and whether it is disputed. */
+/** One line as a document shows it: its text and its source's footnote number; a topic's line also carries its fact's id, its date and whether it is disputed. */
 export interface AboutLine {
   line: number
+  id?: string
   text: string
   note: number
   date?: string
@@ -240,6 +241,7 @@ export function topicDocument(facts: readonly HandbookFactDto[]): TopicDocument 
     if (section !== last) sections.push(section)
     section.lines.push({
       line: fact.line,
+      id: fact.id,
       text: fact.text,
       note: notes.of(factSourceOf(fact.source)),
       date: fact.date,
@@ -310,39 +312,87 @@ function Footnote({ note, focus }: { note: number; focus: SourceFocus }) {
   )
 }
 
-function AboutBullets({ lines, focus, quiet }: { lines: AboutLine[]; focus: SourceFocus; quiet?: boolean }) {
+/** An owner's control to take one fact off its page; `busy` is the fact an act is running for. */
+export interface FactRemoval {
+  busy: string | null
+  onRemove: (id: string) => void
+}
+
+function AboutBullets({
+  lines,
+  focus,
+  quiet,
+  removal
+}: {
+  lines: AboutLine[]
+  focus: SourceFocus
+  quiet?: boolean
+  removal?: FactRemoval
+}) {
   const t = useTranslations('Knowledge.handbook')
   return (
     <ul className="m-0 flex list-disc flex-col gap-[5px] pl-5">
-      {lines.map((line) => (
-        <li
-          key={line.line}
-          className={
-            quiet
-              ? 'font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)'
-              : 'font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-primary)'
-          }
-        >
-          {line.text}
-          <Footnote note={line.note} focus={focus} />
-          {line.date && (
-            <span className="ml-2 whitespace-nowrap font-mono text-[10.5px] font-normal text-(--text-tertiary)">
-              {line.date}
-            </span>
-          )}
-          {line.disputed && (
-            <span className="badge ml-2 bg-(--status-paused-soft) align-[1px] text-[10px] text-(--status-paused)">
-              {t('disputed')}
-            </span>
-          )}
-        </li>
-      ))}
+      {lines.map((line) => {
+        const body = (
+          <>
+            {line.text}
+            <Footnote note={line.note} focus={focus} />
+            {line.date && (
+              <span className="ml-2 whitespace-nowrap font-mono text-[10.5px] font-normal text-(--text-tertiary)">
+                {line.date}
+              </span>
+            )}
+            {line.disputed && (
+              <span className="badge ml-2 bg-(--status-paused-soft) align-[1px] text-[10px] text-(--status-paused)">
+                {t('disputed')}
+              </span>
+            )}
+          </>
+        )
+        const id = line.id
+        return (
+          <li
+            key={line.line}
+            className={
+              quiet
+                ? 'font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)'
+                : 'font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-primary)'
+            }
+          >
+            {removal && id ? (
+              <div className="flex items-start gap-2">
+                <span className="min-w-0 flex-1 break-words">{body}</span>
+                <button
+                  type="button"
+                  className="-my-[3px] flex h-7 w-7 flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-(--text-tertiary) hover:bg-(--surface-hover) hover:text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-default disabled:opacity-50"
+                  aria-label={t('topic.removeFact', { fact: line.text })}
+                  title={t('topic.remove')}
+                  disabled={removal.busy !== null}
+                  onClick={() => removal.onRemove(id)}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+            ) : (
+              body
+            )}
+          </li>
+        )
+      })}
     </ul>
   )
 }
 
-/** A topic page's facts, reusing About's presentation: bullets by section, each with its source's footnote, its date and a marker when disputed. */
-export function TopicFactsView({ doc, focus }: { doc: TopicDocument; focus: SourceFocus }) {
+/** A topic page's facts, reusing About's presentation: bullets by section, each with its source's footnote, its date, a marker when disputed and, for an owner, a control to remove it. */
+export function TopicFactsView({
+  doc,
+  focus,
+  removal
+}: {
+  doc: TopicDocument
+  focus: SourceFocus
+  removal?: FactRemoval
+}) {
   const t = useTranslations('Knowledge.handbook')
   if (doc.sources.length === 0) return <Empty text={t('emptyTopic')} />
   return (
@@ -354,7 +404,7 @@ export function TopicFactsView({ doc, focus }: { doc: TopicDocument; focus: Sour
               {section.name}
             </h3>
           )}
-          <AboutBullets lines={section.lines} focus={focus} />
+          <AboutBullets lines={section.lines} focus={focus} {...(removal ? { removal } : {})} />
         </section>
       ))}
     </div>

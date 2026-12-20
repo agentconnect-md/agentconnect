@@ -98,6 +98,7 @@ export { PgOrganizationKnowledgeRepo } from './repositories/organization-knowled
 export { PgOrganizationRecordRepo } from './repositories/organization-record.repo.js'
 export { PgHandbookRepo } from './repositories/handbook.repo.js'
 export { PgHandbookPoolRepo } from './repositories/handbook-pool.repo.js'
+export { PgHandbookActsRepo } from './repositories/handbook-acts.repo.js'
 export {
   PgOrganizationEnvironmentRepo,
   PgOrganizationEnvironmentResolver,

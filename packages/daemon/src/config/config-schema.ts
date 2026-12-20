@@ -266,14 +266,17 @@ export const ConfigSchema = z.object({
       // Run the `auto` session mode and advertise it (auto-session-mode.md §3.1); off routes `auto` as Per thread and keeps every session's task tools.
       autoSessionMode: z.boolean().default(true),
       // Read the organization Handbook (organization-handbook.md §5): the topic map at session start, fact lines and topic pages on demand; off changes nothing a model reads.
-      handbook: z.boolean().default(false)
+      handbook: z.boolean().default(false),
+      // Write to the Handbook (organization-handbook.md §6): a Dream's Handbook pass and a statement made in a turn; needs `handbook`, and off changes nothing a model reads or a Dream does.
+      handbookWrite: z.boolean().default(false)
     })
     .default({
       turnFinalContextRefresh: true,
       sessionSteering: true,
       ahp: { mode: 'on' },
       autoSessionMode: true,
-      handbook: false
+      handbook: false,
+      handbookWrite: false
     }),
   sessions: z
     .object({

@@ -4,6 +4,7 @@ import type {
   HandbookFactHit,
   HandbookFactRecord,
   HandbookRepo,
+  HandbookRetiredFact,
   HandbookTopicRow,
   OrganizationKnowledgeRecord
 } from '../persistence/ports.js'
@@ -56,13 +57,13 @@ export class HandbookReads {
     now: Date
   ): Promise<RenderedTopicMap<HandbookTopicRow>> {
     if (audience !== 'members') return renderTopicMap<HandbookTopicRow>({ topics: [], reader, audience })
-    const topics = await this.repo.listTopics(orgId, { since: readWindowStart(now), agentId: reader.agentId })
+    const topics = await this.repo.listTopics(orgId, { since: readWindowStart(now), agentId: reader.agentId, now })
     return renderTopicMap({ topics, reader, audience })
   }
 
   /** Every topic page, most read by the organization first; no reader, so no cut-off (§9.2). */
-  async topics(orgId: OrgId, now: Date): Promise<HandbookTopicRow[]> {
-    const topics = await this.repo.listTopics(orgId, { since: readWindowStart(now) })
+  async topics(orgId: OrgId, now: Date, options: { includeArchived?: boolean } = {}): Promise<HandbookTopicRow[]> {
+    const topics = await this.repo.listTopics(orgId, { since: readWindowStart(now), now, ...options })
     return topics.sort(
       (a, b) =>
         b.orgReads - a.orgReads ||
@@ -118,8 +119,21 @@ export class HandbookReads {
     return this.repo.listFacts(orgId, pageId, revision)
   }
 
-  topicById(orgId: OrgId, id: string): Promise<OrganizationKnowledgeRecord | null> {
-    return this.repo.getTopic(orgId, { id })
+  /** One topic page for the console, archived or not, with its counts as the topic list gives them. */
+  async topicById(
+    orgId: OrgId,
+    id: string,
+    now: Date
+  ): Promise<{ page: OrganizationKnowledgeRecord; row: HandbookTopicRow } | null> {
+    const page = await this.repo.getTopic(orgId, { id }, { includeArchived: true })
+    const [row] = page
+      ? await this.repo.listTopics(orgId, { since: readWindowStart(now), now, pageId: id, includeArchived: true })
+      : []
+    return page && row ? { page, row } : null
+  }
+
+  retiredFacts(orgId: OrgId, pageId: string): Promise<HandbookRetiredFact[]> {
+    return this.repo.retiredFacts(orgId, pageId)
   }
 
   /** Count an agent's read of a topic page on the day of `now` (§5.3). */

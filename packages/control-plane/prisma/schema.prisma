@@ -143,6 +143,7 @@ model Org {
   organizationSuggestions    OrganizationSuggestion[]
   handbookObservations       HandbookObservation[]
   handbookEvidence           HandbookEvidence[]
+  handbookChanges            HandbookChange[]
   externalScopes             ExternalScope[]
   sessionExternalAccess      SessionExternalAccessPolicy[]
   personRemarks              PersonRemark[]
@@ -4859,11 +4860,14 @@ model OrganizationKnowledge {
   readersFollowAssistantMode Boolean                         @default(false) // People's readers follow assistant mode until a hand edit
   slug                       String? // a topic page's name; null on every other kind
   description                String? // the line the topic map shows; null on every other kind
+  pinnedAt                   DateTime?                       @db.Timestamptz(6) // a topic kept above the map's cut-off since then
+  pinnedByUserId             String?
 
   org       Org                             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   revisions OrganizationKnowledgeRevision[]
   facts     HandbookFact[]
   uses      HandbookUse[]
+  changes   HandbookChange[]
 
   @@index([orgId, archivedAt, updatedAt])
   @@map("organization_knowledge")
@@ -4900,6 +4904,7 @@ model HandbookFact {
   observations HandbookObservation[]  @relation("HandbookObservationFact")
   corrections  HandbookObservation[]  @relation("HandbookObservationReplaces")
   evidence     HandbookEvidence[]
+  changes      HandbookChange[]
 
   @@unique([pageId, subject, key])
   @@map("handbook_fact")
@@ -5023,6 +5028,51 @@ model HandbookEvidence {
   @@index([factId])
   @@index([agentId])
   @@map("handbook_evidence")
+}
+
+enum HandbookChangeKind {
+  topic_created
+  topic_edited
+  topic_archived
+  topic_unarchived
+  fact_added
+  fact_changed
+  fact_disputed
+  fact_retired
+  fact_restored
+}
+
+// One change to a topic page as Recent changes lists it (organization-handbook.md §9.1): what happened to which line, and whose act it was.
+model HandbookChange {
+  seq                  BigInt                           @id @default(autoincrement())
+  id                   String                           @unique @default(uuid()) @db.Uuid
+  orgId                String
+  pageId               String                           @db.Uuid
+  kind                 HandbookChangeKind
+  factId               String?                          @db.Uuid
+  text                 String?                          @db.Text // the fact line as the change left it
+  source               String?
+  date                 DateTime?                        @db.Date
+  revision             Int? // the page revision the change wrote; null for an archive
+  publication          OrganizationKnowledgePublication
+  actorUserId          String? // a person's act; null for an automatic change
+  agentId              String?                          @db.Uuid // the agent whose submission applied an automatic change
+  evidenceStated       Int                              @default(0)
+  evidenceWitness      Int                              @default(0)
+  evidencePrivateShare Int                              @default(0)
+  undoes               String?                          @db.Uuid // the change this one reversed
+  undoneAt             DateTime?                        @db.Timestamptz(6)
+  undoneByUserId       String?
+  at                   DateTime                         @default(now()) @db.Timestamptz(6)
+
+  org  Org                   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  page OrganizationKnowledge @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  fact HandbookFact?         @relation(fields: [factId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, seq(sort: Desc)], map: "handbook_change_org_idx")
+  @@index([pageId, seq(sort: Desc)], map: "handbook_change_page_idx")
+  @@index([factId])
+  @@map("handbook_change")
 }
 
 model OrganizationKnowledgeRevision {

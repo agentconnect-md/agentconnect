@@ -303,7 +303,7 @@ describe('knowledge entry page', () => {
     expect(button('Back to knowledge')).toBeDefined()
   })
 
-  it('reads a topic page as its facts with sources, dates and a disputed marker, and offers nothing to change it', async () => {
+  it('reads a topic page as its facts with sources, dates and a disputed marker, without an entry’s own actions or history', async () => {
     const topic = {
       ...ENTRY,
       kind: 'topic' as const,
@@ -335,6 +335,12 @@ describe('knowledge entry page', () => {
       factCount: 3,
       disputedCount: 1,
       staleCount: 0,
+      archivedAt: null,
+      pinned: false,
+      pinnedAt: null,
+      waiting: 0,
+      needsPerson: { disputedProtected: 0, waitingOnRetired: 0, full: false },
+      retiredFacts: [],
       content: '# Release train',
       source: 'promotion',
       createdAt: '2026-12-01T00:00:00.000Z',
@@ -347,6 +353,7 @@ describe('knowledge entry page', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/handbook/topics/')) return json(page)
+      if (url.includes('/handbook/changes')) return json({ items: [], cursor: null, more: false })
       if (url.endsWith('/knowledge/organization')) return json({ research: {}, entries: [] })
       return json(url.includes('/knowledge?') ? [] : topic)
     })
@@ -356,8 +363,9 @@ describe('knowledge entry page', () => {
 
     const view = host.querySelector('[data-handbook-topic]')!
     expect(view.querySelector('h1')?.textContent).toBe('Release train')
-    expect(view.textContent).toContain('release-train')
-    expect(view.textContent).toContain('rev 4')
+    // The title already says the name agents read it by, and no revision can be opened, so neither is shown.
+    expect(view.querySelector('h1')?.nextElementSibling).toBeNull()
+    expect(view.textContent).not.toContain('rev 4')
     expect(view.textContent).toContain('When production releases are cut.')
     expect(mocks.register).toHaveBeenCalledWith(expect.objectContaining({ id: ENTRY.id, title: 'Release train' }))
     const lines = [...view.querySelectorAll('li')].map((line) => line.textContent)
@@ -370,8 +378,8 @@ describe('knowledge entry page', () => {
     // The rail lists each source once, with how many lines cite it.
     expect(view.querySelector('#about-source-1')?.textContent).toContain('release-train')
     expect(view.querySelector('#about-source-2')?.textContent).toContain('incidents')
-    // Read-only: no entry action, no history, and neither the entry's revisions nor a write is asked for.
-    expect(host.querySelectorAll('button')).toHaveLength(0)
+    // The topic's own acts are HandbookTopicView's; an entry's actions, history and revisions are not here.
+    expect(host.textContent).not.toContain('New revision')
     expect(host.textContent).not.toContain('History')
     const urls = fetchMock.mock.calls.map(([input]) => String(input))
     expect(urls.some((url) => url.endsWith('/revisions'))).toBe(false)
