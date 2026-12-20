@@ -447,8 +447,9 @@ issues `knowledge/search`, or `knowledge/list` for the query-less
 conversation holds people from outside the organization or its audience is not
 yet known (§15.3). The Control Plane answers only with entries the requesting
 agent may read, `selected` ones that list it and `all` ones within its own
-scope (§17), and leaves the People entry and Handbook topic pages out when the
-flag is set. A session that reads the Handbook is offered `findKnowledge` with
+scope (§17), and leaves the People entry out when the flag is set. A Handbook
+topic page is never among them; until a change in progress lands it is left out
+only when the flag is set (organization-handbook.md §5.3). A session that reads the Handbook is offered `findKnowledge` with
 `topic` beside `query` and gets matching fact lines beside these items
 (organization-handbook.md §5.3). PostgreSQL search uses the `simple`
 full-text configuration plus a case-insensitive title/content fallback. Ranking
@@ -719,8 +720,9 @@ no other entry has. The daemon alone knows a conversation's audience, so it
 applies the rule: it leaves People out of the standing injection (§15.4),
 refuses `getMemoryEntry` on `members.md` there with one line, and sends
 `withOutsiders: true` on `knowledge/search` and `knowledge/list`, which the
-Control Plane honours by leaving People, and Handbook topic pages, out of both. A conversation whose audience is not yet known counts as
-one with outsiders. A DM never turns external, so the directory is always read
+Control Plane honours by leaving People out of both. Handbook topic pages follow
+a rule of their own (organization-handbook.md §5.1, §5.3). A conversation whose
+audience is not yet known counts as one with outsiders. A DM never turns external, so the directory is always read
 there.
 
 ### 15.4 The standing-injection exception
@@ -815,6 +817,10 @@ which an agent suggests knowledge in a turn, and a switch by which an owner
 lets one agent's suggestions be published without review.
 
 ### 16.1 `suggestKnowledge`
+
+On a daemon whose Handbook write switch is on, the tool records one fact for the
+Handbook instead and follows the turn rules of organization-handbook.md §6.3.
+Everywhere else it works as this section says.
 
 It takes a title, Markdown content, an optional summary and tags and, to
 revise an entry, the `id` and `revision` `findKnowledge` returned for it. It
