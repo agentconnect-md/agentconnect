@@ -1,0 +1,8 @@
+{
+  "id": "eval-root",
+  "name": "Eval Root",
+  "runtime": "codex-acp",
+  "permissionMode": "agent",
+  "memory": { "provider": "managed", "autoDistill": false },
+  "workspace": { "mode": "from-scratch", "path": "workspace" }
+}

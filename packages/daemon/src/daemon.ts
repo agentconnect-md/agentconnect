@@ -3464,6 +3464,7 @@ export class Daemon {
       })
     }
     this.decisionEvaluator = new DecisionEvaluator({
+      modelDiscovery: true,
       orgForAgent: (agentId) => this.orgForAgent(agentId),
       credentials: (request, signal) => {
         if (!this.cpClient) throw new Error('control plane unavailable')
