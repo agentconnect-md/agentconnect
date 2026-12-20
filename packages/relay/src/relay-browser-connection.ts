@@ -71,6 +71,8 @@ export interface RelayBrowserConnDeps {
   userPicture?: string
   /** The author's linked chat identities (from the same verdict); a continuation addresses them on its own platform. */
   userIdentities?: string[]
+  /** The author is a person who signed in interactively (from the same verdict); never browser input. */
+  signedInPerson?: boolean
   /** Session-targeted continuation: the CP-verified target ACP session id from
    *  the verdict, stamped verbatim onto every rd/msg. Never browser input. */
   targetSessionId?: string
@@ -130,7 +132,9 @@ export function parseBrowserFrame(
   userPicture?: string,
   userIdentities?: string[],
   /** The conversation continues a session, whose coordinator's platform threads a turn may name. */
-  continued = false
+  continued = false,
+  /** The verdict says a person signed in; a turn the browser sends carries it, an MCP App's message never does. */
+  signedInPerson = false
 ): ParsedBrowserOp | null {
   if (typeof msg !== 'object' || msg === null) return null
   const m = msg as Record<string, unknown>
@@ -150,6 +154,7 @@ export function parseBrowserFrame(
       ...(userId ? { userId } : {}),
       ...(userPicture ? { userPicture } : {}),
       ...(userIdentities?.length ? { userIdentities } : {}),
+      ...(signedInPerson ? { signedInPerson } : {}),
       ...(m.turnId !== undefined ? { turnId: m.turnId } : {}),
       // Shape only: a malformed thread refuses the turn rather than posting the reply at the root.
       ...(m.thread !== undefined ? { thread: uuidThread ? (m.thread as string).toLowerCase() : m.thread } : {}),
@@ -434,7 +439,8 @@ export class RelayBrowserConnection implements ChatSink {
       this.deps.userId,
       this.deps.userPicture,
       this.deps.userIdentities,
-      this.deps.targetSessionId !== undefined
+      this.deps.targetSessionId !== undefined,
+      this.deps.signedInPerson
     )
     if (!op) {
       this.deps.log.warn(`webchat: unrecognized frame in ${this.deps.chatId} (${frameShape(parsed)})`)

@@ -156,6 +156,7 @@ export function webchatBinding(
       user: claims.user,
       ...(claims.userPicture ? { userPicture: claims.userPicture } : {}),
       ...(claims.userIdentities?.length ? { userIdentities: claims.userIdentities } : {}),
+      ...(claims.signedInPerson ? { signedInPerson: true } : {}),
       agentId: claims.agentId,
       daemonId: agentDaemonId,
       orgId: claims.orgId,
