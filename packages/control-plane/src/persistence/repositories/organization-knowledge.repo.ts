@@ -3,8 +3,7 @@ import type {
   ManagedSkill,
   ManagedSkillRevision,
   OrganizationKnowledge,
-  OrganizationKnowledgeRevision,
-  OrganizationSuggestion
+  OrganizationKnowledgeRevision
 } from '../../generated/prisma/client.js'
 import { Prisma } from '../../generated/prisma/client.js'
 import type {
@@ -15,8 +14,6 @@ import type {
   OrganizationKnowledgeRepo,
   OrganizationRecordKind,
   OrganizationKnowledgeRevisionRecord,
-  OrganizationSuggestionRecord,
-  OrganizationSuggestionState,
   SuggestionRef,
   KnowledgeReader,
   KnowledgeVisibilityInput
@@ -148,37 +145,6 @@ function toSkill(row: SkillWithRevision): ManagedSkillRecord {
     expandedBytes: revision.expandedBytes,
     fileCount: revision.fileCount,
     manifest: revision.manifest as Record<string, unknown>
-  }
-}
-
-function toSuggestion(row: OrganizationSuggestion): OrganizationSuggestionRecord {
-  return {
-    id: row.id,
-    orgId: OrgId(row.orgId),
-    sourceAgentId: row.sourceAgentId,
-    sourceDaemonId: row.sourceDaemonId,
-    dreamId: row.dreamId,
-    candidateId: row.candidateId,
-    source: row.source,
-    autoPublish: row.autoPublish,
-    kind: row.kind,
-    operation: row.operation,
-    targetArtifactId: row.targetArtifactId,
-    targetRevision: row.targetRevision,
-    title: row.title,
-    summary: row.summary,
-    tags: row.tags,
-    digest: row.digest,
-    contentBytes: row.contentBytes,
-    sessionIds: row.sessionIds,
-    state: row.state,
-    reviewedByUserId: row.reviewedByUserId,
-    reviewedAt: row.reviewedAt,
-    reviewReason: row.reviewReason,
-    acceptedArtifactId: row.acceptedArtifactId,
-    acceptedArtifactRevision: row.acceptedArtifactRevision,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt
   }
 }
 
@@ -376,72 +342,6 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
     }))
   }
 
-  async createKnowledge(
-    orgId: OrgId,
-    input: { title: string; content: string; summary?: string; tags?: string[]; visibility?: KnowledgeVisibilityInput },
-    provenance: OrganizationArtifactProvenance
-  ): Promise<OrganizationKnowledgeRecord> {
-    const row = await this.db.organizationKnowledge.create({
-      data: {
-        orgId,
-        title: input.title,
-        ...(input.visibility
-          ? {
-              visibility: input.visibility.visibility,
-              readers: input.visibility.visibility === 'selected' ? input.visibility.readers : []
-            }
-          : {}),
-        revisions: {
-          create: {
-            revision: 1,
-            content: input.content,
-            summary: input.summary ?? null,
-            tags: input.tags ?? [],
-            digest: sha256(input.content),
-            ...provenanceData(provenance)
-          }
-        }
-      },
-      include: currentKnowledgeInclude
-    })
-    return toKnowledge(row)
-  }
-
-  async updateKnowledge(
-    orgId: OrgId,
-    id: string,
-    expectedRevision: number,
-    input: { title: string; content: string; summary?: string; tags?: string[] },
-    provenance: OrganizationArtifactProvenance
-  ): Promise<OrganizationKnowledgeRecord | null> {
-    return withAmbientTx(this.db, async (tx) => {
-      const nextRevision = expectedRevision + 1
-      // The org fence rides the revision CAS: a cross-org id misses it exactly
-      // like a stale `expectedRevision` (null), before any revision row is written.
-      const updated = await tx.organizationKnowledge.updateMany({
-        where: { id, orgId, currentRevision: expectedRevision },
-        data: { title: input.title, currentRevision: nextRevision }
-      })
-      if (updated.count === 0) return null
-      await tx.organizationKnowledgeRevision.create({
-        data: {
-          knowledgeId: id,
-          revision: nextRevision,
-          content: input.content,
-          summary: input.summary ?? null,
-          tags: input.tags ?? [],
-          digest: sha256(input.content),
-          ...provenanceData(provenance)
-        }
-      })
-      const row = await tx.organizationKnowledge.findUniqueOrThrow({
-        where: { id, orgId },
-        include: currentKnowledgeInclude
-      })
-      return toKnowledge(row)
-    })
-  }
-
   async setKnowledgeArchived(
     orgId: OrgId,
     id: string,
@@ -578,57 +478,5 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       ...(source !== undefined ? { source } : {}),
       state: keys.has(revisionSourceKey(sourceAgentId, dreamId, candidateId)) ? 'accepted' : 'rejected'
     }))
-  }
-
-  async listSuggestions(
-    orgId: OrgId,
-    filters: { kind?: 'knowledge' | 'skill'; state?: OrganizationSuggestionState; query?: string } = {}
-  ): Promise<OrganizationSuggestionRecord[]> {
-    const query = filters.query?.trim()
-    return (
-      await this.db.organizationSuggestion.findMany({
-        where: {
-          orgId,
-          ...(filters.kind ? { kind: filters.kind } : {}),
-          ...(filters.state ? { state: filters.state } : {}),
-          ...(query
-            ? {
-                OR: [
-                  { title: { contains: query, mode: 'insensitive' as const } },
-                  { summary: { contains: query, mode: 'insensitive' as const } }
-                ]
-              }
-            : {})
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 200
-      })
-    ).map(toSuggestion)
-  }
-
-  async getSuggestion(orgId: OrgId, id: string): Promise<OrganizationSuggestionRecord | null> {
-    // Org-fenced point read: a cross-org id is indistinguishable from a missing row.
-    const row = await this.db.organizationSuggestion.findUnique({ where: { id, orgId } })
-    return row ? toSuggestion(row) : null
-  }
-
-  async rejectSuggestion(
-    orgId: OrgId,
-    id: string,
-    reviewedByUserId: string | undefined,
-    reason?: string
-  ): Promise<OrganizationSuggestionRecord> {
-    // Org fence on the write AND on the read-back below: a cross-org id writes
-    // nothing and then throws the same P2025 as a missing row.
-    await this.db.organizationSuggestion.updateMany({
-      where: { id, orgId, state: 'pending' },
-      data: {
-        state: 'rejected',
-        reviewedByUserId: reviewedByUserId ?? null,
-        reviewedAt: new Date(),
-        reviewReason: reason ?? null
-      }
-    })
-    return toSuggestion(await this.db.organizationSuggestion.findUniqueOrThrow({ where: { id, orgId } }))
   }
 }

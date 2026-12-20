@@ -59,11 +59,11 @@ export function againstVerdict(
 export type SessionFacts = HandbookSessionFacts
 
 /** What a session's own row says about evidence from it; only `ok` counts. */
-export type SessionStanding = 'ok' | 'unknown' | 'code-host' | 'hook' | 'dream' | 'outsiders'
+export type SessionStanding = 'ok' | 'unknown' | 'code-host' | 'hook' | 'dream'
 
 const CODE_HOSTS: readonly string[] = CODE_HOST_PROVIDERS
 
-/** A session's standing for the agent that cites it (§6.4): the Control Plane must hold it for that agent and organization, and it is no code host's, hook's or Dream's session and has no people from outside. */
+/** A session's standing for the agent that cites it (§6.4): the Control Plane must hold it for that agent and organization, and it is no code host's, hook's or Dream's session. Whether people from outside are there is the daemon's to report. */
 export function sessionStanding(session: SessionFacts | undefined, agentId: string, orgId: string): SessionStanding {
   if (!session || session.agentId !== agentId || session.orgId !== orgId) return 'unknown'
   const hook = session.platform === 'hook' || session.hookKind !== null || session.triggeredBy?.startsWith('hook:')
@@ -73,10 +73,7 @@ export function sessionStanding(session: SessionFacts | undefined, agentId: stri
   )
     return 'code-host'
   if (hook) return 'hook'
-  if (session.triggeredBy?.startsWith('dream:')) return 'dream'
-  // A row bound to a provider audience, settled or not, is read as one with people from outside.
-  if (session.visibility === 'external' || session.externalProvider !== null) return 'outsiders'
-  return 'ok'
+  return session.platform === 'dream' ? 'dream' : 'ok'
 }
 
 /** The conversation a session belongs to, from its own row: the platform's place and thread, or the session alone where it has none. */
@@ -98,7 +95,7 @@ export type TurnVerdict = { submit: 'stated' | 'private-share' | 'lead' } | { re
 
 /** §6.3's table, read from the daemon's report of the turn and narrowed by the Control Plane's own session row. */
 export function turnVerdict(turn: { starter: TurnStarter; place: TurnPlace }, standing: SessionStanding): TurnVerdict {
-  if (turn.place === 'external' || standing === 'outsiders') return { refused: 'turn_outsiders' }
+  if (turn.place === 'external') return { refused: 'turn_outsiders' }
   if (turn.place === 'code-host' || standing === 'code-host') return { refused: 'turn_code_host' }
   if (standing === 'unknown') return { refused: 'unknown_session' }
   if (turn.starter === 'follow-up') return { refused: 'turn_follow_up' }

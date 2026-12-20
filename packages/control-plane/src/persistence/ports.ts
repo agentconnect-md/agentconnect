@@ -2065,7 +2065,6 @@ export interface CreateAgentInput {
   chatActions?: ChatActions // what people can do in chat; absent ⇒ 'approve'
   pause?: boolean // operational message-processing toggle (#288); true ⇒ daemon skips all turns
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join (absent ⇒ DB default false)
-  autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent ⇒ off
   newConversationMode?: NewConversationMode // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse?: AgentComputerSetting // the managed computer mode (computer-use.md §4.1); absent ⇒ none
   execution?: string // the strategy slug sessions run in (session-executors.md §5); absent ⇒ DB default host
@@ -2131,7 +2130,6 @@ export interface UpdateAgentInput {
   chatActions?: ChatActions
   pause?: boolean | null // operational message-processing toggle (#288); null clears
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join
-  autoPublishKnowledge?: boolean // turning it on takes `opts.mayTurnOnAutoPublishKnowledge` (§16.2)
   knowledgeScope?: AgentKnowledgeScope // written with knowledgeEntryIds, resolved by the route (§17)
   knowledgeEntryIds?: string[] // ids of this organization's entries; [] under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
@@ -2244,7 +2242,7 @@ export interface AgentRecord {
   outboundPolicy: AgentCallPolicy
   allowedTargetAgentIds: string[] // agent.id set; meaningful only when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join (default false)
-  autoPublishKnowledge: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
+  autoPublishKnowledge: boolean // unused; kept with the spec field older daemons read (organization-handbook.md §10)
   knowledgeScope: AgentKnowledgeScope // 'selected' ⇒ only knowledgeEntryIds, besides the entries naming it (§17)
   knowledgeEntryIds: string[] // organization_knowledge ids chosen for it; kept but not read under 'all'
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
@@ -2295,8 +2293,6 @@ export interface AgentUpdateOpts {
   memoryHome?: MemoryHomeUpdate
   /** Research hints recorded if this edit is the agent's first switch-on of assistant mode (assistant-mode.md §5.15). */
   assistantOnboardingHints?: AssistantOnboardingHints
-  /** An owner's edit: off→on of `autoPublishKnowledge`, judged against the locked row, throws `AutoPublishKnowledgeOwnerOnly` without it (§16.2). */
-  mayTurnOnAutoPublishKnowledge?: boolean
 }
 
 export interface AgentMoveOpts {
@@ -9433,9 +9429,6 @@ export interface KnowledgeVisibilityInput {
   visibility: OrganizationKnowledgeVisibility
   readers: string[]
 }
-export type OrganizationSuggestionKind = 'knowledge' | 'skill'
-export type OrganizationSuggestionOperation = 'create' | 'update'
-export type OrganizationSuggestionState = 'pending' | 'accepted' | 'rejected'
 /** A Dream's candidate, or one an agent wrote in a turn, whose session stands in `dreamId` (organization-knowledge.md §16.1). */
 export type OrganizationSuggestionSource = 'dream' | 'agent'
 
@@ -9528,36 +9521,6 @@ export interface ManagedSkillRevisionRecord {
   createdByUserId: string | null
   reviewedByUserId: string | null
   createdAt: Date
-}
-
-export interface OrganizationSuggestionRecord {
-  id: string
-  orgId: OrgId
-  sourceAgentId: string
-  sourceDaemonId: string | null
-  dreamId: string
-  candidateId: string
-  source: OrganizationSuggestionSource
-  /** Marked at first insert for publication without review; an owner's own acceptance clears it (§16.3). */
-  autoPublish: boolean
-  kind: OrganizationSuggestionKind
-  operation: OrganizationSuggestionOperation
-  targetArtifactId: string | null
-  targetRevision: number | null
-  title: string
-  summary: string | null
-  tags: string[]
-  digest: string
-  contentBytes: number
-  sessionIds: string[]
-  state: OrganizationSuggestionState
-  reviewedByUserId: string | null
-  reviewedAt: Date | null
-  reviewReason: string | null
-  acceptedArtifactId: string | null
-  acceptedArtifactRevision: number | null
-  createdAt: Date
-  updatedAt: Date
 }
 
 export interface OrganizationArtifactProvenance {
@@ -9956,7 +9919,6 @@ export interface HandbookSessionFacts {
   thread: string | null
   hookKind: string | null
   triggeredBy: string | null
-  visibility: string
   externalProvider: string | null
 }
 
@@ -10017,20 +9979,6 @@ export interface OrganizationKnowledgeRepo {
     orgId: OrgId,
     input: { query: string; tags?: string[]; limit: number; reader?: KnowledgeReader }
   ): Promise<OrganizationKnowledgeRecord[]>
-  createKnowledge(
-    orgId: OrgId,
-    input: { title: string; content: string; summary?: string; tags?: string[]; visibility?: KnowledgeVisibilityInput },
-    provenance: OrganizationArtifactProvenance
-  ): Promise<OrganizationKnowledgeRecord>
-  /** Org-fenced: a cross-org id misses the revision CAS exactly like a stale
-   *  `expectedRevision` (null), so it discloses nothing the CAS did not already. */
-  updateKnowledge(
-    orgId: OrgId,
-    id: string,
-    expectedRevision: number,
-    input: { title: string; content: string; summary?: string; tags?: string[] },
-    provenance: OrganizationArtifactProvenance
-  ): Promise<OrganizationKnowledgeRecord | null>
   /** Org-fenced: a cross-org id throws the same P2025 as a missing row. */
   setKnowledgeArchived(
     orgId: OrgId,
@@ -10066,20 +10014,6 @@ export interface OrganizationKnowledgeRepo {
     candidates: readonly SuggestionRef[],
     now: Date
   ): Promise<(SuggestionRef & { state: 'accepted' | 'rejected' })[]>
-  listSuggestions(
-    orgId: OrgId,
-    filters?: { kind?: OrganizationSuggestionKind; state?: OrganizationSuggestionState; query?: string }
-  ): Promise<OrganizationSuggestionRecord[]>
-  /** Org-fenced: a cross-org id reads as absent. */
-  getSuggestion(orgId: OrgId, id: string): Promise<OrganizationSuggestionRecord | null>
-  /** Org-fenced: a cross-org id throws the same missing-row error as an
-   *  unknown one, and the pending-state CAS is unchanged. */
-  rejectSuggestion(
-    orgId: OrgId,
-    id: string,
-    reviewedByUserId: string | undefined,
-    reason?: string
-  ): Promise<OrganizationSuggestionRecord>
 }
 
 // ── The managed memory home in the Control Plane (memory-evolution.md §3.2.1) ──

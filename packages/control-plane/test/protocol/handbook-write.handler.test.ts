@@ -321,6 +321,188 @@ describe('the Handbook write side over the daemon connection', () => {
   })
 })
 
+describe('evidence from sessions the daemon itself reported (\u00a76.4)', () => {
+  const REALM = 'T0EXAMPLE'
+
+  /** An agent's active Slack integration, so a reported channel settles as that bot's own. */
+  async function slackIntegration(agentId: string) {
+    const bot = await prisma.bot.create({
+      data: {
+        id: randomUUID(),
+        orgId: DEFAULT_ORG_ID,
+        platform: 'slack',
+        name: `bot-${randomUUID()}`,
+        workspaceId: REALM
+      }
+    })
+    const integration = await prisma.integration.create({
+      data: {
+        id: randomUUID(),
+        orgId: DEFAULT_ORG_ID,
+        agentId,
+        platform: 'slack',
+        name: 'slack',
+        botId: bot.id,
+        status: 'active'
+      }
+    })
+    return integration.id
+  }
+
+  async function hook(agentId: string, kind: 'webhook' | 'github' | 'gitea') {
+    const { id } = await prisma.hookDef.create({
+      data: { orgId: DEFAULT_ORG_ID, agentId, kind, name: `hook-${randomUUID()}`, sessionMode: 'perThread' }
+    })
+    return id
+  }
+
+  /** Reports one session as the daemon does, and answers with its id once the row is stored. */
+  async function report(stub: InMemoryDaemonStub, agentId: string, facts: object) {
+    const sessionId = randomUUID()
+    const at = new Date().toISOString()
+    const payload = { sessionId, agentId, phase: 'start', taskParentSessionId: null, lastActivityAt: at, ts: at }
+    stub.inject('event/session', { ...payload, ...facts }, { orgId: DEFAULT_ORG_ID })
+    await stub.settled()
+    expect(await prisma.sessionMeta.count({ where: { id: sessionId } })).toBe(1)
+    return sessionId
+  }
+
+  /** A turn in a Slack channel: the daemon states the conversation it is bound to for every one, members only or not. */
+  const channelTurn = (integrationId: string, over: object = {}) => ({
+    platform: 'slack',
+    channel: 'C1',
+    thread: `${Date.now()}.${String(++refs).padStart(6, '0')}`,
+    triggeredBy: 'U1',
+    conversationKind: 'channel',
+    transportScope: REALM,
+    sourceBindingKind: 'external',
+    externalOrigin: {
+      provider: 'slack',
+      realmKey: REALM,
+      resourceKind: 'conversation',
+      resourceKey: 'C1',
+      integrationId
+    },
+    ...over
+  })
+
+  const observed = async (ask: ReturnType<typeof asker>, agentId: string, over: object) =>
+    ((await ask('handbook/observe', { agentId, ...over })).payload as ObserveOk).items[0]!
+
+  it.each(['memory', 'handbook'])('counts nothing from a Dream\u2019s own %s pass', async (channel) => {
+    const { stub } = await ready(buildWsHarness(prisma), WRITES)
+    const ask = asker(stub)
+    const agentId = await seedAgent()
+    for (const triggeredBy of ['manual', 'schedule', 'auto']) {
+      const pass = { platform: 'dream', channel, thread: `drm-${randomUUID()}`, triggeredBy }
+      const sessionId = await report(stub, agentId, pass)
+      expect(await observed(ask, agentId, { items: [tuesday({ evidence: [witness(sessionId)] })] })).toMatchObject({
+        outcome: 'refused',
+        reason: 'no_witness',
+        counted: 0
+      })
+      const turn = { sessionId, starter: 'person', place: 'members', messageRef: ref() }
+      expect(await observed(ask, agentId, { turn, items: [tuesday()] })).toMatchObject({
+        outcome: 'refused',
+        reason: 'turn_no_person'
+      })
+    }
+    expect(await prisma.handbookObservation.count()).toBe(0)
+  })
+
+  it.each(['disabled', 'enabled'] as const)(
+    'counts a members-only channel\u2019s messages while session access sync is %s',
+    async (state) => {
+      const { stub } = await ready(buildWsHarness(prisma), WRITES)
+      const ask = asker(stub)
+      const agentId = await seedAgent()
+      const integrationId = await slackIntegration(agentId)
+      await prisma.sessionExternalAccessPolicy.create({ data: { orgId: DEFAULT_ORG_ID, provider: 'slack', state } })
+      const one = await report(stub, agentId, channelTurn(integrationId))
+      const two = await report(stub, agentId, channelTurn(integrationId))
+      // Bound to the channel's own audience, which says who may open the session and not that outsiders are in it.
+      expect(await prisma.sessionMeta.findUniqueOrThrow({ where: { id: one } })).toMatchObject({
+        visibility: state === 'enabled' ? 'external' : 'org',
+        externalProvider: 'slack',
+        externalResolution: 'settled'
+      })
+      const evidence = [witness(one), witness(two)]
+      expect(await observed(ask, agentId, { items: [tuesday({ evidence })] })).toMatchObject({
+        outcome: 'effective',
+        counted: 2
+      })
+      const turn = { sessionId: one, starter: 'person', place: 'members', messageRef: ref() }
+      expect(await observed(ask, agentId, { turn, items: [tuesday({ text: WEDNESDAY })] })).toMatchObject({
+        outcome: 'effective'
+      })
+      // Outsiders are the daemon's to report, and its word refuses the turn.
+      expect(await observed(ask, agentId, { turn: { ...turn, place: 'external' }, items: [tuesday()] })).toMatchObject({
+        outcome: 'refused',
+        reason: 'turn_outsiders'
+      })
+    }
+  )
+
+  it('counts nothing from a hook\u2019s or a code host\u2019s session, headless or posted into a channel', async () => {
+    const { stub } = await ready(buildWsHarness(prisma), WRITES)
+    const ask = asker(stub)
+    const agentId = await seedAgent()
+    const integrationId = await slackIntegration(agentId)
+    const [webhook, github, gitea] = [
+      await hook(agentId, 'webhook'),
+      await hook(agentId, 'github'),
+      await hook(agentId, 'gitea')
+    ]
+    const headless = (id: string) => ({ platform: 'hook', channel: id, thread: 'k1', triggeredBy: `hook:${id}` })
+    const repository = {
+      provider: 'github',
+      realmKey: 'github.com',
+      resourceKind: 'repository',
+      resourceKey: '1',
+      hookId: github,
+      deliveryKey: 'd1',
+      sourceInstallationId: '2',
+      repoFullName: 'example-org/example-repo'
+    }
+    const cases = [
+      [headless(webhook), 'turn_no_person'],
+      [channelTurn(integrationId, { triggeredBy: `hook:${webhook}` }), 'turn_no_person'],
+      [{ ...headless(github), externalOrigin: repository }, 'turn_code_host'],
+      [channelTurn(integrationId, { triggeredBy: `hook:${github}`, externalOrigin: repository }), 'turn_code_host'],
+      // Gitea and Azure DevOps name no origin, so the hook's own kind tells them.
+      [headless(gitea), 'turn_code_host'],
+      [channelTurn(integrationId, { triggeredBy: `hook:${gitea}` }), 'turn_code_host']
+    ] as const
+    for (const [facts, reason] of cases) {
+      const sessionId = await report(stub, agentId, facts)
+      expect(await observed(ask, agentId, { items: [tuesday({ evidence: [witness(sessionId)] })] })).toMatchObject({
+        outcome: 'refused',
+        reason: 'no_witness'
+      })
+      const turn = { sessionId, starter: 'person', place: 'members', messageRef: ref() }
+      expect(await observed(ask, agentId, { turn, items: [tuesday()] })).toMatchObject({ outcome: 'refused', reason })
+    }
+    expect(await prisma.handbookObservation.count()).toBe(0)
+  })
+
+  it('counts a person\u2019s reply in a schedule\u2019s session, and takes its own run as a lead', async () => {
+    const { stub } = await ready(buildWsHarness(prisma), WRITES)
+    const ask = asker(stub)
+    const agentId = await seedAgent()
+    const run = channelTurn(await slackIntegration(agentId), { triggeredBy: `cron:${randomUUID()}` })
+    const sessionId = await report(stub, agentId, run)
+    expect(await observed(ask, agentId, { items: [tuesday({ evidence: [witness(sessionId)] })] })).toMatchObject({
+      outcome: 'pending',
+      counted: 1
+    })
+    const turn = { sessionId, starter: 'schedule-person', place: 'members' }
+    expect(await observed(ask, agentId, { turn, items: [tuesday({ text: WEDNESDAY })] })).toMatchObject({
+      outcome: 'pending',
+      counted: 0
+    })
+  })
+})
+
 describe('a rolling pair of replicas', () => {
   it('leaves a replica that predates the write side unaffected: it advertises no write feature and serves what the newer one promoted', async () => {
     const newer = buildWsHarness(prisma)

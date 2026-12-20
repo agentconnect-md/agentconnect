@@ -9,7 +9,9 @@ import {
   KNOWLEDGE_SUGGEST_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
+  EventSession,
   HandbookObserveReq,
+  SessionAdmitRequest,
   type HandbookObserveOk
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
@@ -597,6 +599,53 @@ describe('a Dream with the write switch on', () => {
       // Nothing of the pass is left in the Dream's staging.
       const staged = readdirSync(join(d.agents.get(AGENT).dir, 'memory-dreams', dreamt.dreamId))
       expect(staged.filter((name) => name.startsWith('handbook'))).toEqual([])
+    } finally {
+      release()
+      await daemon.stop()
+    }
+  })
+
+  it('reports the pass as a second session of the Dream, which the Control Plane can tell from the first', async () => {
+    const { daemon, d, post, release, idle, dream } = await boot(scaffold(BOTH))
+    const admitted: SessionAdmitRequest[] = []
+    const reported: EventSession[] = []
+    d.cpClient.admitsSessions = () => true
+    d.cpClient.admitSession = async (agentId: string, sessionId: string, purpose?: string) => {
+      admitted.push(SessionAdmitRequest.parse({ agentId, sessionId, purpose }))
+      return { kind: 'admitted', enforcing: true }
+    }
+    // Whatever is reported must be a frame the Control Plane would parse.
+    d.cpClient.emitEventSession = (event: unknown) => reported.push(EventSession.parse(event))
+    try {
+      await post()
+      release()
+      await idle()
+      const { dreamId } = await dream()
+      const passes = ['memory', 'handbook'].map((channel) =>
+        reported.filter((event) => event.platform === 'dream' && event.channel === channel)
+      )
+      const ids = passes.map((events) => [...new Set(events.map((event) => event.sessionId))])
+      // One row each, keyed by its own id: the Control Plane upserts on it, so neither overwrites the other.
+      expect(ids.map((of) => of.length)).toEqual([1, 1])
+      expect(ids[0]).not.toEqual(ids[1])
+      for (const events of passes) {
+        expect([events[0]!.phase, events.at(-1)!.phase]).toEqual(['start', 'end'])
+        for (const event of events) {
+          expect(event).toMatchObject({
+            agentId: AGENT,
+            thread: dreamId,
+            triggeredBy: 'manual',
+            taskParentSessionId: null
+          })
+          // Neither a child nor a conversation, so the Control Plane classifies it as the organization's own.
+          for (const field of ['parentSessionId', 'conversationKind', 'transportScope', 'externalOrigin'])
+            expect(event).not.toHaveProperty(field)
+        }
+      }
+      // Each is admitted as a Dream's maintenance under the id it reports, so neither counts toward a session limit.
+      expect(admitted.filter((request) => request.purpose === 'memory-dream')).toEqual(
+        ids.map(([sessionId]) => ({ agentId: AGENT, sessionId, purpose: 'memory-dream' }))
+      )
     } finally {
       release()
       await daemon.stop()

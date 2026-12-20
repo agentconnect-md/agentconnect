@@ -1,6 +1,6 @@
 # Assistant Mode
 
-**Status:** Implemented (Beta in the console); hundred-and-twelfth revision (2026-11-21). Core
+**Status:** Implemented (Beta in the console); hundred-and-thirteenth revision (2026-12-20). Core
 assistant mode, the work board and sibling task awareness (§5.18), Slack Work canvas (§5.19), and
 quiet-task look-backs (§5.20) are shipped; individual subsections below record what remains
 proposed or deferred. Early design reviews are recorded in §10. Prerequisites: #2812, #2813. Work
@@ -3142,11 +3142,18 @@ of the agent starts from, bodies read with `getMemoryEntry` when a session needs
 left out where the audience rule says so. Every other agent reaches them on demand through
 `findKnowledge`, subject to visibility; nothing is added to its standing context, which keeps the
 knowledge design's invariant 5 for every entry but these three and for every agent but these.
+The organization Handbook has since added one thing for every other agent: on a daemon whose
+Handbook switch is on, a session among the organization's members starts with one line each for
+About and Channels, in the Handbook's own block and never in the memory index
+([organization-handbook.md](organization-handbook.md) §5.1). People stays with assistant-mode
+agents.
 _Recommended_: the daemon synthesizes the three index lines from the record's titles and
 summaries when it builds the shared index, so a session sees them as it did when they were files
 there; the Memory page does not show them (Console, below).
 
 **Console, Knowledge page** (_decided_). Two groups on one page, Handbook and Library.
+The organization Handbook has since removed the Library and Suggestions: what was in the Library is
+the Documents group at the end of the Handbook ([organization-handbook.md](organization-handbook.md) §9.1).
 
 - **Handbook** first: a group heading; a status line saying when research finished and which
   agent ran it ("Researched 17 Oct by Atlas", "Research running since 14:05", or "Not researched
@@ -3239,7 +3246,11 @@ third needs the first.
    - Frames behind `knowledge-record-v1`: `knowledge/record/read` → `knowledge/record/ok`,
      `knowledge/record/write` → `knowledge/record/ok` or `knowledge/record/conflict`;
      `withOutsiders` on `knowledge/search` and `knowledge/list`. The Control Plane proves
-     placement and assistant mode on each.
+     placement and assistant mode on each. Since the organization Handbook's read side, a read
+     of `organization.md` or `channels.md` is also answered for an agent outside assistant mode
+     when its daemon advertised `handbook-v1`, under the entry's visibility and the agent's own
+     scope, creating no record and carrying no opt-out keys; `members.md` and every write still
+     need assistant mode ([organization-handbook.md](organization-handbook.md) §5.1).
    - The retirement of the Memory page's own-entry and directory routes and of
      `memory/member/clear`.
 2. **Daemon: write routing, the People audience rule, injection and `findKnowledge` filtering,
@@ -5786,3 +5797,11 @@ another.
 own summary and when it was written (§5.18 ⑥ "Each sibling's own status"). A task had only a
 sibling's title and whether it was running, and took the rest from what its coordinator told it,
 which can be older than the sibling's own account.
+
+**Hundred-and-thirteenth revision (2026-12-20)**: About and Channels reach agents outside
+assistant mode (§5.16 "Injection" and change 1 of its checklist;
+[organization-handbook.md](organization-handbook.md) §5.1). The record's read frame answered an
+assistant-mode agent only, so the Handbook's two lines for every agent were always refused.
+`knowledge/record/read` now answers any agent for `organization.md` and `channels.md` when its
+daemon advertised `handbook-v1`. People, every write of the record, and what an assistant-mode
+agent's own memory index carries are as they were.

@@ -447,6 +447,7 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     dutyLease,
     cron: repos.cron,
     hook: repos.hook,
+    platforms: PLATFORMS,
     externalMemoryConnection: repos.externalMemoryConnection,
     organizationKnowledge: repos.organizationKnowledge,
     organizationRecord: repos.organizationRecord,
