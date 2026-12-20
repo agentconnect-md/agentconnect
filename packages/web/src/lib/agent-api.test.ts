@@ -1,5 +1,6 @@
-import * as ts from 'typescript'
-import { describe, expect, it, vi } from 'vitest'
+import { ScriptTarget } from 'typescript/ast'
+import { API, JsxEmit, ModuleKind } from 'typescript/sync'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { agentChatUrl, QUICKSTART_TABS, quickstartExamples } from './agent-api'
 
 const CHAT = 'https://relay.example.test/ai-sdk/agents/agent-1/chat'
@@ -28,13 +29,18 @@ describe('agentChatUrl', () => {
 
 const files = Object.values(quickstartExamples('ai-sdk-ui', CHAT)).flat()
 
+const api = new API()
+afterAll(() => api.close())
+
 /** An example compiled as its file type would be; syntax errors surface as diagnostics. */
-const compile = (file: string, code: string) =>
-  ts.transpileModule(code, {
+const compile = (file: string, code: string) => {
+  const { outputText, diagnostics = [] } = api.transpileModule(code, {
     fileName: file,
     reportDiagnostics: true,
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX }
+    compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022, jsx: JsxEmit.ReactJSX }
   })
+  return { outputText, diagnostics }
+}
 
 describe('quickstartExamples', () => {
   it('offers every tab, each example compiling, and keeps the key out of the browser page', () => {
