@@ -1195,25 +1195,13 @@ describe('tenant isolation — MCP, skill-source and knowledge fences under the 
     await foreignRegistriesUnmodified()
   })
 
-  it('knowledge, managed-skill and suggestion reads and mutations treat a cross-org id like a missing row', async () => {
+  it('knowledge and managed-skill reads and mutations treat a cross-org id like a missing row', async () => {
     const repo = new PgOrganizationKnowledgeRepo(prisma)
 
     expect(await repo.getKnowledge(CALLER_ORG, foreignKnowledgeId)).toBeNull()
     expect(await repo.getKnowledge(CALLER_ORG, ownKnowledgeId)).not.toBeNull()
     expect(await repo.getManagedSkill(CALLER_ORG, foreignManagedSkillId)).toBeNull()
-    expect(await repo.getSuggestion(CALLER_ORG, randomUUID())).toBeNull()
 
-    // The revision CAS and the fence share one `where`, so a cross-org id misses
-    // exactly like a stale expectedRevision — null, and no revision row written.
-    expect(
-      await repo.updateKnowledge(
-        CALLER_ORG,
-        foreignKnowledgeId,
-        1,
-        { title: 'hijacked', content: 'hijacked content' },
-        { source: 'manual' }
-      )
-    ).toBeNull()
     await expect(repo.setKnowledgeArchived(CALLER_ORG, foreignKnowledgeId, true)).rejects.toThrow()
     await expect(repo.setManagedSkillArchived(CALLER_ORG, foreignManagedSkillId, true)).rejects.toThrow()
 

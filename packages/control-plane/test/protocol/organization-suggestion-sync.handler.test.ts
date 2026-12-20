@@ -173,11 +173,15 @@ describe('an older daemon against a Control Plane that closed the suggestion que
   it('rejects an update of a document and a skill candidate, and leaves the document as it was', async () => {
     const h = buildWsHarness(prisma)
     const agentId = await servedAgent(h, true)
-    const entry = await new PgOrganizationKnowledgeRepo(prisma).createKnowledge(
-      OrgId(DEFAULT_ORG_ID),
-      { title: 'Runbook', content: 'Step one.' },
-      { source: 'manual' }
-    )
+    const entry = await prisma.organizationKnowledge.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        title: 'Runbook',
+        revisions: {
+          create: { revision: 1, content: 'Step one.', digest: `sha256:${'b'.repeat(64)}`, source: 'manual' }
+        }
+      }
+    })
     const stub = await readyMember(h, OLDER_DAEMON)
     const revision: Item = {
       ...suggestion(agentId),

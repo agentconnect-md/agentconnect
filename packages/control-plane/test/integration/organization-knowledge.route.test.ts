@@ -56,192 +56,147 @@ class KnowledgeControl {
   }
 }
 
-describe('organization knowledge REST lifecycle', () => {
-  it('publishes immutable revisions, searches current content, archives, and lets every member read', async () => {
-    const owner = app()
-    const oversizedUtf8 = await owner.app.inject({
-      method: 'POST',
-      url: `${ORG}/knowledge`,
-      // 70k emoji are under Zod's character-count ceiling but over the product's
-      // 256 KiB UTF-8 byte limit.
-      payload: { title: 'Too large', content: '😀'.repeat(70_000), tags: [] }
-    })
-    expect(oversizedUtf8.statusCode).toBe(400)
-
-    const created = await owner.app.inject({
-      method: 'POST',
-      url: `${ORG}/knowledge`,
-      payload: {
-        title: 'Incident response',
-        content: '# Incident response\nPage the primary on-call.',
-        summary: 'How to page the primary on-call',
-        tags: ['operations', 'on-call']
-      }
-    })
-    expect(created.statusCode).toBe(201)
-    const first = created.json() as {
-      id: string
-      currentRevision: number
-      digest: string
-      canManage: boolean
-      createdByUserId: string | null
-      reviewedByUserId: string | null
-    }
-    expect(first).toMatchObject({ currentRevision: 1, canManage: true, reviewedByUserId: null })
-    expect(first.createdByUserId).toBeTruthy()
-    expect(first.digest).toBe(digest('# Incident response\nPage the primary on-call.'))
-
-    const updated = await owner.app.inject({
-      method: 'PATCH',
-      url: `${ORG}/knowledge/${first.id}`,
-      payload: {
-        expectedRevision: 1,
-        title: 'Incident response',
-        content: '# Incident response\nPage the primary, then the incident commander.',
-        summary: 'Escalation order',
-        tags: ['operations']
-      }
-    })
-    expect(updated.statusCode).toBe(200)
-    expect(updated.json()).toMatchObject({ id: first.id, currentRevision: 2, source: 'manual' })
-
-    const stale = await owner.app.inject({
-      method: 'PATCH',
-      url: `${ORG}/knowledge/${first.id}`,
-      payload: {
-        expectedRevision: 1,
-        title: 'Stale edit',
-        content: 'must not publish',
-        tags: []
-      }
-    })
-    expect(stale.statusCode).toBe(409)
-
-    const revisions = await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge/${first.id}/revisions` })
-    expect(revisions.statusCode).toBe(200)
-    expect((revisions.json() as Array<{ revision: number; content: string }>).map((row) => row.revision)).toEqual([
-      2, 1
-    ])
-
-    const repo = owner.deps.repos.organizationKnowledge!
-    expect(
-      (await repo.searchKnowledge(DEF_ORG, { query: 'incident commander', limit: 5 })).map((row) => row.id)
-    ).toEqual([first.id])
-    expect(
-      (await repo.searchKnowledge(DEF_ORG, { query: 'incident', tags: ['operations'], limit: 5 })).map((row) => row.id)
-    ).toEqual([first.id])
-    expect(
-      await repo.searchKnowledge(DEF_ORG, { query: 'incident', tags: ['operations', 'missing'], limit: 5 })
-    ).toEqual([])
-
-    const viewerId = await makeUser('knowledge-viewer', 'viewer')
-    const viewer = app({ userId: viewerId })
-    const readable = await viewer.app.inject({ method: 'GET', url: `${ORG}/knowledge/${first.id}` })
-    expect(readable.statusCode).toBe(200)
-    expect(readable.json()).toMatchObject({ id: first.id, currentRevision: 2, canManage: false })
-    expect(
-      (
-        await viewer.app.inject({
-          method: 'POST',
-          url: `${ORG}/knowledge`,
-          payload: { title: 'Forbidden', content: 'viewer write', tags: [] }
-        })
-      ).statusCode
-    ).toBe(403)
-
-    expect(
-      (
-        await owner.app.inject({
-          method: 'POST',
-          url: `${ORG}/knowledge/${first.id}/archive`,
-          payload: { archived: true }
-        })
-      ).statusCode
-    ).toBe(200)
-    expect((await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge` })).json()).toEqual([])
-    expect((await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge?includeArchived=false` })).json()).toEqual(
-      []
-    )
-    expect(await repo.searchKnowledge(DEF_ORG, { query: 'incident commander', limit: 5 })).toEqual([])
-    expect(
-      (await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge?includeArchived=true` })).json()
-    ).toHaveLength(1)
-    const restored = await owner.app.inject({
-      method: 'POST',
-      url: `${ORG}/knowledge/${first.id}/archive`,
-      payload: { archived: false }
-    })
-    expect(restored.statusCode).toBe(200)
-    expect(restored.json()).toMatchObject({ currentRevision: 2, archivedAt: null })
-    expect(
-      (await repo.searchKnowledge(DEF_ORG, { query: 'incident commander', limit: 5 })).map((row) => row.id)
-    ).toEqual([first.id])
-  })
-})
-
-/** A row an earlier release left in the queue. */
-async function seedSuggestion(state: 'pending' | 'rejected' = 'pending'): Promise<string> {
-  const sourceAgentId = randomUUID()
-  await seedAgent(prisma, sourceAgentId, { name: `writer-${sourceAgentId.slice(0, 8)}` })
-  const row = await prisma.organizationSuggestion.create({
+/** A document published before documents became read-only, with two revisions. */
+async function seedDocument(archived = false): Promise<string> {
+  const texts = [
+    '# Incident response\nPage the primary on-call.',
+    '# Incident response\nPage the primary, then the incident commander.'
+  ]
+  const row = await prisma.organizationKnowledge.create({
     data: {
       orgId: DEFAULT_ORG_ID,
-      sourceAgentId,
-      sourceDaemonId: DAEMON,
-      dreamId: 'dream-1',
-      candidateId: randomUUID(),
-      kind: 'knowledge',
-      operation: 'create',
-      title: 'Escalation path',
-      digest: digest('body'),
-      contentBytes: 4,
-      sessionIds: ['session-1'],
-      createdAt: new Date('2026-12-01T00:00:00.000Z'),
-      ...(state === 'rejected' ? { state, reviewedAt: new Date('2026-12-02T00:00:00.000Z') } : {})
+      title: 'Incident response',
+      currentRevision: 2,
+      ...(archived ? { archivedAt: new Date('2026-12-01T00:00:00.000Z') } : {}),
+      revisions: {
+        create: texts.map((content, index) => ({
+          revision: index + 1,
+          content,
+          tags: ['operations'],
+          digest: digest(content),
+          source: 'manual' as const
+        }))
+      }
     }
   })
   return row.id
 }
 
-describe('the closed suggestion queue (organization-handbook.md §8)', () => {
-  it('lists what is left, offers none for reading, and publishes nothing on an acceptance', async () => {
-    const owner = app({ connected: true })
-    const id = await seedSuggestion()
+const stored = (id: string) =>
+  prisma.organizationKnowledge.findUniqueOrThrow({
+    where: { id },
+    include: { revisions: { orderBy: { revision: 'asc' } } }
+  })
 
-    const listed = await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge-suggestions?state=pending` })
-    expect(listed.statusCode).toBe(200)
-    expect(listed.json()).toMatchObject([{ id, state: 'pending', contentAvailable: false }])
-    const read = await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge-suggestions/${id}/content` })
-    expect(read.statusCode).toBe(409)
-    const accepted = await owner.app.inject({
-      method: 'POST',
-      url: `${ORG}/knowledge-suggestions/${id}/review`,
-      payload: { decision: 'accept', snapshotToken: digest('token') }
-    })
-    expect(accepted.statusCode).toBe(409)
-    expect(accepted.json()).toMatchObject({ message: expect.stringContaining('no longer takes suggestions') })
+describe('documents are read-only (organization-handbook.md §10)', () => {
+  const body = { title: 'Runbook', content: 'Step one.', tags: [] }
+
+  it('creates none, for an owner or a member, whatever the body holds', async () => {
+    const owner = app()
+    const member = app({ userId: await makeUser('document-writer', 'collaborator') })
+    for (const from of [owner, member])
+      for (const payload of [body, {}, { ...body, visibility: 'selected', readers: [] }]) {
+        const refused = await from.app.inject({ method: 'POST', url: `${ORG}/knowledge`, payload })
+        expect(refused.statusCode).toBe(409)
+        expect(refused.json()).toMatchObject({ message: expect.stringContaining('documents are read-only') })
+      }
     expect(await prisma.organizationKnowledge.count()).toBe(0)
   })
 
-  it('still lets an owner, and nobody else, reject a pending one', async () => {
+  it.each([false, true])('edits none, nor brings back an earlier version (archived: %s)', async (archived) => {
     const owner = app()
-    const id = await seedSuggestion()
-    const reject = (from: HttpApp) =>
-      from.app.inject({
-        method: 'POST',
-        url: `${ORG}/knowledge-suggestions/${id}/review`,
-        payload: { decision: 'reject', reason: 'not useful' }
-      })
-    expect((await reject(app({ userId: await makeUser('suggestion-viewer', 'viewer') }))).statusCode).toBe(403)
-    const rejected = await reject(owner)
-    expect(rejected.statusCode).toBe(200)
-    expect(rejected.json()).toMatchObject({ id, state: 'rejected', reviewReason: 'not useful' })
-    expect((await reject(owner)).statusCode).toBe(409)
+    const id = await seedDocument(archived)
+    const before = await stored(id)
+    const edits = [
+      { ...body, expectedRevision: 2 },
+      { ...body, expectedRevision: 1 },
+      { title: before.title, content: before.revisions[0]!.content, expectedRevision: 2 },
+      { ...body, expectedRevision: 2, description: 'a line for the map' }
+    ]
+    for (const payload of edits) {
+      const refused = await owner.app.inject({ method: 'PATCH', url: `${ORG}/knowledge/${id}`, payload })
+      expect(refused.statusCode).toBe(409)
+      expect(refused.json()).toMatchObject({ message: expect.stringContaining('documents are read-only') })
+    }
+    expect(await stored(id)).toEqual(before)
   })
 
-  it('answers 404 for an unknown suggestion', async () => {
-    const url = `${ORG}/knowledge-suggestions/${randomUUID()}/content`
-    expect((await app().app.inject({ method: 'GET', url })).statusCode).toBe(404)
+  it('keeps an edit an owner’s to attempt, and an unknown entry unknown', async () => {
+    const id = await seedDocument()
+    const payload = { ...body, expectedRevision: 2 }
+    const viewer = app({ userId: await makeUser('document-viewer', 'viewer') })
+    const attempt = (from: HttpApp, target: string) =>
+      from.app.inject({ method: 'PATCH', url: `${ORG}/knowledge/${target}`, payload })
+    expect((await attempt(viewer, id)).statusCode).toBe(403)
+    expect((await attempt(app(), randomUUID())).statusCode).toBe(404)
+  })
+
+  it('still lists, reads and searches them, with their history, and archives and restores them', async () => {
+    const owner = app()
+    const id = await seedDocument()
+    const viewer = app({ userId: await makeUser('knowledge-viewer', 'viewer') })
+    const readable = await viewer.app.inject({ method: 'GET', url: `${ORG}/knowledge/${id}` })
+    expect(readable.statusCode).toBe(200)
+    expect(readable.json()).toMatchObject({ id, currentRevision: 2, canManage: false })
+    const revisions = await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge/${id}/revisions` })
+    expect((revisions.json() as Array<{ revision: number }>).map((row) => row.revision)).toEqual([2, 1])
+
+    const repo = owner.deps.repos.organizationKnowledge!
+    const found = async (query: string, tags?: string[]) =>
+      (await repo.searchKnowledge(DEF_ORG, { query, limit: 5, ...(tags ? { tags } : {}) })).map((row) => row.id)
+    expect(await found('incident commander')).toEqual([id])
+    expect(await found('incident', ['operations'])).toEqual([id])
+    expect(await found('incident', ['operations', 'missing'])).toEqual([])
+
+    const archive = (archived: boolean) =>
+      owner.app.inject({ method: 'POST', url: `${ORG}/knowledge/${id}/archive`, payload: { archived } })
+    const listed = async (query = '') =>
+      ((await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge${query}` })).json() as { id: string }[]).map(
+        (row) => row.id
+      )
+    expect((await archive(true)).statusCode).toBe(200)
+    expect(await listed()).toEqual([])
+    expect(await listed('?includeArchived=false')).toEqual([])
+    expect(await listed('?includeArchived=true')).toEqual([id])
+    expect(await found('incident commander')).toEqual([])
+    const restored = await archive(false)
+    expect(restored.statusCode).toBe(200)
+    expect(restored.json()).toMatchObject({ currentRevision: 2, archivedAt: null })
+    expect(await found('incident commander')).toEqual([id])
+  })
+})
+
+describe('the suggestion routes (organization-handbook.md §10)', () => {
+  it('are gone, and leave the rows behind them alone', async () => {
+    const owner = app({ connected: true })
+    const sourceAgentId = randomUUID()
+    await seedAgent(prisma, sourceAgentId, { name: 'writer' })
+    const { id } = await prisma.organizationSuggestion.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        sourceAgentId,
+        sourceDaemonId: DAEMON,
+        dreamId: 'dream-1',
+        candidateId: randomUUID(),
+        kind: 'knowledge',
+        operation: 'create',
+        title: 'Escalation path',
+        digest: digest('body'),
+        contentBytes: 4,
+        sessionIds: ['session-1'],
+        state: 'rejected',
+        reviewedAt: new Date('2026-12-02T00:00:00.000Z'),
+        createdAt: new Date('2026-12-01T00:00:00.000Z')
+      }
+    })
+    const base = `${ORG}/knowledge-suggestions`
+    expect((await owner.app.inject({ method: 'GET', url: base })).statusCode).toBe(404)
+    expect((await owner.app.inject({ method: 'GET', url: `${base}/${id}/content` })).statusCode).toBe(404)
+    expect(
+      (await owner.app.inject({ method: 'POST', url: `${base}/${id}/review`, payload: { decision: 'reject' } }))
+        .statusCode
+    ).toBe(404)
+    expect(await prisma.organizationSuggestion.count()).toBe(1)
   })
 })
 

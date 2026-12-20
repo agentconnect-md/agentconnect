@@ -842,8 +842,6 @@ export const CreateAgentBody = z.object({
   chatActions: ChatActions.optional(), // what people can do in chat; absent ⇒ 'approve'
   pause: z.boolean().optional(), // operational message-processing toggle (#288)
   introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
-  // Its knowledge suggestions are published without review (organization-knowledge.md §16.2); true is an owner's only.
-  autoPublishKnowledge: z.boolean().optional(),
   newConversationMode: NewConversationMode.optional(), // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse: AgentComputerSetting.optional(), // the managed computer mode (computer-use.md §4.1); access is set on each Computer
   // The strategy sessions run in (session-executors.md §5), checked against the placement's table; absent ⇒ host where it runs, else the first available sandbox.
@@ -910,8 +908,6 @@ export const UpdateAgentBody = z
     chatActions: ChatActions.optional(),
     pause: z.boolean().nullable().optional(), // operational toggle (#288); null clears
     introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
-    // Off→on is an owner's only (403 otherwise); anyone who may edit the agent may save it on or turn it off (§16.2).
-    autoPublishKnowledge: z.boolean().optional(),
     // `selected` narrows what it reads to knowledgeEntryIds (§17); ids that name no entry of the organization are dropped.
     knowledgeScope: AgentKnowledgeScopeEnum.optional(),
     knowledgeEntryIds: z.array(z.string().uuid()).max(AGENT_KNOWLEDGE_ENTRIES_MAX).optional(),
@@ -1095,7 +1091,6 @@ export const AgentDto = z.object({
   outboundPolicy: AgentCallPolicyEnum, // which peer agents this agent may discover/call
   allowedTargetAgentIds: z.array(z.string()), // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: z.boolean(), // #536: self-introduce to peers on a genuine channel join
-  autoPublishKnowledge: z.boolean(), // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
   knowledgeScope: AgentKnowledgeScopeEnum, // 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it (§17)
   knowledgeEntryIds: z.array(z.string()), // entry ids chosen for it; kept but not read under 'all'
   /** What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention). Existing conversations and DMs keep theirs. */
@@ -1982,11 +1977,6 @@ export const UpdateKnowledgeVisibilityBody = z
   })
   .strict()
 
-export const CreateOrganizationKnowledgeBody = OrganizationKnowledgeBodyBase.extend({
-  visibility: OrganizationKnowledgeVisibilityDto.optional(),
-  readers: z.array(z.string().uuid()).max(500).optional()
-}).strict()
-
 export const UpdateOrganizationKnowledgeBody = OrganizationKnowledgeBodyBase.extend({
   expectedRevision: z.number().int().positive(),
   description: HandbookTopicDescription.nullable()
@@ -2071,84 +2061,6 @@ export const ManagedSkillRevisionDto = z.object({
   createdAt: z.string()
 })
 export const ManagedSkillRevisionListDto = z.array(ManagedSkillRevisionDto)
-
-export const OrganizationSuggestionDto = z.object({
-  id: z.string().uuid(),
-  sourceAgentId: z.string().uuid(),
-  sourceAgentName: z.string().nullable(),
-  sourceDaemonId: z.string().nullable(),
-  dreamId: z.string(),
-  candidateId: z.string().uuid(),
-  // `agent`: written by the agent in a turn, `dreamId` and `sessionIds` naming that session (organization-knowledge.md §16.1).
-  source: z.enum(['dream', 'agent']),
-  autoPublish: z
-    .boolean()
-    .describe(
-      'Published without review: its agent’s switch was on when it was indexed, and no owner accepted it themselves.'
-    ),
-  kind: z.enum(['knowledge', 'skill']),
-  operation: z.enum(['create', 'update']),
-  targetArtifactId: z.string().nullable(),
-  targetRevision: z.number().int().nullable(),
-  title: z.string(),
-  summary: z.string().nullable(),
-  tags: z.array(z.string()),
-  digest: z.string(),
-  contentBytes: z.number().int().nonnegative(),
-  sessionIds: z.array(z.string()),
-  state: z.enum(['pending', 'accepted', 'rejected']),
-  contentAvailable: z.boolean(),
-  reviewedAt: z.string().nullable(),
-  reviewReason: z.string().nullable(),
-  acceptedArtifactId: z.string().nullable(),
-  acceptedArtifactRevision: z.number().int().nullable(),
-  createdAt: z.string(),
-  updatedAt: z.string()
-})
-export const OrganizationSuggestionListDto = z.array(OrganizationSuggestionDto)
-
-export const OrganizationSuggestionListQuery = z.object({
-  kind: z.enum(['knowledge', 'skill']).optional(),
-  state: z.enum(['pending', 'accepted', 'rejected']).optional(),
-  query: z.string().trim().max(128).optional()
-})
-
-export const SkillBundleFileDto = z.object({
-  path: z.string(),
-  encoding: z.enum(['utf8', 'base64']),
-  content: z.string()
-})
-export const OrganizationSuggestionContentDto = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('knowledge'),
-    digest: z.string(),
-    snapshotToken: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    content: z.string(),
-    summary: z.string().nullable(),
-    tags: z.array(z.string())
-  }),
-  z.object({
-    kind: z.literal('skill'),
-    digest: z.string(),
-    snapshotToken: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    files: z.array(SkillBundleFileDto)
-  })
-])
-
-export const ReviewOrganizationSuggestionBody = z.discriminatedUnion('decision', [
-  z
-    .object({
-      decision: z.literal('accept'),
-      snapshotToken: z.string().regex(/^sha256:[0-9a-f]{64}$/)
-    })
-    .strict(),
-  z
-    .object({
-      decision: z.literal('reject'),
-      reason: z.string().trim().max(1024).optional()
-    })
-    .strict()
-])
 
 // ── open-connector connectors (docs: connectors integration) ─────────────────
 /** Whether the open-connector integration is configured on this CP (drives the

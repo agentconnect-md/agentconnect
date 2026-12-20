@@ -794,17 +794,6 @@ describe("a person's edit of a topic page (§6.5, §7)", () => {
     expect((await patch(owner, page.id, { title: 'Releases', content: good, expectedRevision: 1 })).statusCode).toBe(
       409
     )
-    // An ordinary entry takes no description.
-    const entry = await owner.app.inject({
-      method: 'POST',
-      url: `${ORG}/knowledge`,
-      payload: { title: 'Runbook', content: 'Steps.' }
-    })
-    const id = (entry.json() as { id: string }).id
-    expect(
-      (await patch(owner, id, { title: 'Runbook', content: 'Steps.', description: 'x', expectedRevision: 1 }))
-        .statusCode
-    ).toBe(400)
   })
 
   it('waits for a promotion on the same topic and is then refused as stale, the promoted line kept', async () => {
