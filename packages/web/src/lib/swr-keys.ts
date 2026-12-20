@@ -79,6 +79,10 @@ export const consoleKeys = {
   handbookTopics: (orgId: string | null | undefined) => consoleKey(orgId, 'handbook-topics'),
   handbookTopic: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'handbook-topic', id),
   handbookMap: (orgId: string | null | undefined, agentId: string) => consoleKey(orgId, 'handbook-map', agentId),
+  /** One page of Recent changes; an empty topic is the whole organization, an empty cursor the first page. */
+  handbookChanges: (orgId: string | null | undefined, topicId: string, cursor: string) =>
+    consoleKey(orgId, 'handbook-changes', topicId, cursor),
+  handbookLearning: (orgId: string | null | undefined) => consoleKey(orgId, 'handbook-learning'),
   /** One capability request, as its page shows it. */
   capabilityRequest: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'capability-request', id),
   /** An agent's open capability requests. */

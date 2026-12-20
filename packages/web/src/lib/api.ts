@@ -9605,7 +9605,15 @@ export function createOrganizationKnowledge(input: {
 
 export function updateOrganizationKnowledge(
   id: string,
-  input: { title: string; content: string; summary?: string; tags?: string[]; expectedRevision: number }
+  input: {
+    title: string
+    content: string
+    summary?: string
+    tags?: string[]
+    expectedRevision: number
+    /** A topic page only: the line the topic map shows; null clears it. */
+    description?: string | null
+  }
 ): Promise<OrganizationKnowledgeDto> {
   return apiPatch<OrganizationKnowledgeDto>(`${orgBase()}/knowledge/${encodeURIComponent(id)}`, input)
 }
@@ -9640,6 +9648,22 @@ export interface HandbookTopicDto {
   staleCount: number
   /** Every agent's reads of the page in the last 30 days. */
   reads: number
+  /** When an owner archived the topic; null while it is in use. */
+  archivedAt: string | null
+  /** Whether an owner keeps the topic above the cut-off of every reader's map. */
+  pinned: boolean
+  pinnedAt: string | null
+  /** Observations waiting to join the page: a count only, a waiting sentence is shown nowhere. */
+  waiting: number
+  /** What on the topic waits for a person; the automation resolves none of it. */
+  needsPerson: {
+    /** Disputed lines a person's edit or restore protects, which no evidence retires. */
+    disputedProtected: number
+    /** Waiting observations that say what a fact a person retired said. */
+    waitingOnRetired: number
+    /** The page is at its size limit, so observations for it are held. */
+    full: boolean
+  }
 }
 
 /** One fact line of a topic page; `source` and `date` are as written on the line. */
@@ -9657,11 +9681,75 @@ export interface HandbookFactDto {
   lastConfirmedAt: string | null
 }
 
+/** A fact that left its topic page and can be restored. */
+export interface HandbookRetiredFactDto {
+  id: string
+  section: string
+  text: string
+  source: string
+  date: string
+  retiredAt: string | null
+  /** A person, whose retirement the automation never reverses, or evidence against the line. */
+  retiredBy: { kind: 'person'; userId: string } | { kind: 'evidence' } | null
+}
+
 export interface HandbookTopicPageDto extends Omit<HandbookTopicDto, 'reads'> {
   content: string
   source: KnowledgeSource
   createdAt: string
   facts: HandbookFactDto[]
+  /** Most recently retired first. */
+  retiredFacts: HandbookRetiredFactDto[]
+}
+
+export type HandbookChangeKind =
+  | 'topic_created'
+  | 'topic_edited'
+  | 'topic_archived'
+  | 'topic_unarchived'
+  | 'fact_added'
+  | 'fact_changed'
+  | 'fact_disputed'
+  | 'fact_retired'
+  | 'fact_restored'
+
+/** One change to a topic page as Recent changes lists it. */
+export interface HandbookChangeDto {
+  id: string
+  at: string
+  kind: HandbookChangeKind
+  topic: { id: string; slug: string; title: string; archived: boolean }
+  /** The line as the change left it; null for a change to the page alone. */
+  fact: { id: string | null; text: string; source: string; date: string; status: HandbookFactStatus | null } | null
+  revision: number | null
+  publication: 'manual' | 'reviewed' | 'automatic' | 'unknown'
+  actor:
+    | { kind: 'person'; userId: string }
+    | {
+        kind: 'automatic'
+        /** Null when there is none or the caller cannot see it. */
+        agentId: string | null
+        evidence: { stated: number; witnesses: number; privateShares: number }
+      }
+  /** The change this one reversed. */
+  undoes: string | null
+  undone: { at: string; byUserId: string | null } | null
+  /** An automatic change that is still the last one to its line. */
+  undoable: boolean
+}
+
+export interface HandbookChangeListDto {
+  items: HandbookChangeDto[]
+  /** Pass it back to read the older changes. */
+  cursor: string | null
+  more: boolean
+}
+
+/** The organization's Handbook learning switch. */
+export interface HandbookLearningDto {
+  enabled: boolean
+  changedAt: string | null
+  changedByUserId: string | null
 }
 
 /** One agent's topic map: the literal text it receives and every topic it may read, in its order. */
@@ -9677,8 +9765,9 @@ export interface HandbookMapDto {
   topics: (HandbookTopicDto & { readerReads: number; inMap: boolean })[]
 }
 
+/** The topic pages, most read first; archived ones are listed with the rest and told apart by `archivedAt`. */
 export function listHandbookTopics(): Promise<HandbookTopicDto[]> {
-  return apiGet<HandbookTopicDto[]>(`${orgBase()}/handbook/topics`)
+  return apiGet<HandbookTopicDto[]>(`${orgBase()}/handbook/topics?includeArchived=true`)
 }
 
 export function getHandbookTopic(id: string): Promise<HandbookTopicPageDto> {
@@ -9688,6 +9777,49 @@ export function getHandbookTopic(id: string): Promise<HandbookTopicPageDto> {
 /** The map as `agentId` gets it in a conversation among the organization's members. */
 export function renderHandbookMap(agentId: string): Promise<HandbookMapDto> {
   return apiGet<HandbookMapDto>(`${orgBase()}/handbook/map?agentId=${encodeURIComponent(agentId)}&audience=members`)
+}
+
+/** What the Handbook did, newest first; `topicId` narrows it to one topic and `cursor` reads the older changes. */
+export function listHandbookChanges(input: {
+  topicId?: string
+  cursor?: string
+  limit?: number
+}): Promise<HandbookChangeListDto> {
+  const query = new URLSearchParams()
+  if (input.topicId) query.set('topicId', input.topicId)
+  if (input.cursor) query.set('cursor', input.cursor)
+  if (input.limit) query.set('limit', String(input.limit))
+  const suffix = query.size ? `?${query}` : ''
+  return apiGet<HandbookChangeListDto>(`${orgBase()}/handbook/changes${suffix}`)
+}
+
+/** Owners only: reverses one automatic change; 409 once it is no longer the last change to its line. */
+export function undoHandbookChange(id: string): Promise<HandbookChangeDto> {
+  return apiPost<HandbookChangeDto>(`${orgBase()}/handbook/changes/${encodeURIComponent(id)}/undo`, {})
+}
+
+/** Owners only: takes one fact off its topic page; it stays restorable. */
+export function retireHandbookFact(id: string): Promise<HandbookTopicPageDto> {
+  return apiPost<HandbookTopicPageDto>(`${orgBase()}/handbook/facts/${encodeURIComponent(id)}/retire`, {})
+}
+
+/** Owners only: puts a retired fact back on its topic page. */
+export function restoreHandbookFact(id: string): Promise<HandbookTopicPageDto> {
+  return apiPost<HandbookTopicPageDto>(`${orgBase()}/handbook/facts/${encodeURIComponent(id)}/restore`, {})
+}
+
+/** Owners only: pins a topic above every reader's cut-off; 409 when the pinned lines would not fit the map. */
+export function pinHandbookTopic(id: string, pinned: boolean): Promise<HandbookTopicPageDto> {
+  return apiPut<HandbookTopicPageDto>(`${orgBase()}/handbook/topics/${encodeURIComponent(id)}/pin`, { pinned })
+}
+
+export function getHandbookLearning(): Promise<HandbookLearningDto> {
+  return apiGet<HandbookLearningDto>(`${orgBase()}/handbook/learning`)
+}
+
+/** Owners only. */
+export function setHandbookLearning(enabled: boolean): Promise<HandbookLearningDto> {
+  return apiPut<HandbookLearningDto>(`${orgBase()}/handbook/learning`, { enabled })
 }
 
 /** Which agents read an entry; owners only, and About and Channels refuse it. */
