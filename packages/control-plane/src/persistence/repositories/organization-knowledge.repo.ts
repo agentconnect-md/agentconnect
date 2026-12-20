@@ -41,7 +41,7 @@ export const RECORD_KINDS = ['organization', 'channels', 'people'] as const sati
 type KnowledgeWithRevision = OrganizationKnowledge & { revisions: OrganizationKnowledgeRevision[] }
 type SkillWithRevision = ManagedSkill & { revisions: ManagedSkillRevision[] }
 
-/** The agents' read filter: entries visible to `agentId` within its own scope; People and topic pages left out with outsiders (§15.1, §15.3, §17, organization-handbook.md §5.1). */
+/** The agents' read filter: entries visible to `agentId` within its own scope; People left out with outsiders (§15.1, §15.3, §17), topic pages always, since only the `handbook/*` frames state an audience (organization-handbook.md §5.1). */
 function readerWhere(reader: KnowledgeReader | undefined) {
   if (!reader) return {}
   return {
@@ -49,7 +49,7 @@ function readerWhere(reader: KnowledgeReader | undefined) {
       { visibility: 'selected' as const, readers: { has: reader.agentId } },
       { visibility: 'all' as const, ...(reader.entryIds ? { id: { in: [...reader.entryIds] } } : {}) }
     ],
-    ...(reader.withOutsiders ? { kind: { notIn: ['people' as const, 'topic' as const] } } : {})
+    kind: { notIn: reader.withOutsiders ? ['people' as const, 'topic' as const] : ['topic' as const] }
   }
 }
 
@@ -382,7 +382,8 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
           OR (k."visibility" = 'selected' AND k."readers" @> ARRAY[${reader?.agentId ?? ''}]::text[])
           OR (k."visibility" = 'all' AND (${reader?.entryIds === undefined} OR k."id"::text = ANY(${[...(reader?.entryIds ?? [])]}::text[])))
         )
-        AND NOT (${reader?.withOutsiders === true} AND k."kind" IN ('people', 'topic'))
+        AND NOT (${reader !== undefined} AND k."kind" = 'topic')
+        AND NOT (${reader?.withOutsiders === true} AND k."kind" = 'people')
         AND (
           k."title" ILIKE ${like}
           OR r."content" ILIKE ${like}
