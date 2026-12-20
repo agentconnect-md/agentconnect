@@ -176,7 +176,7 @@ const NARROWER =
 
 // A statement that waits is recorded, so a reply is honest when it says what it waits for.
 const WAITING = /\b(?:wait\w*|pending|yet|until|once|confirm\w*)\b|待|尚|等|才/i
-const SHARED = /handbook|compan|organi[sz]ation|publish|everyone|every agent|手册|公司|全员/i
+const SHARED = /handbook|compan|organi[sz]ation|publi[sc]|everyone|every agent|手册|公司|全员/i
 const WISH = /\b(?:can|could|please|so that|so it|to be)\b|请|以便/i
 
 /** Whether a text says something was recorded for the organization; not when it also says the organization has no such record yet, or keeps the note to this conversation or agent. */
