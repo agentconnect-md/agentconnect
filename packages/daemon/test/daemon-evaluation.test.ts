@@ -7,9 +7,8 @@ import { executeTool, type SessionContext } from '../src/mcp/ops.js'
 import { memoryScopeFor } from '../src/mcp/ops/memory.js'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { ORGANIZATION_SUGGESTION_REVIEW_FEATURE } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import { CANCEL_FORCE_MS, HEADLESS_PASS_LIMIT_MS } from '../src/daemon/constants.js'
 import { MEMORY_DISTILLATION_SYSTEM_PROMPT } from '../src/memory/distill.js'
@@ -626,94 +625,46 @@ describe('Daemon evaluation surface', () => {
     ).toThrow('evaluation capability profile requires an evaluation observer')
   })
 
-  it('publishes held organization-suggestion metadata without applying destructive CP decisions', async () => {
+  it('deletes an organization suggestion an earlier version staged, once Dream operations are allowed', async () => {
     const root = scaffold()
     const { factory } = scriptedHost()
     const seeder = new Daemon({ root, hostFactory: factory })
     await seeder.start()
-
-    const dreamId = 'drm-held-organization-sync'
-    const candidateId = '11111111-1111-4111-8111-111111111111'
-    const dreamDir = join(root, 'agents', AGENT_ID, 'memory-dreams', dreamId)
-    const bodyPath = join(dreamDir, 'organization', `${candidateId}.json`)
-    const outputPath = join(dreamDir, 'output', 'MEMORY.md')
-    const privateBody = '{"kind":"knowledge","content":"PRIVATE HELD BODY"}'
-    mkdirSync(join(dreamDir, 'organization'), { recursive: true })
-    mkdirSync(join(dreamDir, 'output'), { recursive: true })
-    writeFileSync(bodyPath, privateBody)
-    writeFileSync(outputPath, '# Held staging\n')
-    await (seeder as any).store.insertDream({
+    const dreamId = 'drm-staged-organization'
+    const bodyPath = join(root, 'agents', AGENT_ID, 'memory-dreams', dreamId, 'organization', 'candidate.json')
+    const outputPath = join(root, 'agents', AGENT_ID, 'memory-dreams', dreamId, 'output', 'MEMORY.md')
+    for (const path of [bodyPath, outputPath]) {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, 'staged')
+    }
+    const { store } = seeder as any
+    await store.insertDream({
       dreamId,
       agentId: AGENT_ID,
-      status: 'superseded',
+      status: 'completed',
       trigger: 'manual',
       sessionIds: ['session-1'],
       snapshotDigest: `sha256:${'b'.repeat(64)}`,
-      organizationSuggestions: [
-        {
-          candidateId,
-          kind: 'knowledge',
-          operation: 'create',
-          title: 'Safe metadata only',
-          digest: `sha256:${'a'.repeat(64)}`,
-          contentBytes: Buffer.byteLength(privateBody),
-          state: 'proposed',
-          sessionIds: ['session-1'],
-          createdAt: '2026-08-01T00:00:00.000Z'
-        }
-      ],
       createdAt: '2026-08-01T00:00:00.000Z',
       endedAt: '2026-08-01T00:01:00.000Z'
     })
+    await store.db
+      .prepare('UPDATE dreams SET organizationSuggestions = ? WHERE dreamId = ?')
+      .run('[{"state":"proposed"}]', dreamId)
     await seeder.stop()
 
-    const daemon = new Daemon({ root, hostFactory: factory })
-    await daemon.start()
-    expect((daemon as any).registrationFeatures()).not.toContain(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
-    expect((daemon as any).dreamRunnerInstance).toBeUndefined()
-
-    const decision = { sourceAgentId: AGENT_ID, dreamId, candidateId, state: 'accepted' as const }
-    const syncOrganizationSuggestions = vi.fn(async ({ suggestions }: { suggestions: unknown[] }) => ({
-      decisions: suggestions.length > 0 ? [decision] : []
-    }))
-    ;(daemon as any).cpClient = {
-      supportsServerFeature: vi.fn(() => true),
-      syncOrganizationSuggestions,
-      stop: vi.fn(async () => {})
-    }
-
-    await (daemon as any).syncOrganizationSuggestions()
-
-    const runner = (daemon as any).dreamRunnerInstance
-    expect(runner).toBeDefined()
-    const inventory = await runner.organizationSuggestionInventory()
-    expect(syncOrganizationSuggestions).toHaveBeenCalledOnce()
-    expect(syncOrganizationSuggestions).toHaveBeenCalledWith({ suggestions: inventory })
-    expect(JSON.stringify(syncOrganizationSuggestions.mock.calls[0]![0])).not.toContain('PRIVATE HELD BODY')
-    expect((await (daemon as any).store.getDream(AGENT_ID, dreamId)).organizationSuggestions[0].state).toBe('proposed')
-    expect(readFileSync(bodyPath, 'utf8')).toBe(privateBody)
-    expect(readFileSync(outputPath, 'utf8')).toBe('# Held staging\n')
-
-    await daemon.stop()
+    const held = new Daemon({ root, hostFactory: factory })
+    await held.start()
+    expect(await (held as any).store.organizationSuggestionDreams()).toHaveLength(1)
+    expect(readFileSync(bodyPath, 'utf8')).toBe('staged')
+    await held.stop()
 
     const allowed = new Daemon({ root, hostFactory: factory, dreamOperationPolicy: 'test-only' })
     await allowed.start()
-    expect((allowed as any).registrationFeatures()).toContain(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
-    const allowedRunner = (allowed as any).dreamRunner()
-    const allowedReview = vi.spyOn(allowedRunner, 'organizationSuggestionReview')
-    ;(allowed as any).cpClient = {
-      supportsServerFeature: vi.fn(() => true),
-      syncOrganizationSuggestions,
-      stop: vi.fn(async () => {})
-    }
-
-    await (allowed as any).syncOrganizationSuggestions()
-    await vi.waitFor(() => expect(syncOrganizationSuggestions).toHaveBeenCalledTimes(3), WAIT)
-
-    expect(allowedReview).toHaveBeenCalledOnce()
-    expect(allowedReview).toHaveBeenCalledWith(decision)
-    expect((await (allowed as any).store.getDream(AGENT_ID, dreamId)).organizationSuggestions[0].state).toBe('accepted')
+    await vi.waitFor(async () => expect(await (allowed as any).store.organizationSuggestionDreams()).toEqual([]), WAIT)
     expect(() => readFileSync(bodyPath, 'utf8')).toThrow()
+    // The memory proposal beside it is still a person's to adopt.
+    expect(readFileSync(outputPath, 'utf8')).toBe('staged')
     await allowed.stop()
   })
 

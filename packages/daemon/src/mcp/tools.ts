@@ -933,33 +933,7 @@ export const HANDBOOK_FIND_KNOWLEDGE_TOOL: ToolDescriptor = {
   })
 }
 
-// A turn's knowledge suggestion (organization-knowledge.md §16.1); apart from KNOWLEDGE_TOOLS, which a Dream and a check also read with.
-export const SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
-  name: 'suggestKnowledge',
-  description:
-    'Suggest an organization knowledge entry, or a new revision of one. It waits for an owner’s review unless an owner lets you publish without one; the answer says which. ' +
-    'Suggest durable knowledge worth sharing, never credentials or one person’s private matters. ' +
-    'From a private conversation (a DM, webchat, a private channel or group DM), suggest only what its person asked to share. ' +
-    'To revise an entry, pass the id and revision findKnowledge returned.',
-  inputSchema: obj(
-    {
-      title: { type: 'string', minLength: 1, maxLength: 128, description: 'Entry title.' },
-      content: { type: 'string', minLength: 1, description: 'The entry as Markdown, at most 256 KiB.' },
-      summary: { type: 'string', maxLength: 1024, description: 'Optional one-line summary.' },
-      tags: {
-        type: 'array',
-        maxItems: 16,
-        items: { type: 'string', minLength: 1, maxLength: 64 },
-        description: 'Optional tags.'
-      },
-      id: { type: 'string', format: 'uuid', description: 'To revise: the entry id findKnowledge returned.' },
-      revision: { type: 'integer', minimum: 1, description: 'To revise: that entry’s revision.' }
-    },
-    ['title', 'content']
-  )
-}
-
-// `suggestKnowledge` where the daemon writes to the Handbook (organization-handbook.md §6.3). Unevaluated beyond the run its pull request reports; behind `features.handbookWrite`.
+// A fact for the Handbook (organization-handbook.md §6.3), offered only where the daemon writes to it; apart from KNOWLEDGE_TOOLS, which a check also reads with. Unevaluated beyond the run its pull request reports; behind `features.handbookWrite`.
 export const HANDBOOK_SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
   name: 'suggestKnowledge',
   description:
@@ -1164,7 +1138,7 @@ export const ALL_TOOL_NAMES = [
       ...allAgentToolDescriptors(),
       ...MEMORY_TOOLS,
       ...KNOWLEDGE_TOOLS,
-      SUGGEST_KNOWLEDGE_TOOL,
+      HANDBOOK_SUGGEST_KNOWLEDGE_TOOL,
       ...DECISION_TOOLS,
       ...COLLABORATION_TOOLS,
       ...GITHUB_REVIEW_TOOLS,
@@ -1209,9 +1183,7 @@ export function toolsForIntegrations(
     organizationKnowledge?: boolean
     /** The session reads the Handbook (organization-handbook.md §5.3): `findKnowledge` also answers fact lines and topic pages. */
     handbook?: boolean
-    /** Toward a Control Plane that indexes a turn's knowledge suggestion (organization-knowledge.md §16.1). */
-    suggestKnowledge?: boolean
-    /** The daemon writes to the Handbook (organization-handbook.md §6.3): `suggestKnowledge` records a fact instead of suggesting an entry. */
+    /** The daemon writes to the Handbook (organization-handbook.md §6.3): `suggestKnowledge` records a fact. */
     handbookWrite?: boolean
     decisions?: boolean
     currentPlatform?: string
@@ -1235,7 +1207,6 @@ export function toolsForIntegrations(
   if (options.organizationKnowledge && options.handbook) add([HANDBOOK_FIND_KNOWLEDGE_TOOL])
   if (options.organizationKnowledge) add(KNOWLEDGE_TOOLS)
   if (options.organizationKnowledge && options.handbook && options.handbookWrite) add([HANDBOOK_SUGGEST_KNOWLEDGE_TOOL])
-  if (options.organizationKnowledge && options.suggestKnowledge) add([SUGGEST_KNOWLEDGE_TOOL])
   if (options.decisions) add(DECISION_TOOLS)
   add(reach === 'delegate' ? COLLABORATION_TOOLS : collaborationTools(false))
   // Every agent's cross-place recall, under the read rule (assistant-mode.md §5.4 ③, §5.5).

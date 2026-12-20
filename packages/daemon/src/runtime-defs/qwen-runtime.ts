@@ -1,11 +1,11 @@
 import { coordinatorToolNames, type CoordinatorHandbook } from '../auto-session/coordinator-prompt.js'
 import { RESERVED_MCP_SERVER_NAME } from '../mcp/resolve-servers.js'
-import { KNOWLEDGE_TOOLS } from '../mcp/tools.js'
+import { HANDBOOK_FIND_KNOWLEDGE_TOOL } from '../mcp/tools.js'
 import type { RuntimeDef } from '../config/config-schema.js'
 import type { ModelProviderTarget } from '../runtimes/model-provider-config.js'
 
-// A distillation and a dream deliver their result through these, and a dream reads organization knowledge with the rest.
-const EXTRACTION_TOOL_NAMES = ['readMemory', 'writeMemory', ...KNOWLEDGE_TOOLS.map((tool) => tool.name)]
+// A distillation and a dream deliver their result through the first two, and a dream's Handbook pass reads with the last.
+const EXTRACTION_TOOL_NAMES = ['readMemory', 'writeMemory', HANDBOOK_FIND_KNOWLEDGE_TOOL.name]
 
 /** The daemon's own tools a qwen-code plan-mode pass calls: extraction's, a dream's reads, and a coordinator's set. */
 export function qwenPlanPassTools(handbook?: CoordinatorHandbook): string[] {

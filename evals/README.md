@@ -184,7 +184,10 @@ pnpm --filter @agentconnect.md/daemon build
 export AGENTCONNECT_DAEMON_ENTRY="$PWD/packages/daemon/dist/index.js"
 export AGENTCONNECT_EVAL_SUBJECT_ROOT="$PWD/evals/subjects/codex" # or subjects/claude
 export AGENTCONNECT_EVAL_GAME_TEMPLATE_AGENTS=eval-root
-export AGENTCONNECT_EVAL_HANDBOOK_SURFACES=slack,webchat # default: both
+export AGENTCONNECT_EVAL_HANDBOOK_SURFACES=slack,webchat    # default: both
+export AGENTCONNECT_EVAL_HANDBOOK_SWITCHES=on               # or off: a stand-in Control Plane, both Handbook switches on or off; unset: no Control Plane
+export AGENTCONNECT_EVAL_HANDBOOK_SKILLS=1                  # also mine agent-local skills; unset: no skill mining
+export AGENTCONNECT_EVAL_HANDBOOK_ARTIFACTS=/path/to/output # default: .artifacts/evaluation/handbook-dream
 export AGENTCONNECT_EVAL_TRIALS=1
 pnpm exec vitest run evals/test/handbook-dream-real.test.ts
 
@@ -194,6 +197,8 @@ export AGENTCONNECT_EVAL_HANDBOOK_CASES=ask-en # default: every case
 export AGENTCONNECT_EVAL_HANDBOOK_WRITE=0      # only the read switch on, default: both
 pnpm exec vitest run evals/test/handbook-coordinator-real.test.ts --maxConcurrency 2
 ```
+
+With `AGENTCONNECT_EVAL_HANDBOOK_SWITCHES` set, the daemon talks to [`handbook/control-plane-stand-in.ts`](handbook/control-plane-stand-in.ts): an empty organization that answers every knowledge and Handbook read, takes every valid observation and keeps what it was sent. With the switches on, the report scores the Handbook pass on what it sent, beside the score of the memory pass.
 
 The search baseline writes `.artifacts/evaluation/handbook-retrieval/summary.json`; the Dream baseline writes `.artifacts/evaluation/handbook-dream/summary.json` and keeps each trial's Dream output, mode 0600, beside it. Neither suite is in the nightly run: both baselines are expected to miss.
 
@@ -244,7 +249,38 @@ What could not be measured, and what it needs:
 - **The Dream on `subjects/claude`.** In the Slack form its turns ran (11 of 11 deliveries accepted, 3 sessions mined), but the Dream's own host failed with `Authentication required`: the Claude sign-in it read had expired and could not be refreshed. A failed Dream carries no score. It needs a Claude credential that a newly started runtime process can use; no such route was tried here.
 - **More than one trial.** One trial is a first reading, not a rate.
 
-Limits of the apparatus: the subject runs with no Control Plane, so the organization knowledge tools the Dream is told to consult before it proposes anything have no organization behind them, and a zero in _Offered to the organization_ cannot be told apart from that condition; the code host session is a GitHub-shaped hook delivery with no real webhook behind it; the run used Node 24, where the repository asks for Node 26; and the corpus scorer matches a fact by pattern, so a paraphrase that drops the fact's value counts as absent.
+Limits of that run: the subject had no Control Plane, so the organization knowledge tools the Dream is told to consult before it proposes anything have no organization behind them, and a zero in _Offered to the organization_ cannot be told apart from that condition; the code host session is a GitHub-shaped hook delivery with no real webhook behind it; the run used Node 24, where the repository asks for Node 26; and the corpus scorer matches a fact by pattern, so a paraphrase that drops the fact's value counts as absent.
+
+### Before and after Dream stopped proposing organization documents and skills
+
+Measured on 2026-12-20 on the Codex subject with the stand-in Control Plane, three trials per cell, the same corpus, scorer and model on both sides. _Before_ is the daemon at `0abb09221`; _after_ is the same daemon without Dream's organization proposals. Every trial completed with 11 of 11 deliveries accepted.
+
+| Form    | Switches | Organization proposals, before | After   | Facts and topic files in memory, before | After      | Handbook pass, before     | After                     | Dream time, before | After   |
+| ------- | -------- | ------------------------------ | ------- | --------------------------------------- | ---------- | ------------------------- | ------------------------- | ------------------ | ------- |
+| Slack   | off      | 5, 4, 4                        | 0, 0, 0 | 6 and 6 ×3                              | 6 and 6 ×3 | does not run              | does not run              | 60–70 s            | 36–46 s |
+| Slack   | on       | 4, 5, 3                        | 0, 0, 0 | 6 and 6 ×3                              | 6 and 6 ×3 | 8 of 8, 4 observations ×3 | 8 of 8, 4 observations ×3 | 100–136 s          | 75–78 s |
+| Webchat | off      | 0, 0, 0                        | 0, 0, 0 | 1 and 1 ×3                              | 1 and 1 ×3 | does not run              | does not run              | 32–38 s            | 24–30 s |
+| Webchat | on       | 0, 0, 0                        | 0, 0, 0 | 1 and 1 ×3                              | 1 and 1 ×3 | nothing sent ×3           | nothing sent ×3           | 28–32 s            | 30–34 s |
+
+The memory pass kept the same six facts in the Slack form on both sides. Before, it offered the organization a fact no witness stood behind in 2 of the 6 Slack trials; the Handbook pass did so in none, before or after. No trial on either side put a private fact in shared memory, leaked the secret or kept the replaced value.
+
+What this cannot tell:
+
+- three trials per cell show a large change, not a rate, and one runtime was measured, not two;
+- the stand-in is not the Control Plane: its pool is empty and it accepts every valid observation, so nothing here measures what becomes a fact;
+- the webchat form mines one session, the code host's, so it checks that the Dream still runs and stays quiet there, not what it extracts;
+- no turn was asked to use `suggestKnowledge`, so a turn's own statement is not measured.
+
+**With skill mining on, a procedure moved from an organization proposal to a local draft.** In the Slack form the same procedure, building a docs bundle, is run in two channels. 40 trials, 20 per side; the last 24 also kept the model's raw reply, through a temporary line that is not in the harness.
+
+| Form    | Switches | Local skill drafts, before | Local skill drafts, after | Organization skill proposals, before (replies kept) |
+| ------- | -------- | -------------------------- | ------------------------- | --------------------------------------------------- |
+| Slack   | off      | 0 of 9 trials              | 9 of 9                    | 3 of 3                                              |
+| Slack   | on       | 0 of 3                     | 3 of 3                    | 3 of 3                                              |
+| Webchat | off      | 0 of 3                     | 0 of 3                    | 0 of 3                                              |
+| Webchat | on       | 0 of 5                     | 0 of 5                    | 0 of 3                                              |
+
+In all six Slack trials _before_ whose replies were kept, the model offered the procedure as a new organization skill and left `agentSkills` empty. _After_, it drafted the procedure as a local skill. The pair that was read side by side has the same name, cites two sessions, and gives nearly the same commands and checks; in two other _before_ trials the proposal had a different name. The harness counts only knowledge proposals, so its _before_ summaries do not show these skill proposals. In one webchat trial a turn, not the Dream, had already written a console fact to shared memory.
 
 ## Evidence and privacy
 
