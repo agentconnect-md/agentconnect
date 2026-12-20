@@ -9636,6 +9636,31 @@ export interface HandbookTopicRow {
   orgReads: number
   /** The named reader's reads in that window; 0 when none is named. */
   readerReads: number
+  /** Since when an owner keeps the topic above the map's cut-off; null when it is not pinned. */
+  pinnedAt: Date | null
+  archivedAt: Date | null
+  /** The current revision's size. */
+  bytes: number
+  /** Observations waiting to join the page that have not expired, whatever holds them. */
+  waiting: number
+  /** Disputed lines of the current revision that a person protects, so no evidence retires them. */
+  disputedProtected: number
+  /** Waiting observations that say what a fact a person retired said, with no live fact saying it. */
+  waitingOnRetired: number
+}
+
+/** The evidence one automatic change rested on, by class. */
+export interface HandbookEvidenceCounts {
+  stated: number
+  witness: number
+  privateShare: number
+}
+
+/** What a write of a topic page adds to its entries under Recent changes. */
+export interface HandbookChangeContext {
+  evidence?: HandbookEvidenceCounts
+  /** The change this write reverses. */
+  undoes?: string
 }
 
 /** A core entry or topic page with what decides who reads it. */
@@ -9681,6 +9706,19 @@ export interface HandbookTopicInput {
   expectedRevision?: number
   /** Who stands behind the revision; unsaid, `manual` for a person's write and `unknown` for any other. */
   publication?: OrganizationKnowledgePublication
+  change?: HandbookChangeContext
+}
+
+/** A fact that left its page, as the console lists it to be restored. */
+export interface HandbookRetiredFact {
+  id: string
+  subject: string
+  text: string
+  source: string
+  date: string
+  retiredAt: Date | null
+  /** `user:<id>`, `evidence`, or null when the index does not know. */
+  retiredBy: string | null
 }
 
 /** The Handbook's read side (organization-handbook.md §5, §7): topic pages, the fact index and reads by day. */
@@ -9692,12 +9730,21 @@ export interface HandbookRepo {
     provenance: OrganizationArtifactProvenance,
     now?: Date
   ): Promise<OrganizationKnowledgeRecord | null>
-  /** Every topic page of the organization that is not archived; `since` is the first day reads count from. */
-  listTopics(orgId: OrgId, input: { since: Date; agentId?: string }): Promise<HandbookTopicRow[]>
+  /** The organization's topic pages, or the one named, archived ones only when asked for; `since` is the first day reads count from, `now` the instant a waiting observation must outlast. */
+  listTopics(
+    orgId: OrgId,
+    input: { since: Date; agentId?: string; now?: Date; pageId?: string; includeArchived?: boolean }
+  ): Promise<HandbookTopicRow[]>
   /** The core entries and topic pages that are not archived. */
   listPages(orgId: OrgId): Promise<HandbookPageRow[]>
-  /** Org-fenced: one topic page that is not archived, by id or by name, with the text of the revision its row names. */
-  getTopic(orgId: OrgId, ref: { id: string } | { slug: string }): Promise<OrganizationKnowledgeRecord | null>
+  /** Org-fenced: one topic page, by id or by name, with the text of the revision its row names; an archived one only when asked for. */
+  getTopic(
+    orgId: OrgId,
+    ref: { id: string } | { slug: string },
+    options?: { includeArchived?: boolean }
+  ): Promise<OrganizationKnowledgeRecord | null>
+  /** Org-fenced: the facts that left a topic page and were not brought back, most recently retired first. */
+  retiredFacts(orgId: OrgId, pageId: string): Promise<HandbookRetiredFact[]>
   /** Org-fenced: the facts of one revision of a page, in line order: the current one without its retired facts, or a named one with every fact that stands in it, as each is now. */
   listFacts(orgId: OrgId, pageId: string, revision?: number): Promise<HandbookFactRecord[]>
   /** Facts of the given pages' current revisions whose text holds any of the `ILIKE` patterns, newest first; each row's revision and page come from the one statement that found it. */
@@ -9718,6 +9765,83 @@ export interface HandbookRepo {
     limit?: number
     now?: Date
   }): Promise<{ pages: number; last: string | null }>
+}
+
+export type HandbookChangeKind =
+  | 'topic_created'
+  | 'topic_edited'
+  | 'topic_archived'
+  | 'topic_unarchived'
+  | 'fact_added'
+  | 'fact_changed'
+  | 'fact_disputed'
+  | 'fact_retired'
+  | 'fact_restored'
+
+/** One entry of Recent changes (organization-handbook.md §9.1): what happened to which line of which topic, and whose act it was. */
+export interface HandbookChangeRecord {
+  id: string
+  /** Its place in the feed; a later change has a greater one. */
+  seq: bigint
+  at: Date
+  kind: HandbookChangeKind
+  page: {
+    id: string
+    slug: string
+    title: string
+    archivedAt: Date | null
+    visibility: OrganizationKnowledgeVisibility
+    readers: string[]
+  }
+  /** The line as the change left it, with the fact's status now; null for a change to the page alone. */
+  fact: { id: string | null; text: string; source: string; date: string; status: HandbookFactStatus | null } | null
+  /** The page revision the change wrote; null for an archive. */
+  revision: number | null
+  publication: OrganizationKnowledgePublication
+  /** The person whose act it was; null for an automatic change. */
+  actorUserId: string | null
+  /** The agent whose submission applied an automatic change. */
+  agentId: string | null
+  evidence: HandbookEvidenceCounts
+  undoes: string | null
+  undoneAt: Date | null
+  undoneByUserId: string | null
+  /** An automatic change whose line is still as the change left it, on a topic that is not archived. */
+  undoable: boolean
+}
+
+/** Who reads topic pages in the console: an owner every page, anyone else a page open to every agent or narrowed to an agent they can see. */
+export type HandbookViewer = { all: true } | { all: false; agentIds: readonly string[] }
+
+export type HandbookActRefusal = 'not_found' | 'archived' | 'stale' | 'too_large' | 'conflict' | 'pins_full'
+export type HandbookActResult<T = { pageId: string }> =
+  ({ ok: true } & T) | { ok: false; refusal: HandbookActRefusal; message: string }
+
+/** A person's acts on the Handbook from the console (organization-handbook.md §6.5, §7, §9): each takes the topic's lock, reads the page under it, and is listed under Recent changes. */
+export interface HandbookActsRepo {
+  /** Write a person's text as the page's next revision: lines left alone keep their facts, changed ones become the person's. */
+  editTopic(
+    orgId: OrgId,
+    pageId: string,
+    input: { expectedRevision: number; title?: string; description?: string | null; content: string },
+    userId: string,
+    now: Date
+  ): Promise<HandbookActResult>
+  /** Archive a topic page or bring it back; nothing is promoted onto an archived page. */
+  setArchived(orgId: OrgId, pageId: string, archived: boolean, userId: string, now: Date): Promise<HandbookActResult>
+  /** Keep a topic above the map's cut-off, or stop; refused when the pins would not fit the map together. */
+  setPinned(orgId: OrgId, pageId: string, pinned: boolean, userId: string, now: Date): Promise<HandbookActResult>
+  /** Take one fact's line off its page as the person's act, so automation does not add it back. */
+  retireFact(orgId: OrgId, factId: string, userId: string, now: Date): Promise<HandbookActResult>
+  /** Bring a retired fact's line back under its section, active and protected as the person's. */
+  restoreFact(orgId: OrgId, factId: string, userId: string, now: Date): Promise<HandbookActResult>
+  /** Reverse one automatic change that is still in place: the line it added goes, the one it retired returns, the dispute it marked is cleared. */
+  undoChange(orgId: OrgId, changeId: string, userId: string, now: Date): Promise<HandbookActResult>
+  /** Recent changes on the pages the viewer reads, newest first, from before `before`. */
+  listChanges(
+    orgId: OrgId,
+    input: { viewer: HandbookViewer; before?: bigint; limit: number; pageId?: string; id?: string }
+  ): Promise<HandbookChangeRecord[]>
 }
 
 /** The organization's Handbook learning switch (organization-handbook.md §6.4). */

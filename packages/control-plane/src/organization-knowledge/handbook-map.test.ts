@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   handbookPageReadable,
+  pinnedTopicsFit,
   renderTopicMap,
   TOPIC_MAP_BUDGET_BYTES,
   topicMapFoldLine,
@@ -22,6 +23,7 @@ function topic(slug: string, over: Partial<MapTopic> = {}): MapTopic {
     changedAt: new Date('2026-12-01T00:00:00Z'),
     readerReads: 0,
     orgReads: 0,
+    pinnedAt: null,
     visibility: 'all',
     readers: [],
     ...over
@@ -199,5 +201,73 @@ describe('who reads a Handbook page', () => {
     expect(handbookPageReadable(people, READER, 'members')).toBe(false)
     expect(handbookPageReadable(people, { agentId: OTHER }, 'members')).toBe(true)
     expect(handbookPageReadable(page('organization'), { agentId: AGENT, entryIds: [] }, 'members')).toBe(false)
+  })
+})
+
+describe('a pinned topic (§9.2)', () => {
+  const pinned = (day: number) => ({ pinnedAt: new Date(Date.UTC(2026, 11, day)) })
+  const wide = (slug: string, over: Partial<MapTopic> = {}) => topic(slug, { description: 'x'.repeat(180), ...over })
+
+  it('stands above every topic that is not pinned, whatever is read most, in the order the pins were made', () => {
+    const map = renderTopicMap({
+      topics: [
+        topic('read-a-lot', { readerReads: 50 }),
+        topic('pinned-later', pinned(18)),
+        topic('pinned-first', { ...pinned(2), readerReads: 0 }),
+        topic('unread')
+      ],
+      reader: READER,
+      audience: 'members'
+    })
+    expect(slugs(map)).toEqual(['pinned-first', 'pinned-later', 'read-a-lot', 'unread'])
+  })
+
+  it('keeps its line when the budget cuts the map, and only topics that are not pinned are folded', () => {
+    const topics = [
+      ...Array.from({ length: 30 }, (_, i) => wide(`popular-${String(i).padStart(2, '0')}`, { readerReads: 100 - i })),
+      wide('rarely-needed', pinned(5))
+    ]
+    const map = renderTopicMap({ topics, reader: READER, audience: 'members' })
+    expect(map.shown).toBeLessThan(topics.length)
+    expect(map.bytes).toBeLessThanOrEqual(TOPIC_MAP_BUDGET_BYTES)
+    expect(slugs(map)[0]).toBe('rarely-needed')
+    expect(map.text.split('\n')[0]).toBe(topicMapLine(topics[30]!))
+    expect(map.text.endsWith(topicMapFoldLine(topics.length - map.shown))).toBe(true)
+  })
+
+  it('is not given to a reader who does not read the page', () => {
+    const map = renderTopicMap({
+      topics: [topic('secret', { ...pinned(1), visibility: 'selected', readers: [OTHER] }), topic('open')],
+      reader: READER,
+      audience: 'members'
+    })
+    expect(slugs(map)).toEqual(['open'])
+    expect(map.text).not.toContain('secret')
+  })
+
+  it('holds the earliest pins when the pins alone do not fit: whole lines inside the budget, the later pins folded with the rest', () => {
+    const topics = [
+      ...Array.from({ length: 30 }, (_, i) => wide(`pin-${String(i).padStart(2, '0')}`, pinned(i + 1))),
+      topic('most-read', { readerReads: 999 })
+    ]
+    const map = renderTopicMap({ topics, reader: READER, audience: 'members' })
+    expect(map.bytes).toBeLessThanOrEqual(TOPIC_MAP_BUDGET_BYTES)
+    expect(map.shown).toBeGreaterThan(0)
+    expect(map.shown).toBeLessThan(30)
+    expect(slugs(map)).toEqual(topics.slice(0, map.shown).map((t) => t.slug))
+    // A topic nobody pinned never takes the place of a pin that did not fit.
+    expect(map.text).not.toContain('most-read')
+    expect(map.text.endsWith(topicMapFoldLine(topics.length - map.shown))).toBe(true)
+    expect(map.topics.slice(map.shown).some((t) => t.pinnedAt !== null)).toBe(true)
+    for (const line of map.text.split('\n').slice(0, -1)) expect(line.endsWith('(3 facts)')).toBe(true)
+  })
+
+  it('says whether a set of pins fits the budget beside the fold line for every other topic', () => {
+    const few = [wide('a', pinned(1)), wide('b', pinned(2)), topic('c')]
+    expect(pinnedTopicsFit(few)).toBe(true)
+    const many = [...Array.from({ length: 30 }, (_, i) => wide(`pin-${i}`, pinned(i + 1))), topic('rest')]
+    expect(pinnedTopicsFit(many)).toBe(false)
+    expect(pinnedTopicsFit(many, 64 * 1024)).toBe(true)
+    expect(pinnedTopicsFit([])).toBe(true)
   })
 })
