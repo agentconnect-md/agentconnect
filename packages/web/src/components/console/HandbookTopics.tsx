@@ -18,7 +18,8 @@ import { Button, Icon } from '@/components/ui'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Select'
 
-const GRID = 'grid-cols-1 desktop:grid-cols-[minmax(0,1fr)_88px_104px] gap-x-3 gap-y-1'
+// Asked of the card's own width: beside the sidebar and the rail a desktop window can leave the list phone-narrow.
+const GRID = 'grid-cols-1 @min-[480px]/topics:grid-cols-[minmax(0,1fr)_88px_104px] gap-x-3 gap-y-1'
 /** How many topics the list shows before it folds; a reader's list never folds above its cut-off. */
 const FOLD = 8
 
@@ -52,8 +53,8 @@ function TopicRow({ topic }: { topic: HandbookTopicDto }) {
       className={topic.archivedAt ? `row click opacity-60 ${GRID}` : `row click ${GRID}`}
     >
       <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">
+        <div className="flex min-w-0 items-center gap-x-2 gap-y-1 @max-[480px]/topics:flex-wrap">
+          <span className="max-w-full truncate font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">
             {topic.title}
           </span>
           {topic.pinned && (
@@ -87,14 +88,14 @@ function TopicRow({ topic }: { topic: HandbookTopicDto }) {
           </div>
         )}
       </div>
-      <span className="font-sans text-[11px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
+      <span className="font-sans text-[11px] font-normal leading-normal text-(--text-tertiary) @min-[480px]/topics:hidden">
         {[facts, waiting, fmtDate(topic.changedAt)].filter(Boolean).join(' · ')}
       </span>
-      <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-secondary) desktop:block">
+      <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-secondary) @min-[480px]/topics:block">
         {facts}
         {waiting && <span className="block text-[11px] text-(--text-tertiary)">{waiting}</span>}
       </span>
-      <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-secondary) desktop:inline">
+      <span className="hidden font-sans text-[12px] font-normal leading-normal text-(--text-secondary) @min-[480px]/topics:inline">
         {fmtDate(topic.changedAt)}
       </span>
     </Link>
@@ -307,9 +308,9 @@ export function HandbookTopics() {
   const hiddenNeeding = hidden.filter((topic) => topicNeedsPerson(topic.needsPerson)).length
 
   return (
-    <div className="card overflow-hidden" data-handbook-topics>
+    <div className="card @container/topics overflow-hidden" data-handbook-topics>
       {live.length > 0 && (
-        <div className="cardhead justify-between">
+        <div className="cardhead flex-wrap justify-between">
           <span className="min-w-0 font-sans text-[12px] font-medium leading-normal text-(--text-tertiary)">
             {!reader && live.length > 1 && <span data-topic-order>{t('order')}</span>}
           </span>
