@@ -25,6 +25,8 @@ import {
   GITLAB_COM_V1_FEATURE,
   GITLAB_DEFAULT_BASE_URL,
   GITLAB_INSTANCE_V1_FEATURE,
+  KNOWLEDGE_SUGGEST_FEATURE,
+  ORGANIZATION_KNOWLEDGE_FEATURE,
   READ_ACCESS_BATCH_V1_FEATURE,
   SESSION_ADMIT_FEATURE,
   WORKSPACE_GIT_V1_FEATURE,
@@ -244,6 +246,9 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
     expect(snap.routingEpoch).toBe(7)
 
     // memory-evolution.md §3.2.1: the whole `memory/store` family is served, so a `control-plane` home may activate.
+    // organization-handbook.md §8: an older daemon refuses suggestKnowledge once this is gone, and still reads knowledge.
+    expect(snap.serverFeatures).not.toContain(KNOWLEDGE_SUGGEST_FEATURE)
+    expect(snap.serverFeatures).toContain(ORGANIZATION_KNOWLEDGE_FEATURE)
     expect(snap.serverFeatures).toContain(AGENT_MEMORY_STORE_V1_FEATURE)
     // assistant-mode.md §5.5: a batched ownership ask, which `recall` lists a person's own conversations by.
     expect(snap.serverFeatures).toContain(READ_ACCESS_BATCH_V1_FEATURE)

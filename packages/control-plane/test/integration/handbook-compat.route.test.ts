@@ -6,16 +6,12 @@ import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { OrgId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
-import {
-  PgOrganizationKnowledgeRepo,
-  RECORD_TARGET_REFUSAL
-} from '../../src/persistence/repositories/organization-knowledge.repo.js'
+import { PgOrganizationKnowledgeRepo } from '../../src/persistence/repositories/organization-knowledge.repo.js'
 import {
   ensureOrganizationRecord,
   lockOrganizationRecord,
   PgOrganizationRecordRepo
 } from '../../src/persistence/repositories/organization-record.repo.js'
-import { organizationSuggestionSnapshotToken } from '../../src/organization-knowledge/suggestion-snapshot.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const DEF_ORG = OrgId(DEFAULT_ORG_ID)
@@ -66,25 +62,6 @@ const publications = async (knowledgeId: string) =>
       select: { publication: true }
     })
   ).map((row) => row.publication)
-
-type SyncItem = Parameters<PgOrganizationKnowledgeRepo['syncSuggestions']>[2][number]
-
-function suggestion(sourceAgentId: string, content: string, over: Partial<SyncItem> = {}): SyncItem {
-  return {
-    sourceAgentId,
-    dreamId: 'dream-1',
-    candidateId: randomUUID(),
-    kind: 'knowledge',
-    operation: 'create',
-    title: 'Escalation path',
-    digest: sha(content),
-    contentBytes: Buffer.byteLength(content),
-    state: 'proposed',
-    sessionIds: ['session-1'],
-    createdAt: '2026-12-01T00:00:00.000Z',
-    ...over
-  }
-}
 
 async function agent(autoPublishKnowledge = false): Promise<string> {
   if (!(await prisma.daemon.findUnique({ where: { id: DAEMON } }))) await seedDaemon(prisma, DAEMON)
@@ -280,118 +257,54 @@ describe('what an agent reads with topics present', () => {
   })
 })
 
-describe('suggestions with topics present', () => {
-  it('still refuses a suggestion that targets a record entry, and reads a topic as no target', async () => {
-    await record()
-    const topicId = await topic()
-    const writer = await agent()
-    const about = await prisma.organizationKnowledge.findFirstOrThrow({
-      where: { orgId: DEFAULT_ORG_ID, kind: 'organization' }
-    })
-    const repo = new PgOrganizationKnowledgeRepo(prisma)
-    const content = '# Releases\n\nRewritten by a suggestion'
-    const update = (targetId: string) =>
-      suggestion(writer, content, { operation: 'update', targetId, targetRevision: 1, title: 'Releases' })
-
-    const [onRecord, onTopic] = await repo.syncSuggestions(DEF_ORG, DAEMON, [update(about.id), update(topicId)])
-    const byTarget = new Map([onRecord!, onTopic!].map((row) => [row.targetArtifactId, row]))
-    expect(byTarget.get(about.id)).toMatchObject({ state: 'rejected', reviewReason: RECORD_TARGET_REFUSAL })
-    expect(byTarget.get(topicId)).toMatchObject({ state: 'pending', reviewReason: null })
-
-    const pending = byTarget.get(topicId)!
-    const accepted = await repo.acceptKnowledgeSuggestion(
-      DEF_ORG,
-      pending.id,
-      { title: 'Releases', content, summary: null, tags: [] },
-      organizationSuggestionSnapshotToken(pending)
-    )
-    expect(accepted.outcome).toBe('target_missing')
-    expect((await prisma.organizationKnowledge.findUniqueOrThrow({ where: { id: topicId } })).currentRevision).toBe(1)
-  })
-})
-
-describe('the accept path records who stood behind the revision', () => {
-  const body = (content: string) => ({ title: 'Escalation path', content, summary: null, tags: [] })
-
-  it('writes reviewed for an owner’s acceptance, with a reviewer and without one', async () => {
-    const writer = await agent()
-    const repo = new PgOrganizationKnowledgeRepo(prisma)
-    const [signed, unsigned] = await repo.syncSuggestions(DEF_ORG, DAEMON, [
-      suggestion(writer, 'reviewed by an owner'),
-      suggestion(writer, 'reviewed with no user recorded')
-    ])
-    const bySigned = signed!.digest === sha('reviewed by an owner') ? [signed!, unsigned!] : [unsigned!, signed!]
-
-    const withReviewer = await repo.acceptKnowledgeSuggestion(
-      DEF_ORG,
-      bySigned[0]!.id,
-      body('reviewed by an owner'),
-      organizationSuggestionSnapshotToken(bySigned[0]!),
-      'user-owner'
-    )
-    const withoutReviewer = await repo.acceptKnowledgeSuggestion(
-      DEF_ORG,
-      bySigned[1]!.id,
-      body('reviewed with no user recorded'),
-      organizationSuggestionSnapshotToken(bySigned[1]!)
-    )
-
-    expect(withReviewer.outcome).toBe('accepted')
-    expect(withoutReviewer.outcome).toBe('accepted')
-    expect(await publications(withReviewer.suggestion.acceptedArtifactId!)).toEqual(['reviewed'])
-    expect(await publications(withoutReviewer.suggestion.acceptedArtifactId!)).toEqual(['reviewed'])
-    const unsignedRevision = await prisma.organizationKnowledgeRevision.findFirstOrThrow({
-      where: { knowledgeId: withoutReviewer.suggestion.acceptedArtifactId! }
-    })
-    expect(unsignedRevision.reviewedByUserId).toBeNull()
-  })
-
-  it('writes automatic for a marked acceptance and reviewed for an owner’s revision of that entry', async () => {
+describe('a revision published from a suggestion before the queue closed', () => {
+  it('still reads as published without review, from the suggestion row that says so', async () => {
     const writer = await agent(true)
+    const candidateId = randomUUID()
+    const text = 'published without review'
+    const entry = await prisma.organizationKnowledge.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        title: 'Escalation path',
+        revisions: {
+          create: {
+            revision: 1,
+            content: text,
+            digest: sha(text),
+            source: 'dream',
+            publication: 'automatic',
+            sourceAgentId: writer,
+            sourceDreamId: 'dream-1',
+            sourceCandidateId: candidateId
+          }
+        }
+      }
+    })
+    await prisma.organizationSuggestion.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        sourceAgentId: writer,
+        dreamId: 'dream-1',
+        candidateId,
+        kind: 'knowledge',
+        operation: 'create',
+        title: 'Escalation path',
+        digest: sha(text),
+        contentBytes: Buffer.byteLength(text),
+        sessionIds: ['session-1'],
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+        autoPublish: true,
+        state: 'accepted',
+        reviewedAt: new Date('2026-12-01T00:00:00.000Z'),
+        acceptedArtifactId: entry.id,
+        acceptedArtifactRevision: 1
+      }
+    })
     const repo = new PgOrganizationKnowledgeRepo(prisma)
-    const now = new Date()
-    const limit = { now, since: new Date(now.getTime() - 86_400_000), max: 50 }
-    const [first] = await repo.syncSuggestions(DEF_ORG, DAEMON, [suggestion(writer, 'published without review')])
-    const published = await repo.publishKnowledgeSuggestion(
-      DEF_ORG,
-      first!.id,
-      body('published without review'),
-      organizationSuggestionSnapshotToken(first!),
-      limit
-    )
-    expect(published.outcome).toBe('accepted')
-    const entryId = published.suggestion.acceptedArtifactId!
+    await repo.closePendingSuggestions(new Date())
 
-    const [second] = await repo.syncSuggestions(DEF_ORG, DAEMON, [
-      suggestion(writer, 'revised without review', { operation: 'update', targetId: entryId, targetRevision: 1 })
-    ])
-    const revised = await repo.publishKnowledgeSuggestion(
-      DEF_ORG,
-      second!.id,
-      body('revised without review'),
-      organizationSuggestionSnapshotToken(second!),
-      limit
-    )
-    expect(revised.outcome).toBe('accepted')
-    const [third] = await repo.syncSuggestions(DEF_ORG, DAEMON, [
-      suggestion(writer, 'revised by an owner', { operation: 'update', targetId: entryId, targetRevision: 2 })
-    ])
-    const reviewed = await repo.acceptKnowledgeSuggestion(
-      DEF_ORG,
-      third!.id,
-      body('revised by an owner'),
-      organizationSuggestionSnapshotToken(third!),
-      'user-owner'
-    )
-    expect(reviewed.outcome).toBe('accepted')
-
-    expect(await publications(entryId)).toEqual(['automatic', 'automatic', 'reviewed'])
-    // The column agrees with what the reader still derives from the suggestion's mark.
-    const revisions = await repo.listKnowledgeRevisions(entryId)
-    expect(revisions.map((row) => [row.revision, row.publication, row.autoPublished])).toEqual([
-      [3, 'reviewed', false],
-      [2, 'automatic', true],
-      [1, 'automatic', true]
-    ])
+    expect(await publications(entry.id)).toEqual(['automatic'])
+    expect((await repo.listKnowledgeRevisions(entry.id)).map((row) => row.autoPublished)).toEqual([true])
+    expect(await repo.getKnowledge(DEF_ORG, entry.id)).toMatchObject({ autoPublished: true })
   })
 })

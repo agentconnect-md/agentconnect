@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AgentSpec,
   DreamSkillContent,
+  KNOWLEDGE_SUGGEST_FEATURE,
   KnowledgeSearchReq,
   MAX_FRAME_BYTES,
   ManagedSkillChunk,
@@ -229,5 +230,41 @@ describe('organization knowledge protocol', () => {
     expect(decoded.ok).toBe(true)
     if (!decoded.ok || !isFrame('knowledge/search')(decoded.frame)) throw new Error('expected knowledge/search')
     expect(decoded.frame.payload.requesterAgentId).toBe(AGENT_ID)
+  })
+
+  // organization-handbook.md §8: the frames outlive the queue until no supported peer sends or reads them.
+  it('still decodes every suggestion frame an older peer exchanges', () => {
+    const ref = { sourceAgentId: AGENT_ID, dreamId: 'drm-1', candidateId: CANDIDATE_ID }
+    const candidate = {
+      ...ref,
+      source: 'agent',
+      kind: 'knowledge',
+      operation: 'update',
+      targetId: SKILL_ID,
+      targetRevision: 2,
+      title: 'Release process',
+      digest: DIGEST,
+      contentBytes: 120,
+      state: 'proposed',
+      sessionIds: ['s1'],
+      createdAt: '2026-07-31T00:00:00.000Z'
+    }
+    const frames = [
+      buildEnvelope('knowledge/suggestions/sync', { suggestions: [candidate] } as never),
+      buildEnvelope('knowledge/suggestions/sync/ok', {
+        decisions: [
+          { ...ref, state: 'rejected' },
+          { ...ref, source: 'agent', state: 'rejected' }
+        ]
+      } as never),
+      buildEnvelope('knowledge/suggestion/read', { ...ref, kind: 'knowledge', offset: 0, limit: 1024 } as never),
+      buildEnvelope('knowledge/suggestion/review', { ...ref, state: 'accepted' } as never)
+    ]
+    for (const frame of frames) {
+      const decoded = decodeEnvelope(JSON.stringify(frame))
+      expect(decoded.ok, frame.type).toBe(true)
+    }
+    // A Control Plane of the release before still names the feature.
+    expect(KNOWLEDGE_SUGGEST_FEATURE).toBe('knowledge-suggest-v1')
   })
 })

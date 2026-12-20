@@ -337,194 +337,83 @@ describe('handleOrgSkills', () => {
 })
 
 describe('handleOrganizationSuggestionsSync', () => {
-  it('accepts only proposed candidates from agents currently placed on the sending daemon', async () => {
-    const acceptedCandidate = '22222222-2222-4222-8222-222222222222'
-    const syncSuggestions = vi.fn(async (_orgId, _daemonId, suggestions) => [
-      {
-        ...suggestions[0],
-        id: 'suggestion-id',
-        state: 'accepted'
-      }
-    ])
-    const deps = {
-      registry: featureRegistry,
-      agent: {
-        list: async () => [
-          { id: AGENT, daemonId: DAEMON },
-          { id: FOREIGN_AGENT, daemonId: 'another-daemon' }
-        ]
-      },
-      organizationKnowledge: { syncSuggestions }
-    } as unknown as DaemonWsDeps
-    const connection = conn()
-    const candidate = (sourceAgentId: string, candidateId: string, state: 'proposed' | 'accepted') => ({
-      sourceAgentId,
-      dreamId: 'dream-1',
-      candidateId,
-      kind: 'knowledge',
-      operation: 'create',
-      title: 'Candidate',
-      digest: `sha256:${'a'.repeat(64)}`,
-      contentBytes: 10,
-      state,
-      sessionIds: ['session-1'],
-      createdAt: '2026-07-31T00:00:00.000Z'
-    })
-
-    await handleOrganizationSuggestionsSync(
-      frame('knowledge/suggestions/sync', {
-        suggestions: [
-          candidate(AGENT, acceptedCandidate, 'proposed'),
-          candidate(FOREIGN_AGENT, randomUuid(), 'proposed'),
-          candidate(AGENT, randomUuid(), 'accepted')
-        ]
-      }),
-      connection,
-      deps
+  const now = new Date('2026-12-20T00:00:00.000Z')
+  const rejectAll = () =>
+    vi.fn(async (_orgId: string, candidates: readonly ReturnType<typeof proposed>[]) =>
+      candidates.map(({ sourceAgentId, dreamId, candidateId }) => ({
+        sourceAgentId,
+        dreamId,
+        candidateId,
+        state: 'rejected' as const
+      }))
     )
-
-    expect(syncSuggestions).toHaveBeenCalledWith(ORG, DAEMON, [candidate(AGENT, acceptedCandidate, 'proposed')])
-    expect(connection.replyTo.mock.calls[0]![1]).toBe('knowledge/suggestions/sync/ok')
-    expect(connection.replyTo.mock.calls[0]![2]).toEqual({
-      decisions: [{ sourceAgentId: AGENT, dreamId: 'dream-1', candidateId: acceptedCandidate, state: 'accepted' }]
-    })
+  const syncDeps = (
+    settleSuggestions: ReturnType<typeof rejectAll>,
+    agents: (orgId: string) => unknown[],
+    holds: Record<string, string[]>
+  ) =>
+    ({
+      registry: { getUnscoped: async () => ({ id: DAEMON, orgId: null, capabilities: installWideCapabilities }) },
+      agent: { list: async (orgId: string) => agents(orgId) },
+      placementResolver: holderOf(holds),
+      clock: { now: () => now.getTime() },
+      organizationKnowledge: { settleSuggestions }
+    }) as unknown as DaemonWsDeps
+  const scoped = (orgId: string, suggestions: unknown[]) => ({
+    ...frame('knowledge/suggestions/sync', { suggestions }),
+    orgId
   })
 
-  it('keeps metadata convergent but withholds terminal decisions while staged review is held', async () => {
-    const candidateId = '22222222-2222-4222-8222-222222222222'
-    const syncSuggestions = vi.fn(async (_orgId, _daemonId, suggestions) => [
-      { ...suggestions[0], id: 'suggestion-id', state: 'rejected' }
-    ])
-    const deps = {
-      registry: {
-        getUnscoped: async () => ({
-          id: DAEMON,
-          orgId: ORG,
-          capabilities: { features: [ORGANIZATION_KNOWLEDGE_FEATURE] }
-        })
-      },
-      agent: { list: async () => [{ id: AGENT, daemonId: DAEMON }] },
-      organizationKnowledge: { syncSuggestions }
-    } as unknown as DaemonWsDeps
+  // #968: a pool member is an org-less per-Pod record, so the frame names the org.
+  it('settles each org-scoped frame from one install-wide member under the org it names', async () => {
+    const settle = rejectAll()
+    const byOrg: Record<string, unknown[]> = { [ORG_A]: [poolAgent(AGENT)], [ORG_B]: [poolAgent(FOREIGN_AGENT)] }
+    const deps = syncDeps(settle, (orgId) => byOrg[orgId] ?? [], { [AGENT]: [DAEMON], [FOREIGN_AGENT]: [DAEMON] })
     const connection = conn()
-    const suggestion = {
-      sourceAgentId: AGENT,
-      dreamId: 'dream-held',
-      candidateId,
-      kind: 'knowledge',
-      operation: 'create',
-      title: 'Held candidate',
-      digest: `sha256:${'a'.repeat(64)}`,
-      contentBytes: 10,
-      state: 'proposed',
-      sessionIds: ['session-1'],
-      createdAt: '2026-08-01T00:00:00.000Z'
-    }
 
+    await handleOrganizationSuggestionsSync(scoped(ORG_A, [proposed(AGENT)]), connection, deps)
+    await handleOrganizationSuggestionsSync(scoped(ORG_B, [proposed(FOREIGN_AGENT)]), connection, deps)
+
+    expect(connection.sendError).not.toHaveBeenCalled()
+    expect(settle).toHaveBeenNthCalledWith(1, ORG_A, [proposed(AGENT)], now)
+    expect(settle).toHaveBeenNthCalledWith(2, ORG_B, [proposed(FOREIGN_AGENT)], now)
+  })
+
+  it('settles nothing for an agent outside the named org, held by another member, or already decided', async () => {
+    const settle = rejectAll()
+    const deps = syncDeps(settle, (orgId) => (orgId === ORG_A ? [poolAgent(AGENT), poolAgent(FOREIGN_AGENT)] : []), {
+      [AGENT]: [DAEMON],
+      [FOREIGN_AGENT]: ['another-member']
+    })
+    const connection = conn()
+
+    await handleOrganizationSuggestionsSync(scoped(ORG_B, [proposed(AGENT)]), connection, deps)
+    expect(settle).toHaveBeenLastCalledWith(ORG_B, [], now)
     await handleOrganizationSuggestionsSync(
-      frame('knowledge/suggestions/sync', { suggestions: [suggestion] }),
+      scoped(ORG_A, [proposed(AGENT), proposed(FOREIGN_AGENT), { ...proposed(AGENT), state: 'accepted' }]),
       connection,
       deps
     )
+    expect(settle).toHaveBeenLastCalledWith(ORG_A, [proposed(AGENT)], now)
+  })
 
-    expect(syncSuggestions).toHaveBeenCalledWith(ORG, DAEMON, [suggestion])
+  it('answers an empty inventory without reading the agents', async () => {
+    const list = vi.fn(() => [])
+    const connection = conn()
+    await handleOrganizationSuggestionsSync(scoped(ORG_A, []), connection, syncDeps(rejectAll(), list, {}))
+    expect(list).not.toHaveBeenCalled()
     expect(connection.replyTo.mock.calls[0]![2]).toEqual({ decisions: [] })
   })
 
-  // #968: a pool member is an org-less per-Pod record, so the connection has no org to derive —
-  // and the agents it dreams for are pool rows naming no machine at all.
-  it('records each org-scoped frame from one install-wide member under the org it names', async () => {
-    const syncSuggestions = vi.fn(async (_orgId, _daemonId, suggestions) =>
-      suggestions.map((s: { sourceAgentId: string }) => ({ ...s, id: 'suggestion-id', state: 'pending' }))
-    )
-    const byOrg: Record<string, ReturnType<typeof poolAgent>[]> = {
-      [ORG_A]: [poolAgent(AGENT)],
-      [ORG_B]: [poolAgent(FOREIGN_AGENT)]
-    }
-    const deps = {
-      registry: { getUnscoped: async () => ({ id: DAEMON, orgId: null, capabilities: installWideCapabilities }) },
-      agent: { list: async (orgId: string) => byOrg[orgId] ?? [] },
-      placementResolver: holderOf({ [AGENT]: [DAEMON], [FOREIGN_AGENT]: [DAEMON] }),
-      organizationKnowledge: { syncSuggestions }
-    } as unknown as DaemonWsDeps
-    const connection = conn()
-
-    await handleOrganizationSuggestionsSync(
-      { ...frame('knowledge/suggestions/sync', { suggestions: [proposed(AGENT)] }), orgId: ORG_A },
-      connection,
-      deps
-    )
-    await handleOrganizationSuggestionsSync(
-      { ...frame('knowledge/suggestions/sync', { suggestions: [proposed(FOREIGN_AGENT)] }), orgId: ORG_B },
-      connection,
-      deps
-    )
-
-    expect(connection.sendError).not.toHaveBeenCalled()
-    expect(syncSuggestions).toHaveBeenNthCalledWith(1, ORG_A, DAEMON, [proposed(AGENT)])
-    expect(syncSuggestions).toHaveBeenNthCalledWith(2, ORG_B, DAEMON, [proposed(FOREIGN_AGENT)])
-  })
-
-  it('refuses an org-scoped frame that names an org the sending agent is not in', async () => {
-    const syncSuggestions = vi.fn(async () => [])
-    const deps = {
-      registry: { getUnscoped: async () => ({ id: DAEMON, orgId: null, capabilities: installWideCapabilities }) },
-      agent: { list: async () => [] },
-      placementResolver: holderOf({ [AGENT]: [DAEMON] }),
-      organizationKnowledge: { syncSuggestions }
-    } as unknown as DaemonWsDeps
-    const connection = conn()
-
-    await handleOrganizationSuggestionsSync(
-      { ...frame('knowledge/suggestions/sync', { suggestions: [proposed(AGENT)] }), orgId: ORG_B },
-      connection,
-      deps
-    )
-
-    // The allowed set is still the fence: an org that holds none of this member's agents records nothing.
-    expect(syncSuggestions).toHaveBeenCalledWith(ORG_B, DAEMON, [])
-  })
-
-  it('refuses a pool agent this member holds no duty for', async () => {
-    const syncSuggestions = vi.fn(async () => [])
-    const deps = {
-      registry: { getUnscoped: async () => ({ id: DAEMON, orgId: null, capabilities: installWideCapabilities }) },
-      agent: { list: async () => [poolAgent(AGENT), poolAgent(FOREIGN_AGENT)] },
-      // The foreign agent's duty is held by another member, so this connection may not report it.
-      placementResolver: holderOf({ [AGENT]: [DAEMON], [FOREIGN_AGENT]: ['another-member'] }),
-      organizationKnowledge: { syncSuggestions }
-    } as unknown as DaemonWsDeps
-    const connection = conn()
-
-    await handleOrganizationSuggestionsSync(
-      {
-        ...frame('knowledge/suggestions/sync', { suggestions: [proposed(AGENT), proposed(FOREIGN_AGENT)] }),
-        orgId: ORG_A
-      },
-      connection,
-      deps
-    )
-
-    expect(syncSuggestions).toHaveBeenCalledWith(ORG_A, DAEMON, [proposed(AGENT)])
-  })
-
   it('refuses an unscoped frame from an install-wide member', async () => {
-    const syncSuggestions = vi.fn(async () => [])
-    const deps = {
-      registry: { getUnscoped: async () => ({ id: DAEMON, orgId: null, capabilities: installWideCapabilities }) },
-      agent: { list: async () => [poolAgent(AGENT)] },
-      placementResolver: holderOf({ [AGENT]: [DAEMON] }),
-      organizationKnowledge: { syncSuggestions }
-    } as unknown as DaemonWsDeps
+    const settle = rejectAll()
     const connection = conn()
-
     await handleOrganizationSuggestionsSync(
       frame('knowledge/suggestions/sync', { suggestions: [proposed(AGENT)] }),
       connection,
-      deps
+      syncDeps(settle, () => [poolAgent(AGENT)], { [AGENT]: [DAEMON] })
     )
-
-    expect(syncSuggestions).not.toHaveBeenCalled()
+    expect(settle).not.toHaveBeenCalled()
     expect(connection.sendError.mock.calls[0]![1]).toBe('SCOPE_DENIED')
   })
 })
