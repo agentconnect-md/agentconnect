@@ -159,6 +159,20 @@ export function isSlackBotPost(message: { bot_id?: string; subtype?: string }): 
   return Boolean(message.bot_id) || message.subtype === 'bot_message'
 }
 
+// The subtypes a person's own post may carry; any other subtype is a system notice no person typed.
+const SLACK_PERSON_SUBTYPES = new Set(['file_share', 'thread_broadcast', 'me_message'])
+
+/** What Slack says posted a message: a bot identity, a member's own account, or neither when the event does not tell. */
+export function slackAuthoredBy(
+  message: Pick<SlackMessageLike, 'user' | 'bot_id' | 'subtype' | 'app_id' | 'bot_profile'>
+): NormalizedPlatformMessage['sender']['authoredBy'] {
+  if (isSlackBotPost(message)) return 'integration'
+  if (!message.user || message.user === 'USLACKBOT') return undefined
+  // An app posting with a member's own token stays that member's post, but Slack does not say the member typed it.
+  if (message.app_id || message.bot_profile) return undefined
+  return message.subtype === undefined || SLACK_PERSON_SUBTYPES.has(message.subtype) ? 'person' : undefined
+}
+
 // Live ingress and history use the same bot identity and provider profile.
 export function slackMessageSender(
   message: Pick<SlackMessageLike, 'user' | 'bot_id' | 'subtype' | 'app_id' | 'bot_profile' | 'user_profile'>
@@ -166,9 +180,11 @@ export function slackMessageSender(
   const appId = message.app_id ?? message.bot_profile?.app_id
   const avatarUrl = message.user_profile?.image_72 ?? message.bot_profile?.icons?.image_72
   const name = isSlackBotPost(message) ? message.bot_profile?.name?.trim() : undefined
+  const authoredBy = slackAuthoredBy(message)
   return {
     id: message.bot_id ?? message.user ?? 'unknown',
     isBot: isSlackBotPost(message),
+    ...(authoredBy ? { authoredBy } : {}),
     ...(name ? { name } : {}),
     ...(appId ? { appId } : {}),
     ...(avatarUrl ? { avatarUrl } : {})

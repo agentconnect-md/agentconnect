@@ -93,6 +93,8 @@ export interface MattermostNormalizeContext {
   botUsername?: string
   /** Whether the sender is a bot according to cached `/api/v4/users` metadata when `props.from_bot` is absent. */
   senderIsBot?: boolean
+  /** True only when the server's own profile for the sender says it is not a bot account. */
+  senderIsPerson?: boolean
   /** Fallback sender display name when `data.sender_name` is absent (e.g. REST backfill). */
   senderName?: string
   /** Channel type (`O`, `P`, `D`, `G`) when `data.channel_type` is absent (e.g. REST backfill). */
@@ -610,6 +612,9 @@ function normalizePostEvent(
     sender: {
       id: userId,
       isBot,
+      // A post's props are its author's to set, so only the server's profile vouches for a person.
+      ...(isBot ? { authoredBy: 'integration' as const } : {}),
+      ...(!isBot && context.senderIsPerson === true ? { authoredBy: 'person' as const } : {}),
       ...(senderName ? { name: senderName } : {}),
       ...(context.appId ? { appId: context.appId } : {})
     },

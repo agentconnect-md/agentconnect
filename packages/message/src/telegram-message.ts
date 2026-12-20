@@ -65,6 +65,8 @@ export interface TelegramMessage {
   message_thread_id?: number
   is_topic_message?: boolean
   from?: TelegramUser
+  /** Set when the message was sent on behalf of a chat (a channel post, an anonymous admin), so `from` names no person. */
+  sender_chat?: { id: number }
   chat: TelegramChat
   date?: number
   reply_to_message?: TelegramReplyToMessage
@@ -133,6 +135,14 @@ const MAX_QUOTED_TEXT_CHARS = 1000
 function quotedSenderLabel(sender: TelegramUser | undefined): string | undefined {
   if (!sender) return undefined
   return sender.username ? `@${sender.username}` : String(sender.id)
+}
+
+/** What Telegram says posted a message: a bot, a user's own account, or neither when it was sent on behalf of a chat. */
+function telegramAuthoredBy(
+  message: Pick<TelegramMessage, 'from' | 'sender_chat'>
+): NormalizedPlatformMessage['sender']['authoredBy'] {
+  if (message.from?.is_bot === true) return 'integration'
+  return message.from?.is_bot === false && !message.sender_chat ? 'person' : undefined
 }
 
 function telegramSenderName(sender: TelegramUser | undefined): string | undefined {
@@ -243,6 +253,7 @@ export function normalizeTelegramMessage(
   const replyTo = message.reply_to_message?.message_id != null ? String(message.reply_to_message.message_id) : undefined
   const quoted = quotedFromTelegramReply(message)
   const senderName = telegramSenderName(message.from)
+  const authoredBy = telegramAuthoredBy(message)
   const threadUrl = telegramMessageUrl(message)
   const leading = leadingMentions(text, telegramMentionTexts(text, entities))
 
@@ -265,6 +276,7 @@ export function normalizeTelegramMessage(
     sender: {
       id: message.from ? String(message.from.id) : 'unknown',
       isBot: Boolean(message.from?.is_bot),
+      ...(authoredBy ? { authoredBy } : {}),
       ...(senderName ? { name: senderName } : {})
     },
     text,
