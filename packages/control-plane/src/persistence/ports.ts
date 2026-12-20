@@ -9919,7 +9919,6 @@ export interface HandbookSessionFacts {
   thread: string | null
   hookKind: string | null
   triggeredBy: string | null
-  visibility: string
   externalProvider: string | null
 }
 
