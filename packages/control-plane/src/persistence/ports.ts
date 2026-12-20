@@ -50,7 +50,6 @@ import type {
   DecimalAmount,
   CodeHostNoteState,
   GithubPublishedComment,
-  OrganizationSuggestionInfo,
   CodeHostReviewLeasePhase,
   CodeHostReviewOpKind,
   CodeHostReviewOpMethod,
@@ -9986,23 +9985,13 @@ export interface HandbookPoolRepo {
   reconsiderDue(now: Date, limit?: number): Promise<{ considered: number; promoted: number }>
 }
 
-export type AcceptOrganizationSuggestionResult =
-  | { outcome: 'accepted'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'not_pending'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'metadata_changed'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'stale_target'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'target_missing'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'name_conflict'; suggestion: OrganizationSuggestionRecord }
-
-/** Acceptance without a reviewer (organization-knowledge.md §16.3): every outcome but `accepted` leaves the row pending, and an owner's outcome clears its mark. */
-export type AutoPublishSuggestionResult =
-  | Exclude<AcceptOrganizationSuggestionResult, { outcome: 'name_conflict' }>
-  /** Unmarked, or its agent's switch is off now. */
-  | { outcome: 'switch_off'; suggestion: OrganizationSuggestionRecord }
-  /** The agent's automatic acceptances in the last 24 hours reached the limit. */
-  | { outcome: 'daily_limit'; suggestion: OrganizationSuggestionRecord }
-  /** An update whose target is not this agent's automatically published entry, visible to it. */
-  | { outcome: 'not_automatic_target'; suggestion: OrganizationSuggestionRecord }
+/** One candidate as a daemon names it; `source` is absent on a Dream's. */
+export interface SuggestionRef {
+  sourceAgentId: string
+  dreamId: string
+  candidateId: string
+  source?: OrganizationSuggestionSource | undefined
+}
 
 /**
  * Knowledge entries, managed skills and dream suggestions are all org-owned rows
@@ -10069,15 +10058,14 @@ export interface OrganizationKnowledgeRepo {
   /** Org-fenced: a cross-org id throws the same P2025 as a missing row. */
   setManagedSkillArchived(orgId: OrgId, id: string, archived: boolean, byUserId?: string): Promise<ManagedSkillRecord>
 
-  syncSuggestions(
+  /** Reject every suggestion row still pending, in every organization; returns how many (organization-handbook.md §8 step 2). */
+  closePendingSuggestions(now: Date): Promise<number>
+  /** The terminal decision of each candidate, in the given order, indexing none: `accepted` where a row says so, else `rejected`, a pending row closed with it (§8 step 3). */
+  settleSuggestions(
     orgId: OrgId,
-    sourceDaemonId: string,
-    suggestions: (OrganizationSuggestionInfo & {
-      sourceAgentId: string
-      dreamId: string
-      source?: OrganizationSuggestionSource
-    })[]
-  ): Promise<OrganizationSuggestionRecord[]>
+    candidates: readonly SuggestionRef[],
+    now: Date
+  ): Promise<(SuggestionRef & { state: 'accepted' | 'rejected' })[]>
   listSuggestions(
     orgId: OrgId,
     filters?: { kind?: OrganizationSuggestionKind; state?: OrganizationSuggestionState; query?: string }
@@ -10092,50 +10080,6 @@ export interface OrganizationKnowledgeRepo {
     reviewedByUserId: string | undefined,
     reason?: string
   ): Promise<OrganizationSuggestionRecord>
-  /** Org-fenced on the row-locked read that opens the transaction, before the
-   *  snapshot-token comparison — so a cross-org id can never answer "stale
-   *  snapshot" and confirm the foreign suggestion exists. */
-  acceptKnowledgeSuggestion(
-    orgId: OrgId,
-    id: string,
-    body: { title: string; content: string; summary: string | null; tags: string[] },
-    expectedSnapshotToken: string,
-    reviewedByUserId?: string
-  ): Promise<AcceptOrganizationSuggestionResult>
-  /** §16.3's acceptance of a marked knowledge suggestion with no reviewer, in the same transaction plus the switch, the daily limit and the update target rules. */
-  publishKnowledgeSuggestion(
-    orgId: OrgId,
-    id: string,
-    body: { title: string; content: string; summary: string | null; tags: string[] },
-    expectedSnapshotToken: string,
-    limit: { now: Date; since: Date; max: number }
-  ): Promise<AutoPublishSuggestionResult>
-  /** How many of an agent's suggestions were published without review since `since`. */
-  countAutoPublished(orgId: OrgId, sourceAgentId: string, since: Date): Promise<number>
-  /** Take a pending row out of the automatic path for good: from now on it waits for an owner (§16.3). */
-  holdForOwner(orgId: OrgId, id: string): Promise<void>
-  /** Org-fenced like {@link OrganizationKnowledgeRepo.acceptKnowledgeSuggestion}. */
-  acceptSkillSuggestion(
-    orgId: OrgId,
-    id: string,
-    body: {
-      archive: Uint8Array
-      /** Digest advertised by the daemon for the staged candidate tree. */
-      candidateDigest: string
-      /** Digest of the canonical `.skill` ZIP persisted centrally. */
-      digest: string
-      compressedBytes: number
-      expandedBytes: number
-      fileCount: number
-      manifest: Record<string, unknown>
-      /** Manifest metadata read from the exact staged tree. Both fields fence a
-       * concurrent suggestion-inventory refresh before executable content lands. */
-      name: string
-      description: string
-    },
-    expectedSnapshotToken: string,
-    reviewedByUserId?: string
-  ): Promise<AcceptOrganizationSuggestionResult>
 }
 
 // ── The managed memory home in the Control Plane (memory-evolution.md §3.2.1) ──

@@ -92,7 +92,6 @@ import type { FollowUpWatchService } from '../codehost/follow-up-watch.service.j
 import type { CapabilityRequestService } from '../capability/capability-request.service.js'
 import type { CodeHostFeedbackService } from '../codehost/feedback.service.js'
 import type { CpPlatformRegistry } from '../platforms/provider.js'
-import type { KnowledgeAutoPublisher } from '../organization-knowledge/auto-publish.js'
 
 /** The two CP facts an `integration/revoked` report needs beyond the repositories. */
 export interface SocketBotRevocation {
@@ -276,8 +275,6 @@ export interface DaemonWsDeps {
   placementResolver?: PlacementResolver
   /** Accepted Knowledge/skills and retained suggestion metadata. */
   organizationKnowledge?: OrganizationKnowledgeRepo
-  /** Publishes a sync's marked suggestions without review (organization-knowledge.md §16.3); absent ⇒ they wait for an owner. */
-  knowledgeAutoPublish?: Pick<KnowledgeAutoPublisher, 'afterSync'>
   /** The organization record an assistant-mode agent reads and writes (assistant-mode.md §5.16). */
   organizationRecord?: import('../persistence/ports.js').OrganizationRecordRepo
   /** The Handbook's reads: the topic map, a topic page and line search (organization-handbook.md §5); absent ⇒ `handbook-v1` is not advertised. */

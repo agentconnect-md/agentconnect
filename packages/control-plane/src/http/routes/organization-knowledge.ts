@@ -1,10 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import {
-  ORGANIZATION_KNOWLEDGE_FEATURE,
-  ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
-  KNOWLEDGE_SUGGEST_FEATURE
-} from '@agentconnect.md/protocol'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import { Tag } from '../plugins/openapi.js'
 import type { HttpDeps } from '../deps.js'
@@ -12,15 +7,7 @@ import { ctxOf, denyNonOwner, orgOf } from '../rbac.js'
 import { actRefused, handbookViewerOf, memberReadsKnowledge } from '../handbook-access.js'
 import { topicShapeRefusal } from '../../organization-knowledge/handbook-page-text.js'
 import { viewerReadsTopic } from '../../organization-knowledge/handbook-viewer.js'
-import { AgentId, DaemonId, type OrgId } from '../../domain/ids.js'
-import { NoConnection } from '../../orchestrator/outbound.js'
-import { ProtocolError } from '../../domain/errors.js'
-import { ConnectionClosed } from '../../ws/registry.js'
-import { packageSkillBundle, SkillBundleValidationError } from '../../organization-knowledge/skill-bundle.js'
-import {
-  organizationSuggestionSnapshotToken,
-  suggestionContentMatches
-} from '../../organization-knowledge/suggestion-snapshot.js'
+import { AgentId, type OrgId } from '../../domain/ids.js'
 import { OptedOutError } from '../../persistence/repositories/organization-record.repo.js'
 import {
   changedPeopleKeys,
@@ -104,7 +91,7 @@ function skillDto(row: ManagedSkillRecord, canManage: boolean) {
   }
 }
 
-function suggestionDto(row: OrganizationSuggestionRecord, sourceAgentName: string | null, contentAvailable: boolean) {
+function suggestionDto(row: OrganizationSuggestionRecord, sourceAgentName: string | null) {
   return {
     id: row.id,
     sourceAgentId: row.sourceAgentId,
@@ -125,7 +112,7 @@ function suggestionDto(row: OrganizationSuggestionRecord, sourceAgentName: strin
     contentBytes: row.contentBytes,
     sessionIds: row.sessionIds,
     state: row.state,
-    contentAvailable,
+    contentAvailable: false,
     reviewedAt: row.reviewedAt?.toISOString() ?? null,
     reviewReason: row.reviewReason,
     acceptedArtifactId: row.acceptedArtifactId,
@@ -182,39 +169,17 @@ function unavailable(reply: FastifyReply) {
   return reply.code(503).send({
     error: 'Service Unavailable',
     statusCode: 503,
-    message: 'the source daemon is offline or has paused organization-suggestion review; content remains staged there'
+    message: 'organization knowledge is unavailable'
   })
 }
 
-async function suggestionReviewAvailable(
-  deps: HttpDeps,
-  orgId: OrgId,
-  sourceDaemonId: string | null,
-  sourceAgentId: string,
-  source: OrganizationSuggestionRecord['source'] = 'dream'
-): Promise<boolean> {
-  if (!sourceDaemonId) return false
-  const live = deps.liveness.get(sourceDaemonId)
-  if (live?.reachable !== true || live.state !== 'READY') return false
-  const [daemon, agent] = await Promise.all([
-    deps.registry.getAvailable(orgId, DaemonId(sourceDaemonId)),
-    deps.repos.agent.get(orgId, AgentId(sourceAgentId))
-  ])
-  if (!agent) return false
-  // The staged bytes sit on the member that dreamt them, so ask the delivery seam whether it still
-  // serves the agent — `agent.daemonId` alone misses a duty holder, and a pool agent names nobody.
-  const serving = await deps.agentDelivery.daemonsFor(agent)
-  return (
-    serving.includes(sourceDaemonId) &&
-    daemon?.capabilities.features.includes(ORGANIZATION_KNOWLEDGE_FEATURE) === true &&
-    daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE) &&
-    // An agent's suggestion is read and decided with `source`, which only a daemon still advertising it takes.
-    (source !== 'agent' || daemon.capabilities.features.includes(KNOWLEDGE_SUGGEST_FEATURE))
-  )
-}
-
-function suggestionReadUnavailable(err: unknown): boolean {
-  return err instanceof NoConnection || err instanceof ConnectionClosed || err instanceof ProtocolError
+/** The queue is closed, so a suggestion is neither read nor accepted (organization-handbook.md §8). */
+function suggestionsClosed(reply: FastifyReply) {
+  return reply.code(409).send({
+    error: 'Conflict',
+    statusCode: 409,
+    message: 'organization knowledge no longer takes suggestions; this one was not published'
+  })
 }
 
 export function organizationKnowledgeRoutes(deps: HttpDeps) {
@@ -593,13 +558,15 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       }
     )
 
+    // The console still calls these three; they go with its Suggestions views (organization-handbook.md §10).
     r.get(
       '/knowledge-suggestions',
       {
         schema: {
           tags: [Tag.Knowledge],
-          summary: 'List retained Dream suggestions',
-          description: 'Lists owner-reviewable suggestion metadata, from a Dream or written by an agent in a turn.',
+          summary: 'List retained suggestions',
+          description:
+            'Lists the metadata of suggestions made before organization knowledge stopped taking them. None can be read or accepted any more.',
           operationId: 'listOrganizationKnowledgeSuggestions',
           querystring: OrganizationSuggestionListQuery,
           response: { 200: OrganizationSuggestionListDto, 403: ErrorDto, 503: ErrorDto }
@@ -616,34 +583,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
             names.set(id, agent?.displayName ?? agent?.name ?? null)
           })
         )
-        const availability = new Map<string, boolean>()
-        const availabilityKey = (daemonId: string, agentId: string, source: string) =>
-          `${daemonId}:${agentId}:${source}`
-        await Promise.all(
-          [
-            ...new Map(
-              rows.flatMap((row) =>
-                row.sourceDaemonId
-                  ? [[availabilityKey(row.sourceDaemonId, row.sourceAgentId, row.source), row] as const]
-                  : []
-              )
-            ).entries()
-          ].map(async ([key, row]) => {
-            availability.set(
-              key,
-              await suggestionReviewAvailable(deps, orgOf(req), row.sourceDaemonId, row.sourceAgentId, row.source)
-            )
-          })
-        )
-        return rows.map((row) =>
-          suggestionDto(
-            row,
-            names.get(row.sourceAgentId) ?? null,
-            row.state === 'pending' &&
-              row.sourceDaemonId !== null &&
-              availability.get(availabilityKey(row.sourceDaemonId, row.sourceAgentId, row.source)) === true
-          )
-        )
+        return rows.map((row) => suggestionDto(row, names.get(row.sourceAgentId) ?? null))
       }
     )
 
@@ -652,8 +592,9 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Knowledge],
-          summary: 'Read one daemon-local suggestion body',
-          description: 'Reads and verifies the staged body and returns a token binding the inspected snapshot.',
+          summary: 'Read one suggestion body',
+          description:
+            'Always refused (409) for a retained suggestion: organization knowledge no longer takes suggestions.',
           operationId: 'readOrganizationKnowledgeSuggestion',
           params: IdParam,
           response: {
@@ -668,64 +609,8 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
         if (!repo) return unavailable(reply)
-        const suggestion = await repo.getSuggestion(orgOf(req), req.params.id)
-        if (!suggestion) return missing(reply, 'suggestion not found')
-        if (suggestion.state !== 'pending') {
-          return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: 'suggestion is already reviewed' })
-        }
-        if (!suggestion.sourceDaemonId) return unavailable(reply)
-        if (
-          !(await suggestionReviewAvailable(
-            deps,
-            orgOf(req),
-            suggestion.sourceDaemonId,
-            suggestion.sourceAgentId,
-            suggestion.source
-          ))
-        ) {
-          return unavailable(reply)
-        }
-        try {
-          const content = await deps.control.organizationSuggestionRead(
-            suggestion.sourceDaemonId,
-            {
-              sourceAgentId: suggestion.sourceAgentId,
-              dreamId: suggestion.dreamId,
-              candidateId: suggestion.candidateId,
-              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
-              kind: suggestion.kind
-            },
-            orgOf(req)
-          )
-          if (!content.exists || !content.body || !suggestionContentMatches(suggestion, content.digest, content.body)) {
-            return reply.code(409).send({
-              error: 'Conflict',
-              statusCode: 409,
-              message: 'the staged suggestion is missing or no longer matches its metadata'
-            })
-          }
-          return content.body.kind === 'knowledge'
-            ? {
-                kind: 'knowledge' as const,
-                digest: content.digest,
-                snapshotToken: organizationSuggestionSnapshotToken(suggestion),
-                content: content.body.content,
-                summary: suggestion.summary,
-                tags: suggestion.tags
-              }
-            : {
-                kind: 'skill' as const,
-                digest: content.digest,
-                snapshotToken: organizationSuggestionSnapshotToken(suggestion),
-                files: content.body.files
-              }
-        } catch (err) {
-          if (suggestionReadUnavailable(err)) {
-            app.log.warn({ err, suggestionId: suggestion.id }, 'organization suggestion content read unavailable')
-            return unavailable(reply)
-          }
-          throw err
-        }
+        if (!(await repo.getSuggestion(orgOf(req), req.params.id))) return missing(reply, 'suggestion not found')
+        return suggestionsClosed(reply)
       }
     )
 
@@ -734,8 +619,9 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Knowledge],
-          summary: 'Accept or reject one suggestion',
-          description: 'Records an owner decision; acceptance requires the exact token returned during inspection.',
+          summary: 'Reject one suggestion',
+          description:
+            'Records an owner’s rejection of a suggestion still pending. An acceptance is always refused (409): organization knowledge no longer takes suggestions.',
           operationId: 'reviewOrganizationKnowledgeSuggestion',
           params: IdParam,
           body: ReviewOrganizationSuggestionBody,
@@ -754,173 +640,21 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         if (!repo) return unavailable(reply)
         const suggestion = await repo.getSuggestion(orgOf(req), req.params.id)
         if (!suggestion) return missing(reply, 'suggestion not found')
+        if (req.body.decision === 'accept') return suggestionsClosed(reply)
         if (suggestion.state !== 'pending') {
           return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: 'suggestion is already reviewed' })
         }
-
-        if (req.body.decision === 'reject') {
-          // A rejection installs nothing, so it does not wait for the source daemon: a later sync carries it there (§7.4).
-          const rejected = await repo.rejectSuggestion(orgOf(req), suggestion.id, ctxOf(req).userId, req.body.reason)
-          if (rejected.state !== 'rejected') {
-            return reply.code(409).send({
-              error: 'Conflict',
-              statusCode: 409,
-              message: 'suggestion was reviewed concurrently; refresh before retrying'
-            })
-          }
-          if (
-            suggestion.sourceDaemonId &&
-            (await suggestionReviewAvailable(
-              deps,
-              orgOf(req),
-              suggestion.sourceDaemonId,
-              suggestion.sourceAgentId,
-              suggestion.source
-            ))
-          ) {
-            void deps.control
-              .organizationSuggestionReview(
-                suggestion.sourceDaemonId,
-                {
-                  sourceAgentId: suggestion.sourceAgentId,
-                  dreamId: suggestion.dreamId,
-                  candidateId: suggestion.candidateId,
-                  ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
-                  state: 'rejected'
-                },
-                orgOf(req)
-              )
-              .catch((err) =>
-                app.log.warn(
-                  { err, suggestionId: suggestion.id, decision: 'rejected' },
-                  'organization suggestion decision convergence deferred'
-                )
-              )
-          }
-          const agent = await deps.repos.agent.get(orgOf(req), AgentId(suggestion.sourceAgentId))
-          return suggestionDto(rejected, agent?.displayName ?? agent?.name ?? null, false)
-        }
-
-        if (req.body.snapshotToken !== organizationSuggestionSnapshotToken(suggestion)) {
+        // Its daemon learns of it from the reply to its next sync (§8).
+        const rejected = await repo.rejectSuggestion(orgOf(req), suggestion.id, ctxOf(req).userId, req.body.reason)
+        if (rejected.state !== 'rejected') {
           return reply.code(409).send({
             error: 'Conflict',
             statusCode: 409,
-            message: 'suggestion metadata changed after it was inspected; refresh and inspect it again'
+            message: 'suggestion was reviewed concurrently; refresh before retrying'
           })
         }
-
-        if (!suggestion.sourceDaemonId) return unavailable(reply)
-        if (
-          !(await suggestionReviewAvailable(
-            deps,
-            orgOf(req),
-            suggestion.sourceDaemonId,
-            suggestion.sourceAgentId,
-            suggestion.source
-          ))
-        ) {
-          return unavailable(reply)
-        }
-        let content
-        try {
-          content = await deps.control.organizationSuggestionRead(
-            suggestion.sourceDaemonId,
-            {
-              sourceAgentId: suggestion.sourceAgentId,
-              dreamId: suggestion.dreamId,
-              candidateId: suggestion.candidateId,
-              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
-              kind: suggestion.kind
-            },
-            orgOf(req)
-          )
-        } catch (err) {
-          if (suggestionReadUnavailable(err)) {
-            app.log.warn({ err, suggestionId: suggestion.id }, 'organization suggestion acceptance read unavailable')
-            return unavailable(reply)
-          }
-          throw err
-        }
-        if (!content.exists || !content.body || !suggestionContentMatches(suggestion, content.digest, content.body)) {
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            message: 'the staged suggestion is missing or no longer matches its metadata'
-          })
-        }
-
-        let result
-        try {
-          if (suggestion.kind === 'knowledge' && content.body.kind === 'knowledge') {
-            result = await repo.acceptKnowledgeSuggestion(
-              orgOf(req),
-              suggestion.id,
-              {
-                title: suggestion.title,
-                content: content.body.content,
-                summary: suggestion.summary,
-                tags: suggestion.tags
-              },
-              req.body.snapshotToken,
-              ctxOf(req).userId
-            )
-          } else if (suggestion.kind === 'skill' && content.body.kind === 'skill') {
-            const bundle = packageSkillBundle(content.body.files, suggestion.title)
-            result = await repo.acceptSkillSuggestion(
-              orgOf(req),
-              suggestion.id,
-              { ...bundle, name: suggestion.title, candidateDigest: content.digest },
-              req.body.snapshotToken,
-              ctxOf(req).userId
-            )
-          } else {
-            return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: 'suggestion kind mismatch' })
-          }
-        } catch (err) {
-          if (err instanceof SkillBundleValidationError) {
-            return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: err.message })
-          }
-          throw err
-        }
-
-        if (result.outcome !== 'accepted') {
-          const reason =
-            result.outcome === 'not_pending'
-              ? 'suggestion is already reviewed'
-              : result.outcome === 'metadata_changed'
-                ? 'suggestion metadata changed while it was inspected; refresh and inspect it again'
-                : result.outcome === 'stale_target'
-                  ? 'the target has a newer revision; regenerate the suggestion'
-                  : result.outcome === 'target_missing'
-                    ? 'the target entry no longer exists, or is About, Channels or People, which agents write through their memory files'
-                    : 'a managed skill with this name already exists'
-          return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: reason })
-        }
-
-        if (suggestion.kind === 'skill' && result.suggestion.acceptedArtifactId) {
-          await fanOutManagedSkill(orgOf(req), result.suggestion.acceptedArtifactId)
-        }
-
-        void deps.control
-          .organizationSuggestionReview(
-            suggestion.sourceDaemonId,
-            {
-              sourceAgentId: suggestion.sourceAgentId,
-              dreamId: suggestion.dreamId,
-              candidateId: suggestion.candidateId,
-              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
-              state: 'accepted'
-            },
-            orgOf(req)
-          )
-          .catch((err) =>
-            app.log.warn(
-              { err, suggestionId: suggestion.id, decision: 'accepted' },
-              'organization suggestion decision convergence deferred'
-            )
-          )
         const agent = await deps.repos.agent.get(orgOf(req), AgentId(suggestion.sourceAgentId))
-        return suggestionDto(result.suggestion, agent?.displayName ?? agent?.name ?? null, false)
+        return suggestionDto(rejected, agent?.displayName ?? agent?.name ?? null)
       }
     )
   }
