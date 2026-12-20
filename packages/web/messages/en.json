@@ -5524,7 +5524,7 @@
         "textTitle": "What {name} receives",
         "inContext": "In this agent's context · {used} of {budget} KB",
         "searchOnly": "Found by search only",
-        "noneReadable": "This agent reads no topic.",
+        "noneReadable": "This agent doesn't read any topics.",
         "waiting": "{count} waiting",
         "pinned": "Pinned",
         "archived": "Archived",
@@ -5542,7 +5542,7 @@
       },
       "needs": {
         "disputedProtected": "{count, plural, one {A fact a person confirmed is disputed. Edit the page to clear the mark, or remove the fact.} other {# facts a person confirmed are disputed. Edit the page to clear the marks, or remove the facts.}}",
-        "waitingOnRetired": "{count, plural, one {An agent heard something again that a person removed. Restore the fact if it is true after all.} other {Agents heard # things again that a person removed. Restore the facts that are true after all.}}",
+        "waitingOnRetired": "{count, plural, one {An agent again heard something a person removed. Restore the fact if it is true after all.} other {Agents again heard # things a person removed. Restore the facts that are true after all.}}",
         "full": "This page is full. New facts wait until some are removed."
       },
       "learning": {
@@ -5579,7 +5579,7 @@
         "undone": "Undone",
         "undo": "Undo",
         "undoing": "Undoing…",
-        "undoGone": "This fact has changed since, so this can no longer be undone.",
+        "undoGone": "This fact has changed since, so this change can no longer be undone.",
         "older": "Show older",
         "loadingOlder": "Loading…"
       },
@@ -5587,11 +5587,11 @@
         "pin": "Pin",
         "unpin": "Unpin",
         "pinHint": "Keep this topic in every reader's context",
-        "pinsFull": "There is no room to pin this topic: pinned topics share 4 KB of each agent's context. Unpin another topic, or shorten its description.",
+        "pinsFull": "There is no room to pin this topic: pinned topics share 4 KB of each agent's context. Unpin another topic, or shorten this topic's description.",
         "archive": "Archive",
         "restore": "Restore",
         "archivedNote": "Archived. No agent reads this topic, and nothing is added to it.",
-        "changed": "This page changed since you opened it. It now shows the current version; try again.",
+        "changed": "This page has changed since you opened it. It now shows the current version; try again.",
         "waitingHint": "Heard, but not yet backed by enough messages to become a fact.",
         "remove": "Remove",
         "removeFact": "Remove: {fact}",

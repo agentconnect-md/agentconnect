@@ -191,7 +191,7 @@ describe('Recent changes', () => {
     await act(async () => button('Undo')!.click())
     await settleUntil(() => button('Undo') === undefined && button('Undoing…') === undefined)
     expect(rows()[0]!.querySelector('[role="status"]')!.textContent).toBe(
-      'This fact has changed since, so this can no longer be undone.'
+      'This fact has changed since, so this change can no longer be undone.'
     )
     expect(host.textContent).not.toContain('raw server words')
   })

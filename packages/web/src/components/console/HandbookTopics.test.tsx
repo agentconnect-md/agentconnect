@@ -241,7 +241,7 @@ describe('the Handbook topic list', () => {
     mocks.search = 'reader=agent-atlas'
     stubFetch(TOPICS, { 'agent-atlas': mapOf([], 0, 0) })
     await render()
-    await settleUntil(() => host.textContent?.includes('This agent reads no topic.') === true)
+    await settleUntil(() => host.textContent?.includes("This agent doesn't read any topics.") === true)
 
     expect(rows()).toHaveLength(0)
     expect(cutOffs()).toHaveLength(0)

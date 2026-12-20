@@ -5528,10 +5528,10 @@
         "waiting": "{count} 条待确认",
         "pinned": "已置顶",
         "archived": "已归档",
-        "needsPerson": "需要决定",
+        "needsPerson": "需要处理",
         "order": "按 Agent 阅读次数排序",
         "showAll": "显示全部 {count} 个主题",
-        "showAllNeeding": "显示全部 {count} 个主题 · {needing, plural, other {# 个需要决定}}",
+        "showAllNeeding": "显示全部 {count} 个主题 · {needing, plural, other {# 个需要处理}}",
         "showFewer": "收起",
         "archivedCount": "{count, plural, other {# 个已归档主题}}",
         "description": "Agent 记录的组织事实，每个主题一页。开启学习后，Agent 会把在仅限成员的公开频道中听到的内容直接加入，无需审核。",
@@ -5541,8 +5541,8 @@
         "empty": "暂无主题。Agent 会在学习过程中创建。"
       },
       "needs": {
-        "disputedProtected": "{count, plural, other {# 条由人确认过的事实有争议}}。请编辑页面清除标记，或移除该事实。",
-        "waitingOnRetired": "Agent 再次听到 {count, plural, other {# 条已被人移除的内容}}。如果确实成立，请恢复对应的事实。",
+        "disputedProtected": "{count, plural, other {# 条由成员确认过的事实有争议}}。请编辑页面清除标记，或移除相应事实。",
+        "waitingOnRetired": "Agent 再次听到 {count, plural, other {# 条已被成员移除的内容}}。如果确实成立，请恢复对应的事实。",
         "full": "此页面已满。移除部分事实后才能加入新的事实。"
       },
       "learning": {
@@ -5552,7 +5552,7 @@
         "saving": "正在保存…",
         "confirmTitle": "开启手册学习？",
         "confirm": "开启",
-        "confirmBody": "该组织的所有 Agent 会把仅限成员的公开频道中的单句内容，以及成员主动分享给它的句子，发送到 Control Plane。当有人明确说明，或有两个对话支持时，该句子就会成为所有 Agent 可读的事实。每次变更都会列在“最近变更”中，你可以在那里撤销。"
+        "confirmBody": "该组织的所有 Agent 会将来自仅限成员公开频道的单句内容，以及成员主动分享给它们的句子发送到 Control Plane。当有成员明确说明，或有两个对话印证时，该句子就会成为所有 Agent 可读的事实。每次变更都会列在“最近变更”中，你可以在那里撤销。"
       },
       "changes": {
         "title": "最近变更",
@@ -5573,7 +5573,7 @@
         "privateShares": "{count, plural, other {# 条私下分享}}",
         "via": "来自 {name}",
         "byPerson": "操作人：{name}",
-        "undoBy": "由{name}撤销",
+        "undoBy": "由 {name} 撤销",
         "you": "你",
         "someone": "前成员",
         "undone": "已撤销",
@@ -5586,7 +5586,7 @@
       "topic": {
         "pin": "置顶",
         "unpin": "取消置顶",
-        "pinHint": "让该主题始终出现在每个读者的上下文中",
+        "pinHint": "让该主题始终出现在每个可读 Agent 的上下文中",
         "pinsFull": "没有空间置顶该主题：所有置顶主题共用每个 Agent 上下文中的 4 KB。请取消置顶其他主题，或缩短该主题的描述。",
         "archive": "归档",
         "restore": "恢复",
@@ -5597,7 +5597,7 @@
         "removeFact": "移除：{fact}",
         "restoreFact": "恢复：{fact}",
         "removedFacts": "{count, plural, other {# 条已移除的事实}}",
-        "removedBy": "由{name}移除",
+        "removedBy": "由 {name} 移除",
         "removedByEvidence": "自动移除",
         "description": "描述",
         "descriptionHint": "Agent 在主题列表中看到的那一行。",
