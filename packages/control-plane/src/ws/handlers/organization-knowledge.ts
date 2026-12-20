@@ -1,4 +1,5 @@
 import {
+  HANDBOOK_FEATURE,
   isFrame,
   KNOWLEDGE_RECORD_FEATURE,
   KNOWLEDGE_SUGGEST_FEATURE,
@@ -9,9 +10,13 @@ import {
 import { AgentId, DaemonId, OrgId } from '../../domain/ids.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
 import type { DaemonView } from '../../ports.js'
-import { chosenKnowledgeEntryIds } from '../../organization-knowledge/agent-scope.js'
+import { chosenKnowledgeEntryIds, readerReads } from '../../organization-knowledge/agent-scope.js'
 import type { AgentRecord, KnowledgeReader } from '../../persistence/ports.js'
-import { OptedOutError, recordKindOfFile } from '../../persistence/repositories/organization-record.repo.js'
+import {
+  OptedOutError,
+  RECORD_TITLES,
+  recordKindOfFile
+} from '../../persistence/repositories/organization-record.repo.js'
 import type { Handler } from './index.js'
 
 async function featureDaemon(
@@ -43,7 +48,7 @@ function clampUtf8(text: string, maxBytes: number): { content: string; truncated
  *  connection right now. Authority is the live seam — placement PLUS the duty leases this member
  *  holds — because a pool agent names no machine and `agent.daemonId` would refuse every read from
  *  the very member running it. */
-async function servingRequester(
+export async function servingRequester(
   requesterAgentId: string,
   frameOrgId: string | undefined,
   daemon: DaemonView,
@@ -149,11 +154,12 @@ export const handleKnowledgeList: Handler = async (frame, conn, deps) => {
   conn.replyTo(frame, 'knowledge/list/ok', { items })
 }
 
-/** The record's agent: served by this connection, advertising the record, and in assistant mode (§15.2); null once refused. */
+/** The record's agent: served by this connection, advertising the record, and in assistant mode (§15.2); null once refused. `handbookRead` admits any agent whose daemon advertises the Handbook (organization-handbook.md §5.1). */
 async function recordAgent(
   frame: { id: string; orgId?: string | undefined; payload: { agentId: string } },
   conn: Parameters<Handler>[1],
-  deps: Parameters<Handler>[2]
+  deps: Parameters<Handler>[2],
+  handbookRead = false
 ) {
   // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
   const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
@@ -170,16 +176,21 @@ async function recordAgent(
     conn.sendError(frame.id, 'SCOPE_DENIED', 'requesting agent is not served by this daemon', false)
     return null
   }
-  if (agent.assistantMode?.enabled !== true) {
+  const assistant = agent.assistantMode?.enabled === true
+  if (!assistant && !handbookRead) {
     conn.sendError(
       frame.id,
       'SCOPE_DENIED',
-      'only an assistant-mode agent reads and writes the organization record',
+      'only an assistant-mode agent reads People and writes the organization record',
       false
     )
     return null
   }
-  return { agent, record: deps.organizationRecord }
+  if (!assistant && !daemon.capabilities.features.includes(HANDBOOK_FEATURE)) {
+    conn.sendError(frame.id, 'SCOPE_DENIED', 'daemon did not advertise the Handbook', false)
+    return null
+  }
+  return { agent, assistant, record: deps.organizationRecord }
 }
 
 const NOT_A_READER = 'People is not visible to this agent; an owner chooses which agents read it'
@@ -189,20 +200,26 @@ function readsEntry(entry: { visibility: string; readers: string[] }, agentId: s
   return entry.visibility === 'all' || entry.readers.includes(agentId)
 }
 
-/** One record entry for an assistant-mode agent's memory tools, created with the record when the organization has none. */
+/** One record entry: for an assistant-mode agent's memory tools, created with the record when the organization has none; About or Channels as they stand for any other agent. */
 export const handleKnowledgeRecordRead: Handler = async (frame, conn, deps) => {
   if (!isFrame('knowledge/record/read')(frame)) return
-  const got = await recordAgent(frame, conn, deps)
+  const kind = recordKindOfFile(frame.payload.file)
+  const got = await recordAgent(frame, conn, deps, kind !== 'people')
   if (!got) return
-  const read = await got.record.read(got.agent.orgId, recordKindOfFile(frame.payload.file), {
-    sourceAgentId: String(got.agent.id)
-  })
+  const agentId = String(got.agent.id)
+  // Only an assistant-mode agent's read creates the record; any other agent reads what is there.
+  const read = await got.record.read(got.agent.orgId, kind, got.assistant ? { sourceAgentId: agentId } : undefined)
   if (!read) {
-    conn.sendError(frame.id, 'INTERNAL', 'the organization record could not be created', true)
+    if (got.assistant) conn.sendError(frame.id, 'INTERNAL', 'the organization record could not be created', true)
+    else conn.sendError(frame.id, 'SCOPE_DENIED', 'the organization has no record yet', false)
     return
   }
-  if (!readsEntry(read.entry, String(got.agent.id))) {
-    conn.sendError(frame.id, 'SCOPE_DENIED', NOT_A_READER, false)
+  // The agent's own scope comes from its row, never from the frame (organization-knowledge.md §17).
+  const entryIds = chosenKnowledgeEntryIds(got.agent)
+  if (!readerReads(read.entry, { agentId, ...(entryIds ? { entryIds } : {}) })) {
+    const refusal =
+      kind === 'people' ? NOT_A_READER : `${RECORD_TITLES[kind]} is not among the entries this agent reads`
+    conn.sendError(frame.id, 'SCOPE_DENIED', refusal, false)
     return
   }
   conn.replyTo(frame, 'knowledge/record/ok', {
@@ -210,7 +227,8 @@ export const handleKnowledgeRecordRead: Handler = async (frame, conn, deps) => {
     revision: read.entry.currentRevision,
     updatedAt: read.entry.revisionCreatedAt.toISOString(),
     content: read.entry.content,
-    optOut: read.optOut
+    // The opt-out keys serve the record's writers, so only an assistant-mode agent is sent them.
+    ...(got.assistant ? { optOut: read.optOut } : {})
   })
 }
 

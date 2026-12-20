@@ -303,6 +303,81 @@ describe('knowledge entry page', () => {
     expect(button('Back to knowledge')).toBeDefined()
   })
 
+  it('reads a topic page as its facts with sources, dates and a disputed marker, and offers nothing to change it', async () => {
+    const topic = {
+      ...ENTRY,
+      kind: 'topic' as const,
+      title: 'Release train',
+      content: '# Release train',
+      summary: null
+    }
+    const fact = (line: number, section: string, text: string, source: string, date: string, status = 'active') => ({
+      id: `fact-${line}`,
+      line,
+      section,
+      text,
+      source,
+      date,
+      status,
+      protectedBy: null,
+      firstSeenAt: '2026-12-10T00:00:00.000Z',
+      lastConfirmedAt: null
+    })
+    const page = {
+      id: ENTRY.id,
+      slug: 'release-train',
+      title: 'Release train',
+      description: 'When production releases are cut.',
+      visibility: 'all',
+      readers: [],
+      currentRevision: 4,
+      changedAt: '2026-12-18T09:30:00.000Z',
+      factCount: 3,
+      disputedCount: 1,
+      staleCount: 0,
+      content: '# Release train',
+      source: 'promotion',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      facts: [
+        fact(3, '', 'Production releases are cut on Tuesdays', '#release-train', '2026-12-10'),
+        fact(4, '', 'The canary site gets a release first', '#incidents', '2026-11-19', 'disputed'),
+        fact(8, 'Rollback', 'A rollback redeploys the previous tag', '#release-train', '2026-11-12')
+      ]
+    }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/handbook/topics/')) return json(page)
+      if (url.endsWith('/knowledge/organization')) return json({ research: {}, entries: [] })
+      return json(url.includes('/knowledge?') ? [] : topic)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await render()
+    await settleUntil(() => host.querySelectorAll('[data-handbook-topic] li').length === 3)
+
+    const view = host.querySelector('[data-handbook-topic]')!
+    expect(view.querySelector('h1')?.textContent).toBe('Release train')
+    expect(view.textContent).toContain('release-train')
+    expect(view.textContent).toContain('rev 4')
+    expect(view.textContent).toContain('When production releases are cut.')
+    expect(mocks.register).toHaveBeenCalledWith(expect.objectContaining({ id: ENTRY.id, title: 'Release train' }))
+    const lines = [...view.querySelectorAll('li')].map((line) => line.textContent)
+    expect(lines).toEqual([
+      'Production releases are cut on Tuesdays12026-12-10',
+      'The canary site gets a release first22026-11-19Disputed',
+      'A rollback redeploys the previous tag12026-11-12'
+    ])
+    expect([...view.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Rollback'])
+    // The rail lists each source once, with how many lines cite it.
+    expect(view.querySelector('#about-source-1')?.textContent).toContain('release-train')
+    expect(view.querySelector('#about-source-2')?.textContent).toContain('incidents')
+    // Read-only: no entry action, no history, and neither the entry's revisions nor a write is asked for.
+    expect(host.querySelectorAll('button')).toHaveLength(0)
+    expect(host.textContent).not.toContain('History')
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls.some((url) => url.endsWith('/revisions'))).toBe(false)
+    expect(urls.some((url) => url.endsWith(`/handbook/topics/${ENTRY.id}`))).toBe(true)
+  })
+
   it('reads About as a document with footnotes and a sources rail, and offers no visibility change on it', async () => {
     const about = {
       ...ENTRY,

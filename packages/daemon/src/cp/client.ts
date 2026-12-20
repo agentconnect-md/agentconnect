@@ -123,6 +123,12 @@ import {
   type KnowledgeRecordOk,
   type KnowledgeRecordReadReq,
   type KnowledgeRecordWriteReq,
+  type HandbookMapOk,
+  type HandbookMapReq,
+  type HandbookSearchOk,
+  type HandbookSearchReq,
+  type HandbookTopicOk,
+  type HandbookTopicReq,
   type MemoryStoreReq,
   type MemoryFsReply,
   type MemoryHistoryAppendReq,
@@ -225,6 +231,7 @@ import {
   ROOM_GRANT_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
+  HANDBOOK_FEATURE,
   AGENT_MEMORY_HISTORY_READ_V1_FEATURE,
   AGENT_MEMORY_STORE_V1_FEATURE,
   AGENT_MEMORY_STORE_OPERATION_ID_V1_FEATURE,
@@ -2425,6 +2432,42 @@ export class CpClient {
     if (rep.type !== 'knowledge/record/ok')
       throw new WireError('INTERNAL', `expected knowledge/record/ok, got ${rep.type}`, false)
     return { ok: rep.payload as KnowledgeRecordOk }
+  }
+
+  // The topic map for one session start (organization-handbook.md §5.2): one bounded send, since no session waits on it.
+  async handbookMap(payload: HandbookMapReq, budgetMs: number): Promise<HandbookMapOk> {
+    this.requireHandbook('handbook/map')
+    const rep = await this.budgetedRequest('handbook/map', payload, budgetMs)
+    if (rep.type !== 'handbook/map/ok') {
+      throw new WireError('INTERNAL', `expected handbook/map/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookMapOk
+  }
+
+  // One topic page whole, by name; the Control Plane counts a page it returns as a read (§5.3).
+  async handbookTopic(payload: HandbookTopicReq): Promise<HandbookTopicOk> {
+    this.requireHandbook('handbook/topic')
+    const rep = await this.request('handbook/topic', payload)
+    if (rep.type !== 'handbook/topic/ok') {
+      throw new WireError('INTERNAL', `expected handbook/topic/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookTopicOk
+  }
+
+  // Fact lines that answer a query, across the pages the agent reads for this audience (§5.3).
+  async handbookSearch(payload: HandbookSearchReq): Promise<HandbookSearchOk> {
+    this.requireHandbook('handbook/search')
+    const rep = await this.request('handbook/search', payload)
+    if (rep.type !== 'handbook/search/ok') {
+      throw new WireError('INTERNAL', `expected handbook/search/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookSearchOk
+  }
+
+  private requireHandbook(op: string): void {
+    this.requireReady(op)
+    if (!this.supportsServerFeature(HANDBOOK_FEATURE))
+      throw new WireError('INTERNAL', 'control plane does not serve the Handbook', false)
   }
 
   async orgSkills(payload: OrgSkillsReq): Promise<OrgSkillsOk> {

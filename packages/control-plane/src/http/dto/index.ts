@@ -1729,6 +1729,84 @@ export const OrganizationKnowledgeRevisionDto = z.object({
 })
 export const OrganizationKnowledgeRevisionListDto = z.array(OrganizationKnowledgeRevisionDto)
 
+export const HandbookFactStatusDto = z.enum(['active', 'disputed', 'stale', 'retired'])
+export const HandbookAudienceDto = z.enum(['members', 'outsiders', 'unknown'])
+
+export const HandbookTopicDto = z.object({
+  id: z.string().uuid(),
+  slug: z.string().describe("The topic's name, unique in the organization; agents read the page by it."),
+  title: z.string(),
+  description: z.string().nullable().describe('The line the topic map shows.'),
+  visibility: OrganizationKnowledgeVisibilityDto,
+  readers: z.array(z.string()).describe('Agent ids that read the page under `selected`; empty under `all`.'),
+  currentRevision: z.number().int().positive(),
+  changedAt: z.string().describe('When the current revision was written.'),
+  factCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe('Facts in the current revision that are neither retired nor stale.'),
+  disputedCount: z.number().int().nonnegative(),
+  staleCount: z.number().int().nonnegative(),
+  reads: z.number().int().nonnegative().describe("Every agent's reads of the page in the last 30 days.")
+})
+export const HandbookTopicListDto = z.array(HandbookTopicDto)
+
+export const HandbookFactDto = z.object({
+  id: z.string().uuid().describe('Stable across rewrites of the page; a reworded line is a new fact.'),
+  line: z.number().int().positive().describe('Where the fact first stands in the current revision, counted from 1.'),
+  section: z.string().describe('The section the line stands under; empty before the first.'),
+  text: z.string(),
+  source: z
+    .string()
+    .describe(
+      'As written on the line: a channel, a repository path, a knowledge entry title, `self`, or a web address.'
+    ),
+  date: z.string().describe('`YYYY-MM-DD`, as written on the line.'),
+  status: HandbookFactStatusDto,
+  protectedBy: z.string().nullable().describe('The person whose edit or restore made the line theirs.'),
+  firstSeenAt: z.string(),
+  lastConfirmedAt: z.string().nullable()
+})
+
+export const HandbookTopicPageDto = HandbookTopicDto.omit({ reads: true }).extend({
+  content: z.string().describe("The current revision's text, which is what agents read."),
+  source: OrganizationArtifactSourceDto,
+  createdAt: z.string(),
+  facts: z.array(HandbookFactDto).describe('The facts of the current revision, in line order.')
+})
+
+export const HandbookMapQuery = z.object({
+  agentId: z.string().uuid().describe('The reader the map is rendered for.'),
+  audience: HandbookAudienceDto.default('members').describe(
+    'The conversation the map would be given in; anything but `members` withholds it.'
+  )
+})
+
+export const HandbookMapDto = z.object({
+  agentId: z.string().uuid(),
+  audience: HandbookAudienceDto,
+  withheld: z
+    .boolean()
+    .describe('True for an audience with people from outside, or an unknown one: the agent gets no map there.'),
+  text: z.string().describe('The literal text the agent receives; empty when withheld or when it reads no topic.'),
+  bytes: z.number().int().nonnegative(),
+  budgetBytes: z.number().int().positive(),
+  shown: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe('How many of `topics`, from the first, have a line in `text`; the rest are found by search only.'),
+  topics: z
+    .array(
+      HandbookTopicDto.extend({
+        readerReads: z.number().int().nonnegative().describe("This reader's reads of the page in the last 30 days."),
+        inMap: z.boolean()
+      })
+    )
+    .describe("Every topic the reader may read, in the order of this reader's map.")
+})
+
 const OrganizationKnowledgeBodyBase = z.object({
   title: z.string().trim().min(1).max(128),
   content: z
@@ -6382,3 +6460,15 @@ export const RegisteredComputerDto = z.object({
   /** The Computer channel (WebSocket) the desktop daemon dials with the key. */
   channelUrl: z.string()
 })
+
+export const HandbookLearningDto = z.object({
+  enabled: z
+    .boolean()
+    .describe(
+      'Whether the Handbook learns by itself. Off: the Control Plane takes no observation into the pool and makes nothing a fact.'
+    ),
+  changedAt: z.string().nullable().describe('When an owner last turned the switch; null when nobody has.'),
+  changedByUserId: z.string().nullable().describe('Who last turned it.')
+})
+
+export const HandbookLearningPut = z.object({ enabled: z.boolean() }).strict()

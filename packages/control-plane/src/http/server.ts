@@ -62,6 +62,7 @@ import { mcpToolCatalogRoutes } from './routes/mcp-tool-catalog.js'
 import { mcpProviderOauthPublicRoutes, mcpProviderOauthRoutes } from './routes/mcp-provider-oauth.js'
 import { skillSourceRoutes } from './routes/skill-sources.js'
 import { organizationKnowledgeRoutes } from './routes/organization-knowledge.js'
+import { organizationHandbookRoutes } from './routes/organization-handbook.js'
 import { organizationRecordRoutes } from './routes/organization-record.js'
 import { personRemarkRoutes } from './routes/person-remarks.js'
 import { organizationEnvironmentRoutes } from './routes/organization-environment.js'
@@ -453,6 +454,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(skillSourceRoutes(deps))
           await scope.register(organizationKnowledgeRoutes(deps))
           await scope.register(organizationRecordRoutes(deps))
+          await scope.register(organizationHandbookRoutes(deps))
           await scope.register(personRemarkRoutes(deps))
           await scope.register(organizationEnvironmentRoutes(deps))
           await scope.register(connectorRoutes(deps))

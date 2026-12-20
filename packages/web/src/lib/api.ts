@@ -9427,10 +9427,10 @@ export async function runCronNow(id: string): Promise<void> {
 
 // ── organization knowledge + managed skills ─────────────────────────────────
 
-/** `entry` is an ordinary entry; the other three are the organization record, the Handbook (assistant-mode.md §5.16). */
-export type KnowledgeKind = 'entry' | 'organization' | 'channels' | 'people'
+/** `entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record (assistant-mode.md §5.16); `topic` is a Handbook topic page (organization-handbook.md §7). */
+export type KnowledgeKind = 'entry' | 'organization' | 'channels' | 'people' | 'topic'
 export type KnowledgeVisibility = 'all' | 'selected'
-export type KnowledgeSource = 'manual' | 'dream' | 'agent' | 'migration'
+export type KnowledgeSource = 'manual' | 'dream' | 'agent' | 'migration' | 'promotion'
 export type KnowledgeWriterKind = 'research' | 'getting-to-know' | 'conversation' | 'person'
 
 export interface OrganizationKnowledgeDto {
@@ -9616,6 +9616,78 @@ export function setOrganizationKnowledgeArchived(id: string, archived: boolean):
 
 export function getOrganizationRecord(): Promise<OrganizationRecordDto> {
   return apiGet<OrganizationRecordDto>(`${orgBase()}/knowledge/organization`)
+}
+
+// ── the Handbook's topic pages (organization-handbook.md §5.2, §9) ───────────
+
+export type HandbookFactStatus = 'active' | 'disputed' | 'stale' | 'retired'
+
+/** One topic page as the Topics group lists it. */
+export interface HandbookTopicDto {
+  id: string
+  /** The topic's name, unique in the organization; agents read the page by it. */
+  slug: string
+  title: string
+  /** The line the topic map shows. */
+  description: string | null
+  visibility: KnowledgeVisibility
+  readers: string[]
+  currentRevision: number
+  changedAt: string
+  /** Facts in the current revision that are neither retired nor stale. */
+  factCount: number
+  disputedCount: number
+  staleCount: number
+  /** Every agent's reads of the page in the last 30 days. */
+  reads: number
+}
+
+/** One fact line of a topic page; `source` and `date` are as written on the line. */
+export interface HandbookFactDto {
+  id: string
+  line: number
+  /** The section the line stands under; empty before the first. */
+  section: string
+  text: string
+  source: string
+  date: string
+  status: HandbookFactStatus
+  protectedBy: string | null
+  firstSeenAt: string
+  lastConfirmedAt: string | null
+}
+
+export interface HandbookTopicPageDto extends Omit<HandbookTopicDto, 'reads'> {
+  content: string
+  source: KnowledgeSource
+  createdAt: string
+  facts: HandbookFactDto[]
+}
+
+/** One agent's topic map: the literal text it receives and every topic it may read, in its order. */
+export interface HandbookMapDto {
+  agentId: string
+  audience: 'members' | 'outsiders' | 'unknown'
+  withheld: boolean
+  text: string
+  bytes: number
+  budgetBytes: number
+  /** How many of `topics`, from the first, have a line in `text`; the rest are found by search only. */
+  shown: number
+  topics: (HandbookTopicDto & { readerReads: number; inMap: boolean })[]
+}
+
+export function listHandbookTopics(): Promise<HandbookTopicDto[]> {
+  return apiGet<HandbookTopicDto[]>(`${orgBase()}/handbook/topics`)
+}
+
+export function getHandbookTopic(id: string): Promise<HandbookTopicPageDto> {
+  return apiGet<HandbookTopicPageDto>(`${orgBase()}/handbook/topics/${encodeURIComponent(id)}`)
+}
+
+/** The map as `agentId` gets it in a conversation among the organization's members. */
+export function renderHandbookMap(agentId: string): Promise<HandbookMapDto> {
+  return apiGet<HandbookMapDto>(`${orgBase()}/handbook/map?agentId=${encodeURIComponent(agentId)}&audience=members`)
 }
 
 /** Which agents read an entry; owners only, and About and Channels refuse it. */

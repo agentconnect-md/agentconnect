@@ -264,13 +264,16 @@ export const ConfigSchema = z.object({
       // Steer a message into the live turn over `_session/steering` instead of queueing it.
       sessionSteering: z.boolean().default(true),
       // Run the `auto` session mode and advertise it (auto-session-mode.md §3.1); off routes `auto` as Per thread and keeps every session's task tools.
-      autoSessionMode: z.boolean().default(true)
+      autoSessionMode: z.boolean().default(true),
+      // Read the organization Handbook (organization-handbook.md §5): the topic map at session start, fact lines and topic pages on demand; off changes nothing a model reads.
+      handbook: z.boolean().default(false)
     })
     .default({
       turnFinalContextRefresh: true,
       sessionSteering: true,
       ahp: { mode: 'on' },
-      autoSessionMode: true
+      autoSessionMode: true,
+      handbook: false
     }),
   sessions: z
     .object({

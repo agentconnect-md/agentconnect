@@ -361,6 +361,20 @@ import {
   ManagedSkillChunk
 } from './frames/organization-knowledge.js'
 import {
+  HandbookMapReq,
+  HandbookMapOk,
+  HandbookTopicReq,
+  HandbookTopicOk,
+  HandbookSearchReq,
+  HandbookSearchOk,
+  HandbookObserveReq,
+  HandbookObserveOk,
+  HandbookPoolReq,
+  HandbookPoolOk,
+  HandbookOutcomesReq,
+  HandbookOutcomesOk
+} from './frames/handbook.js'
+import {
   Heartbeat,
   EventSession,
   SessionActivity,
@@ -863,6 +877,20 @@ export const FRAME_SCHEMAS = {
   'knowledge/suggestion/review': OrganizationSuggestionReviewReq,
   'managed-skill/read': ManagedSkillReadReq,
   'managed-skill/chunk': ManagedSkillChunk,
+  // The Handbook's reads (organization-handbook.md §8), behind HANDBOOK_FEATURE.
+  'handbook/map': HandbookMapReq,
+  'handbook/map/ok': HandbookMapOk,
+  'handbook/topic': HandbookTopicReq,
+  'handbook/topic/ok': HandbookTopicOk,
+  'handbook/search': HandbookSearchReq,
+  'handbook/search/ok': HandbookSearchOk,
+  // The Handbook's writes, pool and outcomes (organization-handbook.md §8), behind HANDBOOK_WRITE_FEATURE.
+  'handbook/observe': HandbookObserveReq,
+  'handbook/observe/ok': HandbookObserveOk,
+  'handbook/pool': HandbookPoolReq,
+  'handbook/pool/ok': HandbookPoolOk,
+  'handbook/outcomes': HandbookOutcomesReq,
+  'handbook/outcomes/ok': HandbookOutcomesOk,
   // ── fleet / config ──
   'config/push': ConfigPush,
   'daemon/bootstrap/result': DaemonBootstrapResult,
@@ -1292,6 +1320,18 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('knowledge/suggestion/review', FRAME_SCHEMAS['knowledge/suggestion/review']),
   frame('managed-skill/read', FRAME_SCHEMAS['managed-skill/read']),
   frame('managed-skill/chunk', FRAME_SCHEMAS['managed-skill/chunk']),
+  frame('handbook/map', FRAME_SCHEMAS['handbook/map']),
+  frame('handbook/map/ok', FRAME_SCHEMAS['handbook/map/ok']),
+  frame('handbook/topic', FRAME_SCHEMAS['handbook/topic']),
+  frame('handbook/topic/ok', FRAME_SCHEMAS['handbook/topic/ok']),
+  frame('handbook/search', FRAME_SCHEMAS['handbook/search']),
+  frame('handbook/search/ok', FRAME_SCHEMAS['handbook/search/ok']),
+  frame('handbook/observe', FRAME_SCHEMAS['handbook/observe']),
+  frame('handbook/observe/ok', FRAME_SCHEMAS['handbook/observe/ok']),
+  frame('handbook/pool', FRAME_SCHEMAS['handbook/pool']),
+  frame('handbook/pool/ok', FRAME_SCHEMAS['handbook/pool/ok']),
+  frame('handbook/outcomes', FRAME_SCHEMAS['handbook/outcomes']),
+  frame('handbook/outcomes/ok', FRAME_SCHEMAS['handbook/outcomes/ok']),
   frame('config/push', FRAME_SCHEMAS['config/push']),
   frame('daemon/bootstrap/result', FRAME_SCHEMAS['daemon/bootstrap/result']),
   frame('daemon/lifecycle/progress', FRAME_SCHEMAS['daemon/lifecycle/progress']),
