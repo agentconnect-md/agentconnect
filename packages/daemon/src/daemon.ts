@@ -14183,7 +14183,11 @@ export class Daemon {
 
   /** A place's audience for Handbook reads; a session with no conversation (a code host's, a hook's, a schedule's) is unknown, since its output may be public. */
   private async handbookAudienceAt(place: MemoryPlace): Promise<HandbookAudience> {
-    if (!this.placePlatforms().includes(place.platform) || isMintedChannel(place.channel)) return 'unknown'
+    // On webchat a minted channel is a console conversation's own delegate or sub-session: no other platform can open one there.
+    const conversation =
+      this.placePlatforms().includes(place.platform) &&
+      (place.platform === 'webchat' || !isMintedChannel(place.channel))
+    if (!conversation) return 'unknown'
     return handbookAudienceOf(await this.memoryLayers.audienceOf(place).catch(() => undefined))
   }
 

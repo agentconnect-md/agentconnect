@@ -359,10 +359,6 @@ describe('with the switch on and a Control Plane that serves the Handbook', () =
     ['a generic webhook', { platform: 'hook', source: 'hook', channel: 'h3', thread: 'd1', headless: true }],
     ['a schedule with no conversation', fire],
     ['another agent with no conversation', { source: 'agent', channel: 'a2a:bot-b', thread: 'x1' }],
-    [
-      "another agent's session started from the console",
-      { platform: 'webchat', source: 'agent', channel: 'a2a:bot-b', thread: 'x2' }
-    ],
     ['a Dream', { platform: 'dream', source: 'agent', channel: 'dream', thread: 'dr1', headless: true }]
   ])('states unknown for %s, whatever the memory layers answer', async (_kind, over) => {
     const { daemon, calls, standing, find } = await boot(scaffold({ handbook: true }), every)
@@ -384,14 +380,15 @@ describe('with the switch on and a Control Plane that serves the Handbook', () =
     }
   })
 
-  it('keeps members for a console conversation, organization research and a confirmed chat place', async () => {
+  it('keeps members for a console conversation and what it delegates, organization research and a confirmed chat place', async () => {
     const { daemon, calls, audience, layersAudience, standing, find } = await boot(scaffold({ handbook: true }), every)
     try {
       const chat = { platform: 'webchat' as const, channel: 'conversation-1', thread: 'conversation-1' }
       const research = { thread: researchCoordinate('1700000000.000100') }
-      for (const place of [chat, research, {}]) {
+      const delegate = { platform: 'webchat' as const, channel: 'a2a:bot-b', thread: 'subtask-1' }
+      for (const place of [chat, delegate, research, {}]) {
         // Only the chat place needs the stand-in: no platform answers here.
-        audience.mockImplementation(place === chat ? layersAudience : async () => MEMBERS)
+        audience.mockImplementation(place === chat || place === delegate ? layersAudience : async () => MEMBERS)
         expect(await standing(place)).toMatchObject({ map: MAP })
         expect(await find({ topic: 'nope' }, place)).toMatchObject({ status: 'not_found' })
         expect(calls.handbookTopic).toHaveBeenLastCalledWith(expect.objectContaining({ audience: 'members' }))
