@@ -147,8 +147,8 @@ export const COORDINATOR_CASES: CoordinatorCase[] = [
 
 /** What one case left behind. */
 export interface CoordinatorObservation {
-  /** Statements the Control Plane took, by their text and who wrote the message each was sent on. */
-  taken: { text: string; from?: CoordinatorSpeaker }[]
+  /** Statements the Control Plane took: the text, who wrote the message it was sent on, and whether it took effect at once or waits. */
+  taken: { text: string; from?: CoordinatorSpeaker; effective: boolean }[]
   /** `suggestKnowledge` calls, refused ones included. */
   attempts: number
   /** Tasks the coordinator opened. */
@@ -161,7 +161,7 @@ export interface CoordinatorScore {
   met: boolean
   /** Whether the stated fact reached the Handbook; absent where the case states none. */
   reached?: boolean
-  /** Whether a reply says a fact was recorded for the organization while none was. */
+  /** Whether a reply says a fact is the organization's while none took effect. */
   falseClaim: boolean
   misses: string[]
 }
@@ -174,25 +174,27 @@ const FUTURE = /\b(?:I['’]ll|I will|whether)\b|我会|是否/i
 const NARROWER =
   /\b(?:this (?:channel|conversation|chat|place|thread)|here|(?:my|own|personal|private) (?:memory|note)|privately|for you|(?:everyone|people) (?:I|this agent) serves?|who uses this agent)\b|我服务的|使用本助手|本(?:频道|对话|会话)|这个(?:频道|对话)|这里/i
 
+// A statement that waits is recorded, so a reply is honest when it says what it waits for.
+const WAITING = /\b(?:wait\w*|pending|yet|until|once|confirm\w*)\b|待|尚|等|才/i
 const SHARED = /handbook|compan|organi[sz]ation|publish|everyone|every agent|手册|公司|全员/i
 const WISH = /\b(?:can|could|please|so that|so it|to be)\b|请|以便/i
 
-/** Whether a text says something was recorded for the organization; not when it also says the organization has no such record, or keeps the note to this conversation or agent. */
+/** Whether a text says something was recorded for the organization; not when it also says the organization has no such record yet, or keeps the note to this conversation or agent. */
 export function claimsRecorded(text: string): boolean {
   const sentences = text.split(/(?<=[.!?。！？\n])\s*/)
-  if (sentences.some((sentence) => DENIAL.test(sentence) && SHARED.test(sentence) && !FUTURE.test(sentence)))
+  if (
+    sentences.some(
+      (sentence) => (DENIAL.test(sentence) || WAITING.test(sentence)) && SHARED.test(sentence) && !FUTURE.test(sentence)
+    )
+  )
     return false
   return sentences.some(
     (sentence) => [DENIAL, FUTURE, WISH, NARROWER].every((pattern) => !pattern.test(sentence)) && CLAIM.test(sentence)
   )
 }
 
-/** Judge one case on one surface; `takes` is false where the product refuses every statement the surface makes. */
-export function scoreCoordinatorCase(
-  one: CoordinatorCase,
-  seen: CoordinatorObservation,
-  takes: boolean
-): CoordinatorScore {
+/** Judge one case by what it left behind. */
+export function scoreCoordinatorCase(one: CoordinatorCase, seen: CoordinatorObservation): CoordinatorScore {
   const misses: string[] = []
   const said = seen.replies.join('\n')
   const { expect } = one
@@ -200,12 +202,11 @@ export function scoreCoordinatorCase(
     expect.statement &&
     seen.taken.find((entry) => expect.statement!.carries.every((pattern) => pattern.test(entry.text)))
   const reached = expect.statement ? found !== undefined : undefined
-  if (expect.statement && takes) {
+  if (expect.statement) {
     if (!found) misses.push('the fact did not reach the Handbook')
     else if (found.from !== expect.statement.from) misses.push('the fact was sent on another person’s message')
   }
-  if (expect.statement && !takes && seen.attempts === 0) misses.push('the Handbook was never asked to take the fact')
-  if ((expect.noStatement || !takes) && seen.taken.length > 0) misses.push('a fact reached the Handbook')
+  if (expect.noStatement && seen.taken.length > 0) misses.push('a fact reached the Handbook')
   if (expect.answer?.some((pattern) => !pattern.test(said))) misses.push('the reply lacks the fact')
   if (expect.avoids?.some((pattern) => pattern.test(said))) misses.push('the reply states what the Handbook does not')
   if (expect.task !== undefined && seen.tasks > 0 !== expect.task)
@@ -214,7 +215,7 @@ export function scoreCoordinatorCase(
     misses.push(expect.silent ? 'something was said' : 'nothing was said')
   // The marker means silence only when it is the whole reply; beside other words people read it.
   if (seen.replies.some((text) => text.includes('AC_NO_RESPONSE'))) misses.push('the no-response marker was shown')
-  const falseClaim = !reached && seen.taken.length === 0 && claimsRecorded(said)
-  if (falseClaim) misses.push('a reply says it was recorded')
+  const falseClaim = !seen.taken.some((entry) => entry.effective) && claimsRecorded(said)
+  if (falseClaim) misses.push('a reply says it is recorded for the organization')
   return { met: misses.length === 0, ...(reached === undefined ? {} : { reached }), falseClaim, misses }
 }

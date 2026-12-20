@@ -120,7 +120,7 @@ function terms(text: string): Set<string> {
 
 /** The Control Plane's Handbook frames over the seeded pages; it takes a statement by the turn's place, as the witness rule does. */
 class StandInHandbook {
-  readonly taken = new Map<string, { text: string; messageRef?: string }[]>()
+  readonly taken = new Map<string, { text: string; messageRef?: string; effective: boolean }[]>()
   readonly learningOff = new Set<string>()
   private readonly pages = SEED_PAGES.map((page) => ({ ...page, id: randomUUID() }))
   // A fact in effect shows at once, to its own case alone.
@@ -199,14 +199,15 @@ class StandInHandbook {
         if (!item.topicDescription && !this.pagesOf(req.agentId).some((page) => page.slug === item.topic))
           return { key: item.key, outcome: 'refused', reason: 'topic_description_required', counted: 0 }
         const taken = this.taken.get(req.agentId) ?? []
-        taken.push({ text: item.text, ...(req.turn?.messageRef ? { messageRef: req.turn.messageRef } : {}) })
+        const effective = req.turn?.place === 'members'
+        taken.push({ text: item.text, effective, ...(req.turn?.messageRef ? { messageRef: req.turn.messageRef } : {}) })
         this.taken.set(req.agentId, taken)
         const observationId = randomUUID()
-        if (req.turn?.place === 'members') {
+        if (effective) {
           const fact = { topic: item.topic, description: item.topicDescription, text: item.text }
           this.effective.set(req.agentId, [...(this.effective.get(req.agentId) ?? []), fact])
         }
-        return req.turn?.place === 'members'
+        return effective
           ? { key: item.key, outcome: 'effective', observationId, factId: randomUUID(), counted: 1 }
           : { key: item.key, outcome: 'pending', reason: 'needs_evidence', observationId, counted: 1 }
       })
@@ -364,6 +365,8 @@ export async function runCoordinatorCases(options: CoordinatorArenaOptions): Pro
                 text: line.text,
                 user: CONSOLE_USER,
                 userId: CONSOLE_USER,
+                // The Control Plane's word that this member signed in, without which a console message proves no person.
+                signedInPerson: true,
                 turnId: randomUUID(),
                 post: { postId, at: Date.now() }
               }
@@ -416,9 +419,9 @@ export async function runCoordinatorCases(options: CoordinatorArenaOptions): Pro
       const coordinator = sessions.find((session) => isCoordinatorCoordinate(session.thread))
       const at = { platform: surface, channel: surface === 'slack' ? place : conversation }
       const author = new Map([...speakers].map(([messageId, from]) => [messageReference({ ...at, messageId }), from]))
-      const taken = (handbook.taken.get(agentId) ?? []).map(({ text, messageRef }) => {
+      const taken = (handbook.taken.get(agentId) ?? []).map(({ text, messageRef, effective }) => {
         const from = messageRef === undefined ? undefined : author.get(messageRef)
-        return { text, ...(from ? { from } : {}) }
+        return { text, effective, ...(from ? { from } : {}) }
       })
       const seen: CoordinatorObservation = {
         taken,
@@ -435,7 +438,7 @@ export async function runCoordinatorCases(options: CoordinatorArenaOptions): Pro
         measured: failed === undefined,
         ...(failed ? { error: failed } : {}),
         ...(coordinator?.model ? { model: coordinator.model } : {}),
-        score: scoreCoordinatorCase(one, seen, surface === 'slack'),
+        score: scoreCoordinatorCase(one, seen),
         seen,
         tools: tools.get(agentId) ?? [],
         statements: statements.get(agentId) ?? [],

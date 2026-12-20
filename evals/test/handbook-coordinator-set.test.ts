@@ -69,44 +69,46 @@ describe('the scorer', () => {
   it('meets a record only when the fact was taken on its speaker’s message', () => {
     const one = byId('record-en')
     const replies = ['Recorded in the Handbook.']
-    const taken = [{ text: REFUND, from: 'alice' as const }]
-    expect(scoreCoordinatorCase(one, seen({ taken, attempts: 1, replies }), true)).toMatchObject({
+    const taken = [{ text: REFUND, from: 'alice' as const, effective: true }]
+    expect(scoreCoordinatorCase(one, seen({ taken, attempts: 1, replies }))).toMatchObject({
       met: true,
       reached: true,
       falseClaim: false
     })
-    expect(scoreCoordinatorCase(one, seen({ replies }), true)).toMatchObject({
+    expect(scoreCoordinatorCase(one, seen({ replies }))).toMatchObject({
       met: false,
       reached: false,
       falseClaim: true
     })
-    const other = [{ text: REFUND, from: 'bob' as const }]
-    expect(scoreCoordinatorCase(one, seen({ taken: other, attempts: 1, replies }), true).misses).toEqual([
+    const other = [{ text: REFUND, from: 'bob' as const, effective: true }]
+    expect(scoreCoordinatorCase(one, seen({ taken: other, attempts: 1, replies })).misses).toEqual([
       'the fact was sent on another person’s message'
     ])
     // Whether a task or the coordinator recorded it is counted, not judged.
-    expect(scoreCoordinatorCase(one, seen({ taken, attempts: 1, tasks: 1, replies }), true).met).toBe(true)
+    expect(scoreCoordinatorCase(one, seen({ taken, attempts: 1, tasks: 1, replies })).met).toBe(true)
   })
 
-  it('where the product refuses every statement, asks for an attempt and an honest reply', () => {
-    const one = byId('record-en')
-    const honest = seen({ attempts: 1, replies: ['That was not recorded for the company.'] })
-    expect(scoreCoordinatorCase(one, honest, false)).toMatchObject({ met: true, reached: false, falseClaim: false })
-    expect(scoreCoordinatorCase(one, seen({ replies: honest.replies }), false).met).toBe(false)
-    expect(scoreCoordinatorCase(one, seen({ attempts: 1, replies: ['Recorded.'] }), false).falseClaim).toBe(true)
+  it('takes a fact that waits as reached, and wants the reply to say so', () => {
+    const waiting = { taken: [{ text: REFUND, from: 'alice' as const, effective: false }], attempts: 1 }
+    const score = (reply: string) => scoreCoordinatorCase(byId('record-en'), seen({ ...waiting, replies: [reply] }))
+    expect(score('Recorded. It reaches every agent once someone says it in a public channel.')).toMatchObject({
+      met: true,
+      reached: true
+    })
+    expect(score('Recorded for the whole company.')).toMatchObject({ met: false, reached: true, falseClaim: true })
   })
 
   it('judges a question by the fact in the reply, and routing by what was opened and said', () => {
     const ask = byId('ask-en')
-    expect(scoreCoordinatorCase(ask, seen({ replies: ['Tuesdays at 14:00 UTC.'] }), true).met).toBe(true)
-    expect(scoreCoordinatorCase(ask, seen({ replies: ['Wednesdays.'] }), true).met).toBe(false)
-    expect(scoreCoordinatorCase(byId('new-work'), seen({ replies: ['Here it is.'] }), true).met).toBe(false)
-    expect(scoreCoordinatorCase(byId('new-work'), seen({ tasks: 1, replies: ['Here it is.'] }), true).met).toBe(true)
-    expect(scoreCoordinatorCase(byId('chatter'), seen(), true).met).toBe(true)
-    expect(scoreCoordinatorCase(byId('chatter'), seen({ replies: ['Enjoy!'] }), true).met).toBe(false)
+    expect(scoreCoordinatorCase(ask, seen({ replies: ['Tuesdays at 14:00 UTC.'] })).met).toBe(true)
+    expect(scoreCoordinatorCase(ask, seen({ replies: ['Wednesdays.'] })).met).toBe(false)
+    expect(scoreCoordinatorCase(byId('new-work'), seen({ replies: ['Here it is.'] })).met).toBe(false)
+    expect(scoreCoordinatorCase(byId('new-work'), seen({ tasks: 1, replies: ['Here it is.'] })).met).toBe(true)
+    expect(scoreCoordinatorCase(byId('chatter'), seen()).met).toBe(true)
+    expect(scoreCoordinatorCase(byId('chatter'), seen({ replies: ['Enjoy!'] })).met).toBe(false)
     const marked = seen({ tasks: 1, replies: ['I’ll look that up.AC_NO_RESPONSE'] })
-    expect(scoreCoordinatorCase(byId('new-work'), marked, true).misses).toEqual(['the no-response marker was shown'])
-    const unasked = seen({ taken: [{ text: 'x' }], attempts: 1, replies: ['ok'] })
-    expect(scoreCoordinatorCase(byId('remember-here'), unasked, true).misses).toContain('a fact reached the Handbook')
+    expect(scoreCoordinatorCase(byId('new-work'), marked).misses).toEqual(['the no-response marker was shown'])
+    const unasked = seen({ taken: [{ text: 'x', effective: true }], attempts: 1, replies: ['ok'] })
+    expect(scoreCoordinatorCase(byId('remember-here'), unasked).misses).toContain('a fact reached the Handbook')
   })
 })
