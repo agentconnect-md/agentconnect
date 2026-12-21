@@ -73,7 +73,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "List an agent's recent Google Meetings",
           description:
-            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view, as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, and `readyAt` once the agent was told its transcript is final. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
+            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view, as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
           operationId: 'listAgentMeetings',
           params: AgentMeetingsParams,
           response: { 200: AgentMeetings, 404: ErrorDto, 503: ErrorDto }

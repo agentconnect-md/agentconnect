@@ -498,8 +498,9 @@ export const MeetingStatusItem = z.object({
   createdAt: z.string(),
   admittedAt: z.string().optional(),
   endedAt: z.string().optional(),
-  // When the transcript was final and the agent was told, so its notes are in the conversation.
-  readyAt: z.string().optional()
+  // When the final transcript was ready, and when the session took the `ready` event, after which its notes are written there.
+  readyAt: z.string().optional(),
+  readyDeliveredAt: z.string().optional()
 })
 export type MeetingStatusItem = z.infer<typeof MeetingStatusItem>
 

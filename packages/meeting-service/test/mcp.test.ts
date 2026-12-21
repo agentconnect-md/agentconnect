@@ -483,6 +483,13 @@ describe('GET /v1/agent/meetings (§14)', () => {
     )
     expect(failed).toMatchObject({ meetingId, reason: 'meeting_not_found', code: 'abc-defg-hij' })
     expect(failed).not.toHaveProperty('attempt')
+    // A final transcript alone is not the session told: that waits for the `ready` event's delivery.
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyAt: new Date() } })
+    const [transcribed] = await read(token('status'))
+    expect(transcribed!.readyAt).toBeDefined()
+    expect(transcribed).not.toHaveProperty('readyDeliveredAt')
+    await prisma.eventOutbox.create({ data: { meetingId, seq: 99, kind: 'ready', deliveredAt: new Date() } })
+    expect((await read(token('status')))[0]!.readyDeliveredAt).toBeDefined()
   })
 })
 

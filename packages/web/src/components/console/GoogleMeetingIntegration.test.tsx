@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   sessions: [] as Array<{ id: string; realSessionId?: string }>,
   put: vi.fn(),
   remove: vi.fn(async () => undefined),
-  list: vi.fn(async (_agentId: string): Promise<{ meetings: AgentMeeting[] }> => ({ meetings: [] }))
+  list: vi.fn(async (_agentId: string): Promise<{ meetings: AgentMeeting[] }> => ({ meetings: [] })),
+  own: vi.fn(async (_sessionId: string): Promise<{ meeting: AgentMeeting | null }> => ({ meeting: null }))
 }))
 
 vi.mock('next/link', () => ({
@@ -32,7 +33,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   putAgentMeetingIntegration: mocks.put,
   removeAgentMeetingIntegration: mocks.remove,
-  fetchAgentMeetings: mocks.list
+  fetchAgentMeetings: mocks.list,
+  fetchSessionMeeting: mocks.own
 }))
 
 const { AgentGoogleMeetingCard, meetingPhase } = await import('./GoogleMeetingIntegration')
@@ -94,11 +96,13 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   changed = []
-  for (const mock of [mocks.openPlayground, mocks.pgSend, mocks.put, mocks.remove, mocks.list]) mock.mockReset()
+  for (const mock of [mocks.openPlayground, mocks.pgSend, mocks.put, mocks.remove, mocks.list, mocks.own])
+    mock.mockReset()
   mocks.openPlayground.mockImplementation(() => 'pg_a1_x')
   mocks.pgSend.mockImplementation(() => true)
   mocks.remove.mockImplementation(async () => undefined)
   mocks.list.mockImplementation(async () => ({ meetings: [] }))
+  mocks.own.mockImplementation(async () => ({ meeting: null }))
   mocks.sessions = []
   mocks.put.mockImplementation(async (_id: string, input: { joinMode: 'account' | 'anonymous' }) => ({
     integration: { ...integration, joinMode: input.joinMode }
@@ -226,8 +230,14 @@ describe('AgentGoogleMeetingCard', () => {
     mocks.list.mockResolvedValue({
       meetings: [
         meeting('in_call', { meetingId: 'm1', sessionId: 's1', title: 'Weekly planning' }),
-        meeting('ended', { meetingId: 'm2', sessionId: 's2', reason: 'alone', readyAt: '2026-12-21T01:40:00.000Z' }),
-        meeting('ended', { meetingId: 'm3', sessionId: 's3' })
+        meeting('ended', {
+          meetingId: 'm2',
+          sessionId: 's2',
+          reason: 'alone',
+          readyAt: '2026-12-21T01:40:00.000Z',
+          readyDeliveredAt: '2026-12-21T01:40:01.000Z'
+        }),
+        meeting('ended', { meetingId: 'm3', sessionId: 's3', readyAt: '2026-12-21T01:30:00.000Z' })
       ]
     })
     await render()
@@ -241,6 +251,26 @@ describe('AgentGoogleMeetingCard', () => {
     expect(ended!.querySelector('a')!.textContent).toBe('Meeting notes')
     expect(ended!.querySelector('a')!.getAttribute('href')).toBe('/acme/sessions/s2')
     expect(pending!.querySelector('a')!.textContent).toBe('Open the conversation')
+  })
+
+  it("keeps a quick join's status from its own session once newer meetings push it out of the list", async () => {
+    vi.useFakeTimers()
+    mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
+    const others = ['o1', 'o2', 'o3', 'o4', 'o5'].map((id) => meeting('in_call', { meetingId: id, sessionId: id }))
+    const answers = [[], [], [meeting('joining', { attempt: 'signing_in' })]]
+    mocks.list.mockImplementation(async () => ({ meetings: answers.shift() ?? others }))
+    mocks.own.mockResolvedValue({ meeting: meeting('waiting', { attempt: 'waiting' }) })
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    await submit()
+    await act(async () => vi.advanceTimersByTimeAsync(2_000))
+    expect(rows()[0]!.textContent).toContain('Signing in…')
+    expect(mocks.own).not.toHaveBeenCalled()
+    await act(async () => vi.advanceTimersByTimeAsync(2_000))
+    expect(mocks.own).toHaveBeenCalledWith('session-1')
+    expect(host.querySelector('[role="status"]')!.textContent).toContain('Waiting to be let in…')
+    await act(async () => vi.advanceTimersByTimeAsync(3 * 60_000))
+    expect(joinButton().disabled).toBe(true)
   })
 
   it('names each join step from the attempt and its step, and the meeting state after admission', () => {

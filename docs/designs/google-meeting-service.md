@@ -1911,8 +1911,10 @@ without the email integration has no such entry.
   shows the meeting's name as Meet's tab showed it in the call, or its code until then, and where
   the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
   joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
-  Each row links to its conversation; once the agent was told the transcript is final, the link
-  reads "Meeting notes", because the notes are the agent's summary there (§21). The finer steps
+  Each row links to its conversation; once the session has taken the `ready` event (its delivery
+  in the outbox, not the transcript's `readyAt` alone), the link reads "Meeting notes", because the
+  notes are the agent's summary there (§21). A quick join's own meeting that newer meetings push
+  out of the five stays on the status line through its session's read below. The finer steps
   come from the runner: `slot/state` carries a `step` within the attempt's state (`browser` while
   the browser starts, `sign_in` at Google's sign-in, `opening` on the way to the meeting,
   `prejoin` on Meet's join screen), and the service keeps the last one on the attempt. The name

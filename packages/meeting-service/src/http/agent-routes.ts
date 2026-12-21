@@ -60,7 +60,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return caller ?? undefined
   }
 
-  /** Each meeting with its current attempt's state and step while it is live; states, times, code and name only. */
+  /** Each meeting with its current attempt's state and step while it is live, and when its session took `ready`; states, times, code and name only. */
   const statusItems = async (meetings: Meeting[]): Promise<MeetingStatusItem[]> => {
     const ids = meetings.flatMap((m) => (m.currentAttemptId && !isFinal(m.state) ? [m.currentAttemptId] : []))
     const attempts = ids.length
@@ -70,6 +70,14 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         })
       : []
     const byId = new Map(attempts.map((a) => [a.id, a]))
+    const ready = meetings.flatMap((m) => (m.readyAt ? [m.id] : []))
+    const told = ready.length
+      ? await deps.prisma.eventOutbox.findMany({
+          where: { meetingId: { in: ready }, kind: 'ready', deliveredAt: { not: null } },
+          select: { meetingId: true, deliveredAt: true }
+        })
+      : []
+    const toldAt = new Map(told.map((e) => [e.meetingId, e.deliveredAt!]))
     return meetings.map((meeting) => {
       const final = isFinal(meeting.state)
       const attempt = !final && meeting.currentAttemptId ? byId.get(meeting.currentAttemptId) : undefined
@@ -85,7 +93,8 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         createdAt: meeting.createdAt.toISOString(),
         ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
         ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
-        ...(meeting.readyAt ? { readyAt: meeting.readyAt.toISOString() } : {})
+        ...(meeting.readyAt ? { readyAt: meeting.readyAt.toISOString() } : {}),
+        ...(toldAt.has(meeting.id) ? { readyDeliveredAt: toldAt.get(meeting.id)!.toISOString() } : {})
       }
     })
   }

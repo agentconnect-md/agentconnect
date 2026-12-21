@@ -12,12 +12,14 @@ import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Button, Icon } from '@/components/ui'
 import {
   fetchAgentMeetings,
+  fetchSessionMeeting,
   putAgentMeetingIntegration,
   removeAgentMeetingIntegration,
   type AgentMeeting,
   type AgentMeetingIntegrationDto,
   type MeetingJoinMode
 } from '@/lib/api'
+import type { MeetingStatusItem } from '@agentconnect.md/protocol'
 import { agentLabel, type Agent } from '@/lib/data'
 import { GOOGLE_MEETING } from '@/lib/meeting-integration'
 import { meetingLink } from '@/lib/meetings'
@@ -303,7 +305,7 @@ export function meetingPhase(meeting: Pick<AgentMeeting, 'state' | 'attempt' | '
 const moving = (phase: MeetingPhase) => phase !== 'in_call' && phase !== 'ended' && phase !== 'failed'
 const notesDue = (meeting: AgentMeeting, now: number) =>
   meeting.state === 'ended' &&
-  !meeting.readyAt &&
+  !meeting.readyDeliveredAt &&
   now - Date.parse(meeting.endedAt ?? meeting.createdAt) < NOTES_WAIT_MS
 
 /** The agent's recent meetings the viewer may see, kept current; null until the first answer. */
@@ -340,6 +342,45 @@ function useAgentMeetings(agentId: string, watching: boolean): AgentMeeting[] | 
   return meetings
 }
 
+/** One session's newest meeting, read while `enabled`, e.g. once a quick join's meeting has dropped out of the list. */
+function useSessionMeeting(sessionId: string | undefined, enabled: boolean): MeetingStatusItem | null {
+  const [meeting, setMeeting] = useState<MeetingStatusItem | null>(null)
+  useEffect(() => {
+    if (!sessionId || !enabled) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let last: MeetingStatusItem | null = null
+    const tick = async () => {
+      try {
+        last = (await fetchSessionMeeting(sessionId)).meeting
+        if (stopped) return
+        setMeeting(last)
+      } catch {
+        // A missed read keeps the last answer; the next one catches up.
+      }
+      if (stopped || last?.state === 'ended' || last?.state === 'failed') return
+      timer = setTimeout(tick, last?.state === 'in_call' ? LIVE_POLL_MS : JOIN_POLL_MS)
+    }
+    void tick()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [sessionId, enabled])
+  return meeting
+}
+
+/** A row's or the status line's words for where a meeting's bot is, with the reason when it ended or failed. */
+function usePhaseText(): (meeting: Pick<AgentMeeting, 'state' | 'attempt' | 'step' | 'reason'>) => string {
+  const t = useTranslations('Integrations.googleMeeting.quickJoin')
+  return (meeting) => {
+    const phase = meetingPhase(meeting)
+    const reason = meeting.reason ? t(`reason.${meeting.reason}`) : ''
+    if (phase === 'failed') return t('phase.failed', { reason: reason || t('reason.unknown') })
+    return phase === 'ended' && reason ? t('phase.endedBecause', { reason }) : t(`phase.${phase}`)
+  }
+}
+
 /** A Meet link pasted here starts a new conversation with the agent, as the person who pasted it, asking it to join; below, its recent meetings. */
 function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
@@ -353,7 +394,15 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
   const realSessionId = started ? pgSessionList.find((s) => s.id === started)?.realSessionId : undefined
   const startedHref = realSessionId ?? started
   const meetings = useAgentMeetings(agent.id, started !== null && !quiet)
-  const asked = realSessionId ? meetings?.find((m) => m.sessionId === realSessionId) : undefined
+  const listed = realSessionId ? meetings?.find((m) => m.sessionId === realSessionId) : undefined
+  // Newer meetings can push it out of the list; then its own session's read keeps the status going.
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    if (listed) setSeen(true)
+  }, [listed])
+  const own = useSessionMeeting(realSessionId, seen && !listed)
+  const asked = listed ?? (seen ? (own ?? undefined) : undefined)
+  const phaseText = usePhaseText()
 
   // The agent's few minutes count from the local send, so a session the daemon never makes still frees the form.
   useEffect(() => {
@@ -372,6 +421,7 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
     const sessionId = openPlayground(agent)
     if (!pgSend(sessionId, agent.id, t('prompt', { link }))) return
     setQuiet(false)
+    setSeen(false)
     setStarted(sessionId)
     setValue('')
   }
@@ -409,16 +459,20 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
             </div>
           )}
         </Field>
-        {/* Until its meeting shows in the list below, the ask itself is the status. */}
-        {(phase === 'asking' || phase === 'quiet') && (
+        {/* While its meeting is not in the list below, the ask, or the meeting's own read, is the status. */}
+        {phase !== null && !listed && (
           <p
-            className="m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)"
+            className={`m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] ${
+              phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
+            }`}
             role="status"
             data-quick-join-status={phase}
           >
-            {phase === 'asking' && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
+            {(phase === 'asking' || (phase !== 'quiet' && moving(phase))) && (
+              <Icon name="loader-circle" size={13} className="flex-none animate-spin" />
+            )}
             <span className="min-w-0">
-              {t(`status.${phase}`, { name })}{' '}
+              {asked ? phaseText(asked) : t(`status.${phase as 'asking' | 'quiet'}`, { name })}{' '}
               <Link className="lnk" href={orgPath(`/sessions/${startedHref}`)}>
                 {t('open')}
               </Link>
@@ -446,15 +500,9 @@ function RecentMeeting({ meeting }: { meeting: AgentMeeting }) {
   const format = useFormatter()
   const { orgPath } = useOrgs()
   const phase = meetingPhase(meeting)
-  const reason = meeting.reason ? t(`reason.${meeting.reason}`) : ''
-  const state =
-    phase === 'failed'
-      ? t('phase.failed', { reason: reason || t('reason.unknown') })
-      : phase === 'ended' && reason
-        ? t('phase.endedBecause', { reason })
-        : t(`phase.${phase}`)
+  const state = usePhaseText()(meeting)
   const when = format.dateTime(new Date(meeting.createdAt), { dateStyle: 'medium', timeStyle: 'short' })
-  const notes = phase === 'ended' && !!meeting.readyAt
+  const notes = phase === 'ended' && !!meeting.readyDeliveredAt
   return (
     <li className="flex items-center gap-3 px-3 py-[10px]" data-recent-meeting={phase}>
       {moving(phase) ? (
