@@ -156,18 +156,18 @@ describe('AddAgentRepoModal, GitHub checkout', () => {
     })
   })
 
-  it('opens the repository list from the keyboard, walks it with the arrows, and closes it alone on Escape', async () => {
+  it('opens the repository list from its button, walks it with the arrows, and closes it alone on Escape', async () => {
     await render()
     const press = async (key: string) => {
       const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
       await act(async () => void document.activeElement!.dispatchEvent(event))
       return event
     }
-    const trigger = document.querySelector<HTMLDivElement>('.inp')!
-    expect([trigger.getAttribute('role'), trigger.getAttribute('aria-expanded')]).toEqual(['button', 'false'])
-    trigger.focus()
-    await press('Enter')
-    const search = document.querySelector<HTMLInputElement>('.fmenu input')!
+    // A real button, so Enter and Space open it without a key handler of its own.
+    const trigger = document.querySelector<HTMLButtonElement>('button.inp')!
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => trigger.click())
+    const search = document.querySelector<HTMLInputElement>('[data-anchored-flyout] input')!
     expect(document.activeElement).toBe(search)
     await press('ArrowDown')
     expect(document.activeElement?.className).toContain('fopt')
@@ -175,7 +175,7 @@ describe('AddAgentRepoModal, GitHub checkout', () => {
     expect(document.activeElement).toBe(search)
     // Claimed, so the dialog this form sits in does not close with it.
     expect((await press('Escape')).defaultPrevented).toBe(true)
-    expect(document.querySelector('.fmenu')).toBeNull()
+    expect(document.querySelector('[data-anchored-flyout]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
   })
 

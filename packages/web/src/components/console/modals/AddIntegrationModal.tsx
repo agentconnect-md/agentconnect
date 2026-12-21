@@ -10,8 +10,8 @@ import type { LarkFeishuTarget } from '@/components/LarkFeishuSwitcher'
 import { ApiProtocolMark, GithubMark, LoadingState, MarkSlot, PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { CopyButton } from '@/components/ui/CopyButton'
-import { EscapeLayer } from '@/components/ui/Scrim'
-import { pickerTrigger, roveSearchList } from '@/lib/menu-keys'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { roveSearchList } from '@/lib/menu-keys'
 import { AgentPicker } from '@/components/console/AgentPicker'
 import { useAgentGithubAppDialog } from '@/components/console/GithubAppDialog'
 import { GithubReviewSettings } from '@/components/console/GithubReviewSettings'
@@ -586,7 +586,6 @@ export default function AddIntegrationModal({
   )
   const [ghRepoOpen, setGhRepoOpen] = useState(false)
   const [ghQ, setGhQ] = useState('')
-  const ghRepoTrigger = useRef<HTMLDivElement>(null)
   const toggleGhRepo = () => {
     setGhQ('')
     setGhRepoOpen((v) => !v)
@@ -2158,75 +2157,79 @@ export default function AddIntegrationModal({
                   return (
                     <div className="fld relative mb-[18px] min-w-0">
                       <span className="fldlbl">{t('repository')}</span>
-                      <div
-                        ref={ghRepoTrigger}
-                        {...pickerTrigger(ghRepoOpen, toggleGhRepo)}
-                        className="inp min-w-0 cursor-pointer gap-2"
-                        onClick={toggleGhRepo}
+                      <AnchoredFlyout
+                        role="dialog"
+                        ariaLabel={t('repository')}
+                        width={240}
+                        matchTriggerWidth
+                        maxHeight={340}
+                        align="start"
+                        className="p-2!"
+                        triggerClassName="flex min-w-0"
+                        open={ghRepoOpen}
+                        onOpenChange={(next) => (next ? toggleGhRepo() : setGhRepoOpen(false))}
+                        trigger={({ toggle }) => {
+                          const face = (
+                            <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
+                              {ghPickAccount ? (
+                                <>
+                                  <Icon name="layers" size={16} color="var(--text-tertiary)" className="flex-none" />
+                                  <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-medium leading-normal">
+                                    {tWorkspaceEdit.rich('allRepositoriesIn', {
+                                      account: ghPickAccount,
+                                      mono: (chunks) => <span className="mono">{chunks}</span>
+                                    })}
+                                  </span>
+                                </>
+                              ) : ghRepoPick ? (
+                                <>
+                                  <Icon
+                                    name={pickedRepo && !pickedRepo.private ? 'book-bookmark' : 'lock'}
+                                    size={16}
+                                    color="var(--text-tertiary)"
+                                    className="flex-none"
+                                  />
+                                  <span
+                                    className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
+                                    title={ghRepoPick}
+                                  >
+                                    {ghRepoPick}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
+                                    <GithubMark color="var(--text-secondary)" />
+                                  </span>
+                                  <span className="truncate text-(--text-tertiary)">
+                                    {loading ? t('loadingRepositories') : t('pickRepository')}
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          )
+                          return (
+                            <button
+                              type="button"
+                              aria-haspopup="dialog"
+                              aria-expanded={ghRepoOpen}
+                              className="inp w-full min-w-0 cursor-pointer gap-2 text-left"
+                              onClick={toggle}
+                            >
+                              {face}
+                              <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
+                            </button>
+                          )
+                        }}
                       >
-                        <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
-                          {ghPickAccount ? (
-                            <>
-                              <Icon name="layers" size={16} color="var(--text-tertiary)" className="flex-none" />
-                              <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-medium leading-normal">
-                                {tWorkspaceEdit.rich('allRepositoriesIn', {
-                                  account: ghPickAccount,
-                                  mono: (chunks) => <span className="mono">{chunks}</span>
-                                })}
-                              </span>
-                            </>
-                          ) : ghRepoPick ? (
-                            <>
-                              <Icon
-                                name={pickedRepo && !pickedRepo.private ? 'book-bookmark' : 'lock'}
-                                size={16}
-                                color="var(--text-tertiary)"
-                                className="flex-none"
-                              />
-                              <span
-                                className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
-                                title={ghRepoPick}
-                              >
-                                {ghRepoPick}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
-                                <GithubMark color="var(--text-secondary)" />
-                              </span>
-                              <span className="truncate text-(--text-tertiary)">
-                                {loading ? t('loadingRepositories') : t('pickRepository')}
-                              </span>
-                            </>
-                          )}
-                        </span>
-                        <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
-                      </div>
-                      {ghPrivateReposHidden ? (
-                        <GithubPrivateReposNotice profileHref={orgPath('/profile#sign-in-methods')} />
-                      ) : null}
-                      {ghRepoOpen && (
-                        <>
-                          <div className="fscrim" onClick={() => setGhRepoOpen(false)} />
-                          <EscapeLayer
-                            // Escape closes the list alone, not the dialog under it, and hands focus back to the trigger.
-                            onEscape={() => {
-                              setGhRepoOpen(false)
-                              ghRepoTrigger.current?.focus()
-                            }}
-                          />
-                          <div
-                            className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
-                            onKeyDown={roveSearchList}
-                          >
+                        {() => (
+                          <div onKeyDown={roveSearchList}>
                             <input
                               aria-label={t('workspaceFields.searchOwnerRepo')}
                               className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                               value={ghQ}
                               onChange={(e) => setGhQ(e.target.value)}
                               placeholder={t('workspaceFields.searchOwnerRepo')}
-                              autoFocus
                             />
                             {loading ? (
                               <div className="px-2 py-[7px] font-sans text-[11px] font-normal leading-normal text-(--text-tertiary)">
@@ -2473,8 +2476,11 @@ export default function AddIntegrationModal({
                               </>
                             )}
                           </div>
-                        </>
-                      )}
+                        )}
+                      </AnchoredFlyout>
+                      {ghPrivateReposHidden ? (
+                        <GithubPrivateReposNotice profileHref={orgPath('/profile#sign-in-methods')} />
+                      ) : null}
                       <div className="font-sans text-[11.5px] font-normal leading-[1.4] text-(--text-tertiary)">
                         {isGithubAppWs
                           ? t('githubAppRepositoryList')

@@ -228,6 +228,10 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     write another `.fmenu` with its own key handling: it clips inside a scroll
     container, and one that forgets Escape closes the dialog around it. A native
     `<select>` stays the first choice when plain text rows are enough.
+    - A list `Select` cannot draw, such as a multi-select or one whose rows the
+      caller fetches, is an `AnchoredFlyout` (rule 27) around the caller's own
+      list. `.fscrim` is gone; `.fmenu` remains for the suggestion list under a
+      text box only.
 
 22. **Name every form field, and use the shared field and button styles.**
     - A text input, textarea or native `<select>` needs a programmatic label.

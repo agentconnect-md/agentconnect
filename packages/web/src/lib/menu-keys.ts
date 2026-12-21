@@ -36,20 +36,6 @@ export function roveMenuFocus(menu: HTMLElement, event: KeyboardEvent): boolean 
   return true
 }
 
-/** Makes a `div` that opens a picker a button the keyboard can reach: Enter and Space toggle it. */
-export function pickerTrigger(open: boolean, onToggle: () => void) {
-  return {
-    role: 'button',
-    tabIndex: 0,
-    'aria-expanded': open,
-    onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
-      if ((event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget) return
-      event.preventDefault()
-      onToggle()
-    }
-  } as const
-}
-
 /** Arrow keys for a search box above a list of `.fopt` rows: Down leaves the box for the rows, Up from the first row returns to it. */
 export function roveSearchList(event: ReactKeyboardEvent<HTMLElement>): void {
   if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || isImeKey(event)) return

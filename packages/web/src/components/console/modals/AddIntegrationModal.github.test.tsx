@@ -331,20 +331,19 @@ describe('AddIntegrationModal, GitHub review format', () => {
     )
   })
 
-  it('opens the repository list from the keyboard and closes it alone on Escape', async () => {
+  it('opens the repository list from its button and closes it alone on Escape', async () => {
     await renderAgent({ id: 'agent-keys' })
     const press = async (key: string) => {
       const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
       await act(async () => void document.activeElement!.dispatchEvent(event))
       return event
     }
-    const trigger = document.querySelector<HTMLDivElement>('.inp[role="button"]')!
-    trigger.focus()
-    await press('Enter')
-    expect(document.activeElement).toBe(document.querySelector('.fmenu input'))
+    const trigger = document.querySelector<HTMLButtonElement>('button.inp[aria-haspopup="dialog"]')!
+    await act(async () => trigger.click())
+    expect(document.activeElement).toBe(document.querySelector('[data-anchored-flyout] input'))
     // Claimed, so the dialog does not close and lose the form with it.
     expect((await press('Escape')).defaultPrevented).toBe(true)
-    expect(document.querySelector('.fmenu')).toBeNull()
+    expect(document.querySelector('[data-anchored-flyout]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
   })
 })

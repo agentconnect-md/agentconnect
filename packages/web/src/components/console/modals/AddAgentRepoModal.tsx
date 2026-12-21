@@ -19,8 +19,8 @@ import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentRepositorySelector } from '@agentconnect.md/protocol/decision'
 import { GithubMark, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
-import { EscapeLayer } from '@/components/ui/Scrim'
-import { pickerTrigger, roveSearchList } from '@/lib/menu-keys'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { roveSearchList } from '@/lib/menu-keys'
 import { CODE_HOST_PROJECTION, PICKABLE_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { agentLabel, type Agent } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
@@ -198,7 +198,6 @@ export default function AddAgentRepoModal({
   const [pickInstallation, setPickInstallation] = useState<number | null>(initialInstallationId ?? null)
   const [pickOpen, setPickOpen] = useState(false)
   const [q, setQ] = useState('')
-  const pickTrigger = useRef<HTMLDivElement>(null)
   const togglePick = () => {
     setQ('')
     setPickOpen((v) => !v)
@@ -735,73 +734,81 @@ export default function AddAgentRepoModal({
         <>
           <div className="fld relative mb-[18px] min-w-0">
             <span className="fldlbl">{t('repository')}</span>
-            <div
-              ref={pickTrigger}
-              {...(fixedRepo ? {} : pickerTrigger(pickOpen, togglePick))}
-              className={fixedRepo ? 'inp min-w-0 cursor-default gap-2' : 'inp min-w-0 cursor-pointer gap-2'}
-              onClick={() => fixedRepo || togglePick()}
-            >
-              <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
-                {pickedInstallation ? (
-                  <>
-                    <Icon name="layers" size={16} color="var(--text-secondary)" className="flex-none" />
-                    <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-medium leading-normal">
-                      {tWorkspace.rich('allRepositoriesIn', {
-                        account: pickedInstallation.accountLogin,
-                        mono: (chunks) => <span className="mono">{chunks}</span>
-                      })}
-                    </span>
-                  </>
-                ) : pick ? (
-                  <>
-                    <Icon
-                      name={picked && !picked.private ? 'book-bookmark' : 'lock'}
-                      size={16}
-                      color="var(--text-tertiary)"
-                      className="flex-none"
-                    />
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
-                      title={pick}
-                    >
-                      {pick}
-                    </span>
-                  </>
+            <AnchoredFlyout
+              role="dialog"
+              ariaLabel={t('repository')}
+              width={240}
+              matchTriggerWidth
+              maxHeight={340}
+              align="start"
+              className="p-2!"
+              triggerClassName="flex min-w-0"
+              open={!fixedRepo && pickOpen}
+              onOpenChange={(next) => (next ? togglePick() : setPickOpen(false))}
+              trigger={({ toggle }) => {
+                const face = (
+                  <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
+                    {pickedInstallation ? (
+                      <>
+                        <Icon name="layers" size={16} color="var(--text-secondary)" className="flex-none" />
+                        <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-medium leading-normal">
+                          {tWorkspace.rich('allRepositoriesIn', {
+                            account: pickedInstallation.accountLogin,
+                            mono: (chunks) => <span className="mono">{chunks}</span>
+                          })}
+                        </span>
+                      </>
+                    ) : pick ? (
+                      <>
+                        <Icon
+                          name={picked && !picked.private ? 'book-bookmark' : 'lock'}
+                          size={16}
+                          color="var(--text-tertiary)"
+                          className="flex-none"
+                        />
+                        <span
+                          className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
+                          title={pick}
+                        >
+                          {pick}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
+                          <GithubMark color="var(--text-secondary)" />
+                        </span>
+                        <span className="truncate text-(--text-tertiary)">
+                          {repos === null ? 'Loading repositories…' : 'Pick a repository'}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                )
+                return fixedRepo ? (
+                  <div className="inp min-w-0 cursor-default gap-2">{face}</div>
                 ) : (
-                  <>
-                    <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
-                      <GithubMark color="var(--text-secondary)" />
-                    </span>
-                    <span className="truncate text-(--text-tertiary)">
-                      {repos === null ? 'Loading repositories…' : 'Pick a repository'}
-                    </span>
-                  </>
-                )}
-              </span>
-              {!fixedRepo && <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />}
-            </div>
-            {privateReposHidden ? <GithubPrivateReposNotice profileHref={orgPath('/profile#sign-in-methods')} /> : null}
-            {!fixedRepo && pickOpen && (
-              <>
-                <div className="fscrim" onClick={() => setPickOpen(false)} />
-                <EscapeLayer
-                  // Escape closes the list alone, not the dialog under it, and hands focus back to the trigger.
-                  onEscape={() => {
-                    setPickOpen(false)
-                    pickTrigger.current?.focus()
-                  }}
-                />
-                <div
-                  className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
-                  onKeyDown={roveSearchList}
-                >
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded={pickOpen}
+                    className="inp w-full min-w-0 cursor-pointer gap-2 text-left"
+                    onClick={toggle}
+                  >
+                    {face}
+                    <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
+                  </button>
+                )
+              }}
+            >
+              {() => (
+                <div onKeyDown={roveSearchList}>
                   <input
                     aria-label={t('searchRepository')}
                     className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                     placeholder={t('searchRepository')}
-                    autoFocus
                   />
                   {reposError === 'failed' && (
                     <div className="flex items-center gap-2 px-2 py-[7px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
@@ -868,8 +875,9 @@ export default function AddAgentRepoModal({
                     </div>
                   )}
                 </div>
-              </>
-            )}
+              )}
+            </AnchoredFlyout>
+            {privateReposHidden ? <GithubPrivateReposNotice profileHref={orgPath('/profile#sign-in-methods')} /> : null}
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>

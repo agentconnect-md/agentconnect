@@ -21,6 +21,7 @@ import { fetchSessionDetail, sessionFromDetailDto, type SessionRelationDto } fro
 import { useOrgs } from '@/lib/org-context'
 import { useConsoleData } from '@/lib/data-context'
 import { Button, Icon } from '@/components/ui'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { roveSearchList } from '@/lib/menu-keys'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
@@ -529,21 +530,6 @@ function PanelAgentFilter({
     // Alphabetical, since neither the roster nor the org list is ordered by anything the reader can see.
     .sort((a, b) => a.label.localeCompare(b.label))
 
-  useEffect(() => {
-    if (!open) {
-      setQuery('')
-      return
-    }
-    // Captured and marked handled, so Escape closes this menu without also closing the dock overlay it is drawn inside.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      setOpen(false)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open])
-
   const q = query.trim().toLowerCase()
   const shown = agents
     .filter((agent) => agentLabel(agent).toLowerCase().includes(q))
@@ -592,57 +578,70 @@ function PanelAgentFilter({
           </button>
         </span>
       )}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        title={t('filterByAgent')}
-        aria-label={t('filterByAgent')}
-        aria-expanded={open}
-        className={`flex h-[22px] w-[22px] flex-none items-center justify-center rounded-sm border p-0 focus-visible:shadow-(--focus-ring) focus-visible:outline-none ${
-          open
-            ? 'border-(--brand) bg-(--surface-card) text-(--brand)'
-            : 'border-(--border-default) bg-(--surface-card) text-(--text-tertiary) hover:border-(--border-strong) hover:bg-(--surface-hover) hover:text-(--text-primary)'
-        }`}
+      <AnchoredFlyout
+        role="dialog"
+        ariaLabel={t('filterAgents')}
+        width={240}
+        triggerClassName="flex flex-none"
+        open={open}
+        // The query starts empty each time the picker opens.
+        onOpenChange={(next) => {
+          setOpen(next)
+          if (!next) setQuery('')
+        }}
+        trigger={({ toggle }) => (
+          <button
+            type="button"
+            onClick={toggle}
+            title={t('filterByAgent')}
+            aria-label={t('filterByAgent')}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            className={`flex h-[22px] w-[22px] flex-none items-center justify-center rounded-sm border p-0 focus-visible:shadow-(--focus-ring) focus-visible:outline-none ${
+              open
+                ? 'border-(--brand) bg-(--surface-card) text-(--brand)'
+                : 'border-(--border-default) bg-(--surface-card) text-(--text-tertiary) hover:border-(--border-strong) hover:bg-(--surface-hover) hover:text-(--text-primary)'
+            }`}
+          >
+            <Icon name="plus" size={12} />
+          </button>
+        )}
       >
-        <Icon name="plus" size={12} />
-      </button>
-      {open && (
-        <>
-          <div className="fscrim" onClick={() => setOpen(false)} />
-          {/* .fmenu anchors to the row's left edge with its own 210px minimum, which the dock beats at every width. */}
-          <div className="fmenu" role="listbox" onKeyDown={roveSearchList}>
+        {() => (
+          <div onKeyDown={roveSearchList}>
             <input
               className="fsearch"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t('filterAgentsPlaceholder')}
-              autoFocus
               aria-label={t('filterAgents')}
             />
-            {shown.map((agent) => {
-              const on = selected.includes(agent.id)
-              return (
-                <button
-                  key={agent.id}
-                  type="button"
-                  role="option"
-                  aria-selected={on}
-                  className="fopt"
-                  // The menu stays open while picking: building a set one closing menu at a time is three clicks for what should be two.
-                  onClick={() => onChange(on ? selected.filter((id) => id !== agent.id) : [...selected, agent.id])}
-                >
-                  <span className="av h-5 w-5 flex-none rounded-xs">
-                    <AgentIconView icon={agent.icon} runtime={agent.runtime} size={20} />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{agentLabel(agent)}</span>
-                  {on && <Icon name="check" size={14} color="var(--brand)" className="flex-none" />}
-                </button>
-              )
-            })}
+            <div role="listbox" aria-multiselectable="true" aria-label={t('filterAgents')}>
+              {shown.map((agent) => {
+                const on = selected.includes(agent.id)
+                return (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    role="option"
+                    aria-selected={on}
+                    className="fopt"
+                    // The menu stays open while picking: building a set one closing menu at a time is three clicks for what should be two.
+                    onClick={() => onChange(on ? selected.filter((id) => id !== agent.id) : [...selected, agent.id])}
+                  >
+                    <span className="av h-5 w-5 flex-none rounded-xs">
+                      <AgentIconView icon={agent.icon} runtime={agent.runtime} size={20} />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{agentLabel(agent)}</span>
+                    {on && <Icon name="check" size={14} color="var(--brand)" className="flex-none" />}
+                  </button>
+                )
+              })}
+            </div>
             {shown.length === 0 && <div className="fnohit">{t('noMatches')}</div>}
           </div>
-        </>
-      )}
+        )}
+      </AnchoredFlyout>
     </div>
   )
 }

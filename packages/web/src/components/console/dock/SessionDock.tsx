@@ -14,6 +14,7 @@ import {
   type ReactNode
 } from 'react'
 import { Icon } from '@/components/ui'
+import { OverlayRoot } from '@/components/ui/Dialog'
 import { useTranslations } from 'next-intl'
 import { useOrgs } from '@/lib/org-context'
 import { useIsMobile } from '@/lib/use-is-mobile'
@@ -237,6 +238,13 @@ export function SessionDock({
   // A width dragged before `activeOrg` lands belongs to that org, not to the empty id: held here rather than written under `''`.
   const pendingWidth = useRef<number | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  // The panel as a node: while it is a modal overlay, a flyout inside portals into it, where the focus trap below reaches it.
+  const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null)
+  // Stable, so React does not detach and reattach the ref on every render.
+  const attachPanel = useCallback((node: HTMLDivElement | null) => {
+    panelRef.current = node
+    setPanelNode(node)
+  }, [])
   const stripRef = useRef<HTMLDivElement | null>(null)
   // Whatever had focus when the overlay opened, so closing it hands focus back.
   const restoreRef = useRef<HTMLElement | null>(null)
@@ -456,7 +464,7 @@ export function SessionDock({
         {vacant ? resizeHandle : null}
         {/* Vacant: mounted and undrawn — unmounting would silence the next verdict and lose the panel's scroll position; preflight's `[hidden]` is `!important`, and dropping `PANEL` describes no box either. */}
         <div
-          ref={panelRef}
+          ref={attachPanel}
           tabIndex={-1}
           hidden={vacant}
           role={modal ? 'dialog' : undefined}
@@ -581,7 +589,8 @@ export function SessionDock({
                 {active?.emptyLabel ?? t('nothingToShow')}
               </div>
             ) : null}
-            {body}
+            {/* Always here, so `body` keeps its one position; null leaves a flyout at `document.body`. */}
+            <OverlayRoot value={modal ? panelNode : null}>{body}</OverlayRoot>
           </div>
         </div>
       </div>
