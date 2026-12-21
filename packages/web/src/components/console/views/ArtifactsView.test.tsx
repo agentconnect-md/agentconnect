@@ -506,6 +506,8 @@ describe('ArtifactsView row actions', () => {
     env.mobile = true
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView()
+    // The trigger names what it opens: a dialog here, a menu on desktop.
+    expect(container.querySelector('[data-artifact-actions]')?.getAttribute('aria-haspopup')).toBe('dialog')
     await click(container.querySelector('[data-artifact-actions]'))
     const sheet = container.querySelector('[data-artifact-actions-sheet]')
     expect(sheet).toBeTruthy()

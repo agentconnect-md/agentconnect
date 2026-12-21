@@ -74,12 +74,12 @@ export function ArtifactPath({
             title={t('breadcrumbs')}
             label={more}
             items={hidden.map((folder) => ({ key: folder.id, label: folder.label, icon: 'folder', href: folder.href }))}
-            trigger={(onClick, expanded) => (
+            trigger={(onClick, expanded, popup) => (
               <button
                 type="button"
                 aria-label={more}
                 title={more}
-                aria-haspopup="menu"
+                aria-haspopup={popup}
                 aria-expanded={expanded}
                 data-crumb-more=""
                 onClick={onClick}

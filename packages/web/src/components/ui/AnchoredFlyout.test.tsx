@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AnchoredFlyout } from './AnchoredFlyout'
@@ -88,5 +88,33 @@ describe('shared AnchoredFlyout', () => {
     })
     act(() => void document.activeElement?.dispatchEvent(composing))
     expect(opened()).not.toBeNull()
+  })
+
+  it('hands focus back to the trigger when its owner closes it on a pick', async () => {
+    function Picker() {
+      const [open, setOpen] = useState(false)
+      return (
+        <AnchoredFlyout
+          role="dialog"
+          ariaLabel="Pick a repository"
+          open={open}
+          onOpenChange={setOpen}
+          trigger={({ toggle }) => <button onClick={toggle}>Pick</button>}
+        >
+          {() => <button onClick={() => setOpen(false)}>A repository</button>}
+        </AnchoredFlyout>
+      )
+    }
+    act(() => root.render(<Picker />))
+    const trigger = host.querySelector('button')!
+    act(() => trigger.click())
+    const row = document.body.querySelector<HTMLElement>('[data-anchored-flyout] button')!
+    expect(document.activeElement).toBe(row)
+
+    act(() => row.click())
+    expect(document.body.querySelector('[data-anchored-flyout]')).toBeNull()
+    // Radix reports the close a tick after the flyout is gone.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(document.activeElement).toBe(trigger)
   })
 })
