@@ -731,10 +731,9 @@ entry gets standing context.
 
 ### 15.5 Console
 
-**Knowledge page.** The **Handbook** group comes first: a group heading, a status
-line saying when research finished and which agent ran it ("Researched 17 Oct by
-Atlas", "Research running since 14:05", or "Not researched yet"), then three
-quiet rows with an icon, the entry's name, a one-line summary, the visibility
+**Knowledge page.** The **Handbook** group comes first: a group heading, with
+"Research running since 14:05" beside it only while a research round runs, then
+three quiet rows with an icon, the entry's name, a one-line summary, the visibility
 cell and the last update. Under them are the Topics row and the Documents
 group (§2). A visibility cell reads "All agents", or up to three agent marks
 followed by "+N" when there are more, with "N agents" beside them. There is no

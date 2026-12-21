@@ -3155,9 +3155,8 @@ there; the Memory page does not show them (Console, below).
 The organization Handbook has since removed the Library and Suggestions: what was in the Library is
 the Documents group at the end of the Handbook ([organization-handbook.md](organization-handbook.md) §9.1).
 
-- **Handbook** first: a group heading; a status line saying when research finished and which
-  agent ran it ("Researched 17 Oct by Atlas", "Research running since 14:05", or "Not researched
-  yet" when the record is empty); then three quiet rows, each with an icon, the entry's name, a
+- **Handbook** first: a group heading, with "Research running since 14:05" beside it while a
+  research round runs and nothing there otherwise; then three quiet rows, each with an icon, the entry's name, a
   one-line summary, its visibility cell and when it was last updated. The summary is
   About's first summary line, Channels' count of places with how many were read ("31 places · 3
   read") while some were not, and People's count of entries.
@@ -3373,7 +3372,10 @@ smallest choice made for it:
 - **The status line** comes from the record's research claim: "Researched 17 Oct by Atlas" from the
   last research revision, "Researched 17 Oct" alone once the claiming agent is gone, "Research
   running since 14:05" while a research session runs, and "Not researched yet". Before any agent
-  is switched on, the group says the record is written once one is.
+  is switched on, the group says the record is written once one is. Since the Topics row joined
+  the Handbook, only the running form is shown: a past round's date read as the whole Handbook's,
+  and every row already carries its own date
+  ([organization-handbook.md](organization-handbook.md) §9.1).
 - **Channels' platform mark.** Each line names its platform (seventy-fifth revision), so every row
   carries that platform's mark and its naming; before it, the file named none and rows showed `#`
   unless the organization chatted on one platform alone.

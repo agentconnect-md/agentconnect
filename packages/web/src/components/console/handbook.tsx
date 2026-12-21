@@ -1,6 +1,6 @@
 'use client'
 
-// The Handbook: the organization record's three entries (assistant-mode.md §5.16) with their names, summaries, research status and file views, and a topic page's facts (organization-handbook.md §9.2).
+// The Handbook: the organization record's three entries (assistant-mode.md §5.16) with their names, summaries, running research and file views, and a topic page's facts (organization-handbook.md §9.2).
 
 import { useState } from 'react'
 import Link from 'next/link'
@@ -14,7 +14,6 @@ import {
   type FactSource
 } from '@agentconnect.md/protocol/organization-files'
 import {
-  fmtDate,
   getOrganizationRecord,
   listOrganizationKnowledge,
   type HandbookFactDto,
@@ -22,9 +21,7 @@ import {
   type KnowledgeKind,
   type OrganizationRecordDto
 } from '@/lib/api'
-import { agentLabel } from '@/lib/data'
 import { chatPlaceName } from '@/lib/platform-labels'
-import { useConsoleData } from '@/lib/data-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useOrgs } from '@/lib/org-context'
 import { PlatformMark } from '@/components/marks'
@@ -82,20 +79,15 @@ export function useTopicsSummary(): (topics: readonly HandbookTopicDto[]) => str
     ].join(' · ')
 }
 
-/** "Researched 17 Oct by Atlas", "Research running since 14:05", or "Not researched yet". */
-export function useResearchStatus(): (research: OrganizationRecordDto['research']) => string {
+/** "Research running since 14:05" while a research round runs, else nothing: each row carries its own date. */
+export function useResearchRunning(): (research: OrganizationRecordDto['research']) => string | null {
   const t = useTranslations('Knowledge.handbook')
-  const { agents } = useConsoleData()
-  return (research) => {
-    if (research.runningSince)
-      return t('running', {
-        since: new Date(research.runningSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      })
-    if (!research.researchedAt) return t('notResearched')
-    const agent = agents.find((candidate) => candidate.id === research.agentId)
-    const day = fmtDate(research.researchedAt)
-    return agent ? t('researchedBy', { day, name: agentLabel(agent) }) : t('researched', { day })
-  }
+  return (research) =>
+    research.runningSince
+      ? t('running', {
+          since: new Date(research.runningSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        })
+      : null
 }
 
 /** A fact's source as a chip, with its date when given: a channel, a knowledge title, a repository, the person themself, or a web host. */

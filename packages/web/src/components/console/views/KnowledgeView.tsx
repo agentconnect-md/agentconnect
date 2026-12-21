@@ -20,7 +20,7 @@ import {
   RECORD_KINDS,
   useRecordName,
   useRecordSummary,
-  useResearchStatus,
+  useResearchRunning,
   useTopicsSummary
 } from '@/components/console/handbook'
 import { topicNeedsPerson } from '@/components/console/HandbookTopics'
@@ -132,7 +132,7 @@ function Handbook() {
   const { activeOrg, orgPath } = useOrgs()
   const name = useRecordName()
   const summary = useRecordSummary()
-  const status = useResearchStatus()
+  const running = useResearchRunning()
   const record = useSWR(consoleKeys.organizationRecord(activeOrg?.id), () => getOrganizationRecord())
   const topics = useSWR(consoleKeys.handbookTopics(activeOrg?.id), () => listHandbookTopics())
   const learning = useSWR(consoleKeys.handbookLearning(activeOrg?.id), () => getHandbookLearning())
@@ -147,9 +147,9 @@ function Handbook() {
     <section className="mb-6">
       <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="font-sans text-[15px] font-semibold leading-normal text-(--text-primary)">{t('title')}</h2>
-        {record.data && (
+        {record.data && running(record.data.research) && (
           <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-            {status(record.data.research)}
+            {running(record.data.research)}
           </span>
         )}
       </div>

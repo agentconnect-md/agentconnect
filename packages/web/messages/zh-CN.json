@@ -5624,9 +5624,6 @@
         "people": "人员"
       },
       "noRecord": "有 Agent 开启助理模式后，才会写入“关于”“频道”和“人员”。",
-      "notResearched": "尚未调研",
-      "researched": "{day} 调研",
-      "researchedBy": "{day} 由 {name} 调研",
       "running": "调研进行中，开始于 {since}",
       "unreadable": "格式不正确，请打开修正",
       "emptyAbout": "暂无记录",
