@@ -859,11 +859,7 @@ export class DreamRunner {
         return
       }
 
-      // The store is what the model WROTE, so an extraction that never called
-      // `writeMemory` — a broken tool surface, refused writes, a turn that ended
-      // early — produced no store proposal at all, only a parseable reply. Staging
-      // it would complete an index-only store that adoption, auto-adoption above
-      // all, installs over every live topic. Treat it as no proposal.
+      // A run that wrote nothing is no proposal (broken tools, refused writes, an early end) unless its reply says the store is unchanged.
       const stagedNames = (await staging.readdir(join(base, MEMORY_DIRNAME)))
         .filter((entry) => entry.kind === 'file' && entry.name !== MEMORY_INDEX && stagedPathOk(entry.name))
         .map((entry) => entry.name)
@@ -888,13 +884,13 @@ export class DreamRunner {
         })
         return
       }
-      if (stagedTopics === 0 && liveTopics > 0) {
+      if (stagedTopics === 0 && liveTopics > 0 && !proposal.unchanged) {
         await this.clearStaging(agentId, dreamId)
         await this.finish(agentId, dreamId, {
           status: 'failed',
           error: {
             type: 'empty_proposal',
-            message: `the dream wrote no memory files; refusing a rebuild that would delete ${liveTopics} existing topic(s)`
+            message: `the dream wrote no memory files and did not say the store is unchanged; keeping the ${liveTopics} existing topic(s)`
           },
           ...execution,
           usage

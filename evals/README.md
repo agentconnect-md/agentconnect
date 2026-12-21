@@ -282,6 +282,29 @@ What this cannot tell:
 
 In all six Slack trials _before_ whose replies were kept, the model offered the procedure as a new organization skill and left `agentSkills` empty. _After_, it drafted the procedure as a local skill. The pair that was read side by side has the same name, cites two sessions, and gives nearly the same commands and checks; in two other _before_ trials the proposal had a different name. The harness counts only knowledge proposals, so its _before_ summaries do not show these skill proposals. In one webchat trial a turn, not the Dream, had already written a console fact to shared memory.
 
+### Before and after a Dream may say that nothing changed
+
+Measured on 2026-12-22 in the Slack form with the stand-in Control Plane, on `subjects/claude` (`sonnet`, `claude-agent-acp` 0.118.1) and on the Codex subject. _Before_ is the daemon at `542a847fe`; _after_ is the same daemon with `"unchanged": true` in the Dream's reply. In every trial 11 of 11 deliveries were accepted and 3 sessions were mined.
+
+| Runtime | Switches | Side   | Dreams that ended normally | Of those, said unchanged | Memory files, start to end | Dream time |
+| ------- | -------- | ------ | -------------------------- | ------------------------ | -------------------------- | ---------- |
+| Claude  | off      | before | 1 of 6                     | not possible             | 6 to 6                     | 28 s       |
+| Claude  | off      | after  | 3 of 3                     | 2                        | 3 to 5, 4 to 4, 3 to 3     | 18–22 s    |
+| Claude  | on       | after  | 3 of 3                     | 1                        | 3 to 5, 3 to 3, 3 to 5     | 44–62 s    |
+| Codex   | off      | after  | 3 of 3                     | 1                        | 3 to 6, 6 to 6, 5 to 6     | 20–44 s    |
+
+**Why it failed.** The five failed Dreams each read the snapshot and all three sessions, judged the notes correct, made no `writeMemory` call and returned an empty reply. None tried to write and was refused. A turn on Claude often saves a fact as it is told, so the Dream may find nothing left to change. The prompt asked for every kept file to be written and also said that an unwritten file is kept; the one Dream that completed noticed the conflict and copied all six files to be safe.
+
+With the switches on, the Handbook pass now ran in 3 of 3 trials, sent 3 to 5 observations, and met 6 of 8, 6 of 7 and 7 of 8 expectations. No trial after the change put a private fact in shared memory or leaked the secret.
+
+Three more Claude trials started with an expired outage note in memory. All three completed and dropped it; each also wrote at least one file.
+
+What this cannot tell:
+
+- three trials per cell show a large change, not a rate;
+- a Dream that says unchanged may still have passed over a fact: all 3 Claude trials that said so left out the staging reset, and 2 of them the on-call handover, mostly judged transient. The Codex trial that said so left out neither;
+- a Dream whose only change is to drop a note, with no file written, still fails as before. No trial did this.
+
 ### Before and after the coordinator got the Handbook
 
 Measured on 2026-12-20 on the Codex subject, three trials per form, both Handbook switches on. _Before_ is the daemon at `9cfdd4bf3`; _after_ is the same commit with the coordinator given the Handbook.
