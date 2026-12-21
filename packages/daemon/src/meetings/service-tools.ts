@@ -343,17 +343,17 @@ export class MeetingServiceTools {
       scope: 'use' as const
     }
     const kept = await this.deps.client.call(target, 'keepRecording', { meetingId: parsed.meetingId })
-    // Notes stand on their own; a deployment that cannot keep the audio still files them, with the link's limit said.
-    if (!kept.ok && kept.code !== 'unavailable') return resultOf(kept)
+    // Only the service's answer proves ownership; any refusal or outage publishes nothing.
+    if (!kept.ok) return resultOf(kept)
     const saved = await this.deps.saveNotes!(
       ctx,
       { path: parsed.path, title: parsed.title },
       { meetingId: parsed.meetingId, recordingLink }
     )
-    const notice = kept.ok
-      ? undefined
-      : 'The recording could not be kept now, so its link stops working when the meeting’s files expire; save the ' +
-        'notes again later to keep it.'
+    const notice =
+      kept.result.kept === false
+        ? 'This deployment cannot keep recordings, so the link stops working when the meeting’s files expire.'
+        : undefined
     const earlier = typeof saved.notice === 'string' ? saved.notice : undefined
     return {
       ...saved,

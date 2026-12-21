@@ -305,7 +305,8 @@ export type GetRecordingOutput = z.infer<typeof GetRecordingOutput>
 export const SendChatInput = z.object({ meetingId: MeetingId, text: z.string().min(1) })
 export const SendChatOutput = z.object({ sent: z.literal(true), at: Iso })
 
-export const KeepRecordingOutput = z.object({ kept: z.literal(true), files: z.number().int().nonnegative() })
+/** `kept: false` only after the owner and readiness checks passed, on a deployment that cannot keep audio. */
+export const KeepRecordingOutput = z.object({ kept: z.boolean(), files: z.number().int().nonnegative() })
 export type KeepRecordingOutput = z.infer<typeof KeepRecordingOutput>
 
 // ---------------------------------------------------------------- runner (§9.4)

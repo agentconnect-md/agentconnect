@@ -103,6 +103,25 @@ describe('the recording page', () => {
     expect(onExpired).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a playing part on its URL through a renewal, and takes the new one at the same place once paused', async () => {
+    const at = (url: string) => recording({ files: [{ ...recording().files[0]!, url }] })
+    const render = (url: string) =>
+      act(async () => root.render(<MeetingRecordingBody recording={at(url)} renewing={false} onExpired={() => {}} />))
+    await render('https://store.example.test/part-1?sig=1')
+    const audio = host.querySelector('audio')!
+    let paused = false
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => paused })
+    Object.defineProperty(audio, 'currentTime', { configurable: true, writable: true, value: 600 })
+    await render('https://store.example.test/part-1?sig=2')
+    expect(audio.getAttribute('src')).toBe('https://store.example.test/part-1?sig=1')
+    paused = true
+    await act(async () => audio.dispatchEvent(new Event('pause')))
+    expect(audio.getAttribute('src')).toBe('https://store.example.test/part-1?sig=2')
+    audio.currentTime = 0
+    await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
+    expect(audio.currentTime).toBe(600)
+  })
+
   it.each([
     [404, undefined, 'Recording not found'],
     [410, undefined, 'This recording was deleted'],

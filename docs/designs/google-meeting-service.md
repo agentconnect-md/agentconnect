@@ -1043,10 +1043,11 @@ the owner session writes the notes itself.
 - **Order.** The daemon first calls the service's `keepRecording` with the session's `use`
   token. That call is also the owner check: only the owner session's token passes, and only
   after `ready`. The daemon then publishes the file through the artifact path, with
-  `meetingNotes: { meetingId }` on the publish. If the service has no kept tag configured,
-  `keepRecording` answers `unavailable` and the notes are still published, with a notice that
-  the link works for 7 days. If the publish fails, the hold has no notes behind it, and the
-  daily check releases it.
+  `meetingNotes: { meetingId }` on the publish. Only a successful answer proves ownership, so
+  any refusal or outage publishes nothing. If the service has no kept tag configured,
+  `keepRecording` still makes both checks and answers `kept: false`. The notes are then
+  published with a notice that the link works for 7 days. If the publish fails, the hold has
+  no notes behind it, and the daily check releases it.
 - **Filing.** The Control Plane files such a publish as notes with the source
   `{ kind: 'meeting', agentId, meetingId }`, as it files a notes run's. It puts them in the
   organization's Meeting Notes folder, which the first notes filed create. The notes have no
@@ -1221,7 +1222,7 @@ output: { sent: true, at: string }
 
 // keepRecording: called by the daemon for saveMeetingNotes (§8.4), never listed to the agent.
 input:  { meetingId: string }
-output: { kept: true, files: number }
+output: { kept: boolean, files: number }  // kept: false when no kept tag is configured
 ```
 
 | Tool error       | Returned by                      | When                                                                               |
@@ -1238,7 +1239,7 @@ output: { kept: true, files: number }
 | `chat_disabled`  | `sendChat`                       | The host has turned chat off.                                                      |
 | `not_ready`      | `getRecording`, `keepRecording`  | `ready` has not been sent yet.                                                     |
 | `expired`        | `readTranscript`, `getRecording` | Retention has deleted the content; for `keepRecording`, the audio.                 |
-| `unavailable`    | all                              | The service cannot answer now; for `keepRecording`, no kept tag is configured.     |
+| `unavailable`    | all                              | The service cannot answer now.                                                     |
 
 `joinMeeting` is idempotent on (`ses`, `idempotencyKey`): a repeat returns the first answer,
 which the invite scheduler relies on (§13). The scheduler's key is a hash of the event's uid,

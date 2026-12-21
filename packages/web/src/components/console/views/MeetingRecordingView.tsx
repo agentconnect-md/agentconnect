@@ -1,7 +1,7 @@
 'use client'
 
 // A meeting's recording page (google-meeting-service.md §8.4): the stable link in its notes, signing fresh URLs on every visit.
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import useSWR from 'swr'
@@ -114,8 +114,7 @@ export function MeetingRecordingBody({
                 {t('download')}
               </a>
             </div>
-            {/* An expired URL fails to load; a new read signs a fresh one. */}
-            <audio className="w-full" controls preload="none" src={file.url} onError={onExpired} />
+            <RecordingAudio url={file.url} onExpired={onExpired} />
           </li>
         ))}
       </ul>
@@ -133,6 +132,53 @@ export function MeetingRecordingBody({
         ) : null}
       </div>
     </div>
+  )
+}
+
+/** Keeps the playing source while renewals arrive; switches when paused or when the old URL fails, at the same position. */
+function RecordingAudio({ url, onExpired }: { url: string; onExpired: () => void }) {
+  const ref = useRef<HTMLAudioElement>(null)
+  const [src, setSrc] = useState(url)
+  const resume = useRef<{ at: number; play: boolean } | null>(null)
+  const latest = useRef(url)
+  useEffect(() => {
+    latest.current = url
+  }, [url])
+
+  const switchTo = (next: string) => {
+    const el = ref.current
+    resume.current = el && el.currentTime > 0 ? { at: el.currentTime, play: !el.paused } : null
+    setSrc(next)
+  }
+  // A renewed URL replaces an idle or paused source at once; a playing one keeps its stream until it pauses or fails.
+  useEffect(() => {
+    const el = ref.current
+    if (url !== src && (!el || el.paused)) switchTo(url)
+  }, [url, src])
+
+  return (
+    <audio
+      ref={ref}
+      className="w-full"
+      controls
+      preload="none"
+      src={src}
+      onPause={() => {
+        if (latest.current !== src) switchTo(latest.current)
+      }}
+      onLoadedMetadata={(event) => {
+        const at = resume.current
+        resume.current = null
+        if (!at) return
+        event.currentTarget.currentTime = at.at
+        if (at.play) void event.currentTarget.play().catch(() => undefined)
+      }}
+      onError={() => {
+        // A failed load on an old URL takes the renewed one; on the newest it asks for a fresh read.
+        if (latest.current !== src) switchTo(latest.current)
+        else onExpired()
+      }}
+    />
   )
 }
 

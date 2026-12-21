@@ -174,9 +174,13 @@ beforeEach(async () => {
     data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
   })
   await prisma.pod.create({ data: { claimName: 'claim-1', podName: POD.podName, state: 'starting', slots: 1 } })
+  await start(config)
+})
+
+async function start(withConfig: typeof config): Promise<void> {
   store = memoryObjectStore()
   app = await buildApp({
-    config,
+    config: withConfig,
     prisma,
     clock,
     review: async (bearer) => (bearer === 'pod-token' ? POD : null),
@@ -193,7 +197,7 @@ beforeEach(async () => {
   })
   await app.http.listen({ host: '127.0.0.1', port: 0 })
   base = `http://127.0.0.1:${(app.http.server.address() as AddressInfo).port}`
-})
+}
 
 afterEach(async () => {
   for (const client of clients.splice(0)) await client.close().catch(() => undefined)
@@ -606,6 +610,21 @@ describe('recordings and downloads (§9.6)', () => {
       expect(store.tags.get(`org-1/${id}/audio-1.ogg`)).toBe('ac-cache=live')
       expect(store.tags.has(`org-1/${id}/transcript.json`)).toBe(false)
       expect((await prisma.meeting.findUniqueOrThrow({ where: { id } })).recordingKeptAt).not.toBeNull()
+    })
+
+    it('answers kept: false only after the owner and ready checks where no kept tag is configured', async () => {
+      await app.shutdown()
+      await start(apiConfig({}))
+      const { meetingId: id } = await ready()
+      expect(await call(token('use', { ses: 'session-2' }), 'keepRecording', { meetingId: id })).toMatchObject(
+        refusal('forbidden')
+      )
+      expect((await call(token('use'), 'keepRecording', { meetingId: id })).structuredContent).toEqual({
+        kept: false,
+        files: 1
+      })
+      expect(store.tags.size).toBe(0)
+      expect((await prisma.meeting.findUniqueOrThrow({ where: { id } })).recordingKeptAt).toBeNull()
     })
 
     it('serves kept audio after the meeting is purged, and nothing else of it', async () => {

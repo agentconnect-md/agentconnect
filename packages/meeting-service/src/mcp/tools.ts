@@ -42,7 +42,7 @@ export interface MeetingToolsDeps {
   unreachableSec: number
   chat: ChatLimits
   chatResultTimeoutMs?: number
-  /** Absent where no object store is configured; `keepRecording` then answers `unavailable`. */
+  /** Absent where no object store is configured; `keepRecording` then answers `kept: false`. */
   kept?: KeptRecordings
 }
 
@@ -192,12 +192,12 @@ export class MeetingTools {
       where: { meetingId: meeting.id, kind: 'audio', state: { in: ['ready', 'partial'] } }
     })
     if (files === 0) throw new ToolError('expired', 'The recording has been deleted.')
-    if (!this.deps.kept) throw new ToolError('unavailable', 'Recordings cannot be kept on this deployment.')
+    // A deployment that cannot keep audio says so as a result, so the caller never mistakes an outage for a passed check.
+    if (!this.deps.kept) return { kept: false, files }
     try {
       return { kept: true, files: await this.deps.kept.keep(meeting.id) }
     } catch (error) {
-      if (error instanceof KeepUnavailableError)
-        throw new ToolError('unavailable', 'Recordings cannot be kept on this deployment.')
+      if (error instanceof KeepUnavailableError) return { kept: false, files }
       throw error
     }
   }

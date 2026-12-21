@@ -324,15 +324,20 @@ describe('saving a meeting’s notes (google-meeting-service.md §8.4)', () => {
     expect(h.saves).toEqual([])
   })
 
-  it('still files the notes while the service cannot keep the audio, and says the link’s limit', async () => {
+  it('files the notes with the link’s limit said where the service cannot keep audio, and nothing on an outage', async () => {
     store = await openTestStore()
     const h = harness({
       notes: { saved: { artifactId: 'notes-1', notice: 'Saved as a revision.' } },
-      answers: [{ ok: false, code: 'unavailable', message: 'later', grant: true }]
+      answers: [{ ok: true, result: { kept: false, files: 1 } }]
     })
     const out = (await h.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: Record<string, unknown> }
     expect(h.saves).toHaveLength(1)
-    expect(out.result.notice).toMatch(/^Saved as a revision\. The recording could not be kept now/)
+    expect(out.result.notice).toMatch(/^Saved as a revision\. This deployment cannot keep recordings/)
+    // An outage never proved ownership, so nothing is published.
+    const down = harness({ notes: {}, answers: [{ ok: false, code: 'unavailable', message: 'later', grant: true }] })
+    const refused = (await down.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: { mcpIsError?: boolean } }
+    expect(refused.result.mcpIsError).toBe(true)
+    expect(down.saves).toEqual([])
   })
 
   it('refuses bad arguments and waits while the console’s address is unknown', async () => {
