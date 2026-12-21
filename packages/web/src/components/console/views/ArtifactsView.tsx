@@ -768,11 +768,11 @@ function OpenFolderName({ name, items }: { name: string; items: RowMenuItem[] })
       title={name}
       items={items}
       triggerClassName="flex min-w-0"
-      trigger={(onClick, expanded) => (
+      trigger={(onClick, expanded, popup) => (
         <button
           type="button"
           aria-current="page"
-          aria-haspopup="menu"
+          aria-haspopup={popup}
           aria-expanded={expanded}
           title={name}
           data-crumb="current"

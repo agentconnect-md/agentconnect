@@ -66,15 +66,15 @@ export function AnchoredFlyout({
   const menuId = useId()
   const overlayRoot = useOverlayRoot()
 
+  const focusTrigger = useCallback(() => anchorRef.current?.querySelector<HTMLElement>('button, [href]')?.focus(), [])
   const close = useCallback(
     (restoreFocus = false) => {
-      const focusTrigger = () => anchorRef.current?.querySelector<HTMLElement>('button, [href]')?.focus()
       // Focus still inside the closing flyout would be dropped with it, so it goes back to the trigger at once.
       if (menuRef.current?.contains(document.activeElement)) focusTrigger()
       else if (restoreFocus) requestAnimationFrame(focusTrigger)
       setOpen(false)
     },
-    [setOpen]
+    [focusTrigger, setOpen]
   )
   const toggle = () => (open ? close(true) : setOpen(true))
 
@@ -131,8 +131,11 @@ export function AnchoredFlyout({
               if (isImeKey(event)) return event.preventDefault()
               event.stopPropagation()
             }}
-            // `close` has already put focus where it belongs.
-            onCloseAutoFocus={(event) => event.preventDefault()}
+            // `close` has already placed focus; a controlled close that skipped it dropped focus on the body.
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              if (document.activeElement === document.body) focusTrigger()
+            }}
             onKeyDown={(event) => {
               if (role === 'menu' && menuRef.current) roveMenuFocus(menuRef.current, event.nativeEvent)
             }}
