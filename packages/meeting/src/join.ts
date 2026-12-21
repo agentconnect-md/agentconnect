@@ -120,6 +120,8 @@ export interface JoinMeetingOptions {
   onStep?: (step: JoinStep) => void
   // Given, the join turns Meet's captions on in the call and hands over the settled blocks, for speaker names.
   onCaptions?: (batch: CaptionBatch) => void
+  // False when the caller applies its own silence rule, so caption quiet never ends the call.
+  captionSilenceLeave?: boolean
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
   onAudio?: (chunk: PageAudioChunk) => void
   // Given, the page also records the whole call as one webm (Opus) and hands over its bytes in order, for appending.
@@ -1094,7 +1096,7 @@ class JoinRunner implements MeetingJoin {
         const now = this.clock.now()
         if (!signedIn && aloneSince !== undefined && now - aloneSince >= ALONE_LEAVE_MS)
           return leaving('everyone else left')
-        const quietSince = captions?.quietSince()
+        const quietSince = this.options.captionSilenceLeave === false ? undefined : captions?.quietSince()
         if (quietSince !== undefined && now - quietSince >= SILENCE_LEAVE_MS)
           return leaving(`nobody has spoken for ${SILENCE_LEAVE_MS / 60_000} minutes`)
         return undefined

@@ -83,6 +83,9 @@ export interface RunnerHubDeps {
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
+/** The chunk length a runner of an older image still reads during a rollout. */
+const OLDER_RUNNER_CHUNK_MS = 10_000
+
 export function runnerLimits(config: MeetingServiceConfig): RunnerLimits {
   return {
     joinTimeoutMs: config.MEETING_JOIN_TIMEOUT_SEC * 1000,
@@ -92,7 +95,9 @@ export function runnerLimits(config: MeetingServiceConfig): RunnerLimits {
     silenceLeaveMs: config.MEETING_SILENCE_LEAVE_SEC * 1000,
     silenceThresholdDb: config.MEETING_SILENCE_THRESHOLD_DB,
     maxDurationMs: config.MEETING_MAX_DURATION_SEC * 1000,
-    chunkMs: config.MEETING_CHUNK_SEC * 1000,
+    chunkMs: OLDER_RUNNER_CHUNK_MS,
+    utteranceSilenceMs: config.MEETING_UTTERANCE_SILENCE_MS,
+    utteranceMaxMs: config.MEETING_UTTERANCE_MAX_SEC * 1000,
     display: config.MEETING_DISPLAY_SIZE
   }
 }

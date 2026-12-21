@@ -219,7 +219,13 @@ describe('a meeting through its runner', () => {
       part: 1,
       clockOffsetMs: 0
     })
-    expect(start.limits).toMatchObject({ aloneLeaveMs: 120_000, silenceLeaveMs: 600_000, chunkMs: 10_000 })
+    expect(start.limits).toMatchObject({
+      aloneLeaveMs: 120_000,
+      silenceLeaveMs: 600_000,
+      chunkMs: 10_000,
+      utteranceSilenceMs: 1500,
+      utteranceMaxMs: 30_000
+    })
     const ticket = await prisma.signInTicket.findFirst({ where: { attemptId: start.attemptId } })
     expect(ticket).toMatchObject({ podIp: '192.0.2.7', consumedAt: null })
     expect(meeting.state).toBe('joining')

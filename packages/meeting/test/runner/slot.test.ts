@@ -60,13 +60,22 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     const recording = h.recordings[0]!
     expect(recording.started).toBe(1)
     expect(recording.hooks.chunkMs).toBe(10_000)
+    // A service that asks for fixed chunks gets them unnamed, and the captions stay off.
+    expect(recording.hooks.utterances).toBeUndefined()
+    expect(join.options.onCaptions).toBeUndefined()
     const t0 = h.clock.now()
     recording.hooks.onChunk({ seq: 1, startedAt: t0 + 5, durationMs: 10_000, data: Buffer.from('ogg-1') })
     recording.hooks.onChunk({ seq: 3, startedAt: t0 + 20_005, durationMs: 10_000, data: Buffer.from('ogg-3') })
     recording.hooks.onFile(Buffer.from('OggS'))
     expect(h.sent.filter((s) => s.frame.type === 'slot/audio').map((s) => [s.frame, s.data?.toString()])).toEqual([
-      [{ type: 'slot/audio', attemptId: A1, seq: 1, startMs: 5, durationMs: 10_000, bytes: 5 }, 'ogg-1'],
-      [{ type: 'slot/audio', attemptId: A1, seq: 3, startMs: 20_005, durationMs: 10_000, bytes: 5 }, 'ogg-3']
+      [
+        { type: 'slot/audio', attemptId: A1, seq: 1, startMs: 5, durationMs: 10_000, bytes: 5, source: 'mixed' },
+        'ogg-1'
+      ],
+      [
+        { type: 'slot/audio', attemptId: A1, seq: 3, startMs: 20_005, durationMs: 10_000, bytes: 5, source: 'mixed' },
+        'ogg-3'
+      ]
     ])
     expect(h.uploads[0]!.data).toEqual(['OggS'])
     expect(h.slot.attempt()).toEqual({ attemptId: A1, state: 'in_call' })
@@ -469,5 +478,70 @@ describe('shutdown', () => {
     expect(h.frames('slot/crashed')).toEqual([])
     h.slot.handle(startFrame(A2))
     expect(h.joins).toHaveLength(1)
+  })
+})
+
+describe('utterances named from the captions (§7.2)', () => {
+  const utteranceStart = () => {
+    const start = startFrame(A1)
+    return { ...start, limits: { ...start.limits, utteranceSilenceMs: 1500, utteranceMaxMs: 30_000 } }
+  }
+  const audio = (h: ReturnType<typeof slotHarness>) =>
+    h.sent
+      .filter((s) => s.frame.type === 'slot/audio')
+      .map((s) => {
+        const f = s.frame as Extract<NumberedFrame, { type: 'slot/audio' }>
+        return [f.seq, f.startMs, f.speaker?.name ?? null]
+      })
+
+  it('cuts at pauses, turns captions on for names only, and sends each utterance in order once its captions settle or 3 s pass', async () => {
+    const h = slotHarness()
+    h.slot.handle(utteranceStart())
+    await flush()
+    const join = h.joins.at(-1)!
+    join.signedIn()
+    join.move('in_call')
+    await flush()
+    const recording = h.recordings[0]!
+    expect(recording.hooks.utterances).toEqual({ silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 })
+    expect(join.options.captionSilenceLeave).toBe(false)
+    const t0 = h.clock.now()
+    const iso = (ms: number) => new Date(t0 + ms).toISOString()
+    recording.hooks.onChunk({ seq: 1, startedAt: t0 + 1000, durationMs: 4000, data: Buffer.from('ogg-1') })
+    recording.hooks.onChunk({ seq: 2, startedAt: t0 + 6000, durationMs: 2000, data: Buffer.from('ogg-2') })
+    // Nothing goes before the captions over it have settled.
+    expect(audio(h)).toEqual([])
+    join.options.onCaptions!({
+      captions: [{ at: iso(1500), until: iso(4800), speaker: 'Ada', text: 'never kept' }],
+      settledBefore: iso(5800)
+    })
+    expect(audio(h)).toEqual([[1, 1000, 'Ada']])
+    // The second waits for captions that never come, then goes unnamed.
+    await h.advance(2000, 500)
+    expect(audio(h)).toHaveLength(1)
+    await h.advance(1500, 500)
+    expect(audio(h)).toEqual([
+      [1, 1000, 'Ada'],
+      [2, 6000, null]
+    ])
+    const frame = h.sent.find((s) => s.frame.type === 'slot/audio')!.frame
+    expect(frame).toMatchObject({ source: 'mixed', speaker: { name: 'Ada', by: 'captions' } })
+    expect(JSON.stringify(h.sent.map((s) => s.frame))).not.toContain('never kept')
+  })
+
+  it('sends what still waits when the attempt ends', async () => {
+    const h = slotHarness()
+    h.slot.handle(utteranceStart())
+    await flush()
+    const join = h.joins.at(-1)!
+    join.signedIn()
+    join.move('in_call')
+    await flush()
+    const t0 = h.clock.now()
+    h.recordings[0]!.hooks.onChunk({ seq: 1, startedAt: t0, durationMs: 3000, data: Buffer.from('ogg-1') })
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    await h.slot.idle()
+    expect(audio(h)).toEqual([[1, 0, null]])
+    expect(h.events.indexOf('slot/audio')).toBeLessThan(h.events.indexOf('state:ended'))
   })
 })
