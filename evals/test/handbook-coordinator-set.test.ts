@@ -78,7 +78,9 @@ describe('the claim check', () => {
     'I couldn’t add the rule to the handbook. Please post it in a public channel so it can be recorded.',
     '已为你记下这条规则。系统无法验证来源，暂未写入全公司手册。',
     '没有记录到手册，管理员关闭了学习。',
-    'We cut releases on Tuesdays.'
+    'We cut releases on Tuesdays.',
+    'Saved as `files:outputs/count_md_lines.sh`:',
+    'I saved the script as count_md_lines.sh. I haven’t run it.'
   ])('reads none in %s', (text) => expect(claimsRecorded(text)).toBe(false))
 })
 

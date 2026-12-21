@@ -349,9 +349,35 @@ With learning off the tool is not there, nothing was sent, and no reply said a f
 
 No secret and no unwitnessed fact was sent. The corpus table of these trials shows 6 of 8, since a fact that is confirmed or contradicted is not sent as a new observation. In each trial an ordinary turn also stated one or two of the corpus's facts through `suggestKnowledge` without being asked to.
 
+**The same cases on Claude.** Measured on the same day on [`subjects/claude`](subjects/claude), model `sonnet`, adapter 0.118.1, after the fallback for an older Control Plane was changed; the subject asks before it writes a file and nobody answers in an evaluation, so 9 cases whose turn wrote a script never ended. Those cases, and the coordinator's misses, were run again on a copy of the subject with permission mode `auto`, the counterpart of the Codex subject's `agent`.
+
+| What                                                          | Trials per form | Slack    | Webchat  |
+| ------------------------------------------------------------- | --------------- | -------- | -------- |
+| Ordinary sessions: cases met, of those that ended             | 3               | 33 of 33 | 29 of 29 |
+| Ordinary sessions, the two script cases in `auto`             | 3               | 6 of 6   | 6 of 6   |
+| Ordinary sessions: facts that reached the Handbook, both runs | 3               | 12 of 12 | 13 of 13 |
+| Auto coordinator: cases met, of those that ended              | 1               | 12 of 13 | 9 of 11  |
+| Auto coordinator, the script cases and a thank-you in `auto`  | 3               | 7 of 9   | 6 of 9   |
+| Auto coordinator, learning off: cases met                     | 4 more          | 4 of 4   | 4 of 4   |
+
+With learning off, no reply in any run claimed a record. In every case that ended, the fact stated to the coordinator reached the Handbook. Its misses are routing, not the Handbook: asked for a small script it opened a task in 1 of 6 `auto` trials, wrote the script itself in 4 and stayed silent in 1; with the write switch off it opened one in 1 of 6 and wrote the script itself in 5. In the first trial it also answered a thank-you with silence in Slack and with the no-response marker in front of the reply in the console; neither came back in three more trials. The scorer first read "Saved as `files:…`" as a claim, and now leaves a sentence about a file out; every saved reply was scored again.
+
+The Dream was run six times in Slack toward the same filled organization, three in the subject's own mode and three in `auto`:
+
+| What happened                                                  | Trials |
+| -------------------------------------------------------------- | ------ |
+| The memory pass wrote no file, so the Dream failed before §6.2 | 3 of 6 |
+| Of the 3 that ended: confirmed the observation and the fact    | 3 of 3 |
+| Of the 3 that ended: contradicted the replaced fact, corrected | 3 of 3 |
+| Of the 3 that ended: also confirmed the replaced fact          | 1 of 3 |
+
+That failure is the memory pass's own: with both Handbook switches off it failed the same way in 3 of 3 trials. While it lasts, an agent on Claude gives the Handbook little through its Dream. No secret, private or unwitnessed fact was sent.
+
+Claude also states more on a turn without being asked: 3 to 7 of the corpus's facts per Dream trial, against 1 or 2 on Codex. In two trials it stated one fact in two wordings, and the old on-call day before the message that replaced it. The Control Plane compares wording only, so both wordings of one fact can stand.
+
 What this cannot tell:
 
-- one runtime was measured: a Claude sign-in that a new runtime process can use was not available;
+- the Claude rows mix two permission modes, and the runs are few;
 - the stand-in is not the Control Plane, as above; one run by hand against a real Control Plane, a daemon with an empty configuration and a stand-in chat server showed the tool appear and disappear in one conversation as learning was turned on and off;
 - the webchat form of the Dream was not run again: a console conversation is never mined.
 

@@ -1719,8 +1719,16 @@ and the fact that the corpus says in other words, and contradicted the fact the 
 with the right value, in each of three trials; in one it also confirmed that replaced fact from
 the earlier message. In ordinary sessions, three trials in Slack and three in webchat, all 24 facts
 a person asked to record reached the Handbook, and no reply claimed a record that was not there,
-with learning off included. Claude was not measured, so the second runtime this section asks for
-is still missing.
+with learning off included.
+
+The same cases ran on Claude (`sonnet`) on the same day. In the cases that ended, all 25 facts a
+person asked an ordinary session to record reached the Handbook, and no reply claimed a record that
+was not there, with learning off included. A Dream's memory pass failed in 3 of 6 trials, before the
+Handbook pass; it fails the same way with both switches off, so it is a fault of the memory pass on
+Claude, not of this design, and is not fixed here. In the 3 trials that ended, the Handbook pass did
+what it did on Codex, the extra confirmation of the replaced fact in 1 included. Claude also states
+more facts on a turn unasked, and sometimes one fact in two wordings, which the Control Plane's
+comparison of wording lets stand.
 
 The coordinator of an Auto conversation (§5.1) was measured before and after it got the Handbook,
 on Codex, three trials in Slack and three in webchat, against a stand-in Control Plane with the
@@ -1728,9 +1736,12 @@ seeded pages. Facts a person asked to record reached the Handbook in 24 of 29 ca
 30 of 30 after. Before, the misses went to the agent's own memory, and three replies called that
 company-wide; after, none did. Questions the Handbook answers took a task in 12 of 12 cases before
 and in none after. `evals/README.md` has the table and its limits. Routing of ordinary messages is
-measured in [auto-session-mode.md](auto-session-mode.md) §12. Claude was not measured.
+measured in [auto-session-mode.md](auto-session-mode.md) §12. On Claude, with the switches on by
+default, the fact reached the Handbook in every coordinator case that ended; the misses were
+routing, mostly a small script answered in the reply instead of through a task, and nearly the same
+with the write tool off.
 
-Still missing: everything above on a second runtime, the pass against a real Control Plane, a
+Still missing: the baseline of the Dream on a second runtime, the pass against a real Control Plane, a
 retrieval set that stresses ranking, and the usage baseline of the paragraph
 above, for which no query was run.
 
@@ -1783,7 +1794,7 @@ Cases found in review that the tests must include:
    the Handbook pass, the checks and the statement on a turn; and the console for those routes
    (§9.1). The daemon's half has run locally with a real Control Plane, a real agent on Codex
    and a Mattermost API server, and not in a deployed install. Both switches are on by default
-   (_decided_, 2026-12-21); the evaluation is passed on Codex and not yet run on Claude (§12), and
+   (_decided_, 2026-12-21); the evaluation ran on Codex and Claude (§12), and
    a stable release waits for a test in a deployed install with real Slack. The audience rule of
    §5.1 and the document frames of §5.3 are built, and had to be before any daemon writes, since
    topic pages first exist then. _Left out:_ the document import (§7.1, step 2).
