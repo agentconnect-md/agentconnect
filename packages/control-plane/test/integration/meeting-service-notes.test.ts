@@ -1,8 +1,9 @@
 // The owner session's notes of a meeting (google-meeting-service.md §8.4, §9.3): filed in Meeting Notes, checked by the service, linked from the console.
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { MeetingRecordingRead } from '@agentconnect.md/protocol'
+import { MEETING_SERVICE_NOTES_PATH, type MeetingRecordingRead } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
+import { seedSessionMeta } from '../fixtures/seed.js'
 import { agentAndSession, harness, makeUser, manifestOf, publish } from '../fixtures/artifacts.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
@@ -166,5 +167,69 @@ describe('GET /meetings/:meetingId/recording', () => {
     const off = await appAs(dana).app.inject({ method: 'GET', url })
     expect(off.statusCode).toBe(404)
     expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
+  })
+})
+
+describe('the notes the service asks about, and recent meetings linking to them', () => {
+  const SECRET = 'meeting-service-secret-0123456789abcdef'
+
+  it('answers the service which kept meetings still have notes, behind its credential', async () => {
+    const asked: unknown[] = []
+    const present = async (meetings: { meetingId: string }[]) => (asked.push(meetings), [meetings[0]!.meetingId])
+    const app = buildHttpApp(prisma, {}, undefined, undefined, {
+      meetingEventRelay: { relay: async () => [] } as never,
+      meetingServiceSecret: async () => SECRET,
+      artifacts: { meetingNotesPresent: present, viewableMeetingNotes: async () => null } as never
+    })
+    opened.push(app)
+    const meetings = [
+      { orgId: DEFAULT_ORG_ID, agentId: randomUUID(), meetingId: randomUUID() },
+      { orgId: DEFAULT_ORG_ID, agentId: randomUUID(), meetingId: randomUUID() }
+    ]
+    const post = (authorization?: string) =>
+      app.app.inject({
+        method: 'POST',
+        url: MEETING_SERVICE_NOTES_PATH,
+        payload: { meetings },
+        ...(authorization ? { headers: { authorization } } : {})
+      })
+    expect((await post()).statusCode).toBe(401)
+    expect((await post('Bearer wrong-secret-0123456789abcdefghijkl')).statusCode).toBe(401)
+    const res = await post(`Bearer ${SECRET}`)
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ present: [meetings[0]!.meetingId] })
+    expect(asked).toEqual([meetings])
+  })
+
+  it('links a finished meeting to notes the caller can view, and nothing before ready', async () => {
+    const { agentId, sessionId } = await agentAndSession()
+    const other = await seedSessionMeta(prisma, randomUUID(), agentId, { visibility: 'org' })
+    const ready = { meetingId: randomUUID(), sessionId, state: 'ended' as const, createdAt: '2026-12-21T02:02:00.000Z' }
+    const live = {
+      meetingId: randomUUID(),
+      sessionId: other,
+      state: 'in_call' as const,
+      createdAt: '2026-12-21T02:01:00.000Z'
+    }
+    const notesId = randomUUID()
+    const viewed: string[] = []
+    const app = buildHttpApp(prisma, {}, undefined, undefined, {
+      meetingAgentMeetings: async () => ({
+        meetings: [{ ...ready, readyAt: '2026-12-21T02:30:00.000Z' }, live]
+      }),
+      artifacts: {
+        meetingNotesPresent: async () => [],
+        viewableMeetingNotes: async (_org: string, _who: unknown, _agent: string, meetingId: string) => (
+          viewed.push(meetingId),
+          meetingId === ready.meetingId ? { artifactId: notesId } : null
+        )
+      } as never
+    })
+    opened.push(app)
+    const res = await app.app.inject({ method: 'GET', url: `${ORG}/agents/${agentId}/meetings` })
+    expect(res.statusCode).toBe(200)
+    const listed = res.json().meetings as { meetingId: string; notesArtifactId?: string }[]
+    expect(listed.map((m) => m.notesArtifactId)).toEqual([notesId, undefined])
+    expect(viewed).toEqual([ready.meetingId])
   })
 })
