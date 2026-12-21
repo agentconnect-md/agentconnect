@@ -12,6 +12,8 @@ export const WECOM_APP_CALLS_PER_MINUTE = 60
 // A token is replaced this long before WeCom says it expires.
 const TOKEN_MARGIN_MS = 5 * 60_000
 const NAME_MAX_CHARS = 256
+// The account the status check looks up; any answer about it but a refused address or credential is a pass.
+export const STATUS_PROBE_ACCOUNT = 'agentconnect-status-probe'
 
 // WeCom's global error codes this client tells apart (official doc, path 90313).
 const ERRCODE_INVALID_SECRET = 40001
@@ -90,10 +92,12 @@ export class WeComAppClient {
     return this.corpId === app.corpId && this.secret === app.secret
   }
 
-  /** Ask for a fresh token once, as the status check does. */
+  /** The status check: a fresh token, then one lookup of an account no one has, which only an unlisted address fails. */
   async check(): Promise<void> {
     this.token = undefined
     await this.accessToken()
+    // WeCom issues a token to any address but refuses an unlisted one before it looks the account up.
+    await this.call('GET', '/cgi-bin/user/get', { userid: STATUS_PROBE_ACCOUNT }).catch(notFound)
   }
 
   /** A person's name: an outside contact as `name@company`, else a member by their account or encrypted id; undefined when WeCom names nobody. */
