@@ -25,9 +25,16 @@ const KIND_LINES: Record<MeetingEventKind, string> = {
     'someone said your name in the call. Read what was just said with readTranscript and answer with sendChat only if a reply is wanted.'
 }
 
+/** `ready` toward a CP that files meeting notes: write them with the recording's link and save them (§8.4). */
+const notesLine = (recordingLink: string): string =>
+  'the transcript and recording are ready. Read the transcript with readTranscript, write the meeting notes in one ' +
+  `Markdown file in your files that links the recording at ${recordingLink}, save them with saveMeetingNotes, and ` +
+  'give the person who asked the link it returns.'
+
 /** The fixed, body-free sentence a wake injects: it names the meeting and the kind, and nothing anyone said. */
-export function meetingWakeText(kind: MeetingEventKind, meetingId: string): string {
-  return `[Google Meeting] Meeting ${meetingId}: ${KIND_LINES[kind]}\n${UNTRUSTED}`
+export function meetingWakeText(kind: MeetingEventKind, meetingId: string, recordingLink?: string): string {
+  const line = kind === 'ready' && recordingLink ? notesLine(recordingLink) : KIND_LINES[kind]
+  return `[Google Meeting] Meeting ${meetingId}: ${line}\n${UNTRUSTED}`
 }
 
 /** `wake` delivers it, `duplicate` was delivered already or is older than what was, `bounded` is over this ticket's allowance. */
@@ -65,6 +72,8 @@ export type MeetingWakeDelivery = 'ok' | 'session_gone' | 'unavailable'
 export interface MeetingEventWakesDeps {
   state(): MeetingServiceState
   deliver(event: SessionMeetingEvent, text: string): Promise<MeetingWakeDelivery>
+  /** The recording page's link when the CP files meeting notes, else undefined (§8.4). */
+  recordingLink?(event: SessionMeetingEvent): string | undefined
   now(): number
   log: { info(message: string): void; warn(message: string): void }
 }
@@ -101,7 +110,8 @@ export class MeetingEventWakes {
       )
       return { eventId: event.eventId, ok: true }
     }
-    const delivered = await this.deps.deliver(event, meetingWakeText(event.kind, event.meetingId))
+    const text = meetingWakeText(event.kind, event.meetingId, this.deps.recordingLink?.(event))
+    const delivered = await this.deps.deliver(event, text)
     if (delivered !== 'ok') return { eventId: event.eventId, ok: false, code: delivered }
     await state.putTicket(next)
     return { eventId: event.eventId, ok: true }

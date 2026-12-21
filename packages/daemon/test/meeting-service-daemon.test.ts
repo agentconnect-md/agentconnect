@@ -5,12 +5,14 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   MEETINGS_FEATURE,
+  MEETING_AGENT_TOOL_NAMES,
   MEETING_SERVICE_FEATURE,
-  MEETING_TOOL_NAMES,
+  MEETING_SERVICE_NOTES_FEATURE,
   type AgentMeetingsSpec,
   type SessionMeetingEvent
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
+import { isMeetingServiceToolName } from '../src/mcp/ops.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { sessionKey, type SessionRecord } from '../src/store/local-store.js'
 import type { MeetingInviteRow } from '../src/store/meeting-invites.js'
@@ -20,7 +22,8 @@ const SPEC: AgentMeetingsSpec = {
   displayName: 'Notetaker',
   notes: true
 }
-const SIX: readonly string[] = MEETING_TOOL_NAMES
+const SIX: readonly string[] = MEETING_AGENT_TOOL_NAMES
+const LISTED: readonly string[] = [...SIX, 'saveMeetingNotes']
 const MEETING = '00000000-0000-4000-8000-0000000000b1'
 
 function scaffold(): string {
@@ -83,7 +86,7 @@ async function boot(opts: { features: readonly string[]; spec?: AgentMeetingsSpe
       isDm: true,
       sessionKey: key
     }) as { tools?: Array<{ name: string }> }
-    return (result.tools ?? []).map((tool) => tool.name).filter((name) => SIX.includes(name))
+    return (result.tools ?? []).map((tool) => tool.name).filter((name) => LISTED.includes(name))
   }
   return { daemon, d, agent, key, names }
 }
@@ -94,6 +97,20 @@ describe('the meeting service in a running daemon', () => {
     try {
       expect(d.registrationFeatures()).toContain(MEETING_SERVICE_FEATURE)
       expect(await names()).toEqual([...SIX])
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('lists saveMeetingNotes beside them toward a CP that files notes, and routes it to the meeting tools (§8.4)', async () => {
+    const { daemon, d, names } = await boot({
+      features: [MEETING_SERVICE_FEATURE, MEETING_SERVICE_NOTES_FEATURE, MEETINGS_FEATURE],
+      spec: SPEC
+    })
+    try {
+      expect(await names()).toEqual([...SIX, 'saveMeetingNotes'])
+      expect(isMeetingServiceToolName('saveMeetingNotes')).toBe(true)
+      expect(isMeetingServiceToolName('keepRecording')).toBe(false)
     } finally {
       await daemon.stop()
     }

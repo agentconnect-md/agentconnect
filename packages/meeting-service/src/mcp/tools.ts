@@ -1,9 +1,10 @@
-// The six agent tools (google-meeting-service.md §8.2, §9.2) over the service's records; each answers its output or throws a ToolError.
+// The six agent tools and the daemon's keepRecording (google-meeting-service.md §8.2, §8.4, §9.2); each answers its output or throws a ToolError.
 import {
   MEETING_LIVE_STATES,
   TRANSCRIPT_GAP_REASONS,
   type GetMeetingOutput,
   type GetRecordingOutput,
+  type KeepRecordingOutput,
   type MeetingServiceState,
   type MeetingSessionTokenClaims,
   type MeetingToolErrorCode,
@@ -12,6 +13,7 @@ import {
 import type { Secrets } from '../auth/secrets.js'
 import type { Clock } from '../clock.js'
 import { signDownloadUrl } from '../files/downloads.js'
+import { KeepUnavailableError, type KeptRecordings } from '../files/kept.js'
 import type { Meeting } from '../generated/prisma/client.js'
 import { CHAT_DELIVERY_WINDOW_MS, chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
 import type { Kick, Meetings } from '../meetings/meetings.js'
@@ -41,6 +43,8 @@ export interface MeetingToolsDeps {
   unreachableSec: number
   chat: ChatLimits
   chatResultTimeoutMs?: number
+  /** Absent where no object store is configured; `keepRecording` then answers `kept: false`. */
+  kept?: KeptRecordings
 }
 
 const iso = (at: Date | null): string | undefined => at?.toISOString()
@@ -183,6 +187,25 @@ export class MeetingTools {
         bytes: Number(file.bytes),
         expiresAt
       }))
+    }
+  }
+
+  /** The daemon's call for saveMeetingNotes (§8.4): the owner session keeps the audio its notes link to. */
+  async keepRecording(caller: MeetingSessionTokenClaims, meetingId: string): Promise<KeepRecordingOutput> {
+    const meeting = await this.owned(caller, meetingId)
+    if (!meeting.readyAt)
+      throw new ToolError('not_ready', 'The recording is not ready yet; save the notes after it is.')
+    const files = await this.deps.prisma.recordingFile.count({
+      where: { meetingId: meeting.id, kind: 'audio', state: { in: ['ready', 'partial'] } }
+    })
+    if (files === 0) throw new ToolError('expired', 'The recording has been deleted.')
+    // A deployment that cannot keep audio says so as a result, so the caller never mistakes an outage for a passed check.
+    if (!this.deps.kept) return { kept: false, files }
+    try {
+      return { kept: true, files: await this.deps.kept.keep(meeting.id) }
+    } catch (error) {
+      if (error instanceof KeepUnavailableError) return { kept: false, files }
+      throw error
     }
   }
 

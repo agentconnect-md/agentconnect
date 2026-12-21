@@ -35,6 +35,8 @@ export interface RetentionOptions {
   prefix: string
   /** The tags MEETING_S3_TAGGING puts on every object, which a tag-filtered rule may match. */
   tags?: readonly ObjectTag[]
+  /** The tags MEETING_S3_KEPT_TAGGING gives a kept recording, which no rule may expire (§7.3). */
+  keptTags?: readonly ObjectTag[]
 }
 
 /** The cut-off times of each job at `now`: rows older than a cut-off go. */
@@ -58,7 +60,7 @@ export type LifecycleVerdict =
   | {
       ok: false
       level: 'error' | 'warn'
-      problem: 'unreadable' | 'missing' | 'too_short' | 'too_long'
+      problem: 'unreadable' | 'missing' | 'too_short' | 'too_long' | 'kept_expires'
       days?: number
       want: number
     }
@@ -86,6 +88,12 @@ export function judgeLifecycle(
   return { ok: true, days }
 }
 
+/** Whether a rule would expire a kept recording (§7.3); undefined when none does or no kept tag is set. */
+export function keptExpiryDays(xml: string | null, prefix: string, keptTags: readonly ObjectTag[]): number | undefined {
+  if (xml === null || keptTags.length === 0) return undefined
+  return evaluatePrefixExpiration(xml, prefix, keptTags).shortestDays
+}
+
 /** Deletes every key, `concurrency` at a time; the first failure stops new deletes and rejects. */
 export async function deleteAll(store: ObjectStore, keys: readonly string[], concurrency: number): Promise<void> {
   let next = 0
@@ -111,6 +119,10 @@ export interface RetentionDeps {
   options: RetentionOptions
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
+
+/** An audio file that a kept meeting keeps: one that holds sound. */
+export const isKeptAudio = (file: { kind: string; state: string }): boolean =>
+  file.kind === 'audio' && (file.state === 'ready' || file.state === 'partial')
 
 export class Retention {
   constructor(private readonly deps: RetentionDeps) {}
@@ -154,16 +166,21 @@ export class Retention {
         await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
         const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId }, select: { purgedAt: true } })
         if (meeting.purgedAt) return
+        const kept = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId }, select: { recordingKeptAt: true } })
         const files = await tx.recordingFile.findMany({
           where: { meetingId },
-          select: { kind: true, part: true, objectKey: true, parts: true }
+          select: { id: true, kind: true, part: true, objectKey: true, parts: true, state: true }
         })
-        await deleteAll(store, Recordings.objectKeys(orgId, meetingId, files), PURGE_DELETE_CONCURRENCY)
+        // Audio the meeting's notes link to stays with its rows; everything else goes (§8.4).
+        const held = kept.recordingKeptAt ? files.filter(isKeptAudio) : []
+        const heldKeys = new Set(held.map((file) => file.objectKey))
+        const keys = Recordings.objectKeys(orgId, meetingId, files).filter((key) => !heldKeys.has(key))
+        await deleteAll(store, keys, PURGE_DELETE_CONCURRENCY)
         await tx.transcriptSegment.deleteMany({ where: { meetingId } })
         await tx.meetingParticipant.deleteMany({ where: { meetingId } })
         await tx.chatMessage.deleteMany({ where: { meetingId } })
         await tx.recordingFile.updateMany({
-          where: { meetingId },
+          where: { meetingId, id: { notIn: held.map((file) => file.id) } },
           data: { state: 'deleted', uploadId: null, parts: [] }
         })
         await tx.meeting.update({ where: { id: meetingId }, data: { purgedAt: clock.now() } })
@@ -194,7 +211,8 @@ export class Retention {
   async pruneHistory(): Promise<{ meetings: number; usage: number }> {
     const { prisma, clock } = this.deps
     const cut = cutoffs(clock.now(), this.deps.options)
-    const old = { purgedAt: { lt: cut.purgedRows } }
+    // A meeting whose notes keep its recording keeps its row too (§8.4).
+    const old = { purgedAt: { lt: cut.purgedRows }, recordingKeptAt: null }
     const meetings = await prisma.$transaction(async (tx) => {
       await tx.meetingStateHistory.deleteMany({ where: { meeting: old } })
       return (await tx.meeting.deleteMany({ where: old })).count
@@ -211,9 +229,13 @@ export class Retention {
 
   /** The bucket's lifecycle backstop at scheduler start; never throws, the caller reports the verdict. */
   async checkBucketLifecycle(): Promise<LifecycleVerdict & { error?: string }> {
-    const { retentionDays, prefix, tags = [] } = this.deps.options
+    const { retentionDays, prefix, tags = [], keptTags = [] } = this.deps.options
     try {
-      return judgeLifecycle(await this.deps.store.bucketLifecycle(), prefix, retentionDays, tags)
+      const xml = await this.deps.store.bucketLifecycle()
+      const verdict = judgeLifecycle(xml, prefix, retentionDays, tags)
+      const kept = keptExpiryDays(xml, prefix, keptTags)
+      if (!verdict.ok || kept === undefined) return verdict
+      return { ok: false, level: 'error', problem: 'kept_expires', days: kept, want: verdict.days }
     } catch (error) {
       const want = backstopDays(retentionDays, tags)
       return { ok: false, level: 'error', problem: 'unreadable', want, error: errorName(error) }

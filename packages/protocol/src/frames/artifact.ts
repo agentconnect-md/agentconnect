@@ -357,6 +357,8 @@ export const ArtifactPublishBeginReq = z
     folderId: z.string().uuid().optional(),
     /** Daemon-derived Organization Viewer default; old CPs ignore it and keep their scoped fallback. */
     organizationConversation: z.literal(true).optional(),
+    /** The owner session's notes of a meeting (google-meeting-service.md §8.4), filed in Meeting Notes; only to a CP with `meeting-service-notes-v1`. */
+    meetingNotes: z.object({ meetingId: z.string().uuid() }).strict().optional(),
     /** Legacy Organization Viewer verdict; remove only after pre-D55 daemons are no longer admitted. Never emit it. */
     publicConversation: z.literal(true).optional()
   })
@@ -366,6 +368,16 @@ export const ArtifactPublishBeginReq = z
         code: 'custom',
         message: 'a conversation default applies only to a new artifact',
         path: [req.organizationConversation ? 'organizationConversation' : 'publicConversation']
+      })
+    }
+    if (
+      req.meetingNotes &&
+      (req.artifactId !== undefined || req.folderId !== undefined || req.organizationConversation)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'meeting notes find their own artifact and folder',
+        path: ['meetingNotes']
       })
     }
     if (req.folderId !== undefined && req.artifactId !== undefined) {

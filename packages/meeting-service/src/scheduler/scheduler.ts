@@ -4,6 +4,7 @@ import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import type { MeetingServiceConfig } from '../config/env.js'
 import type { EventSender } from '../events/outbox.js'
+import type { KeptRecordings } from '../files/kept.js'
 import type { Recordings } from '../files/recordings.js'
 import type { Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
@@ -41,6 +42,8 @@ export interface SchedulerDeps {
   events?: EventSender
   /** The retention jobs (§10.4); absent where no object store is configured. */
   retention?: Retention
+  /** The daily check of recordings the meetings' notes keep (§10.4). */
+  kept?: KeptRecordings
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -110,12 +113,14 @@ export class Scheduler {
   async housekeep(): Promise<void> {
     const retention = this.deps.retention
     if (!this.leading || !retention) return
+    const kept = this.deps.kept
     const jobs: [string, number, () => Promise<unknown>][] = [
       ['retention', RETENTION_EVERY_MS, () => retention.purge()],
       ['tickets', TICKETS_EVERY_MS, () => retention.pruneTickets()],
       ['audit', DAILY_EVERY_MS, () => retention.pruneAudit()],
       ['history', DAILY_EVERY_MS, () => retention.pruneHistory()]
     ]
+    if (kept) jobs.push(['kept', DAILY_EVERY_MS, () => kept.reconcile()])
     for (const [name, every, run] of jobs) {
       const now = this.deps.clock.now()
       if (!due(this.ranAt.get(name), every, now)) continue

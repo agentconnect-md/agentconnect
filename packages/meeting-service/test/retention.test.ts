@@ -3,6 +3,7 @@ import { buildApp, type MeetingServiceApp } from '../src/app.js'
 import { buildCli } from '../src/cli.js'
 import { apiConfig, noRunners } from './config.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
+import { KEEP_GRACE_MS, KeptRecordings } from '../src/files/kept.js'
 import { Recordings } from '../src/files/recordings.js'
 import { countTranscription } from '../src/meetings/usage.js'
 import { claimName, type ClusterClaim, type ClusterPod, type PoolCluster } from '../src/scheduler/cluster.js'
@@ -255,6 +256,92 @@ describe('retention (§10.4)', () => {
     await scheduler.housekeep()
     expect(await scheduler.finalize()).toBe(1)
     expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).readyAt).not.toBeNull()
+  })
+
+  describe('a recording the notes keep (§8.4)', () => {
+    const asked: string[][] = []
+    let present: string[]
+    const kept = () =>
+      new KeptRecordings({
+        prisma,
+        store,
+        clock,
+        keptTagging: 'ac-cache=live',
+        controlPlaneUrl: 'http://control-plane.example.test',
+        tokenFile: '/run/token',
+        readFile: () => 'service-token\n',
+        fetch: async (url, init) => {
+          expect(String(url)).toBe('http://control-plane.example.test/api/v1/internal/meeting-service/notes')
+          expect((init?.headers as Record<string, string>).authorization).toBe('Bearer service-token')
+          const body = JSON.parse(String(init?.body)) as { meetings: { meetingId: string }[] }
+          asked.push(body.meetings.map((m) => m.meetingId))
+          return Response.json({ present })
+        }
+      })
+
+    beforeEach(() => {
+      asked.length = 0
+      present = []
+    })
+
+    it('keeps the audio and the row past retention while the notes exist, and purges the rest', async () => {
+      const { meeting, prefix } = await endedMeeting()
+      expect(await kept().keep(meeting.id)).toBe(1)
+      expect(store.tags.get(`${prefix}audio-1.ogg`)).toBe('ac-cache=live')
+      advance(7 * DAY)
+      await scheduler.housekeep()
+      expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).purgedAt).not.toBeNull()
+      expect(await content(meeting.id)).toEqual({ segments: 0, participants: 0, chats: 0 })
+      expect([...store.objects.keys()]).toEqual([`${prefix}audio-1.ogg`])
+      expect(await prisma.recordingFile.findMany({ where: { meetingId: meeting.id } })).toEqual([
+        expect.objectContaining({ state: 'ready' })
+      ])
+      present = [meeting.id]
+      expect(await kept().reconcile()).toBe(0)
+      expect(asked).toEqual([[meeting.id]])
+      advance(120 * DAY)
+      await scheduler.housekeep()
+      expect(await prisma.meeting.findUnique({ where: { id: meeting.id } })).not.toBeNull()
+    })
+
+    it('releases a hold whose notes are gone: the audio of a purged meeting goes, then its row', async () => {
+      const { meeting, prefix } = await endedMeeting()
+      await kept().keep(meeting.id)
+      advance(7 * DAY)
+      await scheduler.housekeep()
+      expect(await kept().reconcile()).toBe(1)
+      expect([...store.objects.keys()].filter((key) => key.startsWith(prefix))).toEqual([])
+      expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+        recordingKeptAt: null
+      })
+      expect(await prisma.recordingFile.findMany({ where: { meetingId: meeting.id } })).toEqual([
+        expect.objectContaining({ state: 'deleted' })
+      ])
+      advance(91 * DAY)
+      await scheduler.housekeep()
+      expect(await prisma.meeting.findUnique({ where: { id: meeting.id } })).toBeNull()
+    })
+
+    it('leaves a fresh hold alone, and lets retention take a released one that was never purged', async () => {
+      const { meeting, prefix } = await endedMeeting()
+      await kept().keep(meeting.id)
+      advance(KEEP_GRACE_MS - 1000)
+      expect(await kept().reconcile()).toBe(0)
+      expect(asked).toEqual([])
+      advance(2000)
+      expect(await kept().reconcile()).toBe(1)
+      expect(store.objects.has(`${prefix}audio-1.ogg`)).toBe(true)
+      advance(7 * DAY)
+      await scheduler.housekeep()
+      expect([...store.objects.keys()].filter((key) => key.startsWith(prefix))).toEqual([])
+    })
+
+    it('refuses to keep without a kept tag', async () => {
+      const { meeting } = await endedMeeting()
+      const bare = new KeptRecordings({ prisma, store, clock })
+      await expect(bare.keep(meeting.id)).rejects.toThrow('no kept tag')
+      expect(await bare.reconcile()).toBe(0)
+    })
   })
 
   it('deletes tickets an hour after they expired and audit rows past their retention', async () => {

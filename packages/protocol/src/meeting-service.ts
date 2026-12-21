@@ -191,7 +191,8 @@ export const MEETING_END_REASONS = [
 export const MeetingEndReason = z.enum(MEETING_END_REASONS)
 export type MeetingEndReason = z.infer<typeof MeetingEndReason>
 
-export const MEETING_TOOL_NAMES = [
+/** The six tools an agent is listed (§8.2). */
+export const MEETING_AGENT_TOOL_NAMES = [
   'joinMeeting',
   'getMeeting',
   'leaveMeeting',
@@ -199,6 +200,9 @@ export const MEETING_TOOL_NAMES = [
   'getRecording',
   'sendChat'
 ] as const
+
+/** Every tool the service serves: the six, and keepRecording, the daemon's own call for saveMeetingNotes (§8.4). */
+export const MEETING_TOOL_NAMES = [...MEETING_AGENT_TOOL_NAMES, 'keepRecording'] as const
 export type MeetingToolName = (typeof MEETING_TOOL_NAMES)[number]
 
 export const MEETING_TOOL_ERROR_CODES = [
@@ -302,6 +306,10 @@ export type GetRecordingOutput = z.infer<typeof GetRecordingOutput>
 
 export const SendChatInput = z.object({ meetingId: MeetingId, text: z.string().min(1) })
 export const SendChatOutput = z.object({ sent: z.literal(true), at: Iso })
+
+/** `kept: false` only after the owner and readiness checks passed, on a deployment that cannot keep audio. */
+export const KeepRecordingOutput = z.object({ kept: z.boolean(), files: z.number().int().nonnegative() })
+export type KeepRecordingOutput = z.infer<typeof KeepRecordingOutput>
 
 // ---------------------------------------------------------------- runner (§9.4)
 
@@ -542,6 +550,57 @@ export const MeetingAgentMeetings = z.object({
   meetings: z.array(MeetingStatusItem.extend({ sessionId: Id })).max(MEETING_AGENT_MEETINGS_MAX)
 })
 export type MeetingAgentMeetings = z.infer<typeof MeetingAgentMeetings>
+
+// ---------------------------------------------------------------- meeting notes and the recording link (§8.4)
+
+/** The CP files a publish's `meetingNotes` in Meeting Notes and serves the recording page; a daemon offers saveMeetingNotes only toward it. */
+export const MEETING_SERVICE_NOTES_FEATURE = 'meeting-service-notes-v1'
+
+/** The console page a meeting's notes link the recording at; it re-signs on every visit, so the link never expires. */
+export const meetingRecordingPagePath = (orgSlug: string, meetingId: string): string =>
+  `/${encodeURIComponent(orgSlug)}/meetings/${encodeURIComponent(meetingId)}/recording`
+
+/** A meeting's audio with fresh download URLs, read with a `status` token for its organization. */
+export const meetingRecordingPath = (meetingId: string): string =>
+  `${MEETING_AGENT_MEETINGS_PATH}/${encodeURIComponent(meetingId)}/recording`
+export const MeetingRecordingFile = z.object({
+  part: z.number().int().positive(),
+  startMs: z.number().int().optional(),
+  endMs: z.number().int().optional(),
+  contentType: z.string(),
+  bytes: z.number().int().nonnegative(),
+  url: z.string().url(),
+  expiresAt: Iso
+})
+export type MeetingRecordingFile = z.infer<typeof MeetingRecordingFile>
+export const MeetingRecordingRead = z.object({
+  meetingId: MeetingId,
+  agentId: z.string().uuid(),
+  sessionId: Id,
+  state: MeetingServiceState,
+  code: z.string().max(64).optional(),
+  title: z.string().max(MEETING_TITLE_MAX).optional(),
+  endedAt: Iso.optional(),
+  kept: z.boolean(),
+  partial: z.boolean(),
+  // The audio is gone, purged or released; `files` is then empty, so the CP checks access before saying so.
+  gone: z.boolean(),
+  files: z.array(MeetingRecordingFile).max(64)
+})
+export type MeetingRecordingRead = z.infer<typeof MeetingRecordingRead>
+
+/** Where the service asks which kept meetings still have notes; the CP mounts the route under `/api/v1`. */
+export const MEETING_SERVICE_NOTES_PATH = '/api/v1/internal/meeting-service/notes'
+export const MEETING_NOTES_CHECK_MAX = 100
+export const MeetingNotesCheckBody = z.object({
+  meetings: z
+    .array(z.object({ orgId: Id, agentId: z.string().uuid(), meetingId: MeetingId }))
+    .min(1)
+    .max(MEETING_NOTES_CHECK_MAX)
+})
+export type MeetingNotesCheckBody = z.infer<typeof MeetingNotesCheckBody>
+export const MeetingNotesCheckResult = z.object({ present: z.array(MeetingId).max(MEETING_NOTES_CHECK_MAX) })
+export type MeetingNotesCheckResult = z.infer<typeof MeetingNotesCheckResult>
 
 /** What a runner may upload; `video` joins in phase 2. */
 export const RUNNER_FILE_KINDS = ['audio'] as const

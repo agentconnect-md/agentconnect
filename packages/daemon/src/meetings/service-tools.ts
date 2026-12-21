@@ -120,6 +120,35 @@ export const SERVICE_SEND_CHAT_TOOL: ToolDescriptor = {
   )
 }
 
+export const SAVE_MEETING_NOTES_ARGS = z.object({
+  meetingId,
+  path: requiredString('path'),
+  title: requiredString('title').max(200, 'argument title must be at most 200 characters')
+})
+
+export const SAVE_MEETING_NOTES_TOOL: ToolDescriptor = {
+  name: 'saveMeetingNotes',
+  description:
+    'Save the notes of a meeting this conversation started, once its transcript and recording are ready. Write them ' +
+    "in one Markdown file in your files, with no image, that links the meeting's recording at the link the ready " +
+    'message gave. They are filed in the organization’s Meeting Notes folder, where organization owners and the ' +
+    'person who asked can read them; saving again adds a revision to the same notes. The recording stays as long as ' +
+    'the notes do. It returns the notes’ link to give the person who asked.',
+  inputSchema: obj(
+    {
+      meetingId: meetingIdProperty,
+      path: { type: 'string', minLength: 1, description: 'The Markdown file, a path in your files.' },
+      title: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'The notes’ title, e.g. the meeting’s name and date; kept from the first save.'
+      }
+    },
+    ['meetingId', 'path', 'title']
+  )
+}
+
 /** Every tool but `joinMeeting`: what a session keeps for its meetings after the integration is off (§8.1). */
 export const MEETING_SERVICE_USE_TOOLS: ToolDescriptor[] = [
   SERVICE_GET_MEETING_TOOL,
@@ -141,15 +170,16 @@ export const MEETING_SERVICE_ARG_SCHEMAS: ReadonlyMap<MeetingToolName, z.ZodType
   ]
 )
 
-/** The tools a session is listed: all six while the agent may join, the other five while it has meetings of its own. */
+/** The tools a session is listed: all six while the agent may join, the other five while it has meetings of its own, and saveMeetingNotes beside them toward a CP that files notes. */
 export function meetingServiceToolsFor(at: {
   joinable: boolean
   remembered: boolean
   thread: string
+  notes?: boolean
 }): ToolDescriptor[] {
   if (!meetingCoordinateAllowed(at.thread)) return []
-  if (at.joinable) return MEETING_SERVICE_TOOLS
-  return at.remembered ? MEETING_SERVICE_USE_TOOLS : []
+  const tools = at.joinable ? MEETING_SERVICE_TOOLS : at.remembered ? MEETING_SERVICE_USE_TOOLS : []
+  return at.notes && tools.length > 0 ? [...tools, SAVE_MEETING_NOTES_TOOL] : tools
 }
 
 const PLATFORM_IDENTITY = 'member:'
@@ -218,6 +248,16 @@ export interface MeetingServiceToolsDeps {
   /** The requester id of the turn's trusted person, or undefined when no person is behind it. */
   requester(ctx: SessionContext): Promise<string | undefined>
   orgFor(agentId: string): string | undefined
+  /** The CP files meeting notes (`meeting-service-notes-v1`), so saveMeetingNotes is offered (§8.4). */
+  notesServed?(): boolean
+  /** The recording page's link for a meeting of this agent; undefined while the console's address is unknown. */
+  recordingLink?(agentId: string, meetingId: string): string | undefined
+  /** Publishes the notes file as the meeting's notes; the result is what the agent is answered. */
+  saveNotes?(
+    ctx: SessionContext,
+    args: { path: string; title: string },
+    notes: { meetingId: string; recordingLink: string }
+  ): Promise<Record<string, unknown>>
 }
 
 /** A refusal as the model reads it: the code and the message, as a tool error. */
@@ -238,8 +278,13 @@ export class MeetingServiceTools {
     return meetingServiceToolsFor({
       joinable: this.deps.joinable(ctx.agentId),
       remembered: this.deps.memory.has(sessionKey),
-      thread: ctx.thread
+      thread: ctx.thread,
+      notes: this.notesOffered()
     })
+  }
+
+  private notesOffered(): boolean {
+    return this.deps.notesServed?.() === true && !!this.deps.saveNotes && !!this.deps.recordingLink
   }
 
   async call(
@@ -247,6 +292,8 @@ export class MeetingServiceTools {
     name: string,
     args: Record<string, unknown>
   ): Promise<{ result: unknown } | undefined> {
+    if (name === SAVE_MEETING_NOTES_TOOL.name && this.deps.served() && this.notesOffered())
+      return { result: await this.saveNotes(ctx, args) }
     if (!isServiceTool(name) || !this.deps.served()) return undefined
     const session = await this.deps.session(ctx)
     if (!(await this.offers(ctx, session.key, name))) throw new Error(`${name} is not available in this session`)
@@ -272,6 +319,47 @@ export class MeetingServiceTools {
     const outcome = await this.deps.client.call(target, 'joinMeeting', { ...parsed, idempotencyKey: randomUUID() })
     if (outcome.ok) await this.rememberJoined(ctx.agentId, session.key, outcome)
     return { result: resultOf(outcome) }
+  }
+
+  // Keep the recording first, which also proves this session owns the meeting, then publish the notes (§8.4).
+  private async saveNotes(ctx: SessionContext, args: Record<string, unknown>): Promise<unknown> {
+    const session = await this.deps.session(ctx)
+    if (!(await this.offers(ctx, session.key, 'getMeeting')))
+      throw new Error('saveMeetingNotes is not available in this session')
+    let parsed: z.infer<typeof SAVE_MEETING_NOTES_ARGS>
+    try {
+      parsed = parseArgs(SAVE_MEETING_NOTES_ARGS, args)
+    } catch (error) {
+      if (error instanceof ToolArgumentError) throw new Error(`saveMeetingNotes: ${error.issues.join('; ')}`)
+      throw error
+    }
+    const recordingLink = this.deps.recordingLink!(ctx.agentId, parsed.meetingId)
+    if (!recordingLink)
+      return meetingErrorResult('unavailable', 'The console address is not known yet; try again shortly.')
+    const target = {
+      agentId: ctx.agentId,
+      orgId: this.deps.orgFor(ctx.agentId),
+      sessionId: session.id,
+      scope: 'use' as const
+    }
+    const kept = await this.deps.client.call(target, 'keepRecording', { meetingId: parsed.meetingId })
+    // Only the service's answer proves ownership; any refusal or outage publishes nothing.
+    if (!kept.ok) return resultOf(kept)
+    const saved = await this.deps.saveNotes!(
+      ctx,
+      { path: parsed.path, title: parsed.title },
+      { meetingId: parsed.meetingId, recordingLink }
+    )
+    const notice =
+      kept.result.kept === false
+        ? 'This deployment cannot keep recordings, so the link stops working when the meeting’s files expire.'
+        : undefined
+    const earlier = typeof saved.notice === 'string' ? saved.notice : undefined
+    return {
+      ...saved,
+      recordingLink,
+      ...(notice || earlier ? { notice: [earlier, notice].filter(Boolean).join(' ') } : {})
+    }
   }
 
   /** A join made for a session without a turn, as the invite scheduler makes one (§13). */

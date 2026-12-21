@@ -7,6 +7,8 @@ import {
   MEETING_STATUS_SCOPE,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
   MeetingAgentMeetings,
+  MeetingRecordingRead,
+  meetingRecordingPath,
   MeetingSessionStatus,
   meetingRouteTicket,
   meetingSessionToken,
@@ -131,6 +133,24 @@ export class MeetingGrants {
 
   /** The agent's newest meetings across its sessions, read with a `status` token that names no session or daemon; nothing is kept. */
   async agentMeetings(orgId: OrgId, agentId: string): Promise<MeetingAgentMeetings> {
+    const res = await this.statusRead(orgId, agentId, MEETING_AGENT_MEETINGS_PATH)
+    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
+    return MeetingAgentMeetings.parse(await res.json())
+  }
+
+  /** A meeting's audio with fresh download URLs (§8.4), or null for none in this organization. Nothing is kept. */
+  async meetingRecording(orgId: OrgId, meetingId: string): Promise<MeetingRecordingRead | null> {
+    const res = await this.statusRead(orgId, NO_DAEMON, meetingRecordingPath(meetingId))
+    if (res.status === 404) {
+      await res.body?.cancel().catch(() => undefined)
+      return null
+    }
+    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
+    return MeetingRecordingRead.parse(await res.json())
+  }
+
+  // A `status` token admits no tool; `agentId` is the nil uuid where the read names no agent.
+  private async statusRead(orgId: OrgId, agentId: string, path: string): Promise<Response> {
     const { kid, key } = await this.deps.keys.sessionKey()
     const iat = this.deps.clock.now()
     const token = meetingSessionToken.sign(
@@ -147,15 +167,10 @@ export class MeetingGrants {
       },
       key
     )
-    const res = await (this.deps.fetch ?? fetch)(
-      `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_AGENT_MEETINGS_PATH}`,
-      {
-        headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(MEETING_STATUS_TIMEOUT_MS)
-      }
-    )
-    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
-    return MeetingAgentMeetings.parse(await res.json())
+    return (this.deps.fetch ?? fetch)(`${this.deps.serviceUrl.replace(/\/$/, '')}${path}`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(MEETING_STATUS_TIMEOUT_MS)
+    })
   }
 
   /** The claims of a routing ticket this CP signed and that has not expired, or null. */

@@ -1,0 +1,235 @@
+// The owner session's notes of a meeting (google-meeting-service.md §8.4, §9.3): filed in Meeting Notes, checked by the service, linked from the console.
+import { randomUUID } from 'node:crypto'
+import { afterEach, describe, expect, it } from 'vitest'
+import { MEETING_SERVICE_NOTES_PATH, type MeetingRecordingRead } from '@agentconnect.md/protocol'
+import { prisma } from '../setup.db.js'
+import { seedSessionMeta } from '../fixtures/seed.js'
+import { agentAndSession, harness, makeUser, manifestOf, publish } from '../fixtures/artifacts.js'
+import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
+import { ArtifactRefusal } from '../../src/artifacts/service.js'
+import type { HttpDeps } from '../../src/http/deps.js'
+import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+
+const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
+const notesDoc = (text = '# Notes\n\n[Recording](https://console.example.test/acme/meetings/x/recording)') =>
+  manifestOf(['notes.md', text, 'text/markdown'])
+const withMeetings = () => harness(undefined, undefined, { meetingIntegration: async () => true })
+
+const opened: HttpApp[] = []
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((a) => a.close()))
+})
+
+describe("the owner session's meeting notes", () => {
+  it('files them in Meeting Notes for owners and the requester, and a second save revises the same notes', async () => {
+    const h = withMeetings()
+    const alice = await makeUser(`notes-alice-${randomUUID()}`, 'collaborator')
+    const { agent, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${alice}` })
+    const meetingId = randomUUID()
+    const first = await publish(h, agent, sessionId, {
+      manifest: notesDoc(),
+      meetingNotes: { meetingId },
+      initiator: { kind: 'console', userId: alice }
+    })
+    const row = await prisma.artifact.findUniqueOrThrow({
+      where: { id: first.artifactId },
+      include: { notesMembers: true }
+    })
+    const folder = await prisma.artifactFolder.findFirstOrThrow({
+      where: { orgId: DEFAULT_ORG_ID, kind: 'meeting-notes' }
+    })
+    expect(row).toMatchObject({
+      folderId: folder.id,
+      ownerIdentity: null,
+      notesKind: 'meeting',
+      notesAgentId: agent.id,
+      notesConversationId: meetingId
+    })
+    expect(row.notesMembers.map((m) => m.userId)).toEqual([alice])
+    const second = await publish(h, agent, sessionId, {
+      manifest: notesDoc('# Notes, revised\n\n[Recording](x)'),
+      meetingNotes: { meetingId },
+      initiator: { kind: 'console', userId: alice }
+    })
+    expect(second).toMatchObject({ artifactId: first.artifactId, revision: 2 })
+
+    const service = h.service
+    expect(await service.meetingNotesPresent([{ orgId: DEFAULT_ORG_ID, agentId: agent.id, meetingId }])).toEqual([
+      meetingId
+    ])
+    expect(
+      await service.meetingNotesPresent([{ orgId: DEFAULT_ORG_ID, agentId: agent.id, meetingId: randomUUID() }])
+    ).toEqual([])
+    const bob = await makeUser(`notes-bob-${randomUUID()}`, 'collaborator')
+    const view = (userId: string, role: 'owner' | 'collaborator') =>
+      service.viewableMeetingNotes(DEFAULT_ORG_ID, { userId, role }, agent.id, meetingId)
+    expect(await view(alice, 'collaborator')).toEqual({ artifactId: first.artifactId })
+    expect(await view(DEFAULT_OWNER_ID, 'owner')).toEqual({ artifactId: first.artifactId })
+    expect(await view(bob, 'collaborator')).toBeNull()
+  })
+
+  it('is refused without a meeting service, for anything but one Markdown file, and from a notes run', async () => {
+    const { agent, sessionId } = await agentAndSession()
+    const refusal = async (p: Promise<unknown>) => {
+      const err = await p.catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(ArtifactRefusal)
+      return (err as ArtifactRefusal).reason
+    }
+    const meetingNotes = { meetingId: randomUUID() }
+    expect(await refusal(publish(harness(), agent, sessionId, { manifest: notesDoc(), meetingNotes }))).toBe(
+      'notes-format'
+    )
+    expect(
+      await refusal(
+        publish(withMeetings(), agent, sessionId, { manifest: manifestOf(['index.html', '<p>x</p>']), meetingNotes })
+      )
+    ).toBe('notes-format')
+  })
+})
+
+describe('GET /meetings/:meetingId/recording', () => {
+  type Read = NonNullable<HttpDeps['meetingRecording']>
+  type Notes = NonNullable<HttpDeps['artifacts']>['viewableMeetingNotes']
+  function appAs(userId: string, read?: Read, notes?: Notes): HttpApp {
+    const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, undefined, undefined, {
+      ...(read ? { meetingRecording: read } : {}),
+      ...(notes ? { artifacts: { viewableMeetingNotes: notes, meetingNotesPresent: async () => [] } as never } : {})
+    })
+    opened.push(app)
+    return app
+  }
+  const recording = (agentId: string, sessionId: string, gone = false): MeetingRecordingRead => ({
+    meetingId: randomUUID(),
+    agentId,
+    sessionId,
+    state: 'ended',
+    code: 'abc-defg-hij',
+    kept: true,
+    partial: false,
+    gone,
+    files: gone
+      ? []
+      : [
+          {
+            part: 1,
+            contentType: 'audio/ogg',
+            bytes: 4,
+            url: 'https://meetings.example.test/v1/files/f?exp=1&sig=s',
+            expiresAt: '2026-12-21T03:00:00.000Z'
+          }
+        ]
+  })
+
+  it('answers whoever can see the owner session or the notes, with fresh URLs, and nobody else', async () => {
+    const dana = await makeUser(`rec-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`rec-erin-${randomUUID()}`, 'collaborator')
+    const { agentId, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
+    const found = recording(agentId, sessionId)
+    const url = `${ORG}/meetings/${found.meetingId}/recording`
+    const asked: unknown[][] = []
+    const read: Read = async (...args) => (asked.push(args), found)
+    const res = await appAs(dana, read).app.inject({ method: 'GET', url })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(res.json()).toEqual({
+      meetingId: found.meetingId,
+      state: 'ended',
+      code: 'abc-defg-hij',
+      kept: true,
+      partial: false,
+      files: found.files,
+      sessionId
+    })
+    expect(asked).toEqual([[DEFAULT_ORG_ID, found.meetingId]])
+    expect((await appAs(erin, read).app.inject({ method: 'GET', url })).statusCode).toBe(404)
+    const notesId = randomUUID()
+    const viaNotes = await appAs(erin, read, async (_org, principal, agent, meeting) =>
+      principal.userId === erin && agent === agentId && meeting === found.meetingId ? { artifactId: notesId } : null
+    ).app.inject({ method: 'GET', url })
+    expect(viaNotes.statusCode).toBe(200)
+    expect(viaNotes.json()).toMatchObject({ notesArtifactId: notesId })
+    expect(viaNotes.json()).not.toHaveProperty('sessionId')
+  })
+
+  it('says a recording is gone only after the access check, and is absent without a meeting service', async () => {
+    const dana = await makeUser(`rec-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`rec-erin-${randomUUID()}`, 'collaborator')
+    const { agentId, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
+    const gone = recording(agentId, sessionId, true)
+    const url = `${ORG}/meetings/${gone.meetingId}/recording`
+    expect((await appAs(dana, async () => gone).app.inject({ method: 'GET', url })).statusCode).toBe(410)
+    expect((await appAs(erin, async () => gone).app.inject({ method: 'GET', url })).statusCode).toBe(404)
+    expect((await appAs(dana, async () => null).app.inject({ method: 'GET', url })).statusCode).toBe(404)
+    const failing = appAs(dana, async () => {
+      throw new Error('down')
+    })
+    expect((await failing.app.inject({ method: 'GET', url })).statusCode).toBe(503)
+    const off = await appAs(dana).app.inject({ method: 'GET', url })
+    expect(off.statusCode).toBe(404)
+    expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
+  })
+})
+
+describe('the notes the service asks about, and recent meetings linking to them', () => {
+  const SECRET = 'meeting-service-secret-0123456789abcdef'
+
+  it('answers the service which kept meetings still have notes, behind its credential', async () => {
+    const asked: unknown[] = []
+    const present = async (meetings: { meetingId: string }[]) => (asked.push(meetings), [meetings[0]!.meetingId])
+    const app = buildHttpApp(prisma, {}, undefined, undefined, {
+      meetingEventRelay: { relay: async () => [] } as never,
+      meetingServiceSecret: async () => SECRET,
+      artifacts: { meetingNotesPresent: present, viewableMeetingNotes: async () => null } as never
+    })
+    opened.push(app)
+    const meetings = [
+      { orgId: DEFAULT_ORG_ID, agentId: randomUUID(), meetingId: randomUUID() },
+      { orgId: DEFAULT_ORG_ID, agentId: randomUUID(), meetingId: randomUUID() }
+    ]
+    const post = (authorization?: string) =>
+      app.app.inject({
+        method: 'POST',
+        url: MEETING_SERVICE_NOTES_PATH,
+        payload: { meetings },
+        ...(authorization ? { headers: { authorization } } : {})
+      })
+    expect((await post()).statusCode).toBe(401)
+    expect((await post('Bearer wrong-secret-0123456789abcdefghijkl')).statusCode).toBe(401)
+    const res = await post(`Bearer ${SECRET}`)
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ present: [meetings[0]!.meetingId] })
+    expect(asked).toEqual([meetings])
+  })
+
+  it('links a finished meeting to notes the caller can view, and nothing before ready', async () => {
+    const { agentId, sessionId } = await agentAndSession()
+    const other = await seedSessionMeta(prisma, randomUUID(), agentId, { visibility: 'org' })
+    const ready = { meetingId: randomUUID(), sessionId, state: 'ended' as const, createdAt: '2026-12-21T02:02:00.000Z' }
+    const live = {
+      meetingId: randomUUID(),
+      sessionId: other,
+      state: 'in_call' as const,
+      createdAt: '2026-12-21T02:01:00.000Z'
+    }
+    const notesId = randomUUID()
+    const viewed: string[] = []
+    const app = buildHttpApp(prisma, {}, undefined, undefined, {
+      meetingAgentMeetings: async () => ({
+        meetings: [{ ...ready, readyAt: '2026-12-21T02:30:00.000Z' }, live]
+      }),
+      artifacts: {
+        meetingNotesPresent: async () => [],
+        viewableMeetingNotes: async (_org: string, _who: unknown, _agent: string, meetingId: string) => (
+          viewed.push(meetingId),
+          meetingId === ready.meetingId ? { artifactId: notesId } : null
+        )
+      } as never
+    })
+    opened.push(app)
+    const res = await app.app.inject({ method: 'GET', url: `${ORG}/agents/${agentId}/meetings` })
+    expect(res.statusCode).toBe(200)
+    const listed = res.json().meetings as { meetingId: string; notesArtifactId?: string }[]
+    expect(listed.map((m) => m.notesArtifactId)).toEqual([notesId, undefined])
+    expect(viewed).toEqual([ready.meetingId])
+  })
+})

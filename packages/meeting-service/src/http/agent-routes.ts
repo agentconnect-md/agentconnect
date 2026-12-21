@@ -9,6 +9,7 @@ import {
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
   type MeetingAgentMeetings,
+  type MeetingRecordingRead,
   type MeetingSessionStatus,
   type MeetingStatusItem,
   type MeetingTokenKey
@@ -17,7 +18,8 @@ import type { Secrets } from '../auth/secrets.js'
 import { bearerToken, verifySessionToken } from '../auth/session-token.js'
 import type { Clock } from '../clock.js'
 import type { Meeting } from '../generated/prisma/client.js'
-import { FILES_PATH, verifyDownload } from '../files/downloads.js'
+import { FILES_PATH, signDownloadUrl, verifyDownload } from '../files/downloads.js'
+import { isKeptAudio } from '../scheduler/retention.js'
 import { ObjectStoreError, type ObjectStore } from '../files/object-store.js'
 import { createMeetingMcpServer, type ToolCallLog } from '../mcp/server.js'
 import type { MeetingTools } from '../mcp/tools.js'
@@ -36,6 +38,9 @@ export interface AgentRoutesDeps {
   secrets: Secrets
   tools: MeetingTools
   store: ObjectStore
+  /** MEETING_PUBLIC_URL and the download URLs' lifetime, for the recording read (§8.4). */
+  publicUrl: string
+  downloadTtlSec: number
   log: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -177,6 +182,60 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return reply.header('cache-control', 'no-store').send(body)
   })
 
+  // A meeting's audio with fresh URLs for the console's recording page; only a CP-signed `status` token of its organization reads it (§8.4).
+  http.get(`${MEETING_AGENT_MEETINGS_PATH}/:meetingId/recording`, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== MEETING_STATUS_SCOPE) return unauthorized(reply)
+    const { meetingId } = req.params as { meetingId: string }
+    const meeting = /^[0-9a-f-]{36}$/i.test(meetingId)
+      ? await deps.prisma.meeting.findUnique({ where: { id: meetingId } })
+      : null
+    if (!meeting || meeting.orgId !== caller.org)
+      return reply.code(404).send({ statusCode: 404, error: 'Not Found', code: 'not_found' })
+    const now = deps.clock.now()
+    const expired = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
+    const files = (
+      await deps.prisma.recordingFile.findMany({
+        where: { meetingId: meeting.id, kind: 'audio' },
+        orderBy: { part: 'asc' }
+      })
+    ).filter(isKeptAudio)
+    const gone = files.length === 0 || (expired && !meeting.recordingKeptAt)
+    let key: Buffer | undefined
+    try {
+      key = deps.secrets.downloadKey()
+    } catch {
+      key = undefined
+    }
+    if (!key && !gone)
+      return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
+    const exp = Math.floor(now.getTime() / 1000) + deps.downloadTtlSec
+    const expiresAt = new Date(exp * 1000).toISOString()
+    const body: MeetingRecordingRead = {
+      meetingId: meeting.id,
+      agentId: meeting.agentId,
+      sessionId: meeting.sessionId,
+      state: meeting.state,
+      code: meeting.meetingCode,
+      ...(meeting.title ? { title: meeting.title } : {}),
+      ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
+      kept: !!meeting.recordingKeptAt,
+      partial: meeting.recordingState === 'partial' || files.some((file) => file.state === 'partial'),
+      gone,
+      files: (gone || !key ? [] : files).map((file) => ({
+        part: file.part,
+        ...(file.startMs !== null ? { startMs: file.startMs } : {}),
+        ...(file.endMs !== null ? { endMs: file.endMs } : {}),
+        contentType: file.contentType,
+        bytes: Number(file.bytes),
+        url: signDownloadUrl(deps.publicUrl, file.id, exp, key!),
+        expiresAt
+      }))
+    }
+    return reply.header('cache-control', 'no-store').send(body)
+  })
+
   http.get(`${FILES_PATH}/:fileId`, async (req, reply) => {
     const { fileId } = req.params as { fileId: string }
     const query = req.query as { exp?: string; sig?: string }
@@ -194,11 +253,12 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       ? await deps.prisma.recordingFile.findUnique({ where: { id: fileId }, include: { meeting: true } })
       : null
     const now = deps.clock.now()
+    // Audio the meeting's notes link to outlives the meeting's retention (§8.4).
+    const kept = !!file?.meeting.recordingKeptAt && isKeptAudio(file)
     const purged =
       !file ||
       file.state === 'deleted' ||
-      !!file.meeting.purgedAt ||
-      (!!file.meeting.expiresAt && file.meeting.expiresAt <= now)
+      (!kept && (!!file.meeting.purgedAt || (!!file.meeting.expiresAt && file.meeting.expiresAt <= now)))
     if (purged) return reply.code(410).send({ statusCode: 410, error: 'Gone', code: 'expired' })
     if (file.state !== 'ready' && file.state !== 'partial')
       return reply.code(404).send({ statusCode: 404, error: 'Not Found', code: 'not_found' })

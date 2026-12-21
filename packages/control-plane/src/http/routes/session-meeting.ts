@@ -1,7 +1,12 @@
-// Google Meeting status for the console's quick join and recent list (google-meeting-service.md §14): read through to the service, never stored.
+// Google Meeting status, recent list and recording page for the console (google-meeting-service.md §8.4, §14): read through to the service, never stored.
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { MeetingSessionStatus, MeetingStatusItem } from '@agentconnect.md/protocol'
+import {
+  MeetingRecordingFile,
+  MeetingSessionStatus,
+  MeetingStatusItem,
+  MEETING_TITLE_MAX
+} from '@agentconnect.md/protocol'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { AgentId, SessionId } from '../../domain/ids.js'
@@ -17,7 +22,22 @@ const AgentMeetingsParams = z.object({ agentId: z.string().uuid() })
 /** The most meetings the console lists under quick join. */
 export const RECENT_MEETINGS_MAX = 5
 const AgentMeetings = z.object({
-  meetings: z.array(MeetingStatusItem.extend({ sessionId: z.string() })).max(RECENT_MEETINGS_MAX)
+  meetings: z
+    .array(MeetingStatusItem.extend({ sessionId: z.string(), notesArtifactId: z.string().uuid().optional() }))
+    .max(RECENT_MEETINGS_MAX)
+})
+const MeetingRecordingParams = z.object({ meetingId: z.string().uuid() })
+const MeetingRecording = z.object({
+  meetingId: z.string().uuid(),
+  state: MeetingStatusItem.shape.state,
+  code: z.string().max(64).optional(),
+  title: z.string().max(MEETING_TITLE_MAX).optional(),
+  endedAt: z.string().optional(),
+  kept: z.boolean(),
+  partial: z.boolean(),
+  files: z.array(MeetingRecordingFile).max(64),
+  sessionId: z.string().optional(),
+  notesArtifactId: z.string().uuid().optional()
 })
 const notEnabled = {
   error: 'Not Found',
@@ -101,8 +121,69 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
             .filter((s) => canViewSession(s, ctxOf(req), access.identitySet, access.externalAccess, access))
             .map((s) => s.id as string)
         )
+        const shown = listed.meetings.filter((m) => visible.has(m.sessionId)).slice(0, RECENT_MEETINGS_MAX)
+        // A finished meeting links to its notes when the caller can view them (§8.4).
+        const notesOf = async (m: (typeof shown)[number]) =>
+          m.readyAt && deps.artifacts
+            ? await deps.artifacts.viewableMeetingNotes(orgOf(req), ctxOf(req), agent.id, m.meetingId).catch(() => null)
+            : null
+        const notes = await Promise.all(shown.map(notesOf))
         return {
-          meetings: listed.meetings.filter((m) => visible.has(m.sessionId)).slice(0, RECENT_MEETINGS_MAX)
+          meetings: shown.map((m, i) => (notes[i] ? { ...m, notesArtifactId: notes[i].artifactId } : m))
+        }
+      }
+    )
+
+    r.get(
+      '/meetings/:meetingId/recording',
+      {
+        schema: {
+          tags: [Tag.Agents],
+          summary: "Get a Google Meeting's recording",
+          description:
+            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the console's recording page that a meeting's notes link to. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 once the recording was deleted; 503 when the service cannot be reached.",
+          operationId: 'getMeetingRecording',
+          params: MeetingRecordingParams,
+          response: { 200: MeetingRecording, 404: ErrorDto, 410: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const read = deps.meetingRecording
+        if (!read) return reply.code(404).send(notEnabled)
+        const notFound = { error: 'Not Found', statusCode: 404, message: 'meeting not found' }
+        let found
+        try {
+          found = await read(orgOf(req), req.params.meetingId)
+        } catch (err) {
+          req.log.warn({ err }, 'meeting recording read failed')
+          return reply.code(503).send(unavailable)
+        }
+        if (!found) return reply.code(404).send(notFound)
+        const session = await deps.repos.session.get(orgOf(req), SessionId(found.sessionId))
+        const access = session ? await sessionAccess.forSessions(req, [session]) : undefined
+        const seesSession =
+          !!session &&
+          !!access &&
+          session.agentId === found.agentId &&
+          canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access)
+        const notes = deps.artifacts
+          ? await deps.artifacts.viewableMeetingNotes(orgOf(req), ctxOf(req), found.agentId, found.meetingId)
+          : null
+        if (!seesSession && !notes) return reply.code(404).send(notFound)
+        if (found.gone)
+          return reply.code(410).send({ error: 'Gone', statusCode: 410, message: 'the recording was deleted' })
+        reply.header('cache-control', 'no-store')
+        return {
+          meetingId: found.meetingId,
+          state: found.state,
+          ...(found.code ? { code: found.code } : {}),
+          ...(found.title ? { title: found.title } : {}),
+          ...(found.endedAt ? { endedAt: found.endedAt } : {}),
+          kept: found.kept,
+          partial: found.partial,
+          files: found.files,
+          ...(seesSession ? { sessionId: found.sessionId } : {}),
+          ...(notes ? { notesArtifactId: notes.artifactId } : {})
         }
       }
     )

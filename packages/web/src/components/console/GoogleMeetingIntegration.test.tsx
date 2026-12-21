@@ -226,7 +226,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(joinButton().disabled).toBe(true)
   })
 
-  it("lists recent meetings by Meet's name or code, and links an ended one to its notes once they are ready", async () => {
+  it("lists recent meetings by Meet's name or code, and links an ended one to its Meeting Notes once they exist", async () => {
     mocks.list.mockResolvedValue({
       meetings: [
         meeting('in_call', { meetingId: 'm1', sessionId: 's1', title: 'Weekly planning' }),
@@ -235,7 +235,8 @@ describe('AgentGoogleMeetingCard', () => {
           sessionId: 's2',
           reason: 'alone',
           readyAt: '2026-12-21T01:40:00.000Z',
-          readyDeliveredAt: '2026-12-21T01:40:01.000Z'
+          readyDeliveredAt: '2026-12-21T01:40:01.000Z',
+          notesArtifactId: 'a2'
         }),
         meeting('ended', { meetingId: 'm3', sessionId: 's3', readyAt: '2026-12-21T01:30:00.000Z' })
       ]
@@ -249,7 +250,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(ended!.textContent).toContain('abc-defg-hij')
     expect(ended!.textContent).toContain('Ended: everyone else had left')
     expect(ended!.querySelector('a')!.textContent).toBe('Meeting notes')
-    expect(ended!.querySelector('a')!.getAttribute('href')).toBe('/acme/sessions/s2')
+    expect(ended!.querySelector('a')!.getAttribute('href')).toBe('/acme/notes/a2')
     expect(pending!.querySelector('a')!.textContent).toBe('Open the conversation')
   })
 

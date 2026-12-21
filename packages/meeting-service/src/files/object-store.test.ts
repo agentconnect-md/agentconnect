@@ -48,11 +48,11 @@ describe('a streaming GET', () => {
 /** A store whose requests `answer` serves, recording each URL and its headers. */
 function fakeStore(answer: (url: URL) => Response, tagging?: string) {
   const urls: URL[] = []
-  const sent: { method: string; url: URL; headers: Record<string, string> }[] = []
+  const sent: { method: string; url: URL; headers: Record<string, string>; body?: unknown }[] = []
   const fetch = (async (input: string, init: RequestInit) => {
     const url = new URL(input)
     urls.push(url)
-    sent.push({ method: init.method ?? 'GET', url, headers: init.headers as Record<string, string> })
+    sent.push({ method: init.method ?? 'GET', url, headers: init.headers as Record<string, string>, body: init.body })
     return answer(url)
   }) as typeof globalThis.fetch
   const store = createObjectStore({
@@ -95,6 +95,21 @@ describe('object tagging (§10.4)', () => {
     const { store, sent } = fakeStore(answer)
     await store.put('org/m/transcript.json', Buffer.from('{}'), 'application/json')
     expect(sent[0]!.headers['x-amz-tagging']).toBeUndefined()
+  })
+
+  it("replaces a kept recording's tags with one signed PUT of the tagging set", async () => {
+    const { store, sent, urls } = fakeStore(() => new Response('', { status: 200 }))
+    await store.retag('org/m/audio-1.ogg', 'ac-cache=live&team=x')
+    expect(sent[0]!.method).toBe('PUT')
+    expect(sent[0]!.body).toBe(
+      '<Tagging><TagSet><Tag><Key>ac-cache</Key><Value>live</Value></Tag><Tag><Key>team</Key><Value>x</Value></Tag></TagSet></Tagging>'
+    )
+    expect(urls[0]!.pathname).toBe('/shared/meetings/org/m/audio-1.ogg')
+    expect(urls[0]!.searchParams.has('tagging')).toBe(true)
+    expect(sent[0]!.headers['x-amz-tagging']).toBeUndefined()
+    await expect(
+      fakeStore(() => new Response('<Error/>', { status: 403 })).store.retag('org/m/audio-1.ogg', 'ac-cache=live')
+    ).rejects.toThrow('HTTP 403')
   })
 
   it('reads a MEETING_S3_TAGGING value as its tags', () => {

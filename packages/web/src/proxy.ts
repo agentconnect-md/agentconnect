@@ -19,6 +19,7 @@ export const CONSOLE_ROOTS = [
   'tools',
   'artifacts',
   'notes',
+  'meetings',
   'decisions',
   'knowledge',
   'integrations',

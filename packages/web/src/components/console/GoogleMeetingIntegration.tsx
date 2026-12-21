@@ -305,7 +305,7 @@ export function meetingPhase(meeting: Pick<AgentMeeting, 'state' | 'attempt' | '
 const moving = (phase: MeetingPhase) => phase !== 'in_call' && phase !== 'ended' && phase !== 'failed'
 const notesDue = (meeting: AgentMeeting, now: number) =>
   meeting.state === 'ended' &&
-  !meeting.readyDeliveredAt &&
+  !meeting.notesArtifactId &&
   now - Date.parse(meeting.endedAt ?? meeting.createdAt) < NOTES_WAIT_MS
 
 /** The agent's recent meetings the viewer may see, kept current; null until the first answer. */
@@ -502,7 +502,7 @@ function RecentMeeting({ meeting }: { meeting: AgentMeeting }) {
   const phase = meetingPhase(meeting)
   const state = usePhaseText()(meeting)
   const when = format.dateTime(new Date(meeting.createdAt), { dateStyle: 'medium', timeStyle: 'short' })
-  const notes = phase === 'ended' && !!meeting.readyDeliveredAt
+  const notes = meeting.notesArtifactId
   return (
     <li className="flex items-center gap-3 px-3 py-[10px]" data-recent-meeting={phase}>
       {moving(phase) ? (
@@ -531,7 +531,10 @@ function RecentMeeting({ meeting }: { meeting: AgentMeeting }) {
           {state} · {when}
         </span>
       </div>
-      <Link className="lnk flex-none font-sans text-[12.5px]" href={orgPath(`/sessions/${meeting.sessionId}`)}>
+      <Link
+        className="lnk flex-none font-sans text-[12.5px]"
+        href={orgPath(notes ? `/notes/${notes}` : `/sessions/${meeting.sessionId}`)}
+      >
         {notes ? t('recent.notes') : t('recent.open')}
       </Link>
     </li>

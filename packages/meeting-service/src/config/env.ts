@@ -81,6 +81,11 @@ const Env = z.object({
     .string()
     .regex(/^[\w.-]+=[\w.-]*(&[\w.-]+=[\w.-]*)*$/, 'must be key=value pairs joined by &')
     .optional(),
+  // The tags a recording the meeting's notes link to is given instead, which no bucket rule may expire (§7.3).
+  MEETING_S3_KEPT_TAGGING: z
+    .string()
+    .regex(/^[\w.-]+=[\w.-]*(&[\w.-]+=[\w.-]*)*$/, 'must be key=value pairs joined by &')
+    .optional(),
   MEETING_S3_CREDENTIALS_FILE: path.optional(),
   MEETING_RETENTION_DAYS: int(7, 1),
   MEETING_AUDIT_RETENTION_DAYS: int(365, 1),

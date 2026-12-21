@@ -9,6 +9,7 @@ import { Idp } from './idp/idp.js'
 import type { SamlSigner } from './idp/signer.js'
 import type { PrismaClient } from './persistence/prisma.js'
 import { taggingTags, type ObjectStore } from './files/object-store.js'
+import { KeptRecordings } from './files/kept.js'
 import { Recordings } from './files/recordings.js'
 import { registerRunnerRoutes } from './http/runner-routes.js'
 import { registerAgentRoutes } from './http/agent-routes.js'
@@ -123,6 +124,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
   )
   let recordings: Recordings | undefined
   let tools: MeetingTools | undefined
+  let kept: KeptRecordings | undefined
   let live: LiveTranscriber | undefined
   let finalizer: Finalizer | undefined
   // The live and final passes each hold their own credential: a key is never passed between holders (§7.2).
@@ -158,7 +160,18 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     const secrets =
       deps.secrets ??
       fileSecrets({ tokenKeyFile: config.MEETING_TOKEN_KEY_FILE!, downloadKeyFile: config.MEETING_DOWNLOAD_KEY_FILE! })
+    kept = new KeptRecordings({
+      prisma: deps.prisma,
+      store: deps.objectStore,
+      clock: container.clock,
+      ...(config.MEETING_S3_KEPT_TAGGING ? { keptTagging: config.MEETING_S3_KEPT_TAGGING } : {}),
+      ...(config.CP_INTERNAL_URL && config.MEETING_CP_TOKEN_FILE
+        ? { controlPlaneUrl: config.CP_INTERNAL_URL, tokenFile: config.MEETING_CP_TOKEN_FILE }
+        : {}),
+      log
+    })
     tools = new MeetingTools({
+      kept,
       prisma: deps.prisma,
       clock: container.clock,
       meetings,
@@ -180,6 +193,8 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
       secrets,
       tools,
       store: deps.objectStore,
+      publicUrl: config.MEETING_PUBLIC_URL!,
+      downloadTtlSec: config.MEETING_DOWNLOAD_URL_TTL_SEC,
       log
     })
   }
@@ -196,7 +211,8 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
           retentionDays: config.MEETING_RETENTION_DAYS,
           auditRetentionDays: config.MEETING_AUDIT_RETENTION_DAYS,
           prefix: config.MEETING_S3_PREFIX,
-          tags: taggingTags(config.MEETING_S3_TAGGING)
+          tags: taggingTags(config.MEETING_S3_TAGGING),
+          keptTags: taggingTags(config.MEETING_S3_KEPT_TAGGING)
         },
         log
       })
@@ -226,6 +242,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
       ...(recordings ? { recordings } : {}),
       ...(finalizer ? { finalizer } : {}),
       ...(retention ? { retention } : {}),
+      ...(kept ? { kept } : {}),
       events,
       log
     })
