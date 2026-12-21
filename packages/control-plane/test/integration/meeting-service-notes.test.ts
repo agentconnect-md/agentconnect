@@ -233,3 +233,43 @@ describe('the notes the service asks about, and recent meetings linking to them'
     expect(viewed).toEqual([ready.meetingId])
   })
 })
+
+describe('the transcript read of notes a session saved', () => {
+  it('is absent for a meeting the meeting service holds, so the notes page shows no transcript pane', async () => {
+    const h = withMeetings()
+    const { agent, sessionId } = await agentAndSession()
+    const meetingId = randomUUID()
+    const notes = await publish(h, agent, sessionId, {
+      manifest: notesDoc(),
+      meetingNotes: { meetingId },
+      initiator: { kind: 'console', userId: DEFAULT_OWNER_ID }
+    })
+    const asked: string[] = []
+    const held = (yes: boolean) =>
+      buildHttpApp(prisma, { MEETINGS_ENABLED: true }, undefined, undefined, {
+        artifacts: h.service,
+        meetingRecording: async (_org, id) => {
+          asked.push(id)
+          if (!yes) return null
+          return {
+            meetingId: id,
+            agentId: agent.id,
+            sessionId,
+            state: 'ended',
+            kept: true,
+            partial: false,
+            gone: false,
+            files: []
+          }
+        }
+      })
+    const url = `${ORG}/notes/${notes.artifactId}/source/transcript`
+    const service = held(true)
+    const other = held(false)
+    opened.push(service, other)
+    expect((await service.app.inject({ method: 'GET', url })).statusCode).toBe(404)
+    // A meeting the service does not hold is read through the daemon as before.
+    expect((await other.app.inject({ method: 'GET', url })).statusCode).toBe(503)
+    expect(asked).toEqual([meetingId, meetingId])
+  })
+})

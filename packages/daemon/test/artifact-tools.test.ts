@@ -24,6 +24,7 @@ import {
   NOTES_IMAGE_REFUSAL,
   publishArtifact,
   publishMeetingNotes,
+  MEETING_NOTES_WHO_CAN_OPEN,
   PUBLISH_ARTIFACT_FOLDER_TOOL,
   PUBLISH_ARTIFACT_TOOL,
   publishArtifactTool,
@@ -301,6 +302,9 @@ describe('publishArtifact', () => {
     await publishMeetingNotes(ctx(), args, ok.deps, notes)
     expect(ok.begins).toHaveLength(1)
     expect(ok.begins[0]!.meetingNotes).toEqual({ meetingId: MEETING })
+    const okResult = await publishMeetingNotes(ctx(), args, harness(`[r](${recordingLink})`).deps, notes)
+    expect(okResult.whoCanOpen).toBe(MEETING_NOTES_WHO_CAN_OPEN)
+    expect(okResult).not.toHaveProperty('audience')
     const unlinked = harness('# Weekly sync\n\nNo link.\n')
     await expect(publishMeetingNotes(ctx(), args, unlinked.deps, notes)).rejects.toThrow(
       /must link the meeting's recording/

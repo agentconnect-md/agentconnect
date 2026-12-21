@@ -1057,6 +1057,9 @@ the owner session writes the notes itself.
   Plane keeps no meeting record and cannot check that the meeting exists. It checks that the
   agent has the integration, that the session is not a notes run, and that the revision is one
   Markdown file. The daemon, which holds the session, proved ownership with `keepRecording`.
+  The notes page shows no transcript pane for these notes: the Control Plane answers the
+  transcript read with 404 for a meeting the service holds, and the notes link the recording
+  instead.
 - **The recording link** is `<console>/<org>/meetings/<meetingId>/recording`, a console page.
   It holds no secret, so it can sit in a document and never expires. On each visit the page
   calls `GET /meetings/:meetingId/recording` on the Control Plane, which signs a `status` token
