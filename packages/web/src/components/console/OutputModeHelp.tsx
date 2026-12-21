@@ -8,7 +8,8 @@ import { useHoverCard } from '@/components/ui/HoverCard'
 export function OutputModeHelp({ activeMode }: { activeMode?: string | null }) {
   const descriptionId = useId()
   const t = useTranslations('Common.outputModeHelp')
-  const tip = useHoverCard({ width: 320, focus: true, side: 'top' })
+  // Interactive, so a short viewport scrolls the card instead of cutting off its last rows.
+  const tip = useHoverCard({ width: 320, focus: true, side: 'top', interactive: true })
   const comparison = (
     <>
       <span className="block font-sans text-[11px] font-semibold leading-normal tracking-[0.06em] text-(--text-tertiary) uppercase">
