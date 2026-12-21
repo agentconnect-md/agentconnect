@@ -2,7 +2,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { WECOM_APP_CALLS_PER_MINUTE, WeComAppClient, weComContactLabel } from '../src/platforms/wecom/app.js'
+import {
+  STATUS_PROBE_ACCOUNT,
+  WECOM_APP_CALLS_PER_MINUTE,
+  WeComAppClient,
+  weComContactLabel
+} from '../src/platforms/wecom/app.js'
 import { WeComConnection, type WeComAppStatusReport } from '../src/platforms/wecom/connection.js'
 import type { EgressPolicy } from '../src/platforms/egress-guard.js'
 import { FakeWeComServer, quietLog } from './fakes/wecom-server.js'
@@ -128,11 +133,24 @@ describe('the WeCom app client', () => {
     expect(weComContactLabel('Bob', ' ')).toBe('Bob')
   })
 
-  it('reads a refused secret, an unlisted address and other codes as bounded failures', async () => {
+  it('checks with a token and one lookup of an account no one has, which passes when WeCom finds nobody', async () => {
+    await client().check()
+    expect(api.seen.map((s) => s.path)).toEqual(['/cgi-bin/gettoken', '/cgi-bin/user/get'])
+    expect(api.seen[1]!.query.get('userid')).toBe(STATUS_PROBE_ACCOUNT)
+  })
+
+  it('fails the check for an unlisted address even though WeCom issued a token', async () => {
+    api.routes.set('/cgi-bin/user/get', () => ({
+      errcode: 60020,
+      errmsg: 'not allow to access from your ip, from ip: 203.0.113.9'
+    }))
+    await expect(client().check()).rejects.toMatchObject({ code: 'ip_not_allowed' })
+    expect(api.asked('/cgi-bin/gettoken')).toBe(1)
+  })
+
+  it('reads a refused secret and other codes as bounded failures', async () => {
     api.tokenAnswer = () => ({ errcode: 40001, errmsg: 'invalid credential' })
     await expect(client().check()).rejects.toMatchObject({ code: 'secret_rejected' })
-    api.tokenAnswer = () => ({ errcode: 60020, errmsg: 'not allow to access from your ip, from ip: 203.0.113.9' })
-    await expect(client().check()).rejects.toMatchObject({ code: 'ip_not_allowed' })
     api.tokenAnswer = () => ({ errcode: 45009 })
     await expect(client().check()).rejects.toMatchObject({ code: 'wecom_45009' })
     await expect(new WeComAppClient(APP, { baseUrl: 'http://127.0.0.1:9' }).check()).rejects.toMatchObject({
@@ -193,9 +211,8 @@ describe('a WeCom connection naming people through the app credential', () => {
     const { conn } = connect({ app: true, archive: true })
     expect(await conn.getUserProfile('user-alice')).toEqual({ id: 'user-alice', name: 'Archive Alice' })
     expect(await conn.getUserProfile('user-bob')).toEqual({ id: 'user-bob', name: 'App Bob' })
-    expect(api.seen.filter((s) => s.path === '/cgi-bin/user/get').map((s) => s.query.get('userid'))).toEqual([
-      'user-bob'
-    ])
+    const looked = api.seen.filter((s) => s.path === '/cgi-bin/user/get').map((s) => s.query.get('userid'))
+    expect(looked.filter((id) => id !== STATUS_PROBE_ACCOUNT)).toEqual(['user-bob'])
   })
 
   it('names an outside contact through the app without asking the archive', async () => {
@@ -215,7 +232,7 @@ describe('a WeCom connection naming people through the app credential', () => {
     await vi.waitFor(() => expect(reports).toHaveLength(1))
     expect(reports[0]).toMatchObject({ appId: 'corp-example', result: { ok: true } })
     expect(await conn.getUserProfile('user-alice')).toEqual({ id: 'user-alice', name: '示例成员' })
-    api.tokenAnswer = () => ({ errcode: 60020 })
+    api.routes.set('/cgi-bin/user/get', () => ({ errcode: 60020 }))
     expect(conn.setApp({ ...APP, secret: 'another-secret' })).toBe(true)
     await vi.waitFor(() => expect(reports).toHaveLength(2))
     expect(reports[1]!.result).toEqual({ ok: false, failure: 'ip_not_allowed' })

@@ -157,10 +157,15 @@ without redialing the bot.
 **Budget.** At most 60 WeCom calls a minute per bot's credential across the token
 and all three lookups; past it a name is unknown until the minute rolls on.
 
-**Status.** When the credential arrives or changes the daemon asks for one
-token and reports `ok` or a bounded code: `secret_rejected` (a wrong secret
-or enterprise id), `ip_not_allowed` (WeCom's errcode 60020), `unreachable`,
-or `wecom_<errcode>` for any other. The Control Plane keeps the last report
+**Status.** When the credential arrives or changes the daemon asks for a
+fresh token, then looks up one account that no enterprise has. WeCom issues
+a token to any address, so the token alone cannot show a missing trusted IP;
+the lookup can, because WeCom refuses an unlisted address before it looks the
+account up. The daemon reports `ok` when WeCom answers about the account in
+any way (normally that no such member exists), or a bounded code:
+`secret_rejected` (a wrong secret or enterprise id), `ip_not_allowed`
+(WeCom's errcode 60020), `unreachable`, or `wecom_<errcode>` for any other
+failure of the token request. The Control Plane keeps the last report
 on the bot, as it does the archive's status, and the bot's read returns it
 while it is for the current enterprise id. Saving the same credential again
 changes nothing and keeps that status.
@@ -178,9 +183,11 @@ changes nothing and keeps that status.
   the enterprise cannot list, such as one behind a changing or shared
   address, stays in that state.
 
-**What is verified.** The lookups have been exercised against WeCom only up
-to a rejected credential. The id-prefix rule above and the response shapes
-of the three lookups follow WeCom's documentation and are unverified.
+**What is verified.** Against WeCom with a real credential whose app has no
+trusted IP: `gettoken` succeeds, and `user/get` for an account that does not
+exist is refused with errcode 60020. A lookup that WeCom answered has not
+been exercised yet, so the id-prefix rule above and the response shapes of
+the three lookups follow WeCom's documentation and are unverified.
 
 **The secret** is owner-set and write-only, sealed with the enterprise id as
 one value in the bot's secrets under the organization's key, beside the
