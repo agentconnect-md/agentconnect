@@ -33,7 +33,7 @@ import {
   participantCount,
   type Matcher
 } from './meet-ui.js'
-import { CdpMeetPage, type MeetPage, type PageLocation, type PageSnapshot } from './page.js'
+import { CdpMeetPage, type Control, type MeetPage, type PageLocation, type PageSnapshot } from './page.js'
 import { PEOPLE_SCRIPT, UNKNOWN_PARTICIPANTS, panelShown, participantRead, type ParticipantRead } from './people.js'
 import {
   GOOGLE_COOKIE_URLS,
@@ -161,6 +161,9 @@ const SIGN_IN_CONFIRM_GRACE_MS = 15_000
 /** How long a sign-in that holds a session waits to land on Meet, Google's continue URL, before opening the meeting anyway. */
 const SIGN_IN_LANDING_MS = 15_000
 const MEET_HOST = 'meet.google.com'
+const ACCOUNTS_HOST = 'accounts.google.com'
+/** How long the meeting tab may sit on Google's sign-in pages, mid-redirect, before the join fails. */
+const OFF_MEET_GRACE_MS = 5000
 /** How long the meeting tab stays on Meet's home page before the code counts as unknown. */
 const MEET_HOME_SETTLE_MS = 5_000
 
@@ -212,12 +215,82 @@ export function stoppedAt(where: PageLocation | null, snapshot?: PageSnapshot | 
         .filter(Boolean)
     )
   ].slice(0, 8)
+  // Links only from Google's sign-in pages, where they name the bot's own account; a meeting page's could name people.
+  const links = hostOf(where.url) === ACCOUNTS_HOST ? named(snapshot, 'link', 40, 8) : []
   return (
     `; stopped at ${page}${title ? ` ("${title}")` : ''}` +
     (headings.length ? `; headings ${quoted(headings)}` : '') +
-    (buttons.length ? `; buttons ${quoted(buttons)}` : '')
+    (buttons.length ? `; buttons ${quoted(buttons)}` : '') +
+    (links.length ? `; links ${quoted(links)}` : '')
   )
 }
+
+/** The distinct names of a snapshot's controls of one role. */
+const named = (snapshot: PageSnapshot | null | undefined, role: Control['role'], length: number, most: number) =>
+  [
+    ...new Set(
+      (snapshot?.controls ?? [])
+        .filter((control) => control.role === role)
+        .map((control) => (control.text || control.label).slice(0, length))
+        .filter(Boolean)
+    )
+  ].slice(0, most)
+
+/** The origin and path a Google page continues to, never its query. */
+export function continueTarget(url: string): string | undefined {
+  try {
+    const next = new URL(url).searchParams.get('continue')
+    if (!next) return undefined
+    const target = new URL(next)
+    return `${target.origin}${target.pathname}`
+  } catch {
+    return undefined
+  }
+}
+
+/** Query parameters of a Google sign-in page that name its flow and never an account. */
+const FLOW_PARAMS = ['flowName', 'flowEntry', 'service', 'passive', 'authuser', 'hl'] as const
+
+/** What a Google sign-in page showed, for the log: no field values and only flow parameters, so nothing but the bot's own name and email. */
+export function googlePage(where: PageLocation, snapshot: PageSnapshot): Record<string, unknown> {
+  const page = stoppedAt(where).replace(/^; stopped at /, '')
+  const target = continueTarget(where.url)
+  const query = new URL(where.url).searchParams
+  const flow = Object.fromEntries(
+    FLOW_PARAMS.filter((name) => query.has(name)).map((name) => [name, query.get(name)!.slice(0, 40)])
+  )
+  return {
+    page,
+    ...(Object.keys(flow).length ? { flow } : {}),
+    headings: (snapshot.headings ?? []).slice(0, 4),
+    buttons: named(snapshot, 'button', 60, 10),
+    links: named(snapshot, 'link', 60, 10),
+    ...(target ? { continue: target } : {})
+  }
+}
+
+/** The bot's own entry on Google's account chooser: the one control naming its email, only while nothing is asked of the account. */
+export function accountEntry(where: PageLocation | null, snapshot: PageSnapshot, email: string): Matcher | undefined {
+  if (!where || hostOf(where.url) !== ACCOUNTS_HOST) return undefined
+  if (!/accountchooser/i.test(new URL(where.url).pathname)) return undefined
+  if (SIGN_IN_SECURITY_ASK.test(snapshot.text) || snapshot.entryField) return undefined
+  if (snapshot.controls.some((control) => control.role === 'textbox')) return undefined
+  // The whole address, so another account that merely contains it is never taken for the bot's.
+  const address = new RegExp(`(?<![\\w.%+-])${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w)`, 'i')
+  const entries = snapshot.controls.filter(
+    (control) => !control.disabled && matches({ role: control.role, name: address }, control)
+  )
+  if (!entries.length) return undefined
+  // A link nested in the entry names the email too: the innermost is pressed, and it must lie inside every other.
+  const area = (control: Control) => control.rect.width * control.rect.height
+  const inner = entries.reduce((a, b) => (area(b) < area(a) ? b : a))
+  if (!entries.every((control) => inside(inner.rect, control.rect))) return undefined
+  // The matcher names the address itself, so the control found and the one under the pointer must both carry it.
+  return { role: inner.role, name: address }
+}
+
+const inside = (a: Control['rect'], b: Control['rect']): boolean =>
+  a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
 
 /** The button a sign-in may press on Google's SAML account confirmation or a new account's welcome: the one way on, or Scroll down to reach it; never when anything is asked of the account. */
 export function confirmStep(where: PageLocation | null, snapshot: PageSnapshot): Matcher | undefined {
@@ -350,6 +423,8 @@ class JoinRunner implements MeetingJoin {
   private keepPeople = false
   // Chat has the side panel: a head count read meanwhile is unknown.
   private switching = false
+  // Google sign-in pages already logged.
+  private readonly googlePages = new Set<string>()
 
   constructor(private readonly options: JoinMeetingOptions) {
     this.clock = options.clock ?? systemClock
@@ -628,6 +703,90 @@ class JoinRunner implements MeetingJoin {
     }
   }
 
+  // The bot's own entry on Google's account chooser, with a fresh ticket on the IdP's host for when Google asks the IdP again; once back on Meet the join looks for the waiting room again (§12.3).
+  private async signInAgain(page: MeetPage, signIn: SignInOptions, entry: Matcher): Promise<Final | undefined> {
+    const idp = new URL(signIn.idpUrl)
+    const ticket = await signIn.nextTicket?.().catch(() => undefined)
+    if (this.leaving) return ended('left before joining')
+    if (ticket) {
+      try {
+        await page.setCookie({
+          name: SIGN_IN_TICKET_COOKIE,
+          value: ticket,
+          url: `${idp.origin}/`,
+          httpOnly: true,
+          secure: true,
+          sameSite: 'Lax'
+        })
+      } catch (error) {
+        return failed('internal', `the second sign-in ticket could not be set: ${(error as Error).message}`)
+      }
+    }
+    this.log('reauth-started', { ticket: !!ticket })
+    await this.pauseBetween(400, 1000)
+    const chosen = await this.pressChecked(entry, (where, snapshot) => {
+      const still = accountEntry(where, snapshot, signIn.email)
+      return still?.role === entry.role && still.name.source === entry.name.source
+    })
+    if (!chosen)
+      return failed(
+        'internal',
+        `the bot's account on Google's chooser could not be pressed${stoppedAt(await page.location(), await page.snapshot())}`
+      )
+    this.log('reauth-account-chosen')
+    const timeoutMs = signIn.timeoutMs ?? SIGN_IN_TIMEOUT_MS
+    let deadline = this.clock.now() + timeoutMs
+    let viaIdp = false
+    let steps = 0
+    for (;;) {
+      await this.clock.sleep(TICK_MS, this.stopping.signal)
+      if (this.leaving) return ended('left before joining')
+      if (page.closed) return failed('browser_lost', 'the browser closed while signing in again')
+      const where = await page.location()
+      const host = hostOf(where?.url ?? '')
+      if (host === MEET_HOST) {
+        this.log('reauth-back-on-meet', { viaIdp })
+        return undefined
+      }
+      if (where?.unreachableUrl && hostOf(where.unreachableUrl) === idp.host)
+        return failed('idp_unreachable', 'the browser could not reach the IdP')
+      if (host === idp.host) viaIdp = true
+      const snapshot = await page.snapshot()
+      if (this.clock.now() > deadline) {
+        const how = viaIdp ? ' and the IdP answered' : ''
+        return failed(
+          'internal',
+          `Google did not return to Meet after the bot chose its account${how}${stoppedAt(where, snapshot)}`
+        )
+      }
+      if (!snapshot || !where) continue
+      if (host === idp.host && IDP_REFUSED.test(snapshot.text))
+        return failed('internal', `the IdP refused the second sign-in${stoppedAt(where)}`)
+      if (host === ACCOUNTS_HOST) await this.noteGooglePage(page, where, snapshot)
+      const step = steps < SIGN_IN_STEPS_MAX ? confirmStep(where, snapshot) : undefined
+      if (!step) continue
+      await this.pauseBetween(400, 1000)
+      if (await this.confirm(step)) {
+        steps++
+        this.log('reauth-confirmed', {
+          page: stoppedAt(where).replace(/^; stopped at /, ''),
+          button: step === SIGN_IN_SCROLL ? 'scroll' : 'confirm'
+        })
+        deadline = Math.max(deadline, this.clock.now() + SIGN_IN_CONFIRM_GRACE_MS)
+      }
+    }
+  }
+
+  // Each Google sign-in page the meeting tab shows, logged once with the history that led there.
+  private async noteGooglePage(page: MeetPage, where: PageLocation, snapshot: PageSnapshot): Promise<void> {
+    const seen = googlePage(where, snapshot)
+    const key = JSON.stringify(seen)
+    if (this.googlePages.has(key)) return
+    this.googlePages.add(key)
+    const trail = (await page.trail?.().catch(() => [])) ?? []
+    this.log('google-page', { ...seen, ...(trail.length ? { trail } : {}) })
+  }
+
   // Once a second, handle whatever is showing by priority, with no fixed coordinates or order (§2.4).
   private async joinLoop(page: MeetPage, hand: HumanInput): Promise<Outcome> {
     const loadTimeout = this.options.loadTimeoutMs ?? JOIN_DEFAULTS.loadTimeoutMs
@@ -637,6 +796,9 @@ class JoinRunner implements MeetingJoin {
     let waiting = false
     let nextIdle = 0
     let homeSince: number | undefined
+    let offMeetSince: number | undefined
+    let reauthed = false
+    const signIn = this.options.signIn
     const deviceTries = new Map<Matcher, number>()
     for (;;) {
       await this.clock.sleep(TICK_MS, this.stopping.signal)
@@ -653,6 +815,30 @@ class JoinRunner implements MeetingJoin {
       const denied = deniedReason(snapshot.text)
       if (denied) return failed(denied.reason, denied.detail)
       const where = await page.location()
+      // Google's sign-in pages in the meeting tab: the knock asked for the account again (google-meeting-service.md §12.3).
+      if (where && hostOf(where.url) === ACCOUNTS_HOST) {
+        offMeetSince ??= now
+        await this.noteGooglePage(page, where, snapshot)
+        if (waiting) {
+          waiting = false
+          this.update({ state: 'joining', knockedAt: undefined })
+        }
+        const entry = signIn && !reauthed ? accountEntry(where, snapshot, signIn.email) : undefined
+        if (signIn && entry) {
+          reauthed = true
+          const back = await this.signInAgain(page, signIn, entry)
+          if (back) return back
+          asked = false
+          offMeetSince = undefined
+          deadline = this.clock.now() + loadTimeout
+          continue
+        }
+        if (now - offMeetSince < OFF_MEET_GRACE_MS) continue
+        const when = asked ? 'after asking to join' : 'after opening the meeting'
+        const again = reauthed ? ', again after choosing its account' : ''
+        return failed('internal', `Google asked the bot to sign in ${when}${again}${stoppedAt(where, snapshot)}`)
+      }
+      offMeetSince = undefined
       homeSince = onMeetHome(where) ? (homeSince ?? now) : undefined
       if (homeSince !== undefined && now - homeSince >= MEET_HOME_SETTLE_MS)
         return failed(
@@ -682,7 +868,8 @@ class JoinRunner implements MeetingJoin {
       const overlay = firstShown(snapshot, OVERLAYS)
       if (overlay) {
         await this.pauseBetween(800, 2200)
-        if (await this.click(overlay)) this.log('dismissed', { overlay: overlay.name.source })
+        if (await this.click(overlay))
+          this.log('dismissed', { overlay: overlay.name.source, headings: (snapshot.headings ?? []).slice(0, 3) })
         continue
       }
       // Signed in, Meet asks for no name; a guest path means the session did not hold.
@@ -850,21 +1037,29 @@ class JoinRunner implements MeetingJoin {
   }
 
   // Like click, but the page must still be one to click through right before each press, since it can change meanwhile.
-  private async confirm(step: Matcher): Promise<boolean> {
+  private confirm(step: Matcher): Promise<boolean> {
+    return this.pressChecked(step, (where, snapshot) => confirmStep(where, snapshot) === step)
+  }
+
+  // Presses what the matcher names only while the page still passes the check, read again right before the press.
+  private async pressChecked(
+    matcher: Matcher,
+    check: (where: PageLocation | null, snapshot: PageSnapshot) => boolean
+  ): Promise<boolean> {
     const page = this.page
     const hand = this.hand
     if (!page || !hand) return false
     const still = async () => {
       const snapshot = await page.snapshot()
-      return snapshot && confirmStep(await page.location(), snapshot) === step ? snapshot : null
+      return snapshot && check(await page.location(), snapshot) ? snapshot : null
     }
     for (let i = 0; i < CLICK_TRIES; i++) {
       const snapshot = await still()
-      const control = snapshot && find(snapshot, step)
+      const control = snapshot && find(snapshot, matcher)
       if (!control) return false
       const at = await hand.moveInto(control.rect)
       const hit = await page.controlAt(at.x, at.y)
-      if (hit && matches(step, hit) && (await still())) {
+      if (hit && matches(matcher, hit) && (await still())) {
         await hand.press()
         return true
       }

@@ -19,6 +19,9 @@ export const RULES_MS = 5000
 /** How long an ordinary end waits for its file to be stored before it reports; the upload goes on afterwards. */
 export const FINISH_WAIT_MS = 10 * 60_000
 
+/** How long a second sign-in waits for the service's ticket before going on without one. */
+export const REAUTH_TICKET_WAIT_MS = 15_000
+
 /** What a join library failure becomes on the wire; `crash` asks the service to rejoin in place (§5.5). */
 export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'crash'> = {
   sign_in_failed: 'sign_in_failed',
@@ -80,6 +83,8 @@ interface Attempt {
   joinTimer?: TimerHandle
   observeTimer?: TimerHandle
   rulesTimer?: TimerHandle
+  // A reauth waiting for the service's answer.
+  ticket?: (ticket: string | undefined) => void
 }
 
 export class SlotRunner {
@@ -126,6 +131,9 @@ export class SlotRunner {
         this.chats.push(command.chatId)
         if (this.chats.length > 64) this.chats.shift()
         void this.chat(command.attemptId, command.chatId, command.text)
+        return
+      case 'slot/ticket':
+        if (this.current?.id === command.attemptId) this.current.ticket?.(command.ticket)
         return
       case 'runner/drain':
         // The service stops placing on a draining pod; a start it still sends, such as a rejoin in place, is run.
@@ -240,7 +248,8 @@ export class SlotRunner {
             idpUrl: start.idpUrl,
             ticket: start.ticket,
             idpSpki: start.idpSpki,
-            timeoutMs: limits.signInTimeoutMs
+            timeoutMs: limits.signInTimeoutMs,
+            nextTicket: () => this.nextTicket(attempt)
           }
         : undefined
     this.report(attempt, signIn ? 'signing_in' : 'joining')
@@ -280,7 +289,27 @@ export class SlotRunner {
     await this.finish(attempt, status)
   }
 
+  /** Asks the service for one more ticket for this attempt; undefined when it refuses or does not answer in time. */
+  private nextTicket(attempt: Attempt): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const timer = this.clock.setTimeout(() => answer(undefined), REAUTH_TICKET_WAIT_MS)
+      const answer = (ticket: string | undefined) => {
+        if (attempt.ticket !== answer) return
+        attempt.ticket = undefined
+        this.clock.clearTimeout(timer)
+        resolve(ticket)
+      }
+      attempt.ticket = answer
+      this.options.send({ type: 'slot/reauth', attemptId: attempt.id, at: this.clock.now() })
+    })
+  }
+
   private moved(attempt: Attempt, status: JoinStatus): void {
+    // Google turned the knock into a sign-in: no waiting room until one shows again.
+    if (status.state === 'joining' && attempt.state === 'waiting') {
+      this.report(attempt, 'joining')
+      return
+    }
     if (status.state === 'waiting' && attempt.state !== 'waiting') {
       this.stopJoinTimer(attempt)
       this.report(attempt, 'waiting')

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
+  MEETING_SESSION_STATUS_PATH,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
   meetingRouteTicket,
   meetingSessionToken,
@@ -47,7 +48,14 @@ const agent: MeetingGrantAgent = {
   displayName: 'Helper\nBot'
 }
 
-function build(opts: { standing?: OrgStanding; integration?: MeetingJoinMode | null; keyText?: () => string } = {}) {
+function build(
+  opts: {
+    standing?: OrgStanding
+    integration?: MeetingJoinMode | null
+    keyText?: () => string
+    fetch?: typeof fetch
+  } = {}
+) {
   const clock = clockAt(1_800_000_000_000)
   const reads: string[] = []
   const keys = new MeetingServiceKeys({
@@ -64,6 +72,7 @@ function build(opts: { standing?: OrgStanding; integration?: MeetingJoinMode | n
     keys,
     clock,
     ...(opts.standing ? { standing: opts.standing } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
     integration: async (agentId) => {
       const joinMode = opts.integration === undefined ? 'account' : opts.integration
       return agentId === AGENT && joinMode ? { joinMode } : null
@@ -171,6 +180,28 @@ describe('meeting grants', () => {
     })
     const allowed = standingOf({ allowed: true })
     expect(await build({ standing: allowed }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({ ok: true })
+  })
+
+  it("reads a session's meeting status with a short use token for that session alone, and fails on a bad answer", async () => {
+    const asked: { url: string; claims: unknown }[] = []
+    let body: unknown = { meeting: null }
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        const bearer = String(new Headers(init?.headers).get('authorization')).replace('Bearer ', '')
+        asked.push({ url: String(url), claims: meetingSessionToken.verify(bearer, () => key, clock.now()) })
+        return new Response(JSON.stringify(body), { status: 200 })
+      }
+    })
+    expect(await grants.sessionStatus(ORG, AGENT, DAEMON, 'session-1')).toEqual({ meeting: null })
+    expect(asked[0]).toEqual({
+      url: `${SERVICE_URL}${MEETING_SESSION_STATUS_PATH}`,
+      claims: expect.objectContaining({ scp: 'use', org: ORG, agt: AGENT, ses: 'session-1', dmn: DAEMON })
+    })
+    const claims = asked[0]!.claims as { iat: number; exp: number; usr?: string }
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(10_000)
+    expect(claims.usr).toBeUndefined()
+    body = { meeting: { state: 'nope' } }
+    await expect(grants.sessionStatus(ORG, AGENT, DAEMON, 'session-1')).rejects.toThrow()
   })
 
   it('signs with the first key of the file while a second one rotates in', async () => {

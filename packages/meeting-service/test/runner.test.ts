@@ -6,6 +6,7 @@ import { buildApp, type MeetingServiceApp } from '../src/app.js'
 import { apiConfig } from './config.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
 import type { RunnerIdentity } from '../src/k8s/token-review.js'
+import { ticketHash } from '../src/idp/tickets.js'
 import type { AudioChunk } from '../src/runner/hub.js'
 import { prisma } from './setup.db.js'
 
@@ -411,6 +412,47 @@ describe('a meeting through its runner', () => {
     )
     expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'no_account' })
     expect(await join('session-3', 'https://meet.google.com/xyz-abcd-efg')).toEqual({ ok: false, code: 'no_account' })
+  })
+
+  it('gives the slot holding a signed-in attempt one more ticket when Google asks again, and no more (§12.3)', async () => {
+    const { runner, other, start } = await placed()
+    await runner.acked(
+      runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'joining', at: Date.now() })
+    )
+    // A sibling slot asking for this slot's attempt is acknowledged and given nothing.
+    await other.acked(other.send({ type: 'slot/reauth', attemptId: start.attemptId, at: Date.now() }))
+    expect(other.frames.some((f) => f.type === 'slot/ticket')).toBe(false)
+    await runner.acked(runner.send({ type: 'slot/reauth', attemptId: start.attemptId, at: Date.now() }))
+    const second = await runner.until('slot/ticket')
+    expect(second.attemptId).toBe(start.attemptId)
+    expect(second.ticket).toMatch(/^[\w-]{43}$/)
+    const tickets = await prisma.signInTicket.findMany({
+      where: { attemptId: start.attemptId },
+      orderBy: { createdAt: 'asc' }
+    })
+    expect(tickets).toHaveLength(2)
+    expect(tickets[1]).toMatchObject({ podIp: '192.0.2.7', consumedAt: null })
+    expect(Buffer.from(tickets[1]!.tokenHash)).toEqual(Buffer.from(ticketHash(second.ticket!)))
+    await runner.acked(runner.send({ type: 'slot/reauth', attemptId: start.attemptId, at: Date.now() }))
+    const third = await runner.until('slot/ticket', (f) => f.ticket === undefined)
+    expect(third).toEqual({ type: 'slot/ticket', attemptId: start.attemptId })
+    expect(await prisma.signInTicket.count({ where: { attemptId: start.attemptId } })).toBe(2)
+  })
+
+  it('gives no ticket for an attempt that already ended', async () => {
+    const { runner, start } = await placed()
+    await runner.acked(
+      runner.send({
+        type: 'slot/state',
+        attemptId: start.attemptId,
+        state: 'failed',
+        reason: 'join_timeout',
+        at: Date.now()
+      })
+    )
+    await runner.acked(runner.send({ type: 'slot/reauth', attemptId: start.attemptId, at: Date.now() }))
+    expect(await runner.until('slot/ticket')).toEqual({ type: 'slot/ticket', attemptId: start.attemptId })
+    expect(await prisma.signInTicket.count({ where: { attemptId: start.attemptId } })).toBe(1)
   })
 
   it("ignores, but acknowledges, a sibling slot's frames about this slot's attempt", async () => {

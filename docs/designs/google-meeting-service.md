@@ -118,7 +118,7 @@ finding and this design's answer:
 | **Control Plane**      | Which agents have the integration and how each joins, the tokens daemons present, and relaying events to sessions. It stores nothing per meeting and carries no meeting content.  |
 | **The agent's daemon** | Offers the meeting tools in its tool host and forwards each call to the service, wakes a session on an event, and schedules calendar invites (§13). It no longer joins a meeting. |
 | **The sandbox**        | Runs the browser pods from a meeting template and warm pool, as it runs agent sandboxes and managed Computers (§5).                                                               |
-| **The key server**     | Once it serves transcription, issues the credential the service transcribes with and bills that use. An external dependency (§7.2).                                               |
+| **The key server**     | Issues the credential the service transcribes with, and the gateway bills that use. An external dependency (§7.2).                                                                |
 
 ### 3.1 Who calls whom
 
@@ -263,7 +263,7 @@ managed NetworkPolicy and the policies beside it allow:
   `meeting-api` runner endpoint in the control namespace, and DNS. Nothing else inside the
   cluster, and not the object store: recordings are uploaded through the service (§9.4);
 - **to the IdP:** meeting pods only;
-- **to `meeting-api`:** the deployment's ingress on `/mcp` and `/v1/files`, and meeting pods on
+- **to `meeting-api`:** the deployment's ingress on `/mcp`, `/v1/files` and `/v1/session/meeting`, and meeting pods on
   the runner endpoint;
 - **to the Control Plane's relay route of §9.3:** the service's pods.
 
@@ -302,59 +302,59 @@ the IdP reads from the API (§4.3).
 
 **Service.**
 
-| Variable                           | Default                     | Meaning                                                                                                                           |
-| ---------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                     | required                    | The service's own Postgres database.                                                                                              |
-| `MEETING_PUBLIC_URL`               | required                    | The HTTPS origin daemons reach `/mcp` at, and agents reach downloads at.                                                          |
-| `CP_INTERNAL_URL`                  | required                    | The Control Plane's in-cluster origin.                                                                                            |
-| `MEETING_CP_TOKEN_FILE`            | required                    | The projected token or shared secret for the relay route of §9.3.                                                                 |
-| `MEETING_TOKEN_KEY_FILE`           | required                    | The key that verifies session tokens (§9.1), shared with the Control Plane.                                                       |
-| `MEETING_SANDBOX_NAMESPACE`        | required                    | The agents namespace, where claims are created.                                                                                   |
-| `MEETING_WARM_POOL`                | required                    | The name of the meeting SandboxWarmPool.                                                                                          |
-| `MEETING_RUNNER_IMAGE`             | none                        | The runner image of the meeting template; a claimed pod on another image takes no meeting and is replaced. The chart sets it.     |
-| `MEETING_POOL_MIN_PODS`            | `1`                         | Claimed pods kept even when idle.                                                                                                 |
-| `MEETING_POOL_WARM_PODS`           | `1`                         | Empty claimed pods kept ready beyond the busy ones.                                                                               |
-| `MEETING_POOL_MAX_PODS`            | `3`                         | The most pods the service claims.                                                                                                 |
-| `MEETING_POOL_RECYCLE_AFTER`       | `20`                        | Drain a pod after this many meetings; `0` never.                                                                                  |
-| `MEETING_POOL_CRASH_DRAIN`         | `3`                         | Drain a pod after this many browser crashes in a row.                                                                             |
-| `MEETING_POOL_IDLE_DELETE_SEC`     | `600`                       | Release an empty pod beyond the warm count after this long.                                                                       |
-| `MEETING_POD_READY_TIMEOUT_SEC`    | `180`                       | A claimed pod whose runners have not connected by then is released and replaced.                                                  |
-| `MEETING_RUNNER_HEARTBEAT_SEC`     | `10`                        | A runner's heartbeat interval.                                                                                                    |
-| `MEETING_RUNNER_UNREACHABLE_SEC`   | `45`                        | A slot silent this long is unreachable: nothing new is placed on it (§5.3).                                                       |
-| `MEETING_RUNNER_FENCE_SEC`         | `300`                       | A pod whose runners have all been unreachable this long is released (§5.3).                                                       |
-| `MEETING_REJOIN_MAX`               | `3`                         | Restarts of a meeting's browser before it fails (§5.5).                                                                           |
-| `MEETING_ACCOUNT_MAX_MEETINGS`     | `20`                        | Meetings one account may be in at once; an account row may set its own.                                                           |
-| `MEETING_SIGN_IN_TIMEOUT_SEC`      | `30`                        | A sign-in with no Google session by then has failed.                                                                              |
-| `MEETING_JOIN_TIMEOUT_SEC`         | `120`                       | From a browser's start to the waiting room or the call.                                                                           |
-| `MEETING_WAITING_TIMEOUT_SEC`      | `600`                       | Time in the waiting room before giving up.                                                                                        |
-| `MEETING_ALONE_LEAVE_SEC`          | `120`                       | Leave after being alone this long (§7.4).                                                                                         |
-| `MEETING_SILENCE_LEAVE_SEC`        | `600`                       | Leave after this long without sound.                                                                                              |
-| `MEETING_SILENCE_THRESHOLD_DB`     | `-50`                       | A level above this is sound.                                                                                                      |
-| `MEETING_MAX_DURATION_SEC`         | `14400`                     | The longest a bot stays.                                                                                                          |
-| `MEETING_DISPLAY_SIZE`             | `1280x720`                  | The size of a browser's display.                                                                                                  |
-| `MEETING_CHUNK_SEC`                | `10`                        | The length of a live audio chunk.                                                                                                 |
-| `MEETING_KEY_SERVER_URL`           | unset                       | The deployment's key server, once it serves transcription. Set, credentials are issued by it and the use is billed there (§7.2).  |
-| `MEETING_KEY_SERVER_TOKEN_FILE`    | unset                       | The projected token the service presents to the key server.                                                                       |
-| `MEETING_KEY_TTL_SEC`              | `3600`                      | The lifetime asked of a transcription credential (§7.2).                                                                          |
-| `MEETING_OPENAI_API_KEY_FILE`      | unset                       | A static transcription key, used where no key server is configured, which is every deployment until §7.2's external work is done. |
-| `MEETING_OPENAI_BASE_URL`          | `https://api.openai.com/v1` | The transcription endpoint; with a key server, the gateway's.                                                                     |
-| `MEETING_TRANSCRIBE_MODEL`         | `gpt-transcribe`            | The live model.                                                                                                                   |
-| `MEETING_DIARIZE_MODEL`            | `gpt-4o-transcribe-diarize` | The final model.                                                                                                                  |
-| `MEETING_S3_ENDPOINT`              | required                    | The deployment's existing object store.                                                                                           |
-| `MEETING_S3_BUCKET`                | required                    | The bucket.                                                                                                                       |
-| `MEETING_S3_PREFIX`                | `meetings/`                 | The service's prefix in it.                                                                                                       |
-| `MEETING_S3_REGION`                | `us-east-1`                 | The signing region.                                                                                                               |
-| `MEETING_S3_TAGGING`               | unset                       | `key=value` pairs put on every object written, so a shared bucket's tag-filtered rule is the backstop (§10.4); test only.         |
-| `MEETING_S3_CREDENTIALS_FILE`      | required                    | An access key of the service's own, limited to its prefix: put, get and delete, and reading the bucket's lifecycle; never list.   |
-| `MEETING_RETENTION_DAYS`           | `7`                         | Recordings and transcripts are deleted this long after the meeting ends (§7.3).                                                   |
-| `MEETING_AUDIT_RETENTION_DAYS`     | `365`                       | Signature audit rows are deleted after this.                                                                                      |
-| `MEETING_DOWNLOAD_KEY_FILE`        | required                    | The key that signs download URLs (§9.6).                                                                                          |
-| `MEETING_DOWNLOAD_URL_TTL_SEC`     | `900`                       | The lifetime of a download URL.                                                                                                   |
-| `MEETING_CHAT_MAX_CHARS`           | `500`                       | The longest `sendChat` text.                                                                                                      |
-| `MEETING_CHAT_MIN_INTERVAL_SEC`    | `10`                        | The shortest gap between two `sendChat` messages of a meeting.                                                                    |
-| `MEETING_CHAT_MAX_PER_MEETING`     | `30`                        | The most `sendChat` messages in a meeting.                                                                                        |
-| `MEETING_MENTION_MIN_INTERVAL_SEC` | `60`                        | The shortest gap between two `mentioned` events of a meeting.                                                                     |
-| `MEETING_OUTBOX_MAX_AGE_SEC`       | `86400`                     | An undelivered event is dropped after this.                                                                                       |
+| Variable                           | Default                     | Meaning                                                                                                                         |
+| ---------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                     | required                    | The service's own Postgres database.                                                                                            |
+| `MEETING_PUBLIC_URL`               | required                    | The HTTPS origin daemons reach `/mcp` at, and agents reach downloads at.                                                        |
+| `CP_INTERNAL_URL`                  | required                    | The Control Plane's in-cluster origin.                                                                                          |
+| `MEETING_CP_TOKEN_FILE`            | required                    | The projected token or shared secret for the relay route of §9.3.                                                               |
+| `MEETING_TOKEN_KEY_FILE`           | required                    | The key that verifies session tokens (§9.1), shared with the Control Plane.                                                     |
+| `MEETING_SANDBOX_NAMESPACE`        | required                    | The agents namespace, where claims are created.                                                                                 |
+| `MEETING_WARM_POOL`                | required                    | The name of the meeting SandboxWarmPool.                                                                                        |
+| `MEETING_RUNNER_IMAGE`             | none                        | The runner image of the meeting template; a claimed pod on another image takes no meeting and is replaced. The chart sets it.   |
+| `MEETING_POOL_MIN_PODS`            | `1`                         | Claimed pods kept even when idle.                                                                                               |
+| `MEETING_POOL_WARM_PODS`           | `1`                         | Empty claimed pods kept ready beyond the busy ones.                                                                             |
+| `MEETING_POOL_MAX_PODS`            | `3`                         | The most pods the service claims.                                                                                               |
+| `MEETING_POOL_RECYCLE_AFTER`       | `20`                        | Drain a pod after this many meetings; `0` never.                                                                                |
+| `MEETING_POOL_CRASH_DRAIN`         | `3`                         | Drain a pod after this many browser crashes in a row.                                                                           |
+| `MEETING_POOL_IDLE_DELETE_SEC`     | `600`                       | Release an empty pod beyond the warm count after this long.                                                                     |
+| `MEETING_POD_READY_TIMEOUT_SEC`    | `180`                       | A claimed pod whose runners have not connected by then is released and replaced.                                                |
+| `MEETING_RUNNER_HEARTBEAT_SEC`     | `10`                        | A runner's heartbeat interval.                                                                                                  |
+| `MEETING_RUNNER_UNREACHABLE_SEC`   | `45`                        | A slot silent this long is unreachable: nothing new is placed on it (§5.3).                                                     |
+| `MEETING_RUNNER_FENCE_SEC`         | `300`                       | A pod whose runners have all been unreachable this long is released (§5.3).                                                     |
+| `MEETING_REJOIN_MAX`               | `3`                         | Restarts of a meeting's browser before it fails (§5.5).                                                                         |
+| `MEETING_ACCOUNT_MAX_MEETINGS`     | `20`                        | Meetings one account may be in at once; an account row may set its own.                                                         |
+| `MEETING_SIGN_IN_TIMEOUT_SEC`      | `30`                        | A sign-in with no Google session by then has failed.                                                                            |
+| `MEETING_JOIN_TIMEOUT_SEC`         | `120`                       | From a browser's start to the waiting room or the call.                                                                         |
+| `MEETING_WAITING_TIMEOUT_SEC`      | `600`                       | Time in the waiting room before giving up.                                                                                      |
+| `MEETING_ALONE_LEAVE_SEC`          | `120`                       | Leave after being alone this long (§7.4).                                                                                       |
+| `MEETING_SILENCE_LEAVE_SEC`        | `600`                       | Leave after this long without sound.                                                                                            |
+| `MEETING_SILENCE_THRESHOLD_DB`     | `-50`                       | A level above this is sound.                                                                                                    |
+| `MEETING_MAX_DURATION_SEC`         | `14400`                     | The longest a bot stays.                                                                                                        |
+| `MEETING_DISPLAY_SIZE`             | `1280x720`                  | The size of a browser's display.                                                                                                |
+| `MEETING_CHUNK_SEC`                | `10`                        | The length of a live audio chunk.                                                                                               |
+| `MEETING_KEY_SERVER_URL`           | unset                       | The deployment's key server. Set, credentials are issued by it and the use is billed there (§7.2).                              |
+| `MEETING_KEY_SERVER_TOKEN_FILE`    | unset                       | The projected token the service presents to the key server.                                                                     |
+| `MEETING_KEY_TTL_SEC`              | `3600`                      | The lifetime asked of a transcription credential (§7.2).                                                                        |
+| `MEETING_OPENAI_API_KEY_FILE`      | unset                       | A static transcription key, used only where no key server is configured, such as a self-hosted deployment; nothing is billed.   |
+| `MEETING_OPENAI_BASE_URL`          | `https://api.openai.com/v1` | The transcription endpoint; with a key server, the gateway's.                                                                   |
+| `MEETING_TRANSCRIBE_MODEL`         | `gpt-transcribe`            | The live model.                                                                                                                 |
+| `MEETING_DIARIZE_MODEL`            | `gpt-4o-transcribe-diarize` | The final model.                                                                                                                |
+| `MEETING_S3_ENDPOINT`              | required                    | The deployment's existing object store.                                                                                         |
+| `MEETING_S3_BUCKET`                | required                    | The bucket.                                                                                                                     |
+| `MEETING_S3_PREFIX`                | `meetings/`                 | The service's prefix in it.                                                                                                     |
+| `MEETING_S3_REGION`                | `us-east-1`                 | The signing region.                                                                                                             |
+| `MEETING_S3_TAGGING`               | unset                       | `key=value` pairs put on every object written, so a shared bucket's tag-filtered rule is the backstop (§10.4); test only.       |
+| `MEETING_S3_CREDENTIALS_FILE`      | required                    | An access key of the service's own, limited to its prefix: put, get and delete, and reading the bucket's lifecycle; never list. |
+| `MEETING_RETENTION_DAYS`           | `7`                         | Recordings and transcripts are deleted this long after the meeting ends (§7.3).                                                 |
+| `MEETING_AUDIT_RETENTION_DAYS`     | `365`                       | Signature audit rows are deleted after this.                                                                                    |
+| `MEETING_DOWNLOAD_KEY_FILE`        | required                    | The key that signs download URLs (§9.6).                                                                                        |
+| `MEETING_DOWNLOAD_URL_TTL_SEC`     | `900`                       | The lifetime of a download URL.                                                                                                 |
+| `MEETING_CHAT_MAX_CHARS`           | `500`                       | The longest `sendChat` text.                                                                                                    |
+| `MEETING_CHAT_MIN_INTERVAL_SEC`    | `10`                        | The shortest gap between two `sendChat` messages of a meeting.                                                                  |
+| `MEETING_CHAT_MAX_PER_MEETING`     | `30`                        | The most `sendChat` messages in a meeting.                                                                                      |
+| `MEETING_MENTION_MIN_INTERVAL_SEC` | `60`                        | The shortest gap between two `mentioned` events of a meeting.                                                                   |
+| `MEETING_OUTBOX_MAX_AGE_SEC`       | `86400`                     | An undelivered event is dropped after this.                                                                                     |
 
 **IdP only.**
 
@@ -614,7 +614,9 @@ Whoever holds it can sign in as any user the SSO profile covers.
 3. **The IdP signs only its own bots' sign-ins.**
    - It is reachable only inside the cluster, and a NetworkPolicy admits only meeting pods.
    - A ticket is single-use, valid for two minutes, bound to the pod's address, one per
-     browser start, and created by the service when it assigns the account.
+     browser start, and created by the service when it assigns the account. An attempt may get
+     one more, sent only over the socket of the slot that holds it while it is still joining,
+     when Google asks for the account again after the meeting opened (§12.3).
    - The signed email comes from the account record the ticket names, never from the request.
    - The assertion consumer URL and the issuer must be Google's fixed values for the account's
      domain, or the configured per-profile profile's own (`MEETING_GOOGLE_SSO_ACS_URL`,
@@ -685,7 +687,7 @@ call is the gateway's rule, and the bot records and transcribes to the end.
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Who pays          | The service asks the key server ([key-server.md](key-server.md)) for a credential with `IssueKey { orgId, agentId, sessionId, provider: "openai" }`: the meeting's organization and agent, and its owner session. |
 | Which calls       | Every transcription call, live and final, carries that credential to `MEETING_OPENAI_BASE_URL`, the gateway. The service calls the provider no other way where a key server is configured.                        |
-| What is counted   | The gateway records each call with its model, its endpoint (`/v1/audio/transcriptions`) and the token counts the provider returns, and prices it from its price book, as it does a runtime's call.                |
+| What is counted   | The gateway records each call with its model, its endpoint (`/v1/audio/transcriptions`) and the usage the provider returns, and prices it from its price book, as it does a runtime's call.                       |
 | Where it shows    | Under the owner session: the conversation that started the join carries the transcription's cost beside its model cost, in the same usage reports and the same bill.                                              |
 | How it is checked | The service counts, per meeting, the calls it made and the audio seconds it sent (`meeting_usage`), so an operator can set a meeting beside what the gateway billed for that session.                             |
 
@@ -697,12 +699,13 @@ call is the gateway's rule, and the bot records and transcribes to the end.
   meeting is ready or the process stops. Nothing about a key is stored, and no key passes
   between processes; one a crash leaves behind expires by itself.
 - **What the service does for the link.** It asks for a response that carries the provider's
-  usage, uses only models whose usage is counted in tokens, which is what the gateway meters,
-  and names the owner session exactly as the Control Plane knows it, so the usage lands on a
+  usage, uses only models the gateway prices on that endpoint (it meters `gpt-transcribe` by
+  the audio seconds the response reports and `gpt-4o-transcribe-diarize` by tokens), and names
+  the owner session exactly as the Control Plane knows it, so the usage lands on a
   session that exists. If that session is deleted before the meeting ends (§3.2), the gateway
   still records the calls for the organization, and their per-session report is treated as any
   report for a deleted session is.
-- **What the key server side must provide**, which others build and this project depends on:
+- **What the key server side provides**, built by others and live on test (checked 2026-12-21):
   1. admit the meeting service as a caller of `IssueKey` and `RevokeKey`, beside daemons, by
      its own service account;
   2. route `/v1/audio/transcriptions` to the provider for a credential it issued;
@@ -718,10 +721,11 @@ call is the gateway's rule, and the bot records and transcribes to the end.
   already in progress runs to its end whatever happens to the organization's credits.
 - **The link is the condition for turning the feature on.** `MEETINGS_ENABLED` is on for a
   Cloud deployment only where the service is configured with the key server and the four
-  points above are in place. Until then only the test deployment runs it, on the static key of
-  `MEETING_OPENAI_API_KEY_FILE`, where nothing is attributed or billed; that is a bridge for
-  building, not a way to ship. A self-hosted deployment with no key server uses a static key and
-  bills nothing.
+  points above are in place. The test deployment runs it that way: on 2026-12-21 a key issued
+  for an existing session carried a live and a final call through the gateway, both were
+  recorded on that session with their cost, and the key was revoked. The static key of
+  `MEETING_OPENAI_API_KEY_FILE`, where nothing is attributed or billed, is only for a
+  self-hosted deployment with no key server.
 - **Accepted when** a meeting on the test deployment shows its transcription as usage and cost
   on the session that started it, and the service's own count for that meeting agrees with it.
 
@@ -924,7 +928,7 @@ can read that conversation or artifact can read the summary; §3.2 is the only a
 Bodies are JSON. An HTTP error is Fastify's shape with a machine code:
 `{ "statusCode": 409, "error": "Conflict", "code": "busy", "message": "…" }`. A tool error is an
 MCP tool result with `isError: true` and `structuredContent: { "code": "…", "message": "…" }`.
-Only `/mcp` and `/v1/files` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
+Only `/mcp`, `/v1/files` and `/v1/session/meeting` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
 document.
 
 ### 9.1 Tokens
@@ -1688,6 +1692,17 @@ still fails as `sign_in_failed`, no sooner than those 15 seconds. Once signed in
 code that names no meeting by sending the browser to its home page instead of an error page. A
 meeting tab that stays there for five seconds fails as `meeting_not_found`.
 
+Meet can also send the tab back to Google's sign-in pages after the knock, which withdraws it. On
+Google's account chooser the runner presses the one entry that names the bot's own email, after
+setting a fresh single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`).
+Google then either asks the IdP again or continues on its own, and the runner presses through the
+same confirmation pages as above. Back on Meet, it knocks again. This happens at most once per
+attempt. Meanwhile the attempt reports `joining`, not `waiting`. Any other Google page, or a
+second chooser, fails the join within five seconds as `join_timeout`, never as a failed sign-in, so
+the account stays healthy. Each Google page the tab reaches is logged once: origin and path,
+the flow parameters of its query, its continue target's origin and path, title, headings, button
+and link labels, and the history entries that led there.
+
 ### 12.4 Admitted, in the call, a mention, then `sendChat`
 
 ```mermaid
@@ -1865,8 +1880,8 @@ without the email integration has no such entry.
   - **Anonymous**: the bot joins as a guest named "AgentConnect Notetaker" without signing in,
     takes no account from the pool, and the host has to admit it. It carries the risk the first
     build found (§2): a guest join from one egress may be refused, and then the join fails.
-  - **The user's own Google account** is not built. The console shows it as coming later, and
-    the setting's values leave room for it. It needs a design of its own: it would put a
+  - **The user's own Google account** is not built. The console does not show it, and the
+    setting's values leave room for it. It needs a design of its own: it would put a
     person's Google session in a shared pod, where the organizational-unit bound of §6 does not
     hold.
 - **Quick join.** The integration's settings have a field for a Google Meet link. It accepts
@@ -1877,7 +1892,13 @@ without the email integration has no such entry.
   conversation then carries the meeting's events and the summary as for any join. It is the
   console's own chat send: no Control Plane route takes the link, so it stays on the data plane.
   The settings link to the conversation it started for as long as the page is open; the link is
-  not stored.
+  not stored. While that conversation's meeting is under way the Join button is disabled, and the
+  settings show where the bot is: asking the agent, opening the browser, signing in, opening the
+  meeting, waiting to be let in, in the meeting, or why it failed. The console reads this from
+  `GET /sessions/:sessionId/meeting`, which anyone who can see the session may call. The Control
+  Plane mints that session's `use` token, reads the service's `GET /v1/session/meeting` (the
+  session's newest meeting, its current attempt's state and the times; no content), and keeps
+  nothing.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is and that it records and transcribes.
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting

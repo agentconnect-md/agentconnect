@@ -71,6 +71,7 @@ import { useApprovalNotifier } from '@/lib/approval-notifier'
 import { useIntegrationNotifier } from '@/lib/integration-notifier'
 import { useConnectorNotifier } from '@/lib/connector-notifier'
 import { useScheduleNotifier } from '@/lib/schedule-notifier'
+import { BottomSheet } from '@/components/ui/BottomSheet'
 import { EscapeLayer } from '@/components/ui/Scrim'
 import { localeList } from '@/i18n/config'
 import { NAV_GROUPS, NAV_LABEL_KEYS, SECTIONS, navVisible } from './nav'
@@ -1436,99 +1437,90 @@ function MobileAccountSheet({
 }) {
   const t = useTranslations('Shell')
   return (
-    <div className="msheet-scrim desktop:hidden" onClick={onClose}>
-      <EscapeLayer onEscape={onClose} />
-      <div className="msheet" onClick={(e) => e.stopPropagation()}>
-        <div className="msheet-handle" />
-        {display.email && (
-          <div className="mono truncate px-3 pt-[6px] pb-[6px] text-[12.5px] text-(--text-tertiary)">
-            {display.email}
-          </div>
-        )}
-        {orgs.map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            className="msheet-row"
-            onClick={() => {
-              setActiveOrg(o.id)
-              onNavigate()
-            }}
-          >
-            <OrgIconView
-              icon={o.icon}
-              iconUrl={o.iconUrl}
-              label={o.name ?? o.slug}
-              fallbackColor={orgColor(o.id)}
-              size={32}
-              className="rounded-md text-[13px]"
-            />
-            <span className="msheet-rowtext">
-              <span className="msheet-rowname">{o.name ?? o.slug}</span>
-            </span>
-            {o.id === activeOrg?.id && <Icon name="check" size={18} color="var(--brand)" />}
-          </button>
-        ))}
-        {canCreateOrg && (
-          <button
-            type="button"
-            className="msheet-row"
-            onClick={() => {
-              onNavigate()
-              onCreateOrg()
-            }}
-          >
-            <span className="msheet-orgsq dashed">
-              <Icon name="plus" size={16} />
-            </span>
-            <span>{t('actions.createOrganization')}</span>
-          </button>
-        )}
-        <div className="msheet-divider" />
-        <Link href={orgPath('/profile')} className="msheet-row" onClick={onNavigate}>
-          <Icon name="circle-user-round" size={20} color="var(--text-tertiary)" />
-          <span>{t('navigation.profile')}</span>
-        </Link>
-        <Link href={orgPath('/settings')} className="msheet-row" onClick={onNavigate}>
-          <Icon name="settings" size={20} color="var(--text-tertiary)" />
-          <span>{t('navigation.organizationSettings')}</span>
-        </Link>
-        <MobileLanguageRow />
-        <div className="msheet-row min-h-[52px]">
-          <Icon name="sun-moon" size={20} color="var(--text-tertiary)" />
-          <span className="flex-1">{t('actions.theme')}</span>
-          <RadioGroup
-            value={theme}
-            aria-label={t('actions.theme')}
-            className="flex gap-[2px] rounded-[9px] border border-(--border-subtle) bg-(--surface-sunken) p-[2px]"
-          >
-            {THEME_OPTIONS.map((value) => (
-              <RadioItem
-                key={value}
-                value={value}
-                aria-label={t(THEME_MENU_LABEL[value])}
-                onClick={() => onSelectTheme(value)}
-                className={
-                  theme === value
-                    ? 'flex h-[34px] w-11 cursor-pointer items-center justify-center rounded-[7px] border-0 bg-(--surface-card) text-(--text-primary) shadow-(--shadow-xs)'
-                    : 'flex h-[34px] w-11 cursor-pointer items-center justify-center rounded-[7px] border-0 bg-transparent text-(--text-tertiary)'
-                }
-              >
-                <Icon name={THEME_ICON[value]} size={16} />
-              </RadioItem>
-            ))}
-          </RadioGroup>
-        </div>
-        <div className="msheet-divider" />
-        <button type="button" className="msheet-row" onClick={onSignOut}>
-          <Icon name="log-out" size={20} color="var(--text-tertiary)" />
-          <span>{t('actions.signOut')}</span>
+    <BottomSheet onClose={onClose} ariaLabel={t('actions.account')}>
+      {display.email && (
+        <div className="mono truncate px-3 pt-[6px] pb-[6px] text-[12.5px] text-(--text-tertiary)">{display.email}</div>
+      )}
+      {orgs.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          className="msheet-row"
+          onClick={() => {
+            setActiveOrg(o.id)
+            onNavigate()
+          }}
+        >
+          <OrgIconView
+            icon={o.icon}
+            iconUrl={o.iconUrl}
+            label={o.name ?? o.slug}
+            fallbackColor={orgColor(o.id)}
+            size={32}
+            className="rounded-md text-[13px]"
+          />
+          <span className="msheet-rowtext">
+            <span className="msheet-rowname">{o.name ?? o.slug}</span>
+          </span>
+          {o.id === activeOrg?.id && <Icon name="check" size={18} color="var(--brand)" />}
         </button>
-        <div className="msheet-home">
-          <span className="home-pill" />
-        </div>
+      ))}
+      {canCreateOrg && (
+        <button
+          type="button"
+          className="msheet-row"
+          onClick={() => {
+            onNavigate()
+            onCreateOrg()
+          }}
+        >
+          <span className="msheet-orgsq dashed">
+            <Icon name="plus" size={16} />
+          </span>
+          <span>{t('actions.createOrganization')}</span>
+        </button>
+      )}
+      <div className="msheet-divider" />
+      <Link href={orgPath('/profile')} className="msheet-row" onClick={onNavigate}>
+        <Icon name="circle-user-round" size={20} color="var(--text-tertiary)" />
+        <span>{t('navigation.profile')}</span>
+      </Link>
+      <Link href={orgPath('/settings')} className="msheet-row" onClick={onNavigate}>
+        <Icon name="settings" size={20} color="var(--text-tertiary)" />
+        <span>{t('navigation.organizationSettings')}</span>
+      </Link>
+      <MobileLanguageRow />
+      <div className="msheet-row min-h-[52px]">
+        <Icon name="sun-moon" size={20} color="var(--text-tertiary)" />
+        <span className="flex-1">{t('actions.theme')}</span>
+        <RadioGroup
+          value={theme}
+          aria-label={t('actions.theme')}
+          className="flex gap-[2px] rounded-[9px] border border-(--border-subtle) bg-(--surface-sunken) p-[2px]"
+        >
+          {THEME_OPTIONS.map((value) => (
+            <RadioItem
+              key={value}
+              value={value}
+              aria-label={t(THEME_MENU_LABEL[value])}
+              onClick={() => onSelectTheme(value)}
+              className={
+                theme === value
+                  ? 'flex h-[34px] w-11 cursor-pointer items-center justify-center rounded-[7px] border-0 bg-(--surface-card) text-(--text-primary) shadow-(--shadow-xs)'
+                  : 'flex h-[34px] w-11 cursor-pointer items-center justify-center rounded-[7px] border-0 bg-transparent text-(--text-tertiary)'
+              }
+            >
+              <Icon name={THEME_ICON[value]} size={16} />
+            </RadioItem>
+          ))}
+        </RadioGroup>
       </div>
-    </div>
+      <div className="msheet-divider" />
+      <button type="button" className="msheet-row" onClick={onSignOut}>
+        <Icon name="log-out" size={20} color="var(--text-tertiary)" />
+        <span>{t('actions.signOut')}</span>
+      </button>
+    </BottomSheet>
   )
 }
 
@@ -1553,45 +1545,38 @@ function MobileHelpSheet({
 }) {
   const t = useTranslations('Shell')
   return (
-    <div className="msheet-scrim desktop:hidden" onClick={onClose}>
-      <EscapeLayer onEscape={onClose} />
-      <div className="msheet" onClick={(e) => e.stopPropagation()}>
-        <div className="msheet-handle" />
-        <div className="msheet-eyebrow">{t('help.menu')}</div>
-        {/* The phone way back to a skipped checklist; owner-only, like the checklist itself. */}
-        {isOwner && (
-          <button type="button" className="msheet-row" onClick={onGettingStarted}>
-            <Icon name="rocket" size={20} color="var(--text-tertiary)" />
-            <span>{t('help.gettingStarted')}</span>
-          </button>
-        )}
-        <button type="button" className="msheet-row" onClick={onConnectAi}>
-          <SiModelcontextprotocol size={20} className="flex-none text-(--text-tertiary)" aria-hidden />
-          <span>{t('help.connectAi')}</span>
+    <BottomSheet onClose={onClose} ariaLabel={t('help.menu')}>
+      <div className="msheet-eyebrow">{t('help.menu')}</div>
+      {/* The phone way back to a skipped checklist; owner-only, like the checklist itself. */}
+      {isOwner && (
+        <button type="button" className="msheet-row" onClick={onGettingStarted}>
+          <Icon name="rocket" size={20} color="var(--text-tertiary)" />
+          <span>{t('help.gettingStarted')}</span>
         </button>
-        <a className="msheet-row" href={help.docs} target="_blank" rel="noopener noreferrer" onClick={onNavigate}>
-          <Icon name="book-open" size={20} color="var(--text-tertiary)" />
-          <span>{t('help.documentation')}</span>
-        </a>
-        {/* No-auth has no account sheet, so its language control lives here, as on the rail. */}
-        {!authOn && <MobileLanguageRow />}
-        <a className="msheet-row" href={help.releases} target="_blank" rel="noopener noreferrer" onClick={onNavigate}>
-          <Icon name="gift" size={20} color="var(--text-tertiary)" />
-          <span className="flex-1">{t('help.whatsNew')}</span>
-          {help.version && (
-            <span className="rounded-full bg-(--surface-active) px-[6px] font-mono text-[10px] font-medium leading-[16px] text-(--text-tertiary)">
-              {help.version}
-            </span>
-          )}
-        </a>
-        <a className="msheet-row" href={help.support} onClick={onNavigate}>
-          <Icon name="life-buoy" size={20} color="var(--text-tertiary)" />
-          <span>{t('help.support')}</span>
-        </a>
-        <div className="msheet-home">
-          <span className="home-pill" />
-        </div>
-      </div>
-    </div>
+      )}
+      <button type="button" className="msheet-row" onClick={onConnectAi}>
+        <SiModelcontextprotocol size={20} className="flex-none text-(--text-tertiary)" aria-hidden />
+        <span>{t('help.connectAi')}</span>
+      </button>
+      <a className="msheet-row" href={help.docs} target="_blank" rel="noopener noreferrer" onClick={onNavigate}>
+        <Icon name="book-open" size={20} color="var(--text-tertiary)" />
+        <span>{t('help.documentation')}</span>
+      </a>
+      {/* No-auth has no account sheet, so its language control lives here, as on the rail. */}
+      {!authOn && <MobileLanguageRow />}
+      <a className="msheet-row" href={help.releases} target="_blank" rel="noopener noreferrer" onClick={onNavigate}>
+        <Icon name="gift" size={20} color="var(--text-tertiary)" />
+        <span className="flex-1">{t('help.whatsNew')}</span>
+        {help.version && (
+          <span className="rounded-full bg-(--surface-active) px-[6px] font-mono text-[10px] font-medium leading-[16px] text-(--text-tertiary)">
+            {help.version}
+          </span>
+        )}
+      </a>
+      <a className="msheet-row" href={help.support} onClick={onNavigate}>
+        <Icon name="life-buoy" size={20} color="var(--text-tertiary)" />
+        <span>{t('help.support')}</span>
+      </a>
+    </BottomSheet>
   )
 }

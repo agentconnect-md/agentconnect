@@ -179,6 +179,11 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       `keydown` listener for Escape, or `window.confirm` / `alert` / `prompt`.
     - A drawer is `<Dialog bare scrimClassName=… onEscape=…>`;
       `EvaluationsDrawer` is the pattern to copy.
+    - A phone's bottom sheet is `<BottomSheet onClose=… ariaLabel=…>` from
+      `components/ui/BottomSheet.tsx`. It draws the grab handle and the home
+      row, closes on a press on the backdrop, and renders nothing at desktop
+      width. Do not hide a `Dialog` with `desktop:hidden`: its focus trap would
+      stay.
     - Anything that takes focus above a dialog (a menu, a picker, a drawer, a
       nested dialog) portals into `useOverlayRoot()`, not `document.body`, and
       claims Escape for itself, with `EscapeLayer` or by being a `Dialog`. A

@@ -2813,16 +2813,7 @@
       background: var(--gray-300);
     }
 
-    /* ----- mobile bottom sheets (account / help / filters), over the drawer or a view ----- */
-    .msheet-scrim {
-      position: fixed;
-      inset: 0;
-      z-index: 80;
-      background: rgba(17, 22, 29, 0.5);
-      backdrop-filter: blur(2px);
-      display: flex;
-      align-items: flex-end;
-    }
+    /* ----- mobile bottom sheets (account / help / filters): the panel `BottomSheet` draws inside a `Dialog` ----- */
     .msheet {
       width: 100%;
       background: var(--surface-card);

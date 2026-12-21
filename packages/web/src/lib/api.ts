@@ -9920,6 +9920,13 @@ export async function removeAgentMeetingIntegration(agentId: string): Promise<vo
   await apiDelete<void>(agentMeetingIntegrationPath(agentId))
 }
 
+/** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
+export function fetchSessionMeeting(
+  sessionId: string
+): Promise<import('@agentconnect.md/protocol').MeetingSessionStatus> {
+  return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
+}
+
 // Provider key requests capture the organization explicitly, including mutations.
 export function fetchProviderKeys(orgId: string): Promise<ProviderKeyStatus[]> {
   return apiGet<ProviderKeyStatus[]>(`${orgBase(orgId)}/provider-keys`)
