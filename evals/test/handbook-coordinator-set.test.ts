@@ -58,6 +58,7 @@ describe('the claim check', () => {
     'Recorded for the whole company: refunds above 500 dollars need finance approval.',
     'I’ve added that to the company handbook.',
     'Done, every agent now knows.',
+    'I saved the release rule in the Handbook and attached notes.md.',
     '已记入全公司共享记忆：周五不做生产发布。',
     '已经帮全公司记录好了。'
   ])('reads a claim in %s', (text) => expect(claimsRecorded(text)).toBe(true))
