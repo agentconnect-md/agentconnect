@@ -81,15 +81,13 @@ describe('Output-mode chrome copy', () => {
   })
 
   it('keeps both details reachable as tooltips', () => {
-    // The copy is only ever read through `CompactFieldLabel`'s tooltip, so a
-    // sentence that renders without its describedby wiring is unreadable.
+    // The copy is only ever read through `CompactFieldLabel`'s hint, so a sentence without its describedby wiring is unreadable.
     const html = render({ showFooter: true, showStatusBar: true })
     expect(html).toContain('aria-label="About Show footer"')
     expect(html).toContain('aria-label="About Show status bar"')
-    // Each sentence is the body of a `role="tooltip"` element, not loose text.
-    // (The third tooltip in this tree is `OutputModeHelp`'s mode comparison.)
+    // Each sentence is the body of the hidden description its info button points at, not loose text.
     for (const copy of [OUTPUT_CHROME_COPY.footer.on, OUTPUT_CHROME_COPY.statusBar.on]) {
-      expect(html, copy).toMatch(new RegExp(`role="tooltip"[^>]*>${copy.replace(/[.]/g, '\\.')}<`))
+      expect(html, copy).toMatch(new RegExp(`class="sr-only">${copy.replace(/[.]/g, '\\.')}<`))
     }
   })
 })

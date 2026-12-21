@@ -229,12 +229,7 @@ function WalkthroughPanel({ steps }: { steps: WalkthroughStep[] }) {
   )
 }
 
-// The disclosure around the walkthrough, rendered inside the `group relative` wrapper of a
-// platform's portal button. Desktop: a popover above the button, revealed on hover AND on
-// keyboard focus anywhere in the group (the OutputModeHelp pattern) — it stays `invisible`
-// while closed so its chips are out of the tab order and can never eat the button's click.
-// Mobile: hover doesn't exist and the modal body would clip a popover, so it becomes an
-// explicit toggle with the panel expanding inline underneath.
+// The walkthrough disclosure in a portal button's `group relative` wrapper: a hover-and-focus popover above the button on desktop, an inline toggle on a phone, where the dialog body would clip a popover.
 export function BotSetupWalkthrough({ steps, label }: { steps: WalkthroughStep[]; label: string }) {
   const t = useTranslations('Platforms.chrome')
   const isMobile = useIsMobile()

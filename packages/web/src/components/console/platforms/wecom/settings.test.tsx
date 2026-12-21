@@ -614,7 +614,10 @@ describe('WeCom Advanced section', () => {
   it('explains each part behind its info button', async () => {
     await renderBoth({ archive: EMPTY, app: NONE })
     await expand()
-    const tips = [...host.querySelectorAll('[role="tooltip"]')].map((tip) => tip.textContent)
+    // Each info button is described by a hidden copy of its hint.
+    const tips = [...host.querySelectorAll('button[aria-label^="About"]')].map(
+      (button) => document.getElementById(button.getAttribute('aria-describedby')!)?.textContent
+    )
     expect(tips).toHaveLength(2)
     expect(tips[0]).toContain('archived WeCom conversations')
     expect(tips[1]).toContain('trusted IPs')

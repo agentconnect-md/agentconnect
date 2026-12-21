@@ -14,14 +14,11 @@ describe('CompactToggleField', () => {
     )
 
     expect(html).toContain('aria-label="About Show footer"')
-    expect(html).toContain('aria-describedby=')
-    expect(html).toContain('role="tooltip"')
-    expect(html).toContain('group-hover:visible')
-    expect(html).toContain('group-focus-within:visible')
-    expect(html).toContain('left-1/2')
-    expect(html).toContain('-translate-x-1/2')
-    expect(html).toContain('w-[200px]')
-    expect(html).toContain('Replies include agent and session links.</span>')
+    // The button is always described by a visually hidden copy of the hint; the card itself mounts only while it is up.
+    const described = /aria-describedby="([^"]+)"/.exec(html)?.[1]
+    expect(html).toContain(`id="${described}" class="sr-only">`)
+    expect(html).toContain('class="sr-only">Replies include agent and session links.</span>')
+    expect(html).not.toContain('role="tooltip"')
     expect(html).toContain('aria-label="Show footer: On"')
   })
 })

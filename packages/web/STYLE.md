@@ -132,8 +132,14 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     re-renders it on the tokens above after a 120ms dwell (the browser's own
     tooltip waits ~1s and ignores the theme). So keep writing plain
     `title="…"` — don't hand-roll a hover popover, and don't add a
-    `duration-*`/delay of your own. A tooltip that needs rich content (not a
-    string) is the exception: `OutputModeHelp.tsx` is the pattern to copy.
+    `duration-*`/delay of your own. A hint that needs rich content, or that a
+    tap must be able to open, is the exception: it is a `useHoverCard` with
+    `focus` (rule 28), as `OutputModeHelp.tsx` is. Do not write a `group-hover`
+    card positioned with `absolute`: a dialog's scroll body clips it.
+
+    Two hints place themselves on purpose, because they follow something other
+    than their trigger: the conversation map's tip in `TranscriptNav` and the
+    node and link cards on the `ReachabilityCanvas`.
 
     The layer only restyles hints that were already doing tooltip work — it is
     not a reason to add `title` to something that had none. Where a `title`
@@ -344,6 +350,10 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       and call `hide()` when the trigger opens something of its own.
     - Pass `focus` for a hint that keyboard users need too; the card never
       takes focus. A label/value grid is `HoverCardRows`.
+    - An info button's hint passes `focus`, and `side: 'top'` to stay off the
+      field it explains. The card exists only while it is up, so point the
+      button's `aria-describedby` at an `sr-only` copy of the hint that is
+      always there; `CompactFieldLabel` is the pattern to copy.
     - A plain `title` stays a `title`: the console's `TooltipLayer` draws
       every one of them.
 

@@ -9,10 +9,10 @@ describe('OutputModeHelp', () => {
     const html = renderToStaticMarkup(<OutputModeHelp activeMode="medium" />)
 
     expect(html).toContain('aria-label="Compare output modes"')
-    expect(html).toContain('aria-describedby=')
-    expect(html).toContain('role="tooltip"')
-    expect(html).toContain('group-hover:visible')
-    expect(html).toContain('group-focus-within:visible')
+    // The button is always described by a visually hidden copy of the hint; the card itself mounts only while it is up.
+    const described = /aria-describedby="([^"]+)"/.exec(html)?.[1]
+    expect(html).toContain(`id="${described}" class="sr-only">`)
+    expect(html).not.toContain('role="tooltip"')
     for (const mode of OUTPUT_MODE_OPTIONS) {
       expect(html).toContain(mode.label)
       expect(html).toContain(mode.description)
@@ -38,19 +38,14 @@ describe('OutputModeHelp', () => {
     expect(html).toContain('aria-label="About Show footer"')
     expect(html).toContain('aria-label="About Show status bar"')
     expect(html).toContain('aria-describedby=')
-    expect(html).toContain('group-hover:visible')
-    expect(html).toContain('group-focus-within:visible')
     expect(html).toContain('On</button>')
     expect(html).toContain('Off</button>')
     expect(html).toMatch(/<button[^>]*aria-checked="true"[^>]*>On<\/button>/)
     expect(html).toContain('desktop:grid-cols-[minmax(0,1fr)_auto_auto]')
     expect(html).toContain('fld min-w-0 desktop:items-end')
     expect(html).toContain('pillbar self-start desktop:self-end')
-    expect(html).toContain('data-align="right"')
-    expect(html).toContain('data-[align=right]:right-0')
-    // The mode comparison is laid out against its label row and capped at that row's width.
-    expect(html).toContain('<div class="relative flex items-center gap-[6px]"><span class="fldlbl">')
-    expect(html).toContain('left-0 z-30 mb-2 w-[320px] max-w-full')
-    expect(html).not.toContain('group relative inline-flex')
+    // Radix places every hint now, so no field positions a card against its own row.
+    expect(html).not.toContain('group-hover:visible')
+    expect(html).not.toContain('data-align=')
   })
 })
