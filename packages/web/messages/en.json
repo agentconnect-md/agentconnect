@@ -5624,9 +5624,6 @@
         "people": "People"
       },
       "noRecord": "About, Channels and People are written once an agent is switched into assistant mode.",
-      "notResearched": "Not researched yet",
-      "researched": "Researched {day}",
-      "researchedBy": "Researched {day} by {name}",
       "running": "Research running since {since}",
       "unreadable": "Invalid format. Open to fix.",
       "emptyAbout": "Nothing recorded yet",

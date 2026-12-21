@@ -226,7 +226,7 @@ describe('organization knowledge surface', () => {
     }
   )
 
-  it('shows the Handbook with Documents at its end, its status line and a visibility cell on every row', async () => {
+  it('shows the Handbook with Documents at its end, no research date and a visibility cell on every row', async () => {
     const entry = (
       kind: 'organization' | 'channels' | 'people',
       title: string,
@@ -266,7 +266,8 @@ describe('organization knowledge surface', () => {
 
     const content = host.textContent ?? ''
     expect(content).toContain('Handbook')
-    expect(content).toContain('by Atlas')
+    // Each row carries its own date; a past research round names none for the whole Handbook.
+    expect(content).not.toContain('Researched')
     expect(content.indexOf('Handbook')).toBeLessThan(content.indexOf('Documents'))
     expect(content.indexOf('Documents')).toBeLessThan(content.indexOf('External memory'))
     expect(content).toContain('2 places · 1 read')
@@ -334,6 +335,24 @@ describe('organization knowledge surface', () => {
     expect(host.textContent).not.toContain('Release train')
     expect(host.querySelector('[role="switch"]')).toBeNull()
     expect(fetchMock.mock.calls.every(([input]) => !String(input).includes('/handbook/changes'))).toBe(true)
+  })
+
+  it('says research is running only while it runs, and nothing about research otherwise', async () => {
+    vi.stubGlobal('fetch', withTopics([topicRow], true))
+    await renderView()
+    await settleUntil(() => topicsRow() !== null && host.textContent!.includes('switched into assistant mode'))
+    expect(host.textContent).not.toContain('Not researched')
+    expect(host.textContent).not.toContain('Research running')
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    const running = { ...NO_RECORD, research: { ...NO_RECORD.research, runningSince: '2026-12-20T14:05:00.000Z' } }
+    vi.stubGlobal(
+      'fetch',
+      withRecord(() => json([]), running)
+    )
+    await renderView()
+    await settleUntil(() => host.textContent?.includes('Research running since') === true)
   })
 
   it('keeps the row before there is a topic, so the learning switch can be reached', async () => {

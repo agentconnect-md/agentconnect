@@ -1314,7 +1314,11 @@ its gate and is one of the cases §12 tests.
 keeps its name and its address, and the Handbook is its heading. An old link to the Suggestions tab
 opens it. The Handbook is four rows and a group:
 
-- **Core.** The three existing rows, unchanged, with their existing file views.
+- **Core.** The three existing rows, unchanged, with their existing file views. The heading says
+  nothing about research except "Research running since 14:05" while a round runs. A past round's
+  "Researched 17 Oct by Atlas" read as the date of the whole Handbook, topics included, and an
+  organization that never switched on assistant mode saw "Not researched yet" above its topics.
+  Each row carries the date of its own last change instead.
 - **Topics.** One row, level with those three, and the way to the topics and to the learning
   switch. It is there before the first topic. It says how many topics and facts there are, or that
   there are none yet, and "Learning is off" where it is. It carries the marker "Needs a decision"
