@@ -1,6 +1,7 @@
 // The six agent tools (google-meeting-service.md §8.2, §9.2) over the service's records; each answers its output or throws a ToolError.
 import {
   MEETING_LIVE_STATES,
+  TRANSCRIPT_GAP_REASONS,
   type GetMeetingOutput,
   type GetRecordingOutput,
   type MeetingServiceState,
@@ -119,7 +120,13 @@ export class MeetingTools {
     const version = meeting.transcriptState === 'final' ? 'final' : 'live'
     const limit = input.limit ?? DEFAULT_TRANSCRIPT_LIMIT
     const rows = await this.deps.prisma.transcriptSegment.findMany({
-      where: { meetingId: meeting.id, version, ...(input.after !== undefined ? { seq: { gt: input.after } } : {}) },
+      where: {
+        meetingId: meeting.id,
+        version,
+        // A missed row is an utterance still on its way, or one retried after the call (§7.2).
+        kind: { not: 'missed' },
+        ...(input.after !== undefined ? { seq: { gt: input.after } } : {})
+      },
       orderBy: { seq: 'asc' },
       take: limit + 1
     })
@@ -137,7 +144,7 @@ export class MeetingTools {
               seq: row.seq,
               startMs: row.startMs,
               endMs: row.endMs,
-              gap: row.gapReason === 'pod_lost' ? 'pod_lost' : 'browser_restarted'
+              gap: gapReason(row.gapReason)
             }
           : {
               seq: row.seq,
@@ -276,3 +283,9 @@ function chatError(refusal: 'not_in_call' | 'too_long' | 'rate_limited', maxChar
       return new ToolError('rate_limited', 'Too many messages; wait before sending another.')
   }
 }
+
+/** A stored gap's reason as the tool names it; an unknown one reads as a restart. */
+const gapReason = (reason: string | null): (typeof TRANSCRIPT_GAP_REASONS)[number] =>
+  (TRANSCRIPT_GAP_REASONS as readonly (string | null)[]).includes(reason)
+    ? (reason as (typeof TRANSCRIPT_GAP_REASONS)[number])
+    : 'browser_restarted'

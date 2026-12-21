@@ -106,6 +106,8 @@ enum TranscriptVersion {
 enum SegmentKind {
   speech
   gap
+  // An utterance not transcribed yet, or that the live pass gave up on: retried after the call (§7.2).
+  missed
 
   @@map("segment_kind")
 }

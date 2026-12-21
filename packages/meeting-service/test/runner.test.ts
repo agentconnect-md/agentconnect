@@ -7,7 +7,7 @@ import { apiConfig } from './config.js'
 import { memoryObjectStore } from '../src/files/object-store.js'
 import type { RunnerIdentity } from '../src/k8s/token-review.js'
 import { ticketHash } from '../src/idp/tickets.js'
-import type { AudioChunk } from '../src/runner/hub.js'
+import type { AudioChunk, MissedAudio } from '../src/runner/hub.js'
 import { prisma } from './setup.db.js'
 
 const POD = { podName: 'meeting-pod-1', podUid: 'uid-1' }
@@ -19,6 +19,7 @@ let base: string
 let podId: string
 let store: ReturnType<typeof memoryObjectStore>
 let chunks: AudioChunk[]
+let missed: MissedAudio[]
 const tokens: Record<string, RunnerIdentity> = {
   'pod-1-slot-0': { ...POD, slot: 0 },
   'pod-1-slot-1': { ...POD, slot: 1 },
@@ -123,6 +124,7 @@ beforeEach(async () => {
   await prisma.idpTlsKey.create({ data: { spki: 'c3BraQ==' } })
   store = memoryObjectStore()
   chunks = []
+  missed = []
   app = await buildApp({
     config,
     prisma,
@@ -131,7 +133,7 @@ beforeEach(async () => {
       return tokens[token] ?? null
     },
     objectStore: store,
-    audio: { accept: async (chunk) => void chunks.push(chunk) }
+    audio: { accept: async (chunk) => void chunks.push(chunk), missed: async (audio) => void missed.push(audio) }
   })
   await app.http.listen({ host: '127.0.0.1', port: 0 })
   base = `http://127.0.0.1:${(app.http.server.address() as AddressInfo).port}`
@@ -309,10 +311,49 @@ describe('a meeting through its runner', () => {
       })
     )
     runner.ws.send(audio)
+    // One speaker's utterance carries the name, and audio dropped during an outage only its place.
+    const named = runner.send({
+      type: 'slot/audio',
+      attemptId,
+      seq: 1,
+      startMs: 12_000,
+      durationMs: 3_000,
+      bytes: audio.length,
+      source: 'speaker',
+      speaker: { name: 'Ada', by: 'meet' }
+    })
+    runner.ws.send(audio)
+    await runner.acked(named)
+    const dropped = runner.send({
+      type: 'slot/missed',
+      attemptId,
+      seq: 2,
+      startMs: 20_000,
+      durationMs: 4_000,
+      source: 'speaker',
+      speaker: { name: 'Grace', by: 'captions' }
+    })
+    await runner.acked(dropped)
     const ended = runner.send({ type: 'slot/state', attemptId, state: 'ended', reason: 'alone', at: Date.now() })
     await runner.acked(ended)
-    expect(chunks).toHaveLength(1)
-    expect(chunks[0]).toMatchObject({ seq: 0, meetingId: meeting.id, data: audio })
+    expect(chunks).toHaveLength(2)
+    // A header without a source, from an older runner, reads as the mixed audio.
+    expect(chunks[0]).toMatchObject({ seq: 0, meetingId: meeting.id, data: audio, source: 'mixed' })
+    expect(chunks[0]!.speaker).toBeUndefined()
+    expect(chunks[1]).toMatchObject({
+      seq: 1,
+      startMs: 12_000,
+      source: 'speaker',
+      speaker: { name: 'Ada', by: 'meet' }
+    })
+    expect(missed).toEqual([
+      expect.objectContaining({
+        seq: 2,
+        startMs: 20_000,
+        durationMs: 4_000,
+        speaker: { name: 'Grace', by: 'captions' }
+      })
+    ])
     const row = await app.meetings.get(meeting.id)
     expect(row).toMatchObject({ state: 'ended', reason: 'alone' })
     expect(row!.admittedAt).not.toBeNull()

@@ -45,8 +45,8 @@ export interface TranscriptionCall {
   model: string
   format: string
   bytes: Buffer
-  names: string[]
-  references: number
+  prompt: string | null
+  keywords: string[]
 }
 
 /** OpenAI's `/v1/audio/transcriptions`, answering as `answer` says. */
@@ -64,8 +64,8 @@ export function fakeOpenAi(answer: (call: TranscriptionCall, index: number) => A
       model: String(form.get('model')),
       format: String(form.get('response_format')),
       bytes: Buffer.from(await file.arrayBuffer()),
-      names: form.getAll('known_speaker_names[]').map(String),
-      references: form.getAll('known_speaker_references[]').length
+      prompt: form.has('prompt') ? String(form.get('prompt')) : null,
+      keywords: form.getAll('keywords[]').map(String)
     }
   }, answer)
 }
