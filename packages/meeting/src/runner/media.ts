@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PulseServer, opusenc, systemTools, type AudioChunk, type AudioTools } from '../audio.js'
 import { SlotRecording, startStreamEncoder, type EncoderProcess } from './recording.js'
+import type { UtteranceLimits } from './utterance.js'
 
 /** What the slot records with; tests pass fakes. */
 export interface RecordingHooks {
   chunkMs: number
+  utterances?: UtteranceLimits
   onChunk: (chunk: AudioChunk) => void
   onFile: (data: Buffer) => void
   onLevel: (at: number, db: number) => void

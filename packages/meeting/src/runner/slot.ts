@@ -2,11 +2,13 @@
 import { systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
 import type { AttemptReason, AttemptState, AttemptStep, SlotStart } from '@agentconnect.md/protocol'
 import type { AudioChunk } from '../audio.js'
+import type { CaptionBatch } from '../captions.js'
 import { MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../join.js'
 import { LeaveRules } from '../leave.js'
 import { REMOVED } from '../meet-ui.js'
 import type { JoinFailureReason, JoinStatus } from '../status.js'
 import type { NumberedFrame, SlotCommand } from './link.js'
+import { CAPTION_WAIT_MS, CaptionNames } from './names.js'
 import type { OpenMedia, Recording, SlotMedia } from './media.js'
 import type { FileUpload } from './upload.js'
 
@@ -18,6 +20,9 @@ export const OBSERVE_MS = 10_000
 export const RULES_MS = 5000
 /** How long an ordinary end waits for its file to be stored before it reports; the upload goes on afterwards. */
 export const FINISH_WAIT_MS = 10 * 60_000
+
+/** How often utterances waiting for their caption names are looked at. */
+export const NAME_CHECK_MS = 500
 
 /** How long a second sign-in waits for the service's ticket before going on without one. */
 export const REAUTH_TICKET_WAIT_MS = 15_000
@@ -86,6 +91,10 @@ interface Attempt {
   rulesTimer?: TimerHandle
   // A reauth waiting for the service's answer.
   ticket?: (ticket: string | undefined) => void
+  // With utterances: the caption speakers, and the utterances waiting for them in order (§7.2).
+  names?: CaptionNames
+  waiting: { chunk: AudioChunk; cutAt: number }[]
+  nameTimer?: TimerHandle
 }
 
 export class SlotRunner {
@@ -173,7 +182,15 @@ export class SlotRunner {
   }
 
   private run(start: SlotStart): void {
-    const attempt: Attempt = { id: start.attemptId, start, state: 'assigned', receivedAt: this.clock.now() }
+    const attempt: Attempt = {
+      id: start.attemptId,
+      start,
+      state: 'assigned',
+      receivedAt: this.clock.now(),
+      waiting: [],
+      // Utterances are named from the captions; a service that still asks for fixed chunks gets them unnamed.
+      ...(start.limits.utteranceSilenceMs ? { names: new CaptionNames() } : {})
+    }
     this.current = attempt
     this.running = this.attemptRun(attempt)
       .catch((error: unknown) => this.log('attempt-error', { attempt: attempt.id, error: message(error) }))
@@ -281,6 +298,15 @@ export class SlotRunner {
         },
         onStep: (step) => this.stepped(attempt, step),
         onStatus: (next) => this.moved(attempt, next),
+        ...(attempt.names
+          ? {
+              onCaptions: (batch: CaptionBatch) => {
+                attempt.names?.add(batch)
+                this.release(attempt, false)
+              },
+              captionSilenceLeave: false
+            }
+          : {}),
         log: (event, fields) => this.log(`join-${event}`, { attempt: attempt.id, ...fields })
       })
       attempt.join = join
@@ -353,6 +379,15 @@ export class SlotRunner {
     attempt.upload = this.options.upload(attempt.id)
     const recording = attempt.media!.recording({
       chunkMs: limits.chunkMs,
+      ...(limits.utteranceSilenceMs && limits.utteranceMaxMs
+        ? {
+            utterances: {
+              silenceMs: limits.utteranceSilenceMs,
+              maxMs: limits.utteranceMaxMs,
+              thresholdDb: limits.silenceThresholdDb
+            }
+          }
+        : {}),
       onChunk: (chunk) => this.chunk(attempt, chunk),
       onFile: (data) => attempt.upload?.write(data),
       onLevel: (at, db) => attempt.rules?.level(at, db),
@@ -393,6 +428,29 @@ export class SlotRunner {
 
   private chunk(attempt: Attempt, chunk: AudioChunk): void {
     if (chunk.data.length === 0) return
+    if (!attempt.names) return this.sendAudio(attempt, chunk, undefined)
+    attempt.waiting.push({ chunk, cutAt: this.clock.now() })
+    this.release(attempt, false)
+  }
+
+  // Sends the waiting utterances, in order, once their captions have settled or the wait is over; `all` sends the rest at once.
+  private release(attempt: Attempt, all: boolean): void {
+    const names = attempt.names
+    if (!names) return
+    for (let head = attempt.waiting[0]; head; head = attempt.waiting[0]) {
+      const end = head.chunk.startedAt + head.chunk.durationMs
+      if (!all && !names.settledThrough(end) && this.clock.now() - head.cutAt < CAPTION_WAIT_MS) break
+      attempt.waiting.shift()
+      this.sendAudio(attempt, head.chunk, names.name(head.chunk.startedAt, end))
+    }
+    if (attempt.nameTimer !== undefined || !attempt.waiting.length || all) return
+    attempt.nameTimer = this.clock.setTimeout(() => {
+      attempt.nameTimer = undefined
+      this.release(attempt, false)
+    }, NAME_CHECK_MS)
+  }
+
+  private sendAudio(attempt: Attempt, chunk: AudioChunk, speaker: string | undefined): void {
     const startMs = Math.max(0, Math.round(chunk.startedAt - (attempt.recordingStartedAt ?? chunk.startedAt)))
     this.options.send(
       {
@@ -402,7 +460,9 @@ export class SlotRunner {
         seq: chunk.seq,
         startMs,
         durationMs: chunk.durationMs,
-        bytes: chunk.data.length
+        bytes: chunk.data.length,
+        source: 'mixed',
+        ...(speaker ? { speaker: { name: speaker, by: 'captions' as const } } : {})
       },
       chunk.data
     )
@@ -443,6 +503,9 @@ export class SlotRunner {
     await attempt.recording
       ?.stop()
       .catch((error: unknown) => this.log('recording-stop-failed', { error: message(error) }))
+    if (attempt.nameTimer !== undefined) this.clock.clearTimeout(attempt.nameTimer)
+    attempt.nameTimer = undefined
+    this.release(attempt, true)
     const outcome = this.outcome(attempt, status)
     const upload = attempt.upload
     if (outcome.crash) {

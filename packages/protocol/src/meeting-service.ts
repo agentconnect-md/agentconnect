@@ -338,7 +338,11 @@ export const RunnerLimits = z.object({
   silenceLeaveMs: z.number().int().positive(),
   silenceThresholdDb: z.number(),
   maxDurationMs: z.number().int().positive(),
+  // The fixed chunk length runners of older images cut to; a runner given the two below cuts at pauses instead.
   chunkMs: z.number().int().positive(),
+  // Silence that ends an utterance, and its longest length (§7.2).
+  utteranceSilenceMs: z.number().int().positive().optional(),
+  utteranceMaxMs: z.number().int().positive().optional(),
   display: z.object({ width: z.number().int().positive(), height: z.number().int().positive() })
 })
 export type RunnerLimits = z.infer<typeof RunnerLimits>

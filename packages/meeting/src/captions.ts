@@ -3,9 +3,10 @@ import type { Clock } from './input.js'
 import { CHAT, CHAT_FIELD, find, type Matcher } from './meet-ui.js'
 import type { MeetPage, PageSnapshot } from './page.js'
 
-/** One settled caption block: who spoke from `at`, and what Meet heard. */
+/** One settled caption block: who spoke from `at` to about `until`, and what Meet heard. */
 export interface Caption {
   at: string
+  until?: string
   speaker: string
   text: string
 }
@@ -59,7 +60,7 @@ export const CAPTIONS_SCRIPT = String.raw`(() => {
     const fresh = b.emitted && b.text.startsWith(b.emitted) ? b.text.slice(b.emitted.length).trim() : b.text;
     b.emitted = b.text;
     if (fresh) {
-      queue.push({ at: b.since, speaker: b.speaker.slice(0, SPEAKER_MAX), text: fresh.slice(0, TEXT_MAX) });
+      queue.push({ at: b.since, until: b.changedAt, speaker: b.speaker.slice(0, SPEAKER_MAX), text: fresh.slice(0, TEXT_MAX) });
       if (queue.length > QUEUE_MAX) queue.shift();
     }
     b.since = undefined;
@@ -130,7 +131,7 @@ export const captionsTake = (flush: boolean): string =>
 
 interface Taken {
   region: boolean
-  captions: { at: number; speaker: string; text: string }[]
+  captions: { at: number; until?: number; speaker: string; text: string }[]
   settledBefore: number
   pending: boolean
 }
@@ -147,6 +148,7 @@ export function readTaken(value: unknown): { region: boolean; batch: CaptionBatc
       ? [
           {
             at: iso(caption.at),
+            ...(Number.isFinite(caption.until) && caption.until! >= caption.at ? { until: iso(caption.until!) } : {}),
             speaker: caption.speaker.slice(0, CAPTION_SPEAKER_MAX),
             text: caption.text.slice(0, CAPTION_TEXT_MAX)
           }

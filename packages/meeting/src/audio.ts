@@ -147,6 +147,12 @@ export class ChunkStore {
   }
 }
 
+/** Cuts PCM where it pauses; `startSample` counts from the capture's start. */
+export interface PcmCutter {
+  push(pcm: Buffer): { startSample: number; pcm: Buffer }[]
+  flush(): { startSample: number; pcm: Buffer }[]
+}
+
 /** Records a sink's monitor and cuts it into chunks; a capture that dies is restarted a few times, each break a gap. */
 export class Recorder {
   private pcm: Buffer[] = []
@@ -168,13 +174,17 @@ export class Recorder {
       now: () => number
       log: (line: string) => void
       chunkMs?: number
+      // Given, cuts at pauses instead of every `chunkMs`; a new one per capture.
+      cutter?: () => PcmCutter
     }
   ) {}
+  private cutter: PcmCutter | undefined
 
   start(): void {
     if (this.stopping) return
     const proc = this.options.start()
     this.proc = proc
+    this.cutter = this.options.cutter?.()
     proc.stdout.on('data', (data: Buffer) => this.take(data))
     void proc.exited.then((code) => this.exited(proc, code))
   }
@@ -193,6 +203,10 @@ export class Recorder {
 
   private take(data: Buffer): void {
     this.anchor ??= this.options.now() - data.length / BYTES_PER_MS
+    if (this.cutter) {
+      for (const piece of this.cutter.push(data)) this.cutAt(piece)
+      return
+    }
     this.pcm.push(data)
     this.held += data.length
     const chunkBytes = (this.options.chunkMs ?? CHUNK_MS) * BYTES_PER_MS
@@ -207,8 +221,17 @@ export class Recorder {
     this.held = rest.length
     const startedAt = Math.round(this.anchor!)
     this.anchor! += bytes / BYTES_PER_MS
+    this.encode(startedAt, piece)
+  }
+
+  // A cut at a pause, placed by its first sample from the capture's start.
+  private cutAt(piece: { startSample: number; pcm: Buffer }): void {
+    this.encode(Math.round(this.anchor! + (piece.startSample * 1000) / SAMPLE_RATE), piece.pcm)
+  }
+
+  private encode(startedAt: number, piece: Buffer): void {
     const seq = this.options.store.reserve()
-    const durationMs = Math.round(bytes / BYTES_PER_MS)
+    const durationMs = Math.round(piece.length / BYTES_PER_MS)
     this.encodes = this.encodes.then(() =>
       this.options.encode(piece).then(
         (data) => {
@@ -224,6 +247,7 @@ export class Recorder {
 
   private exited(proc: RunningProcess, code: number | null): void {
     if (proc !== this.proc) return
+    if (this.cutter) for (const piece of this.cutter.flush()) this.cutAt(piece)
     const tail = this.held - (this.held % 2)
     if (tail >= MIN_TAIL_MS * BYTES_PER_MS) this.cut(tail)
     this.pcm = []
