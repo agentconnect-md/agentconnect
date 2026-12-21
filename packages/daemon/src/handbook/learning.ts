@@ -8,7 +8,7 @@ export const HANDBOOK_LEARNING_BUDGET_MS = 1_500
 export const HANDBOOK_LEARNING_RECHECK_MS = 10 * 60_000
 
 export interface HandbookLearningDeps {
-  /** The switch for one agent's organization, inside `budgetMs`; undefined from a Control Plane that does not say. */
+  /** The switch for one agent's organization, inside `budgetMs`; undefined from a Control Plane that does not say, and a rejection when there is no answer. */
   ask(agentId: string, budgetMs: number): Promise<boolean | undefined>
   now(): number
 }
@@ -36,7 +36,7 @@ export class HandbookLearning {
     return last?.on === false && this.deps.now() - last.at <= HANDBOOK_LEARNING_RECHECK_MS
   }
 
-  /** Ask again when the last question is no longer fresh; never rejects, and a failed one keeps the last answer. */
+  /** Ask again when the last question is no longer fresh; never rejects. A failed one keeps the last answer, and one that does not say drops an earlier on. */
   refresh(agentId: string): Promise<void> {
     const pending = this.inflight.get(agentId)
     if (pending) return pending
@@ -47,6 +47,7 @@ export class HandbookLearning {
       .ask(agentId, HANDBOOK_LEARNING_BUDGET_MS)
       .then((on) => {
         if (on !== undefined) this.note(agentId, on)
+        else if (this.on(agentId)) this.known.delete(agentId)
       })
       .catch(() => {})
       .finally(() => this.inflight.delete(agentId))

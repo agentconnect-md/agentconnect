@@ -1811,8 +1811,10 @@ A daemon learns the organization's switch from the Control Plane: every reply to
 `handbook/observe` and `handbook/pool` states it. A turn's start asks again when the last answer is
 15 seconds old and waits at most 1.5 seconds for it, so a changed switch reaches a running session
 on its next turn. A daemon that cannot get an answer goes by the last one, and one that never got
-any treats learning as off. A Control Plane that does not state it is older than this rule, and
-its organizations' agents are offered no write tool.
+any treats learning as off. A Control Plane that does not state it in a map reply is older than
+this rule. Such a reply drops an earlier on, so its organizations' agents are offered no write
+tool, apart from a turn that starts within 15 seconds of a Dream's pool reply saying learning is
+on.
 
 | Switch                   | Where                                            | Default                                   | What it gates                                             |
 | ------------------------ | ------------------------------------------------ | ----------------------------------------- | --------------------------------------------------------- |

@@ -37,7 +37,7 @@ describe('the learning switch', () => {
     expect(learning.on('a')).toBe(true)
   })
 
-  it('keeps the last answer when a question fails or a Control Plane does not say', async () => {
+  it('keeps the last answer when a question fails, and is off when a Control Plane does not say', async () => {
     const { learning, ask, advance } = setup()
     await learning.refresh('a')
     advance(HANDBOOK_LEARNING_FRESH_MS)
@@ -49,6 +49,19 @@ describe('the learning switch', () => {
     await silent.learning.refresh('a')
     expect(silent.learning.on('a')).toBe(false)
     expect(silent.learning.stopped('a')).toBe(false)
+  })
+
+  it('drops an on that another reply left once a Control Plane does not say, and keeps an off', async () => {
+    const { learning, ask, advance } = setup()
+    ask.mockResolvedValue(undefined)
+    learning.note('a', true)
+    expect(learning.on('a')).toBe(true)
+    await learning.refresh('a')
+    expect(learning.on('a')).toBe(false)
+    learning.note('a', false)
+    advance(HANDBOOK_LEARNING_FRESH_MS)
+    await learning.refresh('a')
+    expect(learning.stopped('a')).toBe(true)
   })
 
   it('stops statements after an off answer until the recheck window passes or a reply says on', () => {

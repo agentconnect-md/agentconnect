@@ -14007,8 +14007,10 @@ export class Daemon {
 
   /** Each organization's learning switch, as the last reply told it; a withheld map is the cheapest reply that does. */
   private readonly handbookLearning = new HandbookLearning({
-    ask: async (agentId, budgetMs) =>
-      (await this.cpClient?.handbookMap({ agentId, audience: 'unknown' }, budgetMs))?.learning,
+    ask: async (agentId, budgetMs) => {
+      if (!this.cpClient) throw new Error('no Control Plane connection')
+      return (await this.cpClient.handbookMap({ agentId, audience: 'unknown' }, budgetMs)).learning
+    },
     now: () => this.clock.now()
   })
 
