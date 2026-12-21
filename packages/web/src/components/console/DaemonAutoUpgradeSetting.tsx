@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { DaemonRow } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
@@ -8,6 +8,7 @@ import { useAgo } from '@/lib/computers'
 import { autoUpgradeNotes, type AutoUpgradeNote } from '@/lib/daemon-auto-upgrade'
 import { vTag } from '@/components/console/DaemonLifecycleBadge'
 import { Icon, Toggle } from '@/components/ui'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 
 const NOTE_ICON: Record<AutoUpgradeNote['kind'], string> = {
   upgrading: 'circle-fading-arrow-up',
@@ -38,28 +39,6 @@ export function DaemonAutoUpgradeSetting({ daemon }: { daemon: DaemonRow }) {
   const ago = useAgo()
   const [optimistic, setOptimistic] = useState<boolean | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  // Viewport position of the open details panel; null while closed.
-  const [panel, setPanel] = useState<{ top: number; left: number; width: number } | null>(null)
-
-  useEffect(() => {
-    if (!panel) return
-    const close = () => setPanel(null)
-    window.addEventListener('scroll', close, true)
-    window.addEventListener('resize', close)
-    return () => {
-      window.removeEventListener('scroll', close, true)
-      window.removeEventListener('resize', close)
-    }
-  }, [panel])
-
-  // Clamped to the viewport with a 16px gutter, wherever the wrapping header put the label.
-  const toggleDetails = (e: MouseEvent<HTMLButtonElement>) => {
-    if (panel) return setPanel(null)
-    const r = e.currentTarget.getBoundingClientRect()
-    const width = Math.min(280, window.innerWidth - 32)
-    const left = Math.max(16, Math.min(r.left, window.innerWidth - 16 - width))
-    setPanel({ top: r.bottom + 6, left, width })
-  }
 
   const busy = optimistic !== null
   const checked = optimistic ?? daemon.autoUpgrade
@@ -115,27 +94,32 @@ export function DaemonAutoUpgradeSetting({ daemon }: { daemon: DaemonRow }) {
         />
       </span>
       {/* A tap target, not only a hover title: touch screens must reach the reason and the last outcome too. */}
-      <button
-        type="button"
-        aria-expanded={panel !== null}
-        onClick={toggleDetails}
-        title={[help, ...notes.map(noteText)].join('\n')}
-        className="inline-flex cursor-pointer items-center gap-[6px] border-0 bg-transparent p-0 font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)"
-      >
-        {t('label')}
-        {notes.map((note) => (
-          <Icon key={note.kind} name={NOTE_ICON[note.kind]} size={13} color={NOTE_COLOR[note.kind]} />
-        ))}
-      </button>
-      {err && <span className="font-sans text-[12px] font-normal leading-normal text-(--status-error)">{err}</span>}
-      {panel && (
-        <>
-          <div onClick={() => setPanel(null)} className="fixed inset-0 z-45" />
-          <div
-            role="note"
-            style={panel}
-            className="fixed z-50 flex flex-col gap-[6px] whitespace-normal rounded-[8px] border border-(--border-default) bg-(--surface-card) p-3 shadow-(--shadow-lg)"
+      <AnchoredFlyout
+        role="group"
+        ariaLabel={t('label')}
+        width={280}
+        align="start"
+        gap={6}
+        viewportMargin={16}
+        className="p-3!"
+        triggerClassName="inline-flex"
+        trigger={({ open, toggle }) => (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={toggle}
+            title={[help, ...notes.map(noteText)].join('\n')}
+            className="inline-flex cursor-pointer items-center gap-[6px] border-0 bg-transparent p-0 font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)"
           >
+            {t('label')}
+            {notes.map((note) => (
+              <Icon key={note.kind} name={NOTE_ICON[note.kind]} size={13} color={NOTE_COLOR[note.kind]} />
+            ))}
+          </button>
+        )}
+      >
+        {() => (
+          <div role="note" className="flex flex-col gap-[6px] whitespace-normal">
             <span className="font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">{help}</span>
             {notes.map((note) => (
               <span
@@ -147,8 +131,9 @@ export function DaemonAutoUpgradeSetting({ daemon }: { daemon: DaemonRow }) {
               </span>
             ))}
           </div>
-        </>
-      )}
+        )}
+      </AnchoredFlyout>
+      {err && <span className="font-sans text-[12px] font-normal leading-normal text-(--status-error)">{err}</span>}
     </span>
   )
 }

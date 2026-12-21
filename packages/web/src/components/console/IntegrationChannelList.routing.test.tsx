@@ -204,7 +204,8 @@ async function click(node: Element | undefined | null) {
   })
   await flush()
 }
-const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')
+// The rules modal, not the dispatch flyout, which is a dialog too.
+const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
 
 describe('IntegrationChannelList shared-bot routing', () => {
   it('returns a newly created Decision to its child branch without replacing the root', async () => {

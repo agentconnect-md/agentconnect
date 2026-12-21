@@ -101,7 +101,7 @@ describe('WorkspaceScopePicker', () => {
 
     await act(async () => trigger.click())
 
-    const menu = container.querySelector<HTMLElement>('[role="menu"]')!
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
     expect(menu.textContent).toContain('release/2026-08')
     expect(menu.textContent).not.toContain('Primary checkout')
     // The heading is the label verbatim; `.eyebrow` is what uppercases it on screen, so the DOM text is lower case.
@@ -116,10 +116,10 @@ describe('WorkspaceScopePicker', () => {
     expect(other.title).toBe('PR #568: bind the conversation audience · 3:10 PM')
     await act(async () => other.click())
     expect(onChange).toHaveBeenCalledWith('session-568')
-    expect(container.querySelector('[role="menu"]')).toBeNull()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
 
     await act(async () => trigger.click())
-    const loadOlder = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+    const loadOlder = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
       (button) => button.textContent === 'Load older'
     )!
     await act(async () => loadOlder.click())
@@ -151,10 +151,57 @@ describe('WorkspaceScopePicker', () => {
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label^="Workspace checkout:"]')!
     await act(async () => trigger.click())
 
-    const menu = container.querySelector<HTMLElement>('[role="menu"]')!
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
     expect(menu.textContent).toContain('session checkouts·2')
     expect(menu.textContent).toContain('Showing 2 recent session checkouts')
     expect(menu.textContent).not.toContain('worktree')
+  })
+
+  it('opens one menu from either half of the split button and closes it on Escape, back to the label', async () => {
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    await act(async () =>
+      root?.render(
+        <WorkspaceScopePicker
+          primaryBranch="main"
+          isolationLabel={UNCONFINED}
+          sessions={[session({}), session({ id: 'session-568', title: 'PR #568: bind the audience' })]}
+          selectedSessionId="session-568"
+          loading={false}
+          hasMore={false}
+          loadingMore={false}
+          onChange={vi.fn()}
+          onLoadMore={vi.fn()}
+          orgPath={(path) => `/agentconnect${path}`}
+        />
+      )
+    )
+    const label = container.querySelector<HTMLButtonElement>('[aria-label^="Workspace checkout:"]')!
+    const chevron = container.querySelector<HTMLButtonElement>('[aria-label="Open workspace checkout menu"]')!
+    const menus = () => document.querySelectorAll<HTMLElement>('[role="menu"]')
+    const key = (name: string) =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })
+        )
+      })
+
+    await act(async () => chevron.click())
+    expect(menus()).toHaveLength(1)
+    expect(label.getAttribute('aria-expanded')).toBe('true')
+    // Focus enters at the checked checkout, and the arrows rove from there.
+    expect(document.activeElement?.textContent).toContain('PR #568')
+    await key('Home')
+    expect(document.activeElement?.textContent).toContain('main')
+
+    await act(async () => label.click())
+    expect(menus()).toHaveLength(0)
+
+    await act(async () => label.click())
+    await key('Escape')
+    expect(menus()).toHaveLength(0)
+    expect(document.activeElement).toBe(label)
   })
 
   it('shows the branch without a menu when no worktrees are available', async () => {
@@ -207,6 +254,6 @@ describe('WorkspaceScopePicker', () => {
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Workspace checkout: main"]')!
     await act(async () => trigger.click())
 
-    expect(container.querySelector('[role="menu"]')?.textContent).toContain('Load older')
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('Load older')
   })
 })

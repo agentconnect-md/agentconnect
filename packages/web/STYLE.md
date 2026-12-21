@@ -298,9 +298,8 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     - The menu portals out of the page, so a test looks for its rows in
       `document`, not in the component's container.
 
-    Two menus are hand-written on purpose: `ThreadRootActions`, which opens on a
-    long press and has no trigger, and `WorkspaceScopePicker`, a split button
-    whose two triggers share one menu.
+    One menu is hand-written on purpose: `ThreadRootActions`, which opens on a
+    long press and has no trigger.
 
 27. **Anything else that pops out of a trigger is `AnchoredFlyout`.**
     `components/ui/AnchoredFlyout.tsx` runs on Radix Popover. Radix places it,
@@ -323,6 +322,9 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       at its first control, and a `group` keeps what its own list focused.
     - Size it with `width`, `matchTriggerWidth` and `maxHeight`. Radix measures
       the height, so there is no estimate to pass.
+    - A split button is one flyout: draw both halves inside `trigger` and give
+      each `toggle`, as `WorkspaceScopePicker` does. The flyout anchors to the
+      whole box and hands focus back to its first button.
 
 28. **Details on hover are `useHoverCard`.** `components/ui/HoverCard.tsx`
     keeps the dwell before opening and, for an `interactive` card, the grace

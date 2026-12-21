@@ -186,7 +186,7 @@ describe('WorkspaceFormFields', () => {
     expect(onChange).toHaveBeenCalledWith('write')
   })
 
-  it('keeps a portalled repository menu open while its list scrolls', async () => {
+  it('keeps the repository menu open while its list or the dialog body scrolls', async () => {
     const onClose = vi.fn()
     await render(
       <div className="modalbody">
@@ -208,12 +208,12 @@ describe('WorkspaceFormFields', () => {
       </div>
     )
 
-    const menu = document.body.querySelector('.fmenu')
+    const menu = document.body.querySelector('[data-anchored-flyout]')
     await act(async () => menu?.dispatchEvent(new Event('scroll')))
     expect(onClose).not.toHaveBeenCalled()
 
     await act(async () => container?.querySelector('.modalbody')?.dispatchEvent(new Event('scroll')))
-    expect(onClose).toHaveBeenCalledOnce()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('opens the repository menu inside its dialog, where the search box can hold focus', async () => {
@@ -240,7 +240,7 @@ describe('WorkspaceFormFields', () => {
     await act(async () => root?.render(field(true)))
 
     const dialog = document.querySelector('[role="dialog"]')!
-    const search = dialog.querySelector<HTMLInputElement>('.fmenu input')
+    const search = dialog.querySelector<HTMLInputElement>('[data-anchored-flyout] input')
     expect(search).not.toBeNull()
     expect(document.activeElement).toBe(search)
   })
@@ -266,13 +266,13 @@ describe('WorkspaceFormFields', () => {
     await render(field(false))
     await act(async () => root?.render(field(true)))
 
-    const search = document.querySelector<HTMLInputElement>('.fmenu input')!
+    const search = document.querySelector<HTMLInputElement>('[data-anchored-flyout] input')!
     await act(async () => {
       search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     })
 
     expect(closeMenu).toHaveBeenCalledTimes(1)
     expect(closeDialog).not.toHaveBeenCalled()
-    expect(document.activeElement?.getAttribute('role')).toBe('button')
+    expect(document.activeElement).toBe(document.querySelector('button[aria-haspopup="dialog"]'))
   })
 })
