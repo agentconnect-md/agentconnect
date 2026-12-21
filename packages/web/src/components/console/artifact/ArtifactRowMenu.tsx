@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
-import { EscapeLayer } from '@/components/ui/Scrim'
+import { BottomSheet } from '@/components/ui/BottomSheet'
 import { useIsMobile } from '@/lib/use-is-mobile'
 
 export interface RowMenuItem {
@@ -62,28 +62,15 @@ export function ArtifactRowMenu({
       <>
         {trigger(() => setSheet(true), sheet)}
         {sheet && (
-          <div className="msheet-scrim" onClick={() => setSheet(false)}>
-            <EscapeLayer onEscape={() => setSheet(false)} />
-            <div
-              className="msheet"
-              role="menu"
-              aria-label={label}
-              data-artifact-actions-sheet=""
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="msheet-handle" />
-              <div className="msheet-eyebrow truncate">{title}</div>
-              {items.map((item) => (
-                <SheetItem key={item.key} item={item} close={() => setSheet(false)} />
-              ))}
-              <button type="button" className="msheet-cancel" onClick={() => setSheet(false)}>
-                {t('actions.cancel')}
-              </button>
-              <div className="msheet-home">
-                <span className="home-pill" />
-              </div>
-            </div>
-          </div>
+          <BottomSheet onClose={() => setSheet(false)} ariaLabel={label} data-artifact-actions-sheet="">
+            <div className="msheet-eyebrow truncate">{title}</div>
+            {items.map((item) => (
+              <SheetItem key={item.key} item={item} close={() => setSheet(false)} />
+            ))}
+            <button type="button" className="msheet-cancel" onClick={() => setSheet(false)}>
+              {t('actions.cancel')}
+            </button>
+          </BottomSheet>
         )}
       </>
     )
@@ -163,14 +150,13 @@ function SheetItem({ item, close }: { item: RowMenuItem; close: () => void }) {
   )
   if (item.href && !item.disabled)
     return (
-      <Link role="menuitem" href={item.href} className="msheet-row" data-action={item.key} onClick={close}>
+      <Link href={item.href} className="msheet-row" data-action={item.key} onClick={close}>
         {body}
       </Link>
     )
   return (
     <button
       type="button"
-      role="menuitem"
       disabled={item.disabled}
       className={item.disabled ? 'msheet-row opacity-60' : 'msheet-row'}
       data-action={item.key}

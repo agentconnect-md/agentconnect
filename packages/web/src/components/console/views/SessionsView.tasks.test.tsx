@@ -29,6 +29,8 @@ vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({ activeOrg: { id: 'org-1' }, orgPath: (path: string) => `/acme${path}` })
 }))
 vi.mock('@/lib/profile', () => ({ useProfile: () => ({ me: null }) }))
+// The phone's filter sheet renders at phone width only.
+vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => true }))
 // Marks would fetch their images, which the test environment aborts on teardown.
 vi.mock('@/components/marks', async (original) => ({
   ...(await original<typeof import('@/components/marks')>()),
@@ -94,7 +96,7 @@ const typeOption = (label: string) =>
     (option) => option.textContent === label
   )
 const sheetPill = (label: string) =>
-  Array.from(document.querySelectorAll<HTMLButtonElement>('.msheet-scrim button')).find(
+  Array.from(document.querySelectorAll<HTMLButtonElement>('.msheet button')).find(
     (button) => button.textContent === label
   )
 
@@ -177,6 +179,18 @@ describe('SessionsView, the Type filter', () => {
     expect(clear).not.toBeNull()
     await act(async () => clear?.click())
     expect(mocks.replace).toHaveBeenLastCalledWith('/acme/sessions')
+  })
+  it('closes the phone’s filter sheet on Escape', async () => {
+    await render()
+    await act(async () => mocks.openSheet?.())
+    const sheet = () => document.querySelector('[role="dialog"][aria-label="Filter sessions"]')
+    expect(sheet()).not.toBeNull()
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
+    })
+    expect(sheet()).toBeNull()
   })
 })
 

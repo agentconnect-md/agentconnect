@@ -250,6 +250,7 @@ import {
   type Target
 } from '@/components/console/TargetChannelField'
 import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
+import { BottomSheet } from '@/components/ui/BottomSheet'
 
 type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'tools' | 'activity'
 const HOOK_REFRESH_MS = 30_000
@@ -3717,43 +3718,31 @@ function AgentDetail() {
 
       {/* Mobile agent-actions bottom sheet (Pause/Unpause / Delete); the desktop kebab menu is separate. */}
       {actionsOpen && (
-        <div
-          onClick={() => setActionsOpen(false)}
-          className="fixed inset-0 z-40 flex items-end bg-[rgba(17,22,29,.5)] backdrop-blur-[2px] desktop:hidden"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-xl bg-(--surface-card) px-3 pt-2 pb-[calc(12px+env(safe-area-inset-bottom))] shadow-[0_-8px_32px_rgba(0,0,0,.18)]"
-          >
-            <div className="mx-auto mt-1 mb-[10px] h-1 w-10 rounded-full bg-(--border-default)" />
+        <BottomSheet onClose={() => setActionsOpen(false)} ariaLabel={t('actions.agentActions')}>
+          <button type="button" className="msheet-row" onClick={() => void togglePause()} disabled={actionSaving}>
+            <Icon name={pauseActionIcon} size={18} color="var(--text-secondary)" />
+            {actionSaving ? 'Saving...' : pauseActionLabel}
+          </button>
+          {actionErr && (
+            <div className="px-3 pb-[10px] font-sans text-[12px] font-normal leading-normal text-(--red-600)">
+              {actionErr}
+            </div>
+          )}
+          {/* Built-in preset agents are permanent — no Delete (the CP refuses it too). */}
+          {!da.builtin && (
             <button
-              onClick={() => void togglePause()}
-              disabled={actionSaving}
-              className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-3 py-[13px] text-left font-sans text-[15px] font-medium leading-normal text-(--text-primary)"
+              type="button"
+              className="msheet-row text-(--red-600)"
+              onClick={() => {
+                setActionsOpen(false)
+                openModal('deleteAgent', da)
+              }}
             >
-              <Icon name={pauseActionIcon} size={18} color="var(--text-secondary)" />
-              {actionSaving ? 'Saving...' : pauseActionLabel}
+              <Icon name="trash" size={18} />
+              {t('actions.delete')}
             </button>
-            {actionErr && (
-              <div className="px-3 pb-[10px] font-sans text-[12px] font-normal leading-normal text-(--red-600)">
-                {actionErr}
-              </div>
-            )}
-            {/* Built-in preset agents are permanent — no Delete (the CP refuses it too). */}
-            {!da.builtin && (
-              <button
-                onClick={() => {
-                  setActionsOpen(false)
-                  openModal('deleteAgent', da)
-                }}
-                className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-3 py-[13px] text-left font-sans text-[15px] font-medium leading-normal text-(--red-600)"
-              >
-                <Icon name="trash" size={18} />
-                {t('actions.delete')}
-              </button>
-            )}
-          </div>
-        </div>
+          )}
+        </BottomSheet>
       )}
     </div>
   )
