@@ -1077,6 +1077,11 @@ function firstCard(cards: Set<string>, key: string): boolean {
 /** The daemon tool that saves a meeting's notes (google-meeting-service.md §8.4). */
 export const MEETING_NOTES_TOOL = 'saveMeetingNotes'
 
+/** Who can open a meeting's notes, as saveMeetingNotes answers it (google-meeting-service.md §8.4). */
+export const MEETING_NOTES_WHO_CAN_OPEN =
+  'The notes are in the organization’s Meeting Notes folder. Organization owners can open them, and so can the ' +
+  'person who asked when they are an organization member; the notes have no owner and cannot be shared.'
+
 /** What a notes run is told when its document holds an image. */
 export const NOTES_IMAGE_REFUSAL =
   'publishArtifact: notes may contain no image. Remove every image and publish the file again; nothing was published.'
@@ -1314,9 +1319,16 @@ async function publish(
     title: published.title,
     link,
     ...(forkedFrom ? { forkedFrom } : {}),
-    audience: published.audience,
-    ...(published.access ? { generalAccess: published.access.generalAccess, public: published.access.public } : {}),
-    whoCanOpen: published.access ? whoCanOpenAccess(published.access) : whoCanOpen(published.audience),
+    // Meeting notes keep their own audience, which no share changes (google-meeting-service.md §8.4).
+    ...(notes
+      ? { whoCanOpen: MEETING_NOTES_WHO_CAN_OPEN }
+      : {
+          audience: published.audience,
+          ...(published.access
+            ? { generalAccess: published.access.generalAccess, public: published.access.public }
+            : {}),
+          whoCanOpen: published.access ? whoCanOpenAccess(published.access) : whoCanOpen(published.audience)
+        }),
     ...(published.links
       ? {
           shareLinks: published.links.map(linkView),

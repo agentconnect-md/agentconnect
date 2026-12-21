@@ -32,7 +32,7 @@ import {
   type SharedObjectRecord
 } from '../../artifacts/sharing.js'
 import { canView, canViewSession, externalScopeIsAllowed } from '../../authorization/policy.js'
-import { AgentId, DaemonId, IntegrationId, SessionId } from '../../domain/ids.js'
+import { AgentId, DaemonId, IntegrationId, SessionId, type OrgId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import {
   MEETING_TRANSCRIPT_READS_FEATURE,
@@ -295,6 +295,10 @@ export function artifactRoutes(deps: HttpDeps) {
       { kind: K extends 'meeting' ? 'meeting' : 'group' | 'direct' }
     >
 
+    // Whether the meeting service holds this meeting; an unreachable service leaves the read to the daemon, as before.
+    const serviceHolds = async (orgId: OrgId, meetingId: string): Promise<boolean> =>
+      !!(await deps.meetingRecording?.(orgId, meetingId).catch(() => null))
+
     /** The notes' own source of `kind` and the daemon serving it, for a viewer of the notes; sharing notes shares their source too (notes.md §7.3). */
     const notesSourceReach = async <K extends 'archive' | 'meeting'>(
       req: FastifyRequest,
@@ -311,6 +315,13 @@ export function artifactRoutes(deps: HttpDeps) {
         return { status: 404, body: notFound }
       }
       const source = found as NotesSourceOf<K>
+      // Notes a session saved for a meeting the meeting service held have no transcript source (google-meeting-service.md §8.4, §19).
+      if (
+        meeting &&
+        deps.meetingRecording &&
+        (await serviceHolds(orgOf(req), (source as NotesSourceOf<'meeting'>).meetingId))
+      )
+        return { status: 404, body: notFound }
       const agent = await deps.repos.agent.get(orgOf(req), AgentId(source.agentId))
       const daemonId = agent ? await deps.placementResolver.servingDaemon(agent) : null
       if (!daemonId) return { status: 503, body: sourceUnavailable('unplaced') }
@@ -1061,7 +1072,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Read a page of a meeting’s transcript',
           description:
-            'Returns one page of the transcript of the meeting a meeting’s notes were written from, newest first, for any caller who can view the notes (organization owners and the members the notes list, as `getArtifact` determines), read live through the daemon holding the meeting and stored nowhere. Each segment has its time span, the caption speaker it overlapped most when there was one, and its text; `gaps` are spans that were not transcribed, and `state` is the meeting’s state. Pass `nextCursor` back as `cursor` for earlier segments. Returns 404 for anyone else, for notes that are not a meeting’s, or where meetings are not enabled, and 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the transcript cannot be read right now (`details.reason` says why).',
+            'Returns one page of the transcript of the meeting a meeting’s notes were written from, newest first, for any caller who can view the notes (organization owners and the members the notes list, as `getArtifact` determines), read live through the daemon holding the meeting and stored nowhere. Each segment has its time span, the caption speaker it overlapped most when there was one, and its text; `gaps` are spans that were not transcribed, and `state` is the meeting’s state. Pass `nextCursor` back as `cursor` for earlier segments. Returns 404 for anyone else, for notes that are not a meeting’s, for notes a session saved for a meeting the meeting service held (they link its recording instead), or where meetings are not enabled, and 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the transcript cannot be read right now (`details.reason` says why).',
           operationId: 'listNotesSourceTranscript',
           params: ArtifactParams,
           querystring: NotesTranscriptQuery,
