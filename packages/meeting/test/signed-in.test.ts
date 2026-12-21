@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { accountEntry, joinMeeting, MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../src/join.js'
+import {
+  accountEntry,
+  joinMeeting,
+  MeetingChatError,
+  controlWords,
+  peopleEvidence,
+  type JoinMeetingOptions,
+  type MeetingJoin
+} from '../src/join.js'
 import { matches } from '../src/meet-ui.js'
 import { UNKNOWN_PARTICIPANTS } from '../src/people.js'
 import { GOOGLE_SIGN_IN_URL, hasGoogleSession, SIGN_IN_TICKET_COOKIE, SIGN_IN_TIMEOUT_MS } from '../src/sign-in.js'
@@ -613,6 +621,66 @@ describe('the participant panel', () => {
     p.panel = undefined
     p.hidden.add('people')
     expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    await leave(join)
+  })
+
+  it('says once what the page offered when the People control is missing, never a tile name', async () => {
+    const logs: [string, Record<string, unknown> | undefined][] = []
+    const t = setup(signedInScenes(), { log: (event, fields) => logs.push([event, fields]) })
+    await t.admitted
+    await settle(() => t.page().panel === 'people')
+    const p = t.page()
+    p.panel = undefined
+    p.hidden.add('people')
+    expect(await t.join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    expect(await t.join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    const missing = logs.filter(([event]) => event === 'people-panel-missing')
+    expect(missing).toHaveLength(1)
+    expect(missing[0]![1]).toMatchObject({ clicked: expect.any(Boolean), capped: false, toolbar: expect.any(Array) })
+    expect(typeof missing[0]![1]!.controls).toBe('number')
+    await t.join.leave()
+  })
+
+  it('reads the toolbar band and People-like controls for that evidence', () => {
+    const at = (y: number) => ({ x: 0, y, width: 40, height: 40 })
+    const control = (label: string, y: number, disabled = false) => ({
+      role: 'button' as const,
+      text: '',
+      label,
+      rect: at(y),
+      disabled
+    })
+    expect(
+      peopleEvidence({
+        text: '',
+        viewport: { width: 1280, height: 720 },
+        controls: [
+          control('More options for Ada Peoples', 500),
+          control('Pin Grace Hopper to your main screen', 650),
+          control('Leave call', 660),
+          control('Chat with everyone', 660),
+          control('Show everyone', 300, true)
+        ]
+      })
+    ).toEqual({
+      controls: 5,
+      capped: false,
+      toolbar: ['button: … to your … screen', 'button: Leave call', 'button: Chat with everyone'],
+      peopleLike: ['button: Chat with everyone', 'button: Show everyone (disabled)']
+    })
+    expect(controlWords('Turn off microphone (ctrl + d)')).toBe('Turn off microphone (ctrl + d)')
+    expect(controlWords('People 3')).toBe('People 3')
+    expect(peopleEvidence(null)).toEqual({ snapshot: false })
+  })
+
+  it("counts the agent alone from Meet's own line when the panel cannot be read, with no names", async () => {
+    const scenes = signedInScenes()
+    const { join, p } = await inCall(scenes)
+    p.panel = undefined
+    p.hidden.add('people')
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    p.alone = true
+    expect(await join.participants()).toEqual({ count: 1, names: null })
     await leave(join)
   })
 

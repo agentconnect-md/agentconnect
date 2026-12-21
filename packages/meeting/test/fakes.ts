@@ -4,7 +4,7 @@ import type { RunningProcess } from '../src/audio.js'
 import type { BrowserLauncher, BrowserSession } from '../src/join.js'
 import type { Clock, InputSink, KeyInput, MouseInput, Rect } from '../src/input.js'
 import type { Control, ControlHit, CookieSeen, CookieToSet, MeetPage, PageLocation, PageSnapshot } from '../src/page.js'
-import { PEOPLE_SCRIPT } from '../src/people.js'
+import { ALONE_SCRIPT, PEOPLE_SCRIPT } from '../src/people.js'
 
 export const EPOCH = Date.UTC(2026, 0, 5, 9, 0, 0)
 
@@ -90,6 +90,8 @@ export class FakePage implements MeetPage {
   readonly jar: CookieSeen[] = []
   // Meet's one side panel, and the participant panel's rows: null when the list cannot be read.
   panel: 'people' | 'chat' | undefined
+  // Whether Meet's own "only one here" line shows, as ALONE_SCRIPT reads it.
+  alone = false
   people: string[] | null = ['Notetaker', 'Ada']
   // Answers the join's calls into the page's own world, as the test says.
   peerCall: (args: readonly unknown[], peers: boolean) => unknown = () => null
@@ -178,6 +180,7 @@ export class FakePage implements MeetPage {
     this.isolatedScripts.push(expression)
     if (expression === PEOPLE_SCRIPT)
       return this.panel === 'people' && this.people ? { rows: this.people.length, names: [...this.people] } : null
+    if (expression === ALONE_SCRIPT) return this.alone
     return this.isolated(expression)
   }
 

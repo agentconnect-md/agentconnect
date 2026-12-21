@@ -34,7 +34,14 @@ import {
   type Matcher
 } from './meet-ui.js'
 import { CdpMeetPage, type Control, type MeetPage, type PageLocation, type PageSnapshot } from './page.js'
-import { PEOPLE_SCRIPT, UNKNOWN_PARTICIPANTS, panelShown, participantRead, type ParticipantRead } from './people.js'
+import {
+  ALONE_SCRIPT,
+  PEOPLE_SCRIPT,
+  UNKNOWN_PARTICIPANTS,
+  panelShown,
+  participantRead,
+  type ParticipantRead
+} from './people.js'
 import {
   GOOGLE_COOKIE_URLS,
   GOOGLE_SIGN_IN_URL,
@@ -236,6 +243,49 @@ const named = (snapshot: PageSnapshot | null | undefined, role: Control['role'],
     )
   ].slice(0, most)
 
+/** The call toolbar's height from the bottom edge. */
+const TOOLBAR_BAND_PX = 96
+/** A snapshot stops at this many controls, so a toolbar read past it is cut short. */
+const SNAPSHOT_CONTROLS_MAX = 400
+/** Words of Meet's own controls a log may carry; any other word, a participant's name say, is logged as "…". */
+const CONTROL_WORDS = new Set(
+  (
+    'a all activities alt apps ask call camera caption captions chat close cmd contribute controls ctrl d e effects ' +
+    'everyone for gemini hand host info information join leave lower meeting microphone more notes now of off on ' +
+    'options participant participants people present raise reaction reactions screen send settings share shift ' +
+    'show the to turn with you your'
+  ).split(' ')
+)
+const PEOPLE_WORD = /\b(people|participants?|everyone)\b/i
+
+/** A control's label with every word outside CONTROL_WORDS elided, so the log names Meet's controls and never a person. */
+export function controlWords(text: string): string {
+  const words = text
+    .slice(0, 80)
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => {
+      const bare = word.toLowerCase().replace(/[^\p{L}\p{N}+]/gu, '')
+      return bare === '' || /^[\d+]+$/.test(bare) || CONTROL_WORDS.has(bare) ? word : '…'
+    })
+  return words.join(' ').replace(/…( …)+/g, '…')
+}
+
+/** Why the People control may not have been found: the toolbar's controls and any People-like control, in Meet's words only. */
+export function peopleEvidence(snapshot: PageSnapshot | null | undefined): Record<string, unknown> {
+  if (!snapshot) return { snapshot: false }
+  const label = (control: Control) =>
+    `${control.role}: ${controlWords(control.label || control.text)}${control.disabled ? ' (disabled)' : ''}`
+  const toolbar = snapshot.controls.filter((control) => control.rect.y >= snapshot.viewport.height - TOOLBAR_BAND_PX)
+  const peopleLike = snapshot.controls.filter((control) => PEOPLE_WORD.test(`${control.label} ${control.text}`))
+  return {
+    controls: snapshot.controls.length,
+    capped: snapshot.controls.length >= SNAPSHOT_CONTROLS_MAX,
+    toolbar: [...new Set(toolbar.map(label))].slice(0, 24),
+    peopleLike: [...new Set(peopleLike.map(label))].slice(0, 6)
+  }
+}
+
 /** The origin and path a Google page continues to, never its query. */
 export function continueTarget(url: string): string | undefined {
   try {
@@ -421,6 +471,7 @@ class JoinRunner implements MeetingJoin {
   private queue: Promise<unknown> = Promise.resolve()
   // The participant panel is kept open once a read or a signed-in join opened it.
   private keepPeople = false
+  private peopleMissingLogged = false
   // Chat has the side panel: a head count read meanwhile is unknown.
   private switching = false
   // Google sign-in pages already logged.
@@ -499,7 +550,13 @@ class JoinRunner implements MeetingJoin {
       this.keepPeople = true
       let value = await page.evaluateIsolated(PEOPLE_SCRIPT)
       if (!panelShown(value)) value = (await this.openPeople(page)) ? await page.evaluateIsolated(PEOPLE_SCRIPT) : null
-      return participantRead(value)
+      const read = participantRead(value)
+      if (read.count !== null) return read
+      // With no panel, the toolbar's badge or Meet's own alone line still gives a count, though no names.
+      const snapshot = await page.snapshot()
+      const badge = snapshot ? participantCount(snapshot) : undefined
+      if (badge !== undefined) return { count: badge, names: null }
+      return (await page.evaluateIsolated(ALONE_SCRIPT)) === true ? { count: 1, names: null } : read
     }).catch(() => UNKNOWN_PARTICIPANTS)
   }
 
@@ -518,10 +575,16 @@ class JoinRunner implements MeetingJoin {
   // Opens the participant panel unless it shows; Meet shows one side panel at a time, so this also leaves chat.
   private async openPeople(page: MeetPage): Promise<boolean> {
     if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
-    if (!(await this.click(PEOPLE))) return false
-    for (let i = 0; i < 3; i++) {
-      await this.clock.sleep(PANEL_SETTLE_MS)
-      if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
+    const clicked = await this.click(PEOPLE)
+    if (clicked)
+      for (let i = 0; i < 3; i++) {
+        await this.clock.sleep(PANEL_SETTLE_MS)
+        if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
+      }
+    // Once per call, so the first read that fails says what the page offered instead.
+    if (!this.peopleMissingLogged) {
+      this.peopleMissingLogged = true
+      this.log('people-panel-missing', { clicked, ...peopleEvidence(await page.snapshot()) })
     }
     return false
   }

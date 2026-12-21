@@ -40,7 +40,7 @@ export const CAMERA_OFF = button(/^Turn off camera/i)
 export const CHAT = button(/^Chat with everyone/i)
 export const CHAT_FIELD: Matcher = { role: 'textbox', name: /^Send a message/i }
 /** The People control of the call's toolbar; its badge counts who is in the call, the agent included. */
-export const PEOPLE = button(/^(People|Show everyone)/i)
+export const PEOPLE = button(/^(People|Show everyone|Participants)/i)
 
 /** The host turned chat off; unproven on a live page (google-meeting-service.md §8.2), so it matches the wordings seen in Meet's help. */
 export const CHAT_OFF =
