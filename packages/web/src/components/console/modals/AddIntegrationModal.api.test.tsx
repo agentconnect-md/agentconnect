@@ -20,6 +20,7 @@ vi.mock('@/lib/org-context', () => ({
 vi.mock('@/lib/data-context', () => ({
   useConsoleData: () => ({
     bots: [],
+    integrations: [],
     daemons: [],
     daemonsLoading: false,
     memberSets: [],

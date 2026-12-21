@@ -8,7 +8,6 @@
 import { useId, useState } from 'react'
 import { Field } from '@/components/ui/Field'
 import { agentLabel, MOCK_PREFIX } from '@/lib/data'
-import { chatRoomSigil } from '@/lib/platform-labels'
 import type { CronDto } from '@/lib/api'
 import {
   buildCron,
@@ -23,11 +22,17 @@ import {
   zonedWallClock
 } from '@/lib/cron'
 import { useConsoleData } from '@/lib/data-context'
-import { displayRow } from '@/components/console/IntegrationChannelList'
-import { useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
+import {
+  HEADLESS,
+  storedTarget,
+  targetInput,
+  TargetChannelField,
+  useTargetOptions,
+  type Target
+} from '@/components/console/TargetChannelField'
 import { useProfile } from '@/lib/profile'
 import { randomUuid } from '@/lib/random-uuid'
-import { AgentIconView, PlatformMark } from '@/components/marks'
+import { AgentIconView } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { useLocale, useTranslations } from 'next-intl'
@@ -73,19 +78,6 @@ function TimeField({
   )
 }
 
-// The semantic target: which integration's bot posts the anchor, and where.
-// No channel ⇒ headless fire (the run stays in the session).
-interface Target {
-  integrationId?: string
-  channel?: string
-  // §6.8 open id — the anchor integration's REAL platform (the old two-value
-  // union silently coerced Discord/Feishu anchors to 'slack').
-  platform: string
-}
-
-// Headless fire: no channel; the platform is a legacy sentinel the CP defaults anyway.
-const HEADLESS: Target = { platform: 'slack' }
-
 /** Values a capability request opens the dialog on, over the cron being edited (capability-requests.md §4.12). */
 export interface CronPrefill {
   agentId: string
@@ -109,8 +101,7 @@ export default function AddCronModal({
   const fid = useId()
   const t = useTranslations('Crons.dialog')
   const locale = useLocale()
-  const unnamedLabel = useUnnamedLabel()
-  const { agents, integrations, saveCron, saveSharing } = useConsoleData()
+  const { agents, saveCron, saveSharing } = useConsoleData()
   const { me } = useProfile()
   // Real agents this person may edit can own a cron, and an edited cron keeps its own agent on the list.
   const realAgents = agents.filter(
@@ -143,15 +134,7 @@ export default function AddCronModal({
   // The end is typed on the schedule's own clock, like its fire times; empty ⇒ no end.
   const [initialEndsAt] = useState(() => (cron?.until ? zonedWallClock(cron.until, timezoneModel.initialValue) : ''))
   const [endsAt, setEndsAt] = useState(initialEndsAt)
-  const [target, setTarget] = useState<Target>(
-    cron?.targetChannel
-      ? {
-          channel: cron.targetChannel,
-          platform: cron.targetPlatform,
-          ...(cron.targetIntegrationId ? { integrationId: cron.targetIntegrationId } : {})
-        }
-      : HEADLESS
-  )
+  const [target, setTarget] = useState<Target>(storedTarget(cron ?? undefined))
   const [trigger, setTrigger] = useState(prefill?.trigger ?? cron?.trigger ?? '')
   const [sharing, setSharing] = useState<SharingValue>({
     visibility: cron?.visibility ?? 'org',
@@ -161,52 +144,7 @@ export default function AddCronModal({
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  // A shared-bot channel belongs to its configured default agent. Collapse the
-  // same platform channel across integrations, preferring that explicit owner
-  // over a direct-bot duplicate; the cron's agentId still chooses the runtime.
-  const targetCandidates = integrations
-    .filter((i) => i.id && i.agentId === agentId)
-    .flatMap((i) =>
-      i.channels
-        .filter((ch) => !i.shareable || ch.agentId === agentId)
-        .map((stored) => displayRow(stored, i.platform, unnamedLabel))
-        .map((ch) => ({
-          value: `${i.id}|${ch.channelId}`,
-          // The room sigil is the integration's platform's own — a Linear team has none.
-          label: `${chatRoomSigil(i.platform)}${ch.name}`,
-          integrationId: i.id!,
-          channelId: ch.channelId,
-          channelName: ch.name,
-          platform: i.platform, // §6.8: the integration's real platform — no coercion
-          sharedOwner: !!i.shareable
-        }))
-    )
-  const channelOpts = [
-    ...targetCandidates
-      .reduce((byChannel, option) => {
-        const key = `${option.platform}:${option.channelId}`
-        const existing = byChannel.get(key)
-        if (!existing || (option.sharedOwner && !existing.sharedOwner)) byChannel.set(key, option)
-        return byChannel
-      }, new Map<string, (typeof targetCandidates)[number]>())
-      .values()
-  ]
-  // Resolve the current target to an option: exact integration+channel first,
-  // then the preferred owner for that channel (legacy rows and collapsed
-  // duplicates adopt it on save). A channel the bot no longer reports keeps a
-  // "(current)" fallback so editing another field doesn't silently drop it.
-  const selectedOpt = target.channel
-    ? (channelOpts.find((o) => o.channelId === target.channel && o.integrationId === target.integrationId) ??
-      channelOpts.find((o) => o.channelId === target.channel && o.platform === target.platform))
-    : undefined
-  const selectValue = target.channel ? (selectedOpt?.value ?? 'current') : ''
-
-  const pickTarget = (value: string) => {
-    if (value === '') return setTarget(HEADLESS)
-    if (value === 'current') return // the preserved legacy/stale target — unchanged
-    const opt = channelOpts.find((o) => o.value === value)
-    if (opt) setTarget({ integrationId: opt.integrationId, channel: opt.channelId, platform: opt.platform })
-  }
+  const targetOptions = useTargetOptions(agentId)
 
   const editing = !!cron
   // The effective expression: Custom drives the raw field, presets compose it.
@@ -239,10 +177,6 @@ export default function AddCronModal({
     setSaving(true)
     setErr(null)
     try {
-      // Channel-only legacy match: adopt the option's integration on save.
-      const eff = selectedOpt
-        ? { integrationId: selectedOpt.integrationId, channel: selectedOpt.channelId, platform: selectedOpt.platform }
-        : target
       const creating = !cron
       const cronId = cron?.id ?? randomUuid()
       const existingInput = cron ? cronUpdateInput(cron) : null
@@ -252,9 +186,7 @@ export default function AddCronModal({
         name: name.trim(),
         schedule: schedule.trim(),
         ...(timezoneInput ?? {}),
-        targetPlatform: eff.platform,
-        targetChannel: eff.channel,
-        targetIntegrationId: eff.channel ? eff.integrationId : undefined,
+        ...targetInput(target, targetOptions),
         trigger: trigger.trim(),
         // No enabled toggle in this modal — new crons start enabled; edits keep
         // the current state (managed from the crons list / schedule detail page).
@@ -513,57 +445,7 @@ export default function AddCronModal({
           />
         </div>
 
-        <Field
-          label={
-            <>
-              {t('targetIntegration')}{' '}
-              <span className="font-normal tracking-normal normal-case text-(--text-tertiary)">— {t('optional')}</span>
-            </>
-          }
-          hint={t('outputStaysInSession')}
-          className="mt-[14px]"
-        >
-          {(control) => (
-            <div className="inp relative">
-              <span className="inline-flex min-w-0 items-center gap-[7px]">
-                {target.channel ? (
-                  <>
-                    <span className="imark h-[14px] w-[14px]">
-                      <PlatformMark platform={target.platform} />
-                    </span>
-                    <span className="mono text-[12.5px]">
-                      {selectedOpt
-                        ? `${chatRoomSigil(selectedOpt.platform)}${selectedOpt.channelName}`
-                        : t('currentTarget', { channel: target.channel })}
-                    </span>
-                  </>
-                ) : (
-                  <span className="font-sans text-[12.5px] font-normal leading-normal text-(--text-disabled)">
-                    {t('noneSessionOnly')}
-                  </span>
-                )}
-              </span>
-              <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
-              <select
-                {...control}
-                value={selectValue}
-                onChange={(e) => pickTarget(e.target.value)}
-                className="absolute inset-0 cursor-pointer opacity-0"
-                aria-label={t('targetIntegration')}
-              >
-                <option value="">{t('noneSessionOnly')}</option>
-                {selectValue === 'current' && (
-                  <option value="current">{t('currentTarget', { channel: target.channel ?? '' })}</option>
-                )}
-                {channelOpts.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </Field>
+        <TargetChannelField agentId={agentId} value={target} onChange={setTarget} className="mt-[14px]" />
 
         <VisibilityField value={sharing} onChange={setSharing} disabled={!!cron && !cron.canManageSharing} />
 

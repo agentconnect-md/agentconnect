@@ -59,7 +59,7 @@ import {
   sessionFromDetailDto,
   updateAzureDevOpsHook,
   updateGithubHook,
-  updateWebhookInstructions,
+  updateWebhook,
   updateGiteaHook,
   updateGitlabHook,
   uploadAgentIcon,
@@ -242,6 +242,13 @@ import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/prot
 import { CODE_HOST_PROJECTION, codeHostRecord } from '@/lib/code-hosts'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
 import { AgentKnowledgeCard } from '@/components/console/AgentKnowledgeCard'
+import {
+  storedTarget,
+  targetInput,
+  TargetChannelField,
+  useTargetOptions,
+  type Target
+} from '@/components/console/TargetChannelField'
 import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 
 type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'tools' | 'activity'
@@ -3961,11 +3968,13 @@ const HOOK_RUN_DOT: Record<HookRunDto['status'], string> = {
 
 // Recent deliveries for one webhook (GET /hooks/:id/runs), fetched on expand.
 // Link the session a delivery ran in or cleaned up when one is known.
-/** Edit what a generic webhook's agent does with each delivery; empty restores payload-as-instruction. */
+/** Edit what a generic webhook's agent does with each delivery and where it posts; empty instructions restore payload-as-instruction. */
 function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (updated?: HookDto) => void }) {
   const t = useTranslations('Agents.detail.integrations')
   const tc = useTranslations('Common.actions')
   const [draft, setDraft] = useState(hook.instructions ?? '')
+  const [target, setTarget] = useState<Target>(storedTarget(hook))
+  const targetOptions = useTargetOptions(hook.agentId ?? '')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const save = async () => {
@@ -3973,7 +3982,7 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
     setSaving(true)
     setErr(null)
     try {
-      onDone(await updateWebhookInstructions(hook, draft))
+      onDone(await updateWebhook(hook, { instructions: draft, ...targetInput(target, targetOptions) }))
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       setSaving(false)
@@ -3990,6 +3999,13 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         autoFocus
+      />
+      <TargetChannelField
+        agentId={hook.agentId ?? ''}
+        value={target}
+        onChange={setTarget}
+        hint={t('webhookTargetHint')}
+        className="mt-3"
       />
       {err && <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
       <div className="mt-2 flex justify-end gap-2">
