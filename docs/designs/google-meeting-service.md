@@ -765,7 +765,10 @@ the whole audio afterwards.
     source on it now, with an audio level.
   - The script reads each track's samples (`MediaStreamTrackProcessor`), mixes them down to
     16 kHz mono, and labels each frame with the loudest source on its receiver above a small
-    floor. A frame with none is silence.
+    floor. `getContributingSources()` also lists sources heard up to 10 seconds earlier, so
+    only those whose last playout is within 100 ms of the frame's are compared. A frame with
+    sound but no such source keeps its receiver as its source, with no name, so it is named
+    from the captions like any unnamed source and never dropped.
   - From the data channel on which Meet sends its list of participants, it reads which source
     belongs to which participant and the name Meet shows for them. A screen share's source
     belongs to its presenter.
@@ -799,8 +802,9 @@ the whole audio afterwards.
   the model takes as the text it continues, and its `keywords` are the agent's name and the
   participants' names. Segments serve reads during the call and the `mentioned` event.
 - **After the call.** Once the last utterances are transcribed, the leader retries each one the
-  live pass skipped or dropped, cut from the recording at its times, with its speaker; one that
-  still fails becomes a gap (`transcription_failed`). It then stores the segments in order of
+  live pass skipped or dropped, cut from the recording at its times, with its speaker. The
+  recording is the mix, so only the parts no other utterance overlaps are retried; an
+  overlapped part, and one that still fails, becomes a gap (`transcription_failed`). It then stores the segments in order of
   their start as the final version, with the gaps of §5.5, writes `transcript.json` and sends
   `ready`. Utterances of different speakers overlap and arrive as each one ends, so the live
   version is in order of arrival and the final one in order of time.
@@ -2153,11 +2157,13 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - the chat limiter, the `mentioned` matcher and its interval, the Meet URL rebuild, download
   signatures;
 - utterances on recorded frames: the pause and longest-length cuts, trailing silence trimmed,
-  the loudest source above the floor, a source with no name named from overlapping captions or
+  the loudest source above the floor among those played within 100 ms, a frame with no such
+  source kept unnamed, a source with no name named from overlapping captions or
   left unnamed, and the switch to the mixed audio after 30 seconds of sound with no frames,
   starting where the last utterance ended;
-- after the call: missed utterances retried from the recording, the final version in time
-  order, and a gap for one that still fails.
+- after the call: missed utterances retried from the recording only where no other utterance
+  overlaps them, the final version in time order, and a gap for an overlapped part or one that
+  still fails.
 
 **Integration** (the service's `test:int`, with Postgres from Testcontainers as the Control
 Plane's suite does):
