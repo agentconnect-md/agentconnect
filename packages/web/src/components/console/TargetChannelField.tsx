@@ -78,13 +78,12 @@ export function useTargetOptions(agentId: string): TargetOption[] {
   ]
 }
 
-/** Exact integration+channel first, then that channel's preferred owner; undefined keeps a stale target as "(current)". */
+/** Exact integration+channel; only a legacy channel-only target falls back by channel; undefined keeps it as "(current)". */
 export function resolveTargetOption(target: Target, options: TargetOption[]): TargetOption | undefined {
   if (!target.channel) return undefined
-  return (
-    options.find((o) => o.channelId === target.channel && o.integrationId === target.integrationId) ??
-    options.find((o) => o.channelId === target.channel && o.platform === target.platform)
-  )
+  if (target.integrationId)
+    return options.find((o) => o.channelId === target.channel && o.integrationId === target.integrationId)
+  return options.find((o) => o.channelId === target.channel && o.platform === target.platform)
 }
 
 /** The target fields a save sends; a channel-only legacy match adopts its option's integration. */

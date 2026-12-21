@@ -64,6 +64,29 @@ it('keeps a channel the bot no longer reports as the current target', async () =
   expect(select.value).toBe('current')
 })
 
+it("keeps a target pinned to a bot the picker doesn't list as the current target", async () => {
+  const select = await render('agent-1', { channel: 'C1', platform: 'slack', integrationId: 'int-other' })
+  expect(select.value).toBe('current')
+})
+
+it("saves a pinned bot as it is when the picker lists another bot's copy of its channel", () => {
+  const sharedOwner = {
+    value: 'int-shared|C1',
+    label: '#C1',
+    integrationId: 'int-shared',
+    channelId: 'C1',
+    channelName: 'C1',
+    platform: 'slack',
+    sharedOwner: true
+  }
+  const pinned = storedTarget({ targetChannel: 'C1', targetPlatform: 'slack', targetIntegrationId: 'int-a' })
+  expect(targetInput(pinned, [sharedOwner])).toEqual({
+    targetPlatform: 'slack',
+    targetChannel: 'C1',
+    targetIntegrationId: 'int-a'
+  })
+})
+
 it('sends no channel for a headless target and adopts the integration for a channel-only match', () => {
   const options = [
     {
