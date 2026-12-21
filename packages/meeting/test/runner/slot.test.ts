@@ -98,6 +98,34 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     expect(h.closed).toEqual([A1])
   })
 
+  it('asks the service for one more ticket when Google asks for the account again, out of the waiting room meanwhile (§12.3)', async () => {
+    const h = slotHarness()
+    h.slot.handle(startFrame())
+    await flush()
+    const join = h.joins[0]!
+    join.signedIn()
+    join.move('waiting')
+    join.move('joining')
+    await flush()
+    expect(h.states()).toEqual(['signing_in', 'joining', 'waiting', 'joining'])
+    const next = join.options.signIn!.nextTicket!
+    const answered = next()
+    expect(h.sent.at(-1)!.frame).toEqual({ type: 'slot/reauth', attemptId: A1, at: h.clock.now() })
+    // Another attempt's answer is not this one's.
+    h.slot.handle({ type: 'slot/ticket', attemptId: A2, ticket: 'tkt_other' })
+    h.slot.handle({ type: 'slot/ticket', attemptId: A1, ticket: 'tkt_second' })
+    await expect(answered).resolves.toBe('tkt_second')
+    const refused = next()
+    h.slot.handle({ type: 'slot/ticket', attemptId: A1 })
+    await expect(refused).resolves.toBeUndefined()
+    const unanswered = next()
+    await h.advance(15_000)
+    await expect(unanswered).resolves.toBeUndefined()
+    // A late answer to a request that gave up is dropped.
+    h.slot.handle({ type: 'slot/ticket', attemptId: A1, ticket: 'tkt_late' })
+    expect(h.slot.attempt()).toEqual({ attemptId: A1, state: 'joining' })
+  })
+
   it('maps every failure of the join library deliberately', () => {
     const reasons = Object.keys(JOIN_FAILURE_REASONS) as JoinFailureReason[]
     expect(reasons.sort()).toEqual(

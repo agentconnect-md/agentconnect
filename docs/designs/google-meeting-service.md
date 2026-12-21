@@ -614,7 +614,9 @@ Whoever holds it can sign in as any user the SSO profile covers.
 3. **The IdP signs only its own bots' sign-ins.**
    - It is reachable only inside the cluster, and a NetworkPolicy admits only meeting pods.
    - A ticket is single-use, valid for two minutes, bound to the pod's address, one per
-     browser start, and created by the service when it assigns the account.
+     browser start, and created by the service when it assigns the account. An attempt may get
+     one more, sent only over the socket of the slot that holds it while it is still joining,
+     when Google asks for the account again after the meeting opened (§12.3).
    - The signed email comes from the account record the ticket names, never from the request.
    - The assertion consumer URL and the issuer must be Google's fixed values for the account's
      domain, or the configured per-profile profile's own (`MEETING_GOOGLE_SSO_ACS_URL`,
@@ -1687,6 +1689,17 @@ over on its way to the continue URL. So the runner opens the meeting once the br
 still fails as `sign_in_failed`, no sooner than those 15 seconds. Once signed in, Meet answers a
 code that names no meeting by sending the browser to its home page instead of an error page. A
 meeting tab that stays there for five seconds fails as `meeting_not_found`.
+
+Meet can also send the tab back to Google's sign-in pages after the knock, which withdraws it. On
+Google's account chooser the runner presses the one entry that names the bot's own email, after
+setting a fresh single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`).
+Google then either asks the IdP again or continues on its own, and the runner presses through the
+same confirmation pages as above. Back on Meet, it knocks again. This happens at most once per
+attempt. Meanwhile the attempt reports `joining`, not `waiting`. Any other Google page, or a
+second chooser, fails the join within five seconds as `join_timeout`, never as a failed sign-in, so
+the account stays healthy. Each Google page the tab reaches is logged once: origin and path,
+the flow parameters of its query, its continue target's origin and path, title, headings, button
+and link labels, and the history entries that led there.
 
 ### 12.4 Admitted, in the call, a mention, then `sendChat`
 

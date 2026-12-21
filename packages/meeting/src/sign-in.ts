@@ -10,6 +10,8 @@ export interface SignInOptions {
   idpSpki?: readonly string[]
   // No Google session by then is a failed sign-in.
   timeoutMs?: number
+  // One more single-use ticket, for when Google asks the bot to sign in again after the meeting opened; undefined when refused.
+  nextTicket?: () => Promise<string | undefined>
 }
 
 export const SIGN_IN_TIMEOUT_MS = 30_000

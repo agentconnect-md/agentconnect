@@ -232,6 +232,118 @@ describe('a signed-in join', () => {
     await join.leave()
   })
 
+  describe('when Google asks for the account again after the knock', () => {
+    const CHOOSER_URL =
+      'https://accounts.google.com/v3/signin/accountchooser?continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fhl%3Den&flowName=x'
+    const ENTRY = `AgentConnect Notetaker ${EMAIL} Signed out`
+    // The first knock shows the waiting room, then Google's chooser; the next knock waits as usual.
+    const knockScenes = (overrides: Scenes = {}): Scenes => {
+      let knocks = 0
+      return signedInScenes({
+        form: {
+          url: 'https://meet.google.com/abc-defg-hij?hl=en',
+          text: 'Ready to join?',
+          controls: [{ text: 'Ask to join', rect: box(), press: (page) => page.go(knocks++ ? 'waiting' : 'knocked') }]
+        },
+        knocked: { text: 'Asking to be let in...', after: { ms: 6000, next: 'chooser' } },
+        chooser: {
+          url: CHOOSER_URL,
+          title: 'Sign in - Google Accounts',
+          headings: ['Choose an account'],
+          text: `Choose an account to continue to Google Meet. ${ENTRY}. Use another account.`,
+          controls: [
+            { role: 'link', text: ENTRY, rect: box(), press: 'idp2' },
+            { role: 'link', text: 'Use another account', rect: box() }
+          ]
+        },
+        idp2: { url: `${IDP}/saml/sso?SAMLRequest=y`, text: '', after: { ms: 1500, next: 'form' } },
+        ...overrides
+      })
+    }
+
+    it('presses only its own entry with a fresh ticket, is back in the waiting room, and is admitted', async () => {
+      const asked: number[] = []
+      const { join, admitted, page, statuses } = setup(knockScenes(), {
+        signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'tkt_second-0123456789abcdef') }
+      })
+      await admitted
+      expect(asked).toHaveLength(1)
+      expect(page().cookiesSet.map((cookie) => cookie.value)).toEqual([TICKET, 'tkt_second-0123456789abcdef'])
+      expect(page().pressed).toContain(ENTRY)
+      expect(page().pressed).not.toContain('Use another account')
+      expect(page().pressed.filter((pressed) => pressed === 'Ask to join')).toHaveLength(2)
+      // Out of the waiting room while Google asks, and back in it after the second knock.
+      const states = statuses.map((status) => status.state).filter((state, i, all) => state !== all[i - 1])
+      expect(states).toEqual(['joining', 'waiting', 'joining', 'waiting', 'in_call'])
+      await join.leave()
+    })
+
+    it('follows Google back to Meet when it continues without the IdP, with no ticket from the service', async () => {
+      const scenes = knockScenes()
+      scenes.chooser!.controls![0]!.press = 'form'
+      const { join, admitted, page } = setup(scenes, { signIn: { ...SIGN_IN, nextTicket: async () => undefined } })
+      await admitted
+      expect(page().cookiesSet.map((cookie) => cookie.value)).toEqual([TICKET])
+      expect(page().pressed).toContain(ENTRY)
+      await join.leave()
+    })
+
+    it('signs in again only once, then fails with the page it stopped at', async () => {
+      const scenes = knockScenes()
+      scenes.form!.controls![0]!.press = 'knocked'
+      const { join } = setup(scenes, { signIn: { ...SIGN_IN, nextTicket: async () => 'tkt_second-0123456789abcdef' } })
+      const final = await join.ended
+      expect(final).toMatchObject({
+        state: 'failed',
+        reason: 'internal',
+        detail: `Google asked the bot to sign in after asking to join, again after choosing its account; stopped at https://accounts.google.com/v3/signin/accountchooser ("Sign in - Google Accounts"); headings "Choose an account"; links "${ENTRY.slice(0, 40)}", "Use another account"`
+      })
+    })
+
+    it('fails within seconds on a sign-in page that is not its chooser, and is out of the waiting room meanwhile', async () => {
+      const asked: number[] = []
+      const scenes = knockScenes({
+        knocked: { text: 'Asking to be let in...', after: { ms: 6000, next: 'verify' } },
+        verify: {
+          url: 'https://accounts.google.com/v3/signin/challenge/pwd?TL=x',
+          title: 'Sign in - Google Accounts',
+          headings: ['Verify it’s you'],
+          text: 'Verify it’s you. Enter your password',
+          controls: [{ text: 'Next', rect: box() }]
+        }
+      })
+      const { join, clock, statuses } = setup(scenes, {
+        signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'unused') }
+      })
+      const final = await join.ended
+      expect(final).toMatchObject({
+        state: 'failed',
+        reason: 'internal',
+        detail:
+          'Google asked the bot to sign in after asking to join; stopped at https://accounts.google.com/v3/signin/challenge/pwd ("Sign in - Google Accounts"); headings "Verify it’s you"; buttons "Next"'
+      })
+      expect(asked).toHaveLength(0)
+      expect(statuses.at(-2)).toMatchObject({ state: 'joining' })
+      expect(statuses.at(-2)?.knockedAt).toBeUndefined()
+      // Sign-in, the knock and the five seconds off Meet, far from the ten minutes a waiting room allows.
+      expect(clock.now() - EPOCH).toBeLessThan(60_000)
+    })
+
+    it('never presses anything on a chooser that lists another account or asks for something', async () => {
+      const scenes = knockScenes()
+      scenes.chooser!.controls = [
+        { role: 'link', text: 'Someone Else someone@example.test', rect: box(), press: 'idp2' },
+        { role: 'link', text: 'Use another account', rect: box() }
+      ]
+      const asked: number[] = []
+      const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'x') } })
+      const final = await join.ended
+      expect(final).toMatchObject({ state: 'failed', reason: 'internal' })
+      expect(page().pressed).not.toContain('Someone Else someone@example.test')
+      expect(asked).toHaveLength(0)
+    })
+  })
+
   it("clicks through Google's SAML account confirmation, then joins", async () => {
     const scenes = signedInScenes({
       idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'confirm' } },

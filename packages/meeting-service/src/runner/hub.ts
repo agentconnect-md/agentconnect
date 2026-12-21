@@ -24,6 +24,8 @@ export const joiningNotice = (agentName: string): string =>
 
 /** An attempt still `assigned` this long after it was placed failed to reach its runner (§5.2). */
 export const ASSIGNED_TIMEOUT_MS = 15_000
+/** Sign-in tickets one attempt may hold: the first, and one more when Google asks again after the meeting opened (§12.3). */
+export const SIGN_IN_ROUNDS_MAX = 2
 /** An IdP serving key recorded within this window is offered to the runner to pin. */
 export const SPKI_WINDOW_MS = 10 * 60_000
 
@@ -269,6 +271,9 @@ export class RunnerHub {
       case 'slot/observation':
         await this.observe(frame)
         break
+      case 'slot/reauth':
+        await this.reauth(slot, frame.attemptId)
+        break
       case 'slot/crashed':
         await this.deps.meetings.report(frame.attemptId, { state: 'failed', reason: 'browser_crashed' })
         break
@@ -314,6 +319,41 @@ export class RunnerHub {
       slot.socket.send({ type: 'slot/leave', attemptId, reason: 'stale' })
     }
     return true
+  }
+
+  /** One more ticket for a signed-in attempt of this slot that is still joining, and never past the rounds allowed; otherwise an answer without one. */
+  private async reauth(slot: Slot, attemptId: string): Promise<void> {
+    const { prisma } = this.deps
+    const attempt = await prisma.meetingAttempt.findUnique({ where: { id: attemptId }, include: { account: true } })
+    const joining =
+      attempt?.podId === slot.podId &&
+      attempt.slot === slot.slot &&
+      ['signing_in', 'joining', 'waiting'].includes(attempt.state)
+    const issued = joining ? await prisma.signInTicket.count({ where: { attemptId } }) : 0
+    if (!attempt?.account || !joining || issued >= SIGN_IN_ROUNDS_MAX) {
+      this.log('reauth-refused', { attempt: attemptId, issued })
+      slot.socket.send({ type: 'slot/ticket', attemptId })
+      return
+    }
+    const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id)
+    slot.socket.send({ type: 'slot/ticket', attemptId, ticket })
+    this.log('reauth-ticket', { attempt: attemptId, round: issued + 1 })
+  }
+
+  /** A single-use ticket for the attempt's account, bound to the slot's pod address; only its hash is stored (§9.1). */
+  private async issueTicket(slot: Slot, attemptId: string, accountId: string): Promise<string> {
+    const { prisma, clock, config } = this.deps
+    const { ticket, hash } = newTicket()
+    await prisma.signInTicket.create({
+      data: {
+        tokenHash: hash,
+        attemptId,
+        accountId,
+        podIp: slot.podIp,
+        expiresAt: new Date(clock.now().getTime() + config.MEETING_TICKET_TTL_SEC * 1000)
+      }
+    })
+    return ticket
   }
 
   private async audioBytes(slot: Slot, data: Buffer): Promise<void> {
@@ -394,16 +434,7 @@ export class RunnerHub {
         let signIn = {}
         // An anonymous join has no account, so it gets no ticket and joins as a guest (§9.4).
         if (attempt.account) {
-          const { ticket, hash } = newTicket()
-          await prisma.signInTicket.create({
-            data: {
-              tokenHash: hash,
-              attemptId: attempt.id,
-              accountId: attempt.account.id,
-              podIp: slot.podIp,
-              expiresAt: new Date(now.getTime() + config.MEETING_TICKET_TTL_SEC * 1000)
-            }
-          })
+          const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id)
           const keys = await prisma.idpTlsKey.findMany({
             where: { seenAt: { gte: new Date(now.getTime() - SPKI_WINDOW_MS) } },
             orderBy: { seenAt: 'desc' },
