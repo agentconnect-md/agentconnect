@@ -936,9 +936,11 @@ have no row on which to record the single surviving holder. The shape
 **`term` is the fencing token**: monotonic per group, bumped on _every_ grant
 and never on renewal. **Vacancy is temporal**, not referential: a group is
 grantable when `expiresAt` has lapsed (or it was never claimed / explicitly
-released); a dead member simply stops renewing, and `holder` deliberately
-carries no foreign key — a row-level `SetNull` would vacate without a term
-bump while fencing always reads `(holder, term)` together.
+released), and the holder plays no part in that test. When the recompute takes a
+live lease away, it clears `holder` and keeps `expiresAt`, so the old holder has
+self-fenced before anyone can claim the group. A dead member simply stops
+renewing, and `holder` deliberately carries no foreign key — a row-level `SetNull`
+would vacate without a term bump while fencing always reads `(holder, term)` together.
 
 **Vacancy discovery and claiming collapse into one call.** A member's
 heartbeat asks "grant me up to K vacant duties", capacity-gated by the member
@@ -956,7 +958,11 @@ assigns group identity deterministically — existing groups are consumed in
 former members — which makes "the holder of the larger group keeps the merged
 group, ties broken by the lower groupId" a corollary, lets splits follow the
 largest fragment without eviction, and names every superseded holder in the
-plan. The sweep walks orgs on a keyset rotation; a coalescing `kick(orgId)`
+plan. A vacant result inherits the latest live horizon of its members, and a group
+whose lease was taken away joins a held one only after that horizon. One case is still
+immediate: a merge of two groups that different members hold regrants the smaller
+one at once, so both members can serve its agents until the superseded one hears
+of it. The sweep walks orgs on a keyset rotation; a coalescing `kick(orgId)`
 runs the same recompute promptly from the mutation seams (agent create/delete,
 integration create/delete, cron upsert/remove, placement moves), with the
 rotation as the backstop.
@@ -1644,8 +1650,9 @@ placement, any member of the named set for a `set` one, which the ledger asks as
 one join to `member_set_member`. One predicate, applied identically by the
 heartbeat claim, the activation rendezvous, and the sweep's placement fence,
 which now vacates a lease whose holder is no longer eligible rather than one that
-lost its last incumbency. `{ kind: 'pool' }` survives as API sugar the route
-resolves to the org-less set at the edge; nothing stores it.
+lost its last incumbency. The group then waits out the lease it had, at most
+T_reassign, before an eligible member claims it. `{ kind: 'pool' }` survives as
+API sugar the route resolves to the org-less set at the edge; nothing stores it.
 
 Two consequences worth stating. A group mixing a `set` agent with a
 machine-placed one is claimable by **neither** — serving it as a unit would mean

@@ -28,10 +28,14 @@ async function lockOrgDutyScope(tx: Prisma.TransactionClient, orgId: string): Pr
 
 type Row = { id: string; orgId: string; holder: string | null; term: bigint; expiresAt: Date | null }
 
+/** Claimable now. The horizon alone decides: a taken lease has no holder but keeps `expiresAt` until its old holder has fenced. */
+function vacant(expiresAt: Prisma.Sql, now: Date): Prisma.Sql {
+  return Prisma.sql`(${expiresAt} IS NULL OR ${expiresAt} < ${now})`
+}
+
 /**
- * Is this row a LIVE hold — someone is serving it right now? The row-wise complement of the
- * vacancy predicate every claim statement carries (`holder IS NULL OR expiresAt IS NULL OR
- * expiresAt < now`), stated once so a read and a write can never disagree about who is serving.
+ * Is this row a LIVE hold — someone is serving it right now? Never true of a row that {@link vacant}
+ * matches, so a read and a write can never disagree about who is serving.
  *
  * Both sides fail closed at the exact boundary (`expiresAt = now` is neither vacant nor live), which
  * is the safe direction on each: a claim refuses rather than double-serves, and a refusal reports no
@@ -234,8 +238,8 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
     // The placement fence, stated as the eligibility predicate read from the holder's side: a
     // lease survives exactly as long as its holder may still hold every agent in the group. An
     // agent moved off the pool onto a machine, or off one machine onto another, therefore vacates
-    // the lease on the next sweep and the eligible member claims it on its next beat (the old
-    // holder learns through the digest diff, as a superseded revocation).
+    // the lease on the next sweep. The old holder learns through the digest diff, as a superseded
+    // revocation; `expiresAt` stays, so no member can claim the group before it has fenced.
     //
     // The holder's own scope comes from its membership row, so this is the same rule
     // `claimVacant` applies, not a second one that can disagree.
@@ -243,7 +247,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
     // nothing may serve an unplaced agent, and leaving the lease standing would keep one member
     // serving what the operator detached.
     const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
-      UPDATE "duty_group" g SET "holder" = NULL, "expiresAt" = NULL,
+      UPDATE "duty_group" g SET "holder" = NULL,
         "confirmedTerm" = NULL, "confirmedHolder" = NULL
       FROM "daemon" d
       WHERE g."orgId" = ${orgId} AND g."holder" IS NOT NULL AND d.id = g."holder"
@@ -299,6 +303,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
     return rows.map((r) => toRecord(r, members.get(r.id) ?? []))
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   async applyReconcile(
     orgId: OrgId,
     planner: DutyReconcilePlanner,
@@ -349,6 +354,11 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
             // second reason for the confirmation to move would be a second thing to keep in sync.
             data: { holder: w.regrantTo, term: { increment: 1 }, expiresAt }
           })
+        else if (w.notBefore)
+          await tx.dutyGroup.update({
+            where: { id: w.groupId },
+            data: { holder: null, expiresAt: w.notBefore, confirmedTerm: null, confirmedHolder: null }
+          })
       }
       for (const c of plan.creates) {
         const id = this.mintId()
@@ -358,7 +368,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
             orgId,
             holder: c.grantTo,
             term: c.grantTo !== null ? 1n : 0n,
-            expiresAt: c.grantTo !== null ? expiresAt : null
+            expiresAt: c.grantTo !== null ? expiresAt : (c.notBefore ?? null)
           }
         })
         await tx.dutyGroupMember.createMany({
@@ -418,7 +428,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
       const granted = await tx.$queryRaw<Row[]>(Prisma.sql`
         WITH picked AS (
           SELECT id FROM "duty_group"
-          WHERE ("holder" IS NULL OR "expiresAt" IS NULL OR "expiresAt" < ${now}) ${sizeGate} ${eligibilityGate} ${capabilityGate} ${backoffGate} ${generationGate}
+          WHERE ${vacant(Prisma.sql`"expiresAt"`, now)} ${sizeGate} ${eligibilityGate} ${capabilityGate} ${backoffGate} ${generationGate}
           ORDER BY "orgId", id
           LIMIT ${max}
           FOR UPDATE SKIP LOCKED
@@ -466,7 +476,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
       FROM "duty_group" g
       JOIN "duty_group_member" m ON m."groupId" = g.id AND m."kind" = 'agent'
       JOIN "integration" i ON i."agentId" = m."refId" AND i."status" = 'active'
-      WHERE (g."holder" IS NULL OR g."expiresAt" IS NULL OR g."expiresAt" < ${now})
+      WHERE ${vacant(Prisma.sql`g."expiresAt"`, now)}
         ${sizeGate} ${backoffGate}
         AND ${noIneligibleAgent(Prisma.sql`g.id`, Prisma.sql`${holder}::uuid`)}
         AND NOT COALESCE(${advertisedPlatforms(Prisma.sql`${holder}::uuid`)} @> to_jsonb(i."platform"), false)
@@ -584,7 +594,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
         FROM "duty_group" g
         JOIN "duty_group_member" m ON m."groupId" = g.id AND m."kind" = 'agent'
         JOIN "agent" a ON a.id = m."refId"
-        WHERE g."holder" IS NULL OR g."expiresAt" IS NULL OR g."expiresAt" < ${now}
+        WHERE ${vacant(Prisma.sql`g."expiresAt"`, now)}
         GROUP BY g.id
         HAVING count(*) FILTER (WHERE a."placementKind" <> 'set' OR a."setId" IS NULL) = 0
            AND count(DISTINCT a."setId") = 1
@@ -790,7 +800,7 @@ export class PgDutyGroupRepo implements DutyGroupRepo {
         // row and falls through to report the row as it stands.
         const won = await tx.$executeRaw(Prisma.sql`
           UPDATE "duty_group" SET "holder" = ${holder}::uuid, "term" = "term" + 1, "expiresAt" = ${expiresAt}, "updatedAt" = ${now}
-          WHERE id = ${row.id}::uuid AND ("holder" IS NULL OR "expiresAt" IS NULL OR "expiresAt" < ${now})
+          WHERE id = ${row.id}::uuid AND ${vacant(Prisma.sql`"expiresAt"`, now)}
             AND ${generationGate}
             AND ${servesGroupPlatforms(Prisma.sql`${row.id}::uuid`, Prisma.sql`${holder}::uuid`)}
         `)

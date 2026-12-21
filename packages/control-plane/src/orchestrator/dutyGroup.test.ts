@@ -209,3 +209,57 @@ describe('planDutyReconcile', () => {
     expect(a).toEqual(b)
   })
 })
+
+describe('a lease somebody may still be serving', () => {
+  const T0 = new Date('2026-07-07T00:00:00.000Z')
+  const T1 = new Date('2026-07-07T00:01:00.000Z')
+  const group = (
+    groupId: string,
+    holder: string | null,
+    horizon: Date | null,
+    ...members: DutyMemberKey[]
+  ): ExistingDutyGroup => ({ groupId, holder, held: holder !== null && horizon !== null, horizon, members })
+
+  it('a vacant split remainder waits for the latest lease it came from', () => {
+    const plan = planDutyReconcile(
+      [
+        group('g1', 'm1', T0, agent('a1'), agent('a2'), agent('a3')),
+        group('g2', 'm2', T1, agent('b1'), agent('b2'), agent('b3'))
+      ],
+      [comp(agent('a1'), agent('a2')), comp(agent('b1'), agent('b2')), comp(agent('a3'), agent('b3'))]
+    )
+    expect(plan.creates).toEqual([{ members: [agent('a3'), agent('b3')], grantTo: null, notBefore: T1 }])
+  })
+
+  it('a vacant group that absorbs a served agent waits for that agent’s lease', () => {
+    const plan = planDutyReconcile(
+      [group('g1', 'm1', T1, agent('a1'), agent('a2'), agent('a3')), group('g2', null, null, agent('b1'))],
+      [comp(agent('a1'), agent('a2')), comp(agent('a3'), agent('b1'))]
+    )
+    expect(plan.writes).toContainEqual({
+      groupId: 'g2',
+      members: [agent('a3'), agent('b1')],
+      regrantTo: null,
+      notBefore: T1
+    })
+  })
+
+  it('a taken group keeps its horizon when the recompute rewrites it', () => {
+    const plan = planDutyReconcile([group('g1', null, T1, agent('a1'))], [comp(agent('a1'), bot('b1'))])
+    expect(plan.writes).toEqual([{ groupId: 'g1', members: [agent('a1'), bot('b1')], regrantTo: null, notBefore: T1 }])
+  })
+
+  it('a merge that would hand a taken group to another holder changes nothing yet', () => {
+    const existing = [group('g1', 'm1', T1, agent('a1'), bot('b1')), group('g2', null, T0, agent('a2'))]
+    const components = [comp(agent('a1'), agent('a2'), bot('b1'))]
+    expect(planDutyReconcile(existing, components)).toEqual({
+      unchanged: ['g1', 'g2'],
+      writes: [],
+      creates: [],
+      deletes: [],
+      superseded: []
+    })
+    const fenced = [existing[0]!, group('g2', null, null, agent('a2'))]
+    expect(planDutyReconcile(fenced, components).writes).toMatchObject([{ groupId: 'g1', regrantTo: 'm1' }])
+  })
+})

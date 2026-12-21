@@ -5320,7 +5320,7 @@ model DutyGroup {
   orgId           String
   holder          String?   @db.Uuid // member (daemon) the group is granted to; null ⇒ never claimed or released
   term            BigInt    @default(0) // monotonic per group; bumped on EVERY grant/re-grant — the fencing token
-  expiresAt       DateTime? @db.Timestamptz(6) // renewal horizon written by the granter; past ⇒ vacant and grantable
+  expiresAt       DateTime? @db.Timestamptz(6) // renewal horizon written by the granter; past ⇒ vacant and grantable; kept without a holder while a taken lease runs out
   // WHICH hold the member has reported in its heartbeat digest — a grant is applied daemon-side
   // only after its install succeeded (#972), so the digest is the proof it is serving. Scoped to
   // the exact grant it proves: confirmed ⟺ `confirmedTerm = term AND confirmedHolder = holder`.

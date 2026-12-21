@@ -23,7 +23,7 @@ ASSUME /\ Fence \in 1..Lease
 
 VARIABLES
   now,       \* real time; every clock runs at this rate
-  ledger,    \* CP duty_group rows: holder, term, expiresAt, barUntil
+  ledger,    \* CP duty_group rows: holder, term, expiresAt; a taken lease has no holder but keeps expiresAt
   held,      \* held[m][g]: the term member m serves group g at, 0 when it does not serve it
   deadline,  \* deadline[m][g]: member m's local fence deadline for group g, 0 when it does not serve it
   toCP,      \* per-member FIFO of frames to the CP on the current socket
@@ -48,7 +48,7 @@ DigestOf(d) == IF Anchor = "send" THEN d ELSE [g \in Groups |-> 0]
 
 Init ==
   /\ now = 0
-  /\ ledger = [g \in Groups |-> [holder |-> None, term |-> 0, expiresAt |-> 0, barUntil |-> 0]]
+  /\ ledger = [g \in Groups |-> [holder |-> None, term |-> 0, expiresAt |-> 0]]
   /\ held = [m \in Members |-> [g \in Groups |-> 0]]
   /\ deadline = [m \in Members |-> [g \in Groups |-> 0]]
   /\ toCP = [m \in Members |-> <<>>]
@@ -58,10 +58,8 @@ Init ==
   /\ forced = 0
   /\ drains = 0
 
-\* The vacancy predicate of claimVacant, plus the bar a deferred vacate leaves behind.
-VacantIn(L, g) ==
-  /\ (L[g].holder = None \/ L[g].expiresAt < now)
-  /\ (L[g].barUntil = 0 \/ L[g].barUntil < now)
+\* The vacancy predicate of claimVacant: the horizon alone, 0 when the row carries none.
+VacantIn(L, g) == L[g].expiresAt = 0 \/ L[g].expiresAt < now
 
 \* renewHeld: by holder alone, term-preserving, and it revives a lapsed lease nobody claimed.
 RenewedBy(m) ==
@@ -107,7 +105,7 @@ Exchange(m, hb) ==
   IN \E C \in SUBSET claimable :
        LET L2 == [g \in Groups |->
                     IF g \in C
-                    THEN [holder |-> m, term |-> L1[g].term + 1, expiresAt |-> now + Lease, barUntil |-> 0]
+                    THEN [holder |-> m, term |-> L1[g].term + 1, expiresAt |-> now + Lease]
                     ELSE L1[g]]
            grants == [g \in Groups |-> IF L2[g].holder = m /\ hb.digest[g] # L2[g].term THEN L2[g].term ELSE 0]
            revokes == {g \in Groups : hb.digest[g] > 0 /\ L2[g].holder # m}
@@ -182,13 +180,13 @@ Disconnect(m) ==
   /\ awaiting' = [awaiting EXCEPT ![m] = 0]
   /\ UNCHANGED <<now, ledger, held, deadline, closing, forced, drains>>
 
-\* The recompute takes a held lease away: vacateIneligible, or a merge that supersedes the smaller group's holder.
+\* The recompute takes a held lease away: vacateIneligible defers, a merge of two held groups frees the smaller at once.
 ForcedVacate(g) ==
   /\ ForcedMode # "off"
   /\ forced < MaxForced
   /\ ledger[g].holder # None
-  /\ ledger' = [ledger EXCEPT ![g] = [@ EXCEPT !.holder = None, !.expiresAt = 0,
-                                               !.barUntil = IF ForcedMode = "deferred" THEN ledger[g].expiresAt ELSE 0]]
+  /\ ledger' = [ledger EXCEPT ![g] = [@ EXCEPT !.holder = None,
+                                               !.expiresAt = IF ForcedMode = "deferred" THEN @ ELSE 0]]
   /\ forced' = forced + 1
   /\ UNCHANGED <<now, held, deadline, toCP, toD, closing, awaiting, drains>>
 
@@ -214,7 +212,6 @@ TypeOK ==
   /\ \A g \in Groups : /\ ledger[g].holder \in Members \cup {None}
                        /\ ledger[g].term \in 0..MaxTerm
                        /\ ledger[g].expiresAt \in 0..(MaxTime + Lease)
-                       /\ ledger[g].barUntil \in 0..(MaxTime + Lease)
   /\ \A m \in Members, g \in Groups : held[m][g] \in 0..MaxTerm /\ deadline[m][g] \in 0..(MaxTime + Lease)
   /\ \A m \in Members : closing[m] \in BOOLEAN /\ awaiting[m] \in 0..Cardinality(Groups)
   /\ forced \in 0..MaxForced

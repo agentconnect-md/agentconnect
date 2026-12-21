@@ -10935,7 +10935,8 @@ export interface DutyGroupRepo {
   /** The placement fence, re-derived from the eligibility predicate: vacate every held group its
    *  holder may no longer hold — an agent moved off a set onto a machine, or off one machine
    *  onto another. Same rule as {@link DutyGroupRepo.claimVacant}, read from the holder's side, so
-   *  a lease can never outlive the placement that justified it. Returns the vacated groupIds. */
+   *  a lease can never outlive the placement that justified it. `expiresAt` stays, so the group is
+   *  claimable only once its old holder has fenced. Returns the vacated groupIds. */
   vacateIneligible(orgId: OrgId): Promise<string[]>
   /** Batched renewal — one write per heartbeat covering every held group.
    *  Term-preserving; a reassigned group simply stops matching. Returns the

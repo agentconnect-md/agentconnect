@@ -19,12 +19,12 @@ property, `NoSplit`: a duty group is never served by two members at once.
 
 Two constants select protocol variants:
 
-| Constant     | Value         | Meaning                                                                             |
-| ------------ | ------------- | ----------------------------------------------------------------------------------- |
-| `Anchor`     | `"receipt"`   | Shipped behavior: the fence counts from the receipt of a grant or confirmation.     |
-| `Anchor`     | `"send"`      | Candidate: the fence counts from the send time of the heartbeat the frame answers.  |
-| `ForcedMode` | `"immediate"` | Shipped behavior: the recompute frees a live lease at once.                         |
-| `ForcedMode` | `"deferred"`  | Candidate: the freed lease stays unclaimable until the horizon it had when vacated. |
+| Constant     | Value         | Meaning                                                                                     |
+| ------------ | ------------- | ------------------------------------------------------------------------------------------- |
+| `Anchor`     | `"receipt"`   | Shipped behavior: the fence counts from the receipt of a grant or confirmation.             |
+| `Anchor`     | `"send"`      | Candidate: the fence counts from the send time of the heartbeat the frame answers.          |
+| `ForcedMode` | `"immediate"` | Shipped behavior of a merge: the smaller held group is regranted at once.                   |
+| `ForcedMode` | `"deferred"`  | Shipped behavior of the placement fence: a taken lease stays unclaimable until its horizon. |
 
 ## What the model leaves out
 
@@ -45,8 +45,10 @@ times out before the member reopens, and every liveness property.
 | `ForcedDeferredLarge` | `ForcedDeferred` with larger bounds  | passes             | `full` |
 | `SendUnboundedLarge`  | `SendUnbounded` with larger bounds   | passes             | `full` |
 
-The receipt anchor and the immediate forced vacate are shipped behavior, so the
-violations above are open findings. `ForcedImmediate` uses the send anchor to show that the
+The receipt anchor is shipped behavior, and so is the immediate forced vacate when a new
+shared bot merges two groups that different members hold. The violations above are
+therefore open findings. The placement fence (`vacateIneligible`) uses the deferred
+vacate, which passes. `ForcedImmediate` uses the send anchor to show that the
 vacate alone is enough to break the property. The larger configurations allow a longer lease, more terms
 and a backlog of undelivered frames; they searched 93 million and 25 million states.
 
