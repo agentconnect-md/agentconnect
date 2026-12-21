@@ -253,7 +253,7 @@ export type GetMeetingOutput = z.infer<typeof GetMeetingOutput>
 
 export const LeaveMeetingOutput = z.object({ state: MeetingServiceState })
 
-export const TRANSCRIPT_GAP_REASONS = ['browser_restarted', 'pod_lost'] as const
+export const TRANSCRIPT_GAP_REASONS = ['browser_restarted', 'pod_lost', 'transcription_failed'] as const
 
 export const ReadTranscriptInput = z.object({
   meetingId: MeetingId,
@@ -385,7 +385,15 @@ export const SlotObservation = z.object({
   // The meeting's name as Meet's tab shows it in the call, when it is not just the code.
   title: z.string().min(1).max(MEETING_TITLE_MAX).optional()
 })
-/** Header of an audio chunk; the Ogg Opus bytes follow as one binary frame. */
+/** One speaker's utterance, or a chunk of the mixed audio after a fallback (google-meeting-service.md §7.2). */
+export const AUDIO_SOURCES = ['speaker', 'mixed'] as const
+export const AudioSource = z.enum(AUDIO_SOURCES)
+export type AudioSource = z.infer<typeof AudioSource>
+/** Where a speaker's name came from: Meet's participant list, or the captions' speaker. */
+export const SpeakerNamedBy = z.enum(['meet', 'captions'])
+export const AudioSpeaker = z.object({ name: z.string().min(1).max(256), by: SpeakerNamedBy })
+export type AudioSpeaker = z.infer<typeof AudioSpeaker>
+/** Header of an utterance or chunk; the Ogg Opus bytes follow as one binary frame. A header without `source` reads as `mixed`. */
 export const SlotAudio = z.object({
   type: z.literal('slot/audio'),
   n: N,
@@ -397,7 +405,20 @@ export const SlotAudio = z.object({
     .number()
     .int()
     .positive()
-    .max(4 * 1024 * 1024)
+    .max(4 * 1024 * 1024),
+  source: AudioSource.optional(),
+  speaker: AudioSpeaker.optional()
+})
+/** Audio the runner dropped while the service was away: its times and speaker only, retried from the recording (§5.4). */
+export const SlotMissed = z.object({
+  type: z.literal('slot/missed'),
+  n: N,
+  attemptId: AttemptId,
+  seq: N,
+  startMs: N,
+  durationMs: N,
+  source: AudioSource,
+  speaker: AudioSpeaker.optional()
 })
 export const SlotCrashed = z.object({
   type: z.literal('slot/crashed'),
@@ -428,6 +449,7 @@ export const RunnerToService = z.discriminatedUnion('type', [
   SlotState,
   SlotObservation,
   SlotAudio,
+  SlotMissed,
   SlotCrashed,
   SlotChatResult,
   SlotReauth

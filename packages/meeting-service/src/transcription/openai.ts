@@ -1,10 +1,8 @@
 // The transcription calls (google-meeting-service.md §7.2): OpenAI's `/audio/transcriptions` at MEETING_OPENAI_BASE_URL, the gateway where one is set.
 import { z } from 'zod'
 
-/** A live chunk is ten seconds; its call should never take long. */
+/** An utterance is at most thirty seconds; its call should never take long. */
 export const LIVE_CALL_TIMEOUT_MS = 30_000
-/** A final piece is twenty minutes of audio, and diarizing it takes a while. */
-export const FINAL_CALL_TIMEOUT_MS = 10 * 60_000
 
 export class TranscribeError extends Error {
   constructor(
@@ -22,27 +20,16 @@ export class TranscribeError extends Error {
 }
 
 const Text = z.object({ text: z.string() })
-const Diarized = z.object({
-  segments: z.array(z.object({ start: z.number(), end: z.number(), text: z.string(), speaker: z.string().min(1) }))
-})
-export type DiarizedSegment = z.infer<typeof Diarized>['segments'][number]
 
-export interface SpeakerReference {
-  name: string
-  /** A 2 to 10 second Ogg Opus clip of that speaker. */
-  clip: Buffer
+/** What a call is told besides the audio: the text it continues and the words to listen for (§7.2). */
+export interface TranscriptionContext {
+  prompt?: string
+  keywords?: string[]
 }
 
 export interface TranscriptionClient {
-  /** The live pass: one chunk, text only. */
-  text(input: { key: string; model: string; audio: Buffer }): Promise<string>
-  /** The final pass: one piece, with speakers, named after the references where they match. */
-  diarize(input: {
-    key: string
-    model: string
-    audio: Buffer
-    references: SpeakerReference[]
-  }): Promise<DiarizedSegment[]>
+  /** One utterance or chunk, text only. */
+  text(input: { key: string; model: string; audio: Buffer } & TranscriptionContext): Promise<string>
 }
 
 export function openAiTranscription(opts: { baseUrl: string; fetch?: typeof fetch }): TranscriptionClient {
@@ -75,28 +62,16 @@ export function openAiTranscription(opts: { baseUrl: string; fetch?: typeof fetc
   }
   const file = (audio: Buffer): Blob => new Blob([new Uint8Array(audio)], { type: 'audio/ogg' })
   return {
-    async text({ key, model, audio }) {
+    async text({ key, model, audio, prompt, keywords }) {
       const form = new FormData()
       form.set('file', file(audio), 'chunk.ogg')
       form.set('model', model)
       form.set('response_format', 'json')
+      if (prompt) form.set('prompt', prompt)
+      for (const word of keywords ?? []) form.append('keywords[]', word)
       const parsed = Text.safeParse(await call(key, form, LIVE_CALL_TIMEOUT_MS))
       if (!parsed.success) throw new TranscribeError(200, 'transcription answered in an unknown shape')
       return parsed.data.text.trim()
-    },
-    async diarize({ key, model, audio, references }) {
-      const form = new FormData()
-      form.set('file', file(audio), 'piece.ogg')
-      form.set('model', model)
-      form.set('response_format', 'diarized_json')
-      form.set('chunking_strategy', 'auto')
-      for (const ref of references) {
-        form.append('known_speaker_names[]', ref.name)
-        form.append('known_speaker_references[]', `data:audio/ogg;base64,${ref.clip.toString('base64')}`)
-      }
-      const parsed = Diarized.safeParse(await call(key, form, FINAL_CALL_TIMEOUT_MS))
-      if (!parsed.success) throw new TranscribeError(200, 'diarization answered in an unknown shape')
-      return parsed.data.segments
     }
   }
 }

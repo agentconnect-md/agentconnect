@@ -6,6 +6,8 @@ import {
   RunnerToService,
   SlotAudio,
   meetUrl,
+  type AudioSource,
+  type AudioSpeaker,
   type RunnerLimits,
   type ServiceToRunner
 } from '@agentconnect.md/protocol'
@@ -29,18 +31,26 @@ export const SIGN_IN_ROUNDS_MAX = 2
 /** An IdP serving key recorded within this window is offered to the runner to pin. */
 export const SPKI_WINDOW_MS = 10 * 60_000
 
-export interface AudioChunk {
+/** An utterance or chunk the runner dropped: its times and speaker, with no audio (§5.4). */
+export interface MissedAudio {
   attemptId: string
   meetingId: string
   seq: number
   startMs: number
   durationMs: number
+  source: AudioSource
+  speaker?: AudioSpeaker
+}
+
+export interface AudioChunk extends MissedAudio {
   data: Buffer
 }
 
 /** Where live audio goes; transcription plugs in here (§7.2). */
 export interface AudioSink {
   accept(chunk: AudioChunk): Promise<void>
+  /** Keeps a dropped utterance's place, to be retried from the recording after the call. */
+  missed(audio: MissedAudio): Promise<void>
 }
 
 /** The socket surface the hub needs, so tests can drive it without a network. */
@@ -275,6 +285,9 @@ export class RunnerHub {
       case 'slot/reauth':
         await this.reauth(slot, frame.attemptId)
         break
+      case 'slot/missed':
+        await this.missed(slot, frame)
+        break
       case 'slot/crashed':
         await this.deps.meetings.report(frame.attemptId, { state: 'failed', reason: 'browser_crashed' })
         break
@@ -371,11 +384,29 @@ export class RunnerHub {
         seq: header.seq,
         startMs: header.startMs + attempt.clockOffsetMs,
         durationMs: header.durationMs,
+        source: header.source ?? 'mixed',
+        ...(header.speaker ? { speaker: header.speaker } : {}),
         data
       })
       await this.deps.prisma.meetingAttempt.update({ where: { id: attempt.id }, data: { lastAudioSeq: header.seq } })
     }
     await this.acknowledge(slot, header.n)
+  }
+
+  private async missed(slot: Slot, frame: Extract<RunnerToService, { type: 'slot/missed' }>): Promise<void> {
+    const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: frame.attemptId } })
+    if (!attempt || attempt.podId !== slot.podId || attempt.slot !== slot.slot || frame.seq <= attempt.lastAudioSeq)
+      return
+    await this.deps.audio.missed({
+      attemptId: attempt.id,
+      meetingId: attempt.meetingId,
+      seq: frame.seq,
+      startMs: frame.startMs + attempt.clockOffsetMs,
+      durationMs: frame.durationMs,
+      source: frame.source,
+      ...(frame.speaker ? { speaker: frame.speaker } : {})
+    })
+    await this.deps.prisma.meetingAttempt.update({ where: { id: attempt.id }, data: { lastAudioSeq: frame.seq } })
   }
 
   private async observe(frame: Extract<RunnerToService, { type: 'slot/observation' }>): Promise<void> {

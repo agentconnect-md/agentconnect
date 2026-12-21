@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NO_GRANULE, oggOpus, opusHeaders, page, PRE_SKIP, rawPage, second as packets } from '../../test/ogg-fixture.js'
-import { cut, durationMs, oggCrc, OggError, pieces, readOggOpus } from './ogg.js'
+import { cutInside, durationMs, oggCrc, OggError, readOggOpus } from './ogg.js'
 
 const second = (piece: Buffer, page: number): number => {
   const ogg = readOggOpus(piece)
@@ -15,7 +15,7 @@ describe('cutting a recording (§7.2)', () => {
 
   it('cuts a piece that is a valid stream of its own, starting at zero, with the time it starts at', () => {
     const ogg = readOggOpus(oggOpus(30))
-    const piece = cut(ogg, 10_000, 20_000)!
+    const piece = cutInside(ogg, 10_000, 20_000)!
     expect(piece).toMatchObject({ startMs: 10_000, endMs: 20_000 })
     const again = readOggOpus(piece.data)
     expect(again.audio).toHaveLength(10)
@@ -35,13 +35,11 @@ describe('cutting a recording (§7.2)', () => {
     expect(piece.data[again.audio.at(-1)!.start + 5]! & 0x04).toBe(0x04)
   })
 
-  it('splits a long recording into pieces that cover it without overlap', () => {
-    const parts = pieces(readOggOpus(oggOpus(50)), 20_000)
-    expect(parts.map((p) => [p.startMs, p.endMs])).toEqual([
-      [0, 20_000],
-      [20_000, 40_000],
-      [40_000, 50_000]
-    ])
+  it('takes only the pages wholly inside, so audio past either end never goes with it', () => {
+    const ogg = readOggOpus(oggOpus(30))
+    expect(cutInside(ogg, 10_400, 13_600)).toMatchObject({ startMs: 11_000, endMs: 13_000 })
+    expect(cutInside(ogg, 10_400, 11_600)).toBeNull()
+    expect(cutInside(ogg, 31_000, 40_000)).toBeNull()
   })
 
   it('ignores a page cut short or junk at the end, and refuses what is not Ogg Opus', () => {
@@ -74,10 +72,15 @@ describe('cutting a recording (§7.2)', () => {
         page(0x04, BigInt(PRE_SKIP + 144_000), 5, packets(3))
       ])
     )
-    const late = readOggOpus(cut(ogg, 1_500, 3_000)!.data)
-    expect(late.audio.map((p) => p.headerType & 0x01)).toEqual([0, 1, 0])
-    const early = readOggOpus(cut(ogg, 0, 1_200)!.data)
-    expect(early.audio).toHaveLength(3)
-    expect(early.audio.at(-1)!.granule).not.toBe(NO_GRANULE)
+    // The packet opened at second 1 and continued at second 2 goes whole.
+    const whole = readOggOpus(cutInside(ogg, 1_000, 4_000)!.data)
+    expect(whole.audio.map((p) => p.headerType & 0x01)).toEqual([0, 1, 0])
+    // A piece never opens on the page that continues it.
+    expect(cutInside(ogg, 1_500, 4_000)).toMatchObject({ startMs: 2_000, endMs: 3_000 })
+    // Nor ends on the page without a granule.
+    expect(cutInside(ogg, 0, 1_500)).toMatchObject({ startMs: 0, endMs: 1_000 })
+    const both = readOggOpus(cutInside(ogg, 0, 2_000)!.data)
+    expect(both.audio).toHaveLength(3)
+    expect(both.audio.at(-1)!.granule).not.toBe(NO_GRANULE)
   })
 })

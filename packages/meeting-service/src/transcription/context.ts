@@ -1,0 +1,38 @@
+// What a transcription call is told besides the audio (google-meeting-service.md §7.2): the speaker's previous text and the names to listen for.
+import type { Db } from '../persistence/prisma.js'
+import type { TranscriptionContext } from './openai.js'
+
+/** The end of the speaker's previous text the model continues. */
+export const PROMPT_CHARS = 200
+/** Names passed as keywords, the agent's first. */
+export const KEYWORDS_MAX = 20
+const KEYWORD_CHARS = 64
+
+/** The speaker's last live text before `beforeMs`, unnamed audio counting as one speaker, and the agent's and participants' names. */
+export async function speakerContext(
+  db: Db,
+  meeting: { id: string; agentName: string },
+  speaker: string | null,
+  beforeMs: number
+): Promise<TranscriptionContext> {
+  const [previous, participants] = await Promise.all([
+    db.transcriptSegment.findFirst({
+      where: { meetingId: meeting.id, version: 'live', kind: 'speech', speaker, startMs: { lt: beforeMs } },
+      orderBy: { startMs: 'desc' },
+      select: { text: true }
+    }),
+    db.meetingParticipant.findMany({
+      where: { meetingId: meeting.id },
+      orderBy: { firstSeenAt: 'asc' },
+      select: { name: true },
+      take: KEYWORDS_MAX
+    })
+  ])
+  const keywords = [
+    ...new Set([meeting.agentName, ...participants.map((p) => p.name)].map((name) => name.trim()).filter(Boolean))
+  ]
+    .filter((name) => name.length <= KEYWORD_CHARS)
+    .slice(0, KEYWORDS_MAX)
+  const prompt = previous?.text?.slice(-PROMPT_CHARS).trim()
+  return { ...(prompt ? { prompt } : {}), ...(keywords.length ? { keywords } : {}) }
+}

@@ -65,7 +65,7 @@ export interface MeetingServiceApp {
 }
 
 /** Live audio is dropped where no transcription key is configured. */
-const dropAudio: AudioSink = { accept: async () => undefined }
+const dropAudio: AudioSink = { accept: async () => undefined, missed: async () => undefined }
 
 export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
   const container = buildContainer({ config: deps.config, prisma: deps.prisma, clock: deps.clock ?? systemClock })
@@ -205,7 +205,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
         prisma: deps.prisma,
         clock: container.clock,
         store: deps.objectStore,
-        ...(t ? { transcription: { ...t, model: config.MEETING_DIARIZE_MODEL } } : {}),
+        ...(t ? { transcription: { ...t, model: config.MEETING_TRANSCRIBE_MODEL } } : {}),
         log
       })
     }

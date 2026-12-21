@@ -68,7 +68,6 @@ const Env = z.object({
   MEETING_OPENAI_API_KEY_FILE: path.optional(),
   MEETING_OPENAI_BASE_URL: url.default('https://api.openai.com/v1'),
   MEETING_TRANSCRIBE_MODEL: z.string().min(1).default('gpt-transcribe'),
-  MEETING_DIARIZE_MODEL: z.string().min(1).default('gpt-4o-transcribe-diarize'),
   MEETING_S3_ENDPOINT: url.optional(),
   MEETING_S3_BUCKET: z.string().min(1).optional(),
   MEETING_S3_PREFIX: z
