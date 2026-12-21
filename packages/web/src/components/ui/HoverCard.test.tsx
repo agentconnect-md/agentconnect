@@ -79,3 +79,26 @@ it('closes on Escape without letting the key reach a dialog under it', () => {
   expect(tip()).toBeNull()
   expect(reached).toBe(false)
 })
+
+function FocusHint({ side }: { side?: 'top' | 'bottom' }) {
+  const card = useHoverCard({ focus: true, side })
+  return (
+    <>
+      <button {...card.triggerProps}>about</button>
+      {card.card(<span>details</span>)}
+    </>
+  )
+}
+
+it('opens on keyboard focus too, on the side it is asked for, and closes on blur', async () => {
+  for (const side of ['top', 'bottom'] as const) {
+    act(() => root.render(<FocusHint side={side} />))
+    act(() => trigger().focus())
+    act(() => vi.advanceTimersByTime(250))
+    // Radix settles the placement a microtask after the card mounts.
+    await act(async () => {})
+    expect(tip()?.getAttribute('data-side'), side).toBe(side)
+    act(() => trigger().blur())
+    expect(tip()).toBeNull()
+  }
+})

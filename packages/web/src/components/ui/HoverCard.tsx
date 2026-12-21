@@ -12,8 +12,9 @@ const GRACE_MS = 150
 export function useHoverCard({
   width = 250,
   interactive = false,
-  focus = false
-}: { width?: number; interactive?: boolean; focus?: boolean } = {}) {
+  focus = false,
+  side = 'bottom'
+}: { width?: number; interactive?: boolean; focus?: boolean; side?: 'top' | 'bottom' } = {}) {
   const id = useId()
   const anchor = useRef<HTMLElement | null>(null)
   const [open, setOpen] = useState(false)
@@ -51,7 +52,7 @@ export function useHoverCard({
           <Popover.Content
             id={id}
             role="tooltip"
-            side="bottom"
+            side={side}
             align="start"
             sideOffset={6}
             collisionPadding={8}
