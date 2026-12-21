@@ -2991,16 +2991,25 @@
         "prompt": "Join this Google Meet and take notes: {link}",
         "status": {
           "asking": "Asking {name} to join…",
-          "quiet": "{name} has not started joining yet.",
-          "assigned": "Opening the browser…",
+          "quiet": "{name} has not started joining yet."
+        },
+        "phase": {
+          "allocating": "Allocating a meeting pod…",
+          "browser": "Opening the browser…",
           "signing_in": "Signing in…",
-          "joining": "Opening the meeting…",
-          "waiting": "Waiting for the host to let {name} in…",
-          "in_call": "{name} is in the meeting.",
-          "rejoining": "Reconnecting to the meeting…",
-          "ended": "{name} left the meeting.",
-          "endedBecause": "Left the meeting: {reason}.",
-          "failed": "{name} could not join: {reason}."
+          "opening": "Opening the meeting…",
+          "prejoin": "Joining…",
+          "waiting": "Waiting to be let in…",
+          "in_call": "In the meeting",
+          "rejoining": "Reconnecting…",
+          "ended": "Ended",
+          "endedBecause": "Ended: {reason}",
+          "failed": "Failed: {reason}"
+        },
+        "recent": {
+          "label": "Recent meetings",
+          "notes": "Meeting notes",
+          "open": "Open the conversation"
         },
         "reason": {
           "no_account": "no notetaker account was free",

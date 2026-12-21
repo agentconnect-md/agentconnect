@@ -2,6 +2,7 @@
 import type {
   AttemptReason,
   AttemptState,
+  AttemptStep,
   MeetingEndReason,
   MeetingEventKind,
   MeetingServiceState
@@ -15,6 +16,7 @@ export interface MeetingFacts {
 
 export interface AttemptReport {
   state: AttemptState
+  step?: AttemptStep
   reason?: AttemptReason
   /** When the runner saw it, epoch ms; a replayed frame arrives later than it happened. */
   at?: number

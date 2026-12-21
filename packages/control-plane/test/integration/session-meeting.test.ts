@@ -98,3 +98,69 @@ describe('GET /sessions/:sessionId/meeting', () => {
     expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
   })
 })
+
+describe('GET /agents/:agentId/meetings', () => {
+  type List = NonNullable<HttpDeps['meetingAgentMeetings']>
+  function listAs(userId: string, read?: List): HttpApp {
+    const app = buildHttpApp(
+      prisma,
+      { DEFAULT_OWNER_ID: userId },
+      undefined,
+      undefined,
+      read ? { meetingAgentMeetings: read } : {}
+    )
+    opened.push(app)
+    return app
+  }
+  const item = (sessionId: string, minute: number) => ({
+    meetingId: randomUUID(),
+    sessionId,
+    state: 'ended' as const,
+    code: 'abc-defg-hij',
+    createdAt: `2026-12-21T02:${String(minute).padStart(2, '0')}:00.000Z`
+  })
+
+  it("keeps the newest five meetings of the agent's sessions the caller can view", async () => {
+    const dana = await makeUser(`meeting-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`meeting-erin-${randomUUID()}`, 'collaborator')
+    const daemonId = await seedDaemon(prisma, randomUUID())
+    const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
+    const mine = await seedSessionMeta(prisma, randomUUID(), agentId, {
+      visibility: 'private',
+      ownerIdentity: `user:${dana}`,
+      daemonId
+    })
+    const open: string[] = []
+    for (let i = 0; i < 6; i++)
+      open.push(await seedSessionMeta(prisma, randomUUID(), agentId, { visibility: 'org', daemonId }))
+    const elsewhere = await session()
+    const listed = [item(mine, 59), item(elsewhere.sessionId, 58), ...open.map((id, i) => item(id, 50 - i))]
+    const asked: unknown[][] = []
+    const read: List = async (...args) => (asked.push(args), { meetings: listed })
+    const url = `${ORG}/agents/${agentId}/meetings`
+    const forErin = await listAs(erin, read).app.inject({ method: 'GET', url })
+    expect(forErin.statusCode).toBe(200)
+    expect(forErin.json().meetings.map((m: { sessionId: string }) => m.sessionId)).toEqual(open.slice(0, 5))
+    const forDana = await listAs(dana, read).app.inject({ method: 'GET', url })
+    expect(forDana.json().meetings.map((m: { sessionId: string }) => m.sessionId)).toEqual([mine, ...open.slice(0, 4)])
+    expect(asked[0]).toEqual([DEFAULT_ORG_ID, agentId])
+  })
+
+  it('is absent with no meeting service or for an unknown agent, and 503 when the service fails', async () => {
+    const s = await session()
+    const url = `${ORG}/agents/${s.agentId}/meetings`
+    const off = await listAs(DEFAULT_OWNER_ID).app.inject({ method: 'GET', url })
+    expect(off.statusCode).toBe(404)
+    expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
+    const read: List = async () => ({ meetings: [] })
+    const unknown = await listAs(DEFAULT_OWNER_ID, read).app.inject({
+      method: 'GET',
+      url: `${ORG}/agents/${randomUUID()}/meetings`
+    })
+    expect(unknown.statusCode).toBe(404)
+    const failing = await listAs(DEFAULT_OWNER_ID, async () => {
+      throw new Error('down')
+    }).app.inject({ method: 'GET', url })
+    expect(failing.statusCode).toBe(503)
+  })
+})

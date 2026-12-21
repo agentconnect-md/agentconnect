@@ -99,6 +99,14 @@ const settle = async (until: () => boolean): Promise<void> => {
 }
 
 describe('a signed-in join', () => {
+  it('tells each step once, in order: sign-in, opening the meeting, then the join screen', async () => {
+    const steps: string[] = []
+    const { join, admitted } = setup(signedInScenes(), { onStep: (step) => steps.push(step) })
+    await admitted
+    expect(steps).toEqual(['sign_in', 'opening', 'prejoin'])
+    await join.leave()
+  })
+
   it('sets the ticket cookie, signs in email first, then opens only the rebuilt Meet URL and joins without a name', async () => {
     let navigatedAtSignIn: string[] | undefined
     const { join, admitted, page } = setup(signedInScenes(), {

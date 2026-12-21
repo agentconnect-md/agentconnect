@@ -1,20 +1,20 @@
 'use client'
 
-// An agent's Google Meeting integration (google-meeting-service.md §14): the notice, how its bot joins, quick join and removal.
+// An agent's Google Meeting integration (google-meeting-service.md §14): the notice, how its bot joins, quick join, its recent meetings and removal.
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useFormatter, useTranslations } from 'next-intl'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { PlatformMark } from '@/components/marks'
 import { Field } from '@/components/ui/Field'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Button, Icon } from '@/components/ui'
-import type { MeetingSessionStatus } from '@agentconnect.md/protocol'
 import {
-  fetchSessionMeeting,
+  fetchAgentMeetings,
   putAgentMeetingIntegration,
   removeAgentMeetingIntegration,
+  type AgentMeeting,
   type AgentMeetingIntegrationDto,
   type MeetingJoinMode
 } from '@/lib/api'
@@ -269,26 +269,78 @@ export function AgentGoogleMeetingCard({
   )
 }
 
-/** A Meet link pasted here starts a new conversation with the agent, as the person who pasted it, asking it to join. */
-// The bot's join, polled while it moves; once admitted only slowly, and the agent gets a few minutes to ask at all.
+// The agent's meetings, read quickly while one is joining or a quick join waits for its meeting, else slowly.
 const JOIN_POLL_MS = 2_000
-const IN_CALL_POLL_MS = 10_000
+const LIVE_POLL_MS = 10_000
+const IDLE_POLL_MS = 30_000
+// The agent gets a few minutes to ask for the meeting at all.
 const ASK_WAIT_MS = 3 * 60_000
-const JOINING_STEPS = new Set(['assigned', 'signing_in', 'joining'])
+// An ended meeting's notes are looked for this long after it ended.
+const NOTES_WAIT_MS = 30 * 60_000
 
-type QuickJoinPhase =
-  'asking' | 'quiet' | 'assigned' | 'signing_in' | 'joining' | 'waiting' | 'in_call' | 'rejoining' | 'ended' | 'failed'
+export type MeetingPhase =
+  | 'allocating'
+  | 'browser'
+  | 'signing_in'
+  | 'opening'
+  | 'prejoin'
+  | 'waiting'
+  | 'in_call'
+  | 'rejoining'
+  | 'ended'
+  | 'failed'
 
-/** Where the bot is now: before admission the attempt's step, after it the meeting's state. */
-export function quickJoinPhase(meeting: SessionMeeting | null, quiet: boolean): QuickJoinPhase {
-  if (!meeting) return quiet ? 'quiet' : 'asking'
-  if (meeting.state === 'joining')
-    return meeting.attempt && JOINING_STEPS.has(meeting.attempt) ? (meeting.attempt as QuickJoinPhase) : 'joining'
-  return meeting.state
+/** Where a meeting's bot is now: before admission its attempt's state and step, after it the meeting's state. */
+export function meetingPhase(meeting: Pick<AgentMeeting, 'state' | 'attempt' | 'step'>): MeetingPhase {
+  if (meeting.state !== 'joining') return meeting.state
+  if (meeting.attempt === 'assigned') return 'allocating'
+  if (meeting.step === 'browser') return 'browser'
+  if (meeting.attempt === 'signing_in') return 'signing_in'
+  if (meeting.attempt === 'waiting') return 'waiting'
+  return meeting.step === 'prejoin' ? 'prejoin' : 'opening'
 }
 
-type SessionMeeting = NonNullable<MeetingSessionStatus['meeting']>
+const moving = (phase: MeetingPhase) => phase !== 'in_call' && phase !== 'ended' && phase !== 'failed'
+const notesDue = (meeting: AgentMeeting, now: number) =>
+  meeting.state === 'ended' &&
+  !meeting.readyAt &&
+  now - Date.parse(meeting.endedAt ?? meeting.createdAt) < NOTES_WAIT_MS
 
+/** The agent's recent meetings the viewer may see, kept current; null until the first answer. */
+function useAgentMeetings(agentId: string, watching: boolean): AgentMeeting[] | null {
+  const [meetings, setMeetings] = useState<AgentMeeting[] | null>(null)
+  useEffect(() => {
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let last: AgentMeeting[] = []
+    const tick = async () => {
+      try {
+        last = (await fetchAgentMeetings(agentId)).meetings
+        if (stopped) return
+        setMeetings(last)
+      } catch {
+        // A missed read keeps the last answer; the next one catches up.
+      }
+      if (stopped) return
+      const now = Date.now()
+      const delay =
+        watching || last.some((m) => moving(meetingPhase(m)))
+          ? JOIN_POLL_MS
+          : last.some((m) => m.state === 'in_call' || notesDue(m, now))
+            ? LIVE_POLL_MS
+            : IDLE_POLL_MS
+      timer = setTimeout(tick, delay)
+    }
+    void tick()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [agentId, watching])
+  return meetings
+}
+
+/** A Meet link pasted here starts a new conversation with the agent, as the person who pasted it, asking it to join; below, its recent meetings. */
 function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
   const { orgPath } = useOrgs()
@@ -296,11 +348,12 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
   const [started, setStarted] = useState<string | null>(null)
-  const [meeting, setMeeting] = useState<SessionMeeting | null>(null)
   const [quiet, setQuiet] = useState(false)
-  // The playground's local `pg_` id resolves only in this tab, so the link and the status read use the durable id once it exists.
+  // The playground's local `pg_` id resolves only in this tab, so the link and the match use the durable id once it exists.
   const realSessionId = started ? pgSessionList.find((s) => s.id === started)?.realSessionId : undefined
   const startedHref = realSessionId ?? started
+  const meetings = useAgentMeetings(agent.id, started !== null && !quiet)
+  const asked = realSessionId ? meetings?.find((m) => m.sessionId === realSessionId) : undefined
 
   // The agent's few minutes count from the local send, so a session the daemon never makes still frees the form.
   useEffect(() => {
@@ -309,33 +362,7 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
     return () => clearTimeout(timer)
   }, [started])
 
-  useEffect(() => {
-    if (!realSessionId) return
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const since = Date.now()
-    let last: SessionMeeting | null = null
-    const tick = async () => {
-      try {
-        last = (await fetchSessionMeeting(realSessionId)).meeting
-        if (stopped) return
-        setMeeting(last)
-      } catch {
-        // A missed read keeps the last answer; the next one catches up.
-      }
-      if (stopped) return
-      if (last?.state === 'ended' || last?.state === 'failed') return
-      if (!last && Date.now() - since > ASK_WAIT_MS) return
-      timer = setTimeout(tick, last?.state === 'in_call' ? IN_CALL_POLL_MS : JOIN_POLL_MS)
-    }
-    void tick()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-    }
-  }, [realSessionId])
-
-  const phase = started ? quickJoinPhase(meeting, quiet) : null
+  const phase = started ? (asked ? meetingPhase(asked) : quiet ? 'quiet' : 'asking') : null
   const busy = phase !== null && phase !== 'quiet' && phase !== 'ended' && phase !== 'failed'
 
   const join = () => {
@@ -344,74 +371,121 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
     if (!link) return setInvalid(true)
     const sessionId = openPlayground(agent)
     if (!pgSend(sessionId, agent.id, t('prompt', { link }))) return
-    setMeeting(null)
     setQuiet(false)
     setStarted(sessionId)
     setValue('')
   }
 
-  const reason = meeting?.reason ? t(`reason.${meeting.reason}`) : ''
-  const status =
-    phase === 'failed'
-      ? t('status.failed', { name, reason: reason || t('reason.unknown') })
-      : phase === 'ended'
-        ? reason
-          ? t('status.endedBecause', { reason })
-          : t('status.ended')
-        : phase && t(`status.${phase}`, { name })
-  const moving = busy && phase !== 'in_call'
-
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(event) => {
-        event.preventDefault()
-        join()
-      }}
-    >
-      <Field label={t('label')} hint={t('hint', { name })} error={invalid ? t('invalid') : undefined}>
-        {(control) => (
-          <div className="flex flex-col gap-2 desktop:flex-row desktop:items-center">
-            <input
-              {...control}
-              className="inp min-w-0 flex-1 placeholder:text-(--text-tertiary)"
-              type="text"
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              value={value}
-              placeholder="https://meet.google.com/abc-defg-hij"
-              onChange={(event) => {
-                setValue(event.target.value)
-                setInvalid(false)
-              }}
-            />
-            <Button type="submit" className="flex-none" disabled={busy} data-quick-join>
-              <Icon name="video" size={15} />
-              {t('submit')}
-            </Button>
-          </div>
+    <div className="flex flex-col gap-4">
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          join()
+        }}
+      >
+        <Field label={t('label')} hint={t('hint', { name })} error={invalid ? t('invalid') : undefined}>
+          {(control) => (
+            <div className="flex flex-col gap-2 desktop:flex-row desktop:items-center">
+              <input
+                {...control}
+                className="inp min-w-0 flex-1 placeholder:text-(--text-tertiary)"
+                type="text"
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                value={value}
+                placeholder="https://meet.google.com/abc-defg-hij"
+                onChange={(event) => {
+                  setValue(event.target.value)
+                  setInvalid(false)
+                }}
+              />
+              <Button type="submit" className="flex-none" disabled={busy} data-quick-join>
+                <Icon name="video" size={15} />
+                {t('submit')}
+              </Button>
+            </div>
+          )}
+        </Field>
+        {/* Until its meeting shows in the list below, the ask itself is the status. */}
+        {(phase === 'asking' || phase === 'quiet') && (
+          <p
+            className="m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)"
+            role="status"
+            data-quick-join-status={phase}
+          >
+            {phase === 'asking' && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
+            <span className="min-w-0">
+              {t(`status.${phase}`, { name })}{' '}
+              <Link className="lnk" href={orgPath(`/sessions/${startedHref}`)}>
+                {t('open')}
+              </Link>
+            </span>
+          </p>
         )}
-      </Field>
-      {started && (
-        <p
-          className={`m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] ${
+      </form>
+      {meetings && meetings.length > 0 && (
+        <div className="flex flex-col gap-2" data-recent-meetings>
+          <div className="fldlbl">{t('recent.label')}</div>
+          <ul className="m-0 flex list-none flex-col divide-y divide-(--border-subtle) rounded-md border border-(--border-subtle) p-0">
+            {meetings.map((meeting) => (
+              <RecentMeeting key={meeting.meetingId} meeting={meeting} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One recent meeting: Meet's name for it or its code, where its bot is now, and its conversation, where the notes are once it is over. */
+function RecentMeeting({ meeting }: { meeting: AgentMeeting }) {
+  const t = useTranslations('Integrations.googleMeeting.quickJoin')
+  const format = useFormatter()
+  const { orgPath } = useOrgs()
+  const phase = meetingPhase(meeting)
+  const reason = meeting.reason ? t(`reason.${meeting.reason}`) : ''
+  const state =
+    phase === 'failed'
+      ? t('phase.failed', { reason: reason || t('reason.unknown') })
+      : phase === 'ended' && reason
+        ? t('phase.endedBecause', { reason })
+        : t(`phase.${phase}`)
+  const when = format.dateTime(new Date(meeting.createdAt), { dateStyle: 'medium', timeStyle: 'short' })
+  const notes = phase === 'ended' && !!meeting.readyAt
+  return (
+    <li className="flex items-center gap-3 px-3 py-[10px]" data-recent-meeting={phase}>
+      {moving(phase) ? (
+        <Icon name="loader-circle" size={15} className="flex-none animate-spin text-(--text-secondary)" />
+      ) : phase === 'in_call' ? (
+        <Icon name="circle-check" size={15} className="flex-none text-(--status-online)" />
+      ) : phase === 'failed' ? (
+        <Icon name="circle-exclamation-point" size={15} className="flex-none text-(--status-error)" />
+      ) : (
+        <Icon name="video" size={15} className="flex-none text-(--text-tertiary)" />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+        {meeting.title ? (
+          <span className="truncate font-sans text-[13px] font-medium leading-normal" title={meeting.title}>
+            {meeting.title}
+          </span>
+        ) : (
+          <span className="truncate font-mono text-[12.5px] font-medium leading-normal">{meeting.code}</span>
+        )}
+        <span
+          className={`truncate font-sans text-[12px] font-normal leading-normal ${
             phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
           }`}
-          role="status"
-          data-quick-join-status={phase}
+          title={state}
         >
-          {moving && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
-          {phase === 'in_call' && <Icon name="circle-check" size={13} className="flex-none text-(--status-online)" />}
-          {phase === 'failed' && <Icon name="circle-exclamation-point" size={13} className="flex-none" />}
-          <span className="min-w-0">
-            {status}{' '}
-            <Link className="lnk" href={orgPath(`/sessions/${startedHref}`)}>
-              {t('open')}
-            </Link>
-          </span>
-        </p>
-      )}
-    </form>
+          {state} · {when}
+        </span>
+      </div>
+      <Link className="lnk flex-none font-sans text-[12.5px]" href={orgPath(`/sessions/${meeting.sessionId}`)}>
+        {notes ? t('recent.notes') : t('recent.open')}
+      </Link>
+    </li>
   )
 }

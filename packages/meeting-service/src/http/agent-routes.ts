@@ -2,10 +2,21 @@
 import { Readable } from 'node:stream'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
-import { MEETING_SESSION_STATUS_PATH, type MeetingSessionStatus, type MeetingTokenKey } from '@agentconnect.md/protocol'
+import {
+  AttemptStep,
+  MEETING_AGENT_MEETINGS_MAX,
+  MEETING_AGENT_MEETINGS_PATH,
+  MEETING_SESSION_STATUS_PATH,
+  MEETING_STATUS_SCOPE,
+  type MeetingAgentMeetings,
+  type MeetingSessionStatus,
+  type MeetingStatusItem,
+  type MeetingTokenKey
+} from '@agentconnect.md/protocol'
 import type { Secrets } from '../auth/secrets.js'
 import { bearerToken, verifySessionToken } from '../auth/session-token.js'
 import type { Clock } from '../clock.js'
+import type { Meeting } from '../generated/prisma/client.js'
 import { FILES_PATH, verifyDownload } from '../files/downloads.js'
 import { ObjectStoreError, type ObjectStore } from '../files/object-store.js'
 import { createMeetingMcpServer, type ToolCallLog } from '../mcp/server.js'
@@ -17,7 +28,7 @@ export const MCP_PATH = '/mcp'
 export const MCP_BODY_LIMIT = 64 * 1024
 const MCP_RESPONSE_HEADERS = ['content-type', 'mcp-protocol-version', 'mcp-session-id']
 const RANGE = /^bytes=\d*-\d*$/
-type MeetingSessionReason = NonNullable<MeetingSessionStatus['meeting']>['reason']
+const isFinal = (state: Meeting['state']): boolean => state === 'ended' || state === 'failed'
 
 export interface AgentRoutesDeps {
   prisma: PrismaClient
@@ -35,6 +46,50 @@ const unauthorized = (reply: FastifyReply) =>
     .send({ statusCode: 401, error: 'Unauthorized', code: 'unauthorized', message: 'a valid meeting session token' })
 
 export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps): void {
+  /** The verified caller of a status read, or undefined once the reply carries the refusal. */
+  const statusCaller = (header: string | string[] | undefined, reply: FastifyReply) => {
+    let keys: MeetingTokenKey[]
+    try {
+      keys = deps.secrets.tokenKeys()
+    } catch {
+      void reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
+      return undefined
+    }
+    const caller = verifySessionToken(bearerToken(header), keys, deps.clock.now().getTime())
+    if (!caller) void unauthorized(reply)
+    return caller ?? undefined
+  }
+
+  /** Each meeting with its current attempt's state and step while it is live; states, times, code and name only. */
+  const statusItems = async (meetings: Meeting[]): Promise<MeetingStatusItem[]> => {
+    const ids = meetings.flatMap((m) => (m.currentAttemptId && !isFinal(m.state) ? [m.currentAttemptId] : []))
+    const attempts = ids.length
+      ? await deps.prisma.meetingAttempt.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, state: true, step: true }
+        })
+      : []
+    const byId = new Map(attempts.map((a) => [a.id, a]))
+    return meetings.map((meeting) => {
+      const final = isFinal(meeting.state)
+      const attempt = !final && meeting.currentAttemptId ? byId.get(meeting.currentAttemptId) : undefined
+      const step = attempt?.step ? AttemptStep.safeParse(attempt.step) : undefined
+      return {
+        meetingId: meeting.id,
+        state: meeting.state,
+        ...(final && meeting.reason ? { reason: meeting.reason as NonNullable<MeetingStatusItem['reason']> } : {}),
+        ...(attempt ? { attempt: attempt.state } : {}),
+        ...(step?.success ? { step: step.data } : {}),
+        code: meeting.meetingCode,
+        ...(meeting.title ? { title: meeting.title } : {}),
+        createdAt: meeting.createdAt.toISOString(),
+        ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
+        ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
+        ...(meeting.readyAt ? { readyAt: meeting.readyAt.toISOString() } : {})
+      }
+    })
+  }
+
   void http.register(async (scope) => {
     // The MCP transport reads the body itself, so this scope keeps it as bytes.
     scope.removeAllContentTypeParsers()
@@ -91,41 +146,34 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     })
   })
 
-  // The newest meeting of the token's session and what its browser is doing; states and times only (§14).
+  // The newest meeting of the token's session and what its browser is doing; states, times and Meet's name for it (§14).
   http.get(MEETING_SESSION_STATUS_PATH, async (req, reply) => {
-    let keys: MeetingTokenKey[]
-    try {
-      keys = deps.secrets.tokenKeys()
-    } catch {
-      return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
-    }
-    const caller = verifySessionToken(bearerToken(req.headers.authorization), keys, deps.clock.now().getTime())
-    if (!caller) return unauthorized(reply)
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
     const meeting = await deps.prisma.meeting.findFirst({
       where: { orgId: caller.org, agentId: caller.agt, sessionId: caller.ses },
       orderBy: { createdAt: 'desc' }
     })
-    const attempt = meeting?.currentAttemptId
-      ? await deps.prisma.meetingAttempt.findUnique({
-          where: { id: meeting.currentAttemptId },
-          select: { state: true }
-        })
-      : null
-    const final = meeting?.state === 'ended' || meeting?.state === 'failed'
-    const status: MeetingSessionStatus = {
-      meeting: meeting
-        ? {
-            meetingId: meeting.id,
-            state: meeting.state,
-            ...(final && meeting.reason ? { reason: meeting.reason as NonNullable<MeetingSessionReason> } : {}),
-            ...(attempt && !final ? { attempt: attempt.state } : {}),
-            createdAt: meeting.createdAt.toISOString(),
-            ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
-            ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {})
-          }
-        : null
-    }
+    const [item] = meeting ? await statusItems([meeting]) : []
+    const status: MeetingSessionStatus = { meeting: item ?? null }
     return reply.header('cache-control', 'no-store').send(status)
+  })
+
+  // The agent's newest meetings across its sessions, for the console's list; only a CP-signed `status` token reads them (§14).
+  http.get(MEETING_AGENT_MEETINGS_PATH, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== MEETING_STATUS_SCOPE) return unauthorized(reply)
+    const meetings = await deps.prisma.meeting.findMany({
+      where: { orgId: caller.org, agentId: caller.agt },
+      orderBy: { createdAt: 'desc' },
+      take: MEETING_AGENT_MEETINGS_MAX
+    })
+    const items = await statusItems(meetings)
+    const body: MeetingAgentMeetings = {
+      meetings: items.map((item, i) => ({ ...item, sessionId: meetings[i]!.sessionId }))
+    }
+    return reply.header('cache-control', 'no-store').send(body)
   })
 
   http.get(`${FILES_PATH}/:fileId`, async (req, reply) => {

@@ -162,6 +162,8 @@ model Meeting {
   agentName        String          @map("agent_name")
   routeTicket      String          @map("route_ticket")
   meetingCode      String          @map("meeting_code")
+  // The name Meet's tab showed in the call, when it was more than the code.
+  title            String?
   idempotencyKey   String?         @map("idempotency_key")
   state            MeetingState
   reason           String?
@@ -205,6 +207,8 @@ model MeetingAttempt {
   // Null for an anonymous join, which takes no account.
   accountId     String?      @map("account_id") @db.Uuid
   state         AttemptState
+  // Where the browser is within its state (browser, sign_in, opening, prejoin); null when the state says it all.
+  step          String?
   reason        String?
   egressIp      String?      @map("egress_ip") @db.Inet
   clockOffsetMs Int          @default(0) @map("clock_offset_ms")

@@ -9921,10 +9921,11 @@ export async function removeAgentMeetingIntegration(agentId: string): Promise<vo
 }
 
 /** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
-export function fetchSessionMeeting(
-  sessionId: string
-): Promise<import('@agentconnect.md/protocol').MeetingSessionStatus> {
-  return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
+/** One of an agent's recent meetings as the meeting service reports it now (google-meeting-service.md §14). */
+export type AgentMeeting = import('@agentconnect.md/protocol').MeetingStatusItem & { sessionId: string }
+
+export function fetchAgentMeetings(agentId: string): Promise<{ meetings: AgentMeeting[] }> {
+  return apiGet(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`)
 }
 
 // Provider key requests capture the organization explicitly, including mutations.

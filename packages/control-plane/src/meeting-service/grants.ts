@@ -1,9 +1,12 @@
 // `meeting/grant` decisions and token minting (google-meeting-service.md §9.1): checked once at join, nothing polled after.
 import { randomUUID } from 'node:crypto'
 import {
+  MEETING_AGENT_MEETINGS_PATH,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_SESSION_STATUS_PATH,
+  MEETING_STATUS_SCOPE,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
+  MeetingAgentMeetings,
   MeetingSessionStatus,
   meetingRouteTicket,
   meetingSessionToken,
@@ -38,6 +41,8 @@ export interface MeetingGrantsDeps {
 
 /** How long the console's status read may take before it answers unavailable. */
 export const MEETING_STATUS_TIMEOUT_MS = 5_000
+/** A status token is the CP's own read, on behalf of no daemon. */
+const NO_DAEMON = '00000000-0000-0000-0000-000000000000'
 
 export function meetingGrantRefusal(code: MeetingGrantRefusal, message: string): MeetingGrantResult {
   return { ok: false, code, message }
@@ -122,6 +127,35 @@ export class MeetingGrants {
     )
     if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
     return MeetingSessionStatus.parse(await res.json())
+  }
+
+  /** The agent's newest meetings across its sessions, read with a `status` token that names no session or daemon; nothing is kept. */
+  async agentMeetings(orgId: OrgId, agentId: string): Promise<MeetingAgentMeetings> {
+    const { kid, key } = await this.deps.keys.sessionKey()
+    const iat = this.deps.clock.now()
+    const token = meetingSessionToken.sign(
+      {
+        aud: 'meeting',
+        kid,
+        iat,
+        exp: iat + MEETING_STATUS_TIMEOUT_MS * 2,
+        scp: MEETING_STATUS_SCOPE,
+        org: orgId,
+        agt: agentId,
+        ses: '*',
+        dmn: NO_DAEMON
+      },
+      key
+    )
+    const res = await (this.deps.fetch ?? fetch)(
+      `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_AGENT_MEETINGS_PATH}`,
+      {
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(MEETING_STATUS_TIMEOUT_MS)
+      }
+    )
+    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
+    return MeetingAgentMeetings.parse(await res.json())
   }
 
   /** The claims of a routing ticket this CP signed and that has not expired, or null. */
