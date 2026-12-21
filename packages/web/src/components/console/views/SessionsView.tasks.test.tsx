@@ -131,6 +131,20 @@ describe('SessionsView, the Type filter', () => {
     expect(typeOption('Memory dreams')).toBeDefined()
   })
 
+  it('closes the Type menu on Escape and hands focus back to its button', async () => {
+    await render()
+    await act(async () => typeButton()?.click())
+    // Focus enters the list, so the arrows work from the first press.
+    expect(document.activeElement?.getAttribute('role')).toBe('option')
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
+    })
+    expect(typeOption('Tasks')).toBeUndefined()
+    expect(document.activeElement).toBe(typeButton())
+  })
+
   it('lists one kind alone, and keeps its last kind ticked', async () => {
     mocks.search = 'type=task'
     await render()

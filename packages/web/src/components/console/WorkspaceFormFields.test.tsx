@@ -11,6 +11,7 @@ import {
   GithubRepositoryOption,
   GitUrlTileFields,
   RepositoryAccessField,
+  WorkspaceBranchField,
   WorkingSubdirectoryField,
   WorkspaceModeField
 } from './WorkspaceFormFields'
@@ -177,9 +178,11 @@ describe('WorkspaceFormFields', () => {
       />
     )
 
-    const writeButton = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
+    // The list portals out of the field.
+    const writeButton = Array.from(document.querySelectorAll('[data-anchored-flyout] button')).find((button) =>
       button.textContent?.startsWith('Read & write')
-    )
+    ) as HTMLButtonElement | undefined
+    expect(writeButton?.getAttribute('role')).toBe('menuitemradio')
     expect(writeButton?.textContent).toContain('Push, open PRs & run GitHub Actions')
 
     await act(async () => writeButton?.click())
@@ -274,5 +277,54 @@ describe('WorkspaceFormFields', () => {
     expect(closeMenu).toHaveBeenCalledTimes(1)
     expect(closeDialog).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(document.querySelector('button[aria-haspopup="dialog"]'))
+  })
+  it('closes the access and branch lists on Escape without closing their dialog, and returns focus to the trigger', async () => {
+    const closeDialog = vi.fn()
+    const closeList = vi.fn()
+    const fields = (open: 'access' | 'branch' | null) => (
+      <Dialog onClose={closeDialog} ariaLabel="Workspace">
+        <RepositoryAccessField
+          repositorySelected
+          value="read"
+          open={open === 'access'}
+          onToggle={() => undefined}
+          onClose={closeList}
+          onChange={() => undefined}
+        />
+        <WorkspaceBranchField
+          repositorySelected
+          value="main"
+          branches={['main', 'release']}
+          defaultBranch="main"
+          open={open === 'branch'}
+          query=""
+          onToggle={() => undefined}
+          onClose={closeList}
+          onQueryChange={() => undefined}
+          onChange={() => undefined}
+        />
+      </Dialog>
+    )
+    const escape = () =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+      })
+    await render(fields(null))
+
+    await act(async () => root?.render(fields('access')))
+    // The list enters at the checked choice.
+    expect(document.activeElement?.getAttribute('aria-checked')).toBe('true')
+    await escape()
+    expect(closeList).toHaveBeenCalledTimes(1)
+    expect(document.activeElement?.getAttribute('aria-haspopup')).toBe('menu')
+
+    await act(async () => root?.render(fields('branch')))
+    expect(document.activeElement).toBe(document.querySelector('[data-anchored-flyout] input'))
+    await escape()
+    expect(closeList).toHaveBeenCalledTimes(2)
+    expect(document.activeElement?.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(closeDialog).not.toHaveBeenCalled()
   })
 })

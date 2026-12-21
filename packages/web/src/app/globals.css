@@ -1496,11 +1496,6 @@
     text-transform: uppercase;
     color: var(--text-tertiary);
   }
-  .fscrim {
-    position: fixed;
-    inset: 0;
-    z-index: 20;
-  }
   .fsearch {
     width: 100%;
     box-sizing: border-box;

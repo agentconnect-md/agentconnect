@@ -69,6 +69,7 @@ import {
 import { RestrictedLock } from '@/components/console/VisibilityField'
 import { CoordinatorTag } from '@/components/console/CoordinatorTag'
 import { Avatar, Icon } from '@/components/ui'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { roveSearchList } from '@/lib/menu-keys'
 import { useOrgs } from '@/lib/org-context'
 
@@ -997,53 +998,44 @@ function FilterMultiSelect({
   label: string
   ariaLabel: string
 }) {
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
   return (
-    <div className="relative">
-      <button
-        type="button"
-        className={open ? 'selbtn on' : 'selbtn'}
-        aria-label={ariaLabel}
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{face}</span>
-        <span className="lbl max-w-[210px]">{label}</span>
-      </button>
-      {open && (
-        <>
-          <div className="fscrim" onClick={() => setOpen(false)} />
-          <div
-            className="fmenu"
-            role="listbox"
-            aria-multiselectable="true"
-            aria-label={ariaLabel}
-            onKeyDown={roveSearchList}
-          >
-            {options.map((o) => {
-              const on = values.includes(o.v)
-              return (
-                <FilterOpt
-                  key={o.v}
-                  option={o}
-                  selected={on}
-                  locked={on && values.length === 1}
-                  onPick={() => onToggle(o.v)}
-                />
-              )
-            })}
-          </div>
-        </>
+    <AnchoredFlyout
+      role="dialog"
+      ariaLabel={ariaLabel}
+      width={240}
+      align="start"
+      triggerClassName="inline-flex"
+      trigger={({ open, toggle }) => (
+        <button
+          type="button"
+          className={open ? 'selbtn on' : 'selbtn'}
+          aria-label={ariaLabel}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={toggle}
+        >
+          <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{face}</span>
+          <span className="lbl max-w-[210px]">{label}</span>
+        </button>
       )}
-    </div>
+    >
+      {() => (
+        <div role="listbox" aria-multiselectable="true" aria-label={ariaLabel} onKeyDown={roveSearchList}>
+          {options.map((o) => {
+            const on = values.includes(o.v)
+            return (
+              <FilterOpt
+                key={o.v}
+                option={o}
+                selected={on}
+                locked={on && values.length === 1}
+                onPick={() => onToggle(o.v)}
+              />
+            )
+          })}
+        </div>
+      )}
+    </AnchoredFlyout>
   )
 }
 
