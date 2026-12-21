@@ -41,8 +41,6 @@ export const CHAT = button(/^Chat with everyone/i)
 export const CHAT_FIELD: Matcher = { role: 'textbox', name: /^Send a message/i }
 /** The People control of the call's toolbar; its badge counts who is in the call, the agent included. */
 export const PEOPLE = button(/^(People|Show everyone|Participants)/i)
-/** Meet's own line when nobody else is in the call, alone on its line so a caption or chat message quoting it is not taken (§7.4). */
-export const ALONE_SHOWN = /^[ \t]*You['’]re the only one here[ \t]*$/im
 
 /** The host turned chat off; unproven on a live page (google-meeting-service.md §8.2), so it matches the wordings seen in Meet's help. */
 export const CHAT_OFF =
@@ -95,10 +93,9 @@ export function deniedReason(text: string): { reason: MeetingFailureReason; deta
   return undefined
 }
 
-/** How many are in the call, the agent included, as the People control's badge shows, else 1 when Meet says the agent is alone; undefined otherwise. */
+/** How many are in the call, the agent included, as the People control's badge shows; undefined when it shows no number. */
 export function participantCount(snapshot: PageSnapshot): number | undefined {
   const people = find(snapshot, PEOPLE)
   const badge = people && /\d+/.exec(`${people.label} ${people.text}`)
-  if (badge) return Number(badge[0])
-  return ALONE_SHOWN.test(snapshot.text) ? 1 : undefined
+  return badge ? Number(badge[0]) : undefined
 }

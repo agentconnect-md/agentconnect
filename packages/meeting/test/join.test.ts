@@ -381,9 +381,6 @@ describe('leaving a call no one needs it in', () => {
     expect(participantCount(snapshot([people()], "Ada: You're the only one here who knows TypeScript"))).toBeUndefined()
     expect(participantCount(snapshot([people()]))).toBeUndefined()
     expect(participantCount(snapshot([]))).toBeUndefined()
-    // With no badge, Meet's own alone line counts the agent alone; a line quoting it does not.
-    expect(participantCount(snapshot([], 'Meeting details\nYou’re the only one here\nShare this meeting link'))).toBe(1)
-    expect(participantCount(snapshot([], 'Ada\nYou’re the only one here? No, Grace is here too'))).toBeUndefined()
   })
 
   // A call with captions on from the start; each caption read answers what `read` says, given the minutes since they came on.

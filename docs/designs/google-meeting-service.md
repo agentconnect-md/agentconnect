@@ -811,15 +811,17 @@ anonymous guest's page did not show. The new reader:
 - **Audio veto.** Any sound above the threshold on the sink during the two minutes restarts the
   clock, so a list misread as one row never abandons a meeting where someone is speaking.
 - **Fallback when the panel cannot be read.** The count then comes from the People control's
-  badge, or is 1 when Meet shows its own "You're the only one here" line alone on a line of the
-  page. Names stay unknown in that case. The first live signed-in run showed why this is needed:
+  badge, or is 1 when Meet shows its own "You're the only one here" line as a whole element
+  outside the captions, chat and dialogs, so a caption or message quoting it is not taken. Names
+  stay unknown in that case. The first live signed-in run showed why this is needed:
   the runner never found the People control, no count was read, and the bot stayed alone in
   the call for 12 minutes.
 - **Unknown stops the clock.** A count that none of these give, or that reads zero, is
   "unknown": the clock does not run, and only the 10-minute silence rule and the 4-hour cap
   apply. The first time the panel does not open, the runner logs `people-panel-missing` with
-  the labels of the toolbar's controls and of any People-like control. It logs labels only,
-  never a tile's name, so the next live run shows what the page offered.
+  the labels of the toolbar's controls and of any People-like control. A label keeps only the
+  words of Meet's own controls and elides the rest, so a participant's name is never logged, and
+  the next live run shows what the page offered.
 - **Silence is not proof of absence.** In the same run a single one-second sound (a Meet
   chime, it seems) at almost exactly the 10-minute mark restarted the silence clock. That is the
   rule as designed, but it means the silence rule cannot stand in for the alone rule.

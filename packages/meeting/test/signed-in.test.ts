@@ -3,6 +3,7 @@ import {
   accountEntry,
   joinMeeting,
   MeetingChatError,
+  controlWords,
   peopleEvidence,
   type JoinMeetingOptions,
   type MeetingJoin
@@ -654,18 +655,21 @@ describe('the participant panel', () => {
         text: '',
         viewport: { width: 1280, height: 720 },
         controls: [
-          control('More options for Ada Lovelace', 500),
+          control('More options for Ada Peoples', 500),
+          control('Pin Grace Hopper to your main screen', 650),
           control('Leave call', 660),
           control('Chat with everyone', 660),
           control('Show everyone', 300, true)
         ]
       })
     ).toEqual({
-      controls: 4,
+      controls: 5,
       capped: false,
-      toolbar: ['Leave call', 'Chat with everyone'],
-      peopleLike: ['button: Show everyone (disabled)']
+      toolbar: ['button: … to your … screen', 'button: Leave call', 'button: Chat with everyone'],
+      peopleLike: ['button: Chat with everyone', 'button: Show everyone (disabled)']
     })
+    expect(controlWords('Turn off microphone (ctrl + d)')).toBe('Turn off microphone (ctrl + d)')
+    expect(controlWords('People 3')).toBe('People 3')
     expect(peopleEvidence(null)).toEqual({ snapshot: false })
   })
 
@@ -675,7 +679,7 @@ describe('the participant panel', () => {
     p.panel = undefined
     p.hidden.add('people')
     expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
-    scenes[p.scene!]!.text = `${scenes[p.scene!]!.text ?? ''}\nYou’re the only one here\nShare this meeting link`
+    p.alone = true
     expect(await join.participants()).toEqual({ count: 1, names: null })
     await leave(join)
   })
