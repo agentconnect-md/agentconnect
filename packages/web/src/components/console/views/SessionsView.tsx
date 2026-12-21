@@ -1002,7 +1002,7 @@ function FilterMultiSelect({
           type="button"
           className={open ? 'selbtn on' : 'selbtn'}
           aria-label={ariaLabel}
-          aria-haspopup="listbox"
+          aria-haspopup="dialog"
           aria-expanded={open}
           onClick={toggle}
         >

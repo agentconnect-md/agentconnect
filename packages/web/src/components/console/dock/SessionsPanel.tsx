@@ -595,7 +595,7 @@ function PanelAgentFilter({
             onClick={toggle}
             title={t('filterByAgent')}
             aria-label={t('filterByAgent')}
-            aria-haspopup="listbox"
+            aria-haspopup="dialog"
             aria-expanded={open}
             className={`flex h-[22px] w-[22px] flex-none items-center justify-center rounded-sm border p-0 focus-visible:shadow-(--focus-ring) focus-visible:outline-none ${
               open
