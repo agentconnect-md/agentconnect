@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import {
+  MEETING_SESSION_STATUS_PATH,
   MEETING_TOOL_NAMES,
   ServiceToRunner,
   meetingSessionToken,
   parseMeetingTokenKeys,
+  type MeetingSessionStatus,
   type MeetingSessionTokenClaims,
   type ServiceToRunner as Frame
 } from '@agentconnect.md/protocol'
@@ -386,6 +388,34 @@ describe('POST /mcp (§9.2)', () => {
     await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date() } })
     expect(await call(token('use'), 'readTranscript', { meetingId })).toMatchObject(refusal('expired'))
     expect(await call(token('use'), 'getRecording', { meetingId })).toMatchObject(refusal('expired'))
+  })
+})
+
+describe('GET /v1/session/meeting (§14)', () => {
+  const status = async (bearer?: string) =>
+    fetch(`${base}${MEETING_SESSION_STATUS_PATH}`, bearer ? { headers: { authorization: `Bearer ${bearer}` } } : {})
+  const read = async (bearer: string) => ((await (await status(bearer)).json()) as MeetingSessionStatus).meeting
+
+  it("answers a session's newest meeting with its attempt's state, and nothing of another session, agent or organization", async () => {
+    expect((await status()).status).toBe(401)
+    expect(await read(token('use'))).toBeNull()
+    const { runner, meetingId, attemptId } = await joined()
+    expect(await read(token('use'))).toMatchObject({ meetingId, state: 'joining', attempt: 'assigned' })
+    for (const claims of [{ ses: 'session-2' }, { agt: OTHER_AGENT }, { org: 'org-2' }]) {
+      expect(await read(token('use', claims))).toBeNull()
+    }
+    await runner.state(attemptId, 'signing_in')
+    await runner.state(attemptId, 'joining')
+    await runner.state(attemptId, 'waiting')
+    expect(await read(token('use'))).toMatchObject({ state: 'waiting', attempt: 'waiting' })
+    await runner.state(attemptId, 'failed', 'meeting_not_found')
+    const failed = await eventually(
+      () => read(token('use')),
+      (m) => m?.state === 'failed'
+    )
+    expect(failed).toMatchObject({ meetingId, reason: 'meeting_not_found' })
+    expect(failed).not.toHaveProperty('attempt')
+    expect(failed?.endedAt).toBeDefined()
   })
 })
 

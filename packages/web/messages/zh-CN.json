@@ -2963,7 +2963,6 @@
       "removing": "正在移除…",
       "joinMode": {
         "label": "记录员的加入方式",
-        "later": "即将推出",
         "account": {
           "title": "AgentConnect Google 账号",
           "description": "先用 AgentConnect 记录员账号登录再加入。这是默认方式。"
@@ -2971,10 +2970,6 @@
         "anonymous": {
           "title": "匿名",
           "description": "不登录，以名为 AgentConnect Notetaker 的访客身份加入。需要主持人准入，Google 也可能拒绝访客。"
-        },
-        "own": {
-          "title": "你自己的 Google 账号",
-          "description": "以发起会议请求者的身份加入。"
         }
       },
       "notice": {
@@ -2991,9 +2986,39 @@
         "hint": "以你的身份与 {name} 开启新对话，并让它加入会议。",
         "invalid": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
         "submit": "加入",
-        "started": "已开启新对话，{name} 正在加入会议。",
         "open": "打开对话",
-        "prompt": "加入这个 Google Meet 并做记录：{link}"
+        "prompt": "加入这个 Google Meet 并做记录：{link}",
+        "status": {
+          "asking": "正在请 {name} 加入…",
+          "quiet": "{name} 还没有开始加入。",
+          "assigned": "正在打开浏览器…",
+          "signing_in": "正在登录…",
+          "joining": "正在打开会议…",
+          "waiting": "正在等待主持人让 {name} 进入…",
+          "in_call": "{name} 已在会议中。",
+          "rejoining": "正在重新连接会议…",
+          "ended": "{name} 已离开会议。",
+          "endedBecause": "已离开会议：{reason}。",
+          "failed": "{name} 未能加入：{reason}。"
+        },
+        "reason": {
+          "no_account": "没有空闲的记录员账号",
+          "refused": "会议服务拒绝了请求",
+          "meeting_not_found": "找不到这个会议链接",
+          "join_timeout": "没能及时进入会议",
+          "pod_lost": "它的浏览器意外停止",
+          "denied": "主持人没有让它进入",
+          "waiting_timeout": "在等候室里一直没人让它进入",
+          "left": "已按要求离开",
+          "operator_ended": "运维人员结束了它",
+          "browser_crashed": "它的浏览器崩溃了",
+          "meeting_ended": "会议已结束",
+          "removed": "它被移出了会议",
+          "alone": "其他人都已离开",
+          "silent": "很长时间没有人说话",
+          "max_duration": "达到了可录制的最长会议时长",
+          "unknown": "没有给出原因"
+        }
       }
     }
   },

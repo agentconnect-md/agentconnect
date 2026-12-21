@@ -275,17 +275,18 @@ export function accountEntry(where: PageLocation | null, snapshot: PageSnapshot,
   if (!/accountchooser/i.test(new URL(where.url).pathname)) return undefined
   if (SIGN_IN_SECURITY_ASK.test(snapshot.text) || snapshot.entryField) return undefined
   if (snapshot.controls.some((control) => control.role === 'textbox')) return undefined
-  const mail = email.toLowerCase()
+  // The whole address, so another account that merely contains it is never taken for the bot's.
+  const address = new RegExp(`(?<![\\w.%+-])${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w)`, 'i')
   const entries = snapshot.controls.filter(
-    (control) => !control.disabled && `${control.text} ${control.label}`.toLowerCase().includes(mail)
+    (control) => !control.disabled && matches({ role: control.role, name: address }, control)
   )
   if (!entries.length) return undefined
   // A link nested in the entry names the email too: the innermost is pressed, and it must lie inside every other.
   const area = (control: Control) => control.rect.width * control.rect.height
   const inner = entries.reduce((a, b) => (area(b) < area(a) ? b : a))
   if (!entries.every((control) => inside(inner.rect, control.rect))) return undefined
-  const escaped = (inner.text || inner.label).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return { role: inner.role, name: new RegExp(`^${escaped}$`) }
+  // The matcher names the address itself, so the control found and the one under the pointer must both carry it.
+  return { role: inner.role, name: address }
 }
 
 const inside = (a: Control['rect'], b: Control['rect']): boolean =>

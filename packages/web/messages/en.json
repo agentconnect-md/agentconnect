@@ -2963,7 +2963,6 @@
       "removing": "Removing…",
       "joinMode": {
         "label": "How the notetaker joins",
-        "later": "Coming later",
         "account": {
           "title": "AgentConnect Google account",
           "description": "Signs in with an AgentConnect notetaker account before it joins. This is the default."
@@ -2971,10 +2970,6 @@
         "anonymous": {
           "title": "Anonymous",
           "description": "Joins as a guest named AgentConnect Notetaker without signing in. The host has to admit it, and Google may refuse guests."
-        },
-        "own": {
-          "title": "Your own Google account",
-          "description": "Joins as the person who asks for the meeting."
         }
       },
       "notice": {
@@ -2991,9 +2986,39 @@
         "hint": "Starts a new conversation with {name} as you, and asks it to join.",
         "invalid": "Only Google Meet links are supported, such as https://meet.google.com/abc-defg-hij.",
         "submit": "Join",
-        "started": "{name} is joining in a new conversation.",
         "open": "Open the conversation",
-        "prompt": "Join this Google Meet and take notes: {link}"
+        "prompt": "Join this Google Meet and take notes: {link}",
+        "status": {
+          "asking": "Asking {name} to join…",
+          "quiet": "{name} has not started joining yet.",
+          "assigned": "Opening the browser…",
+          "signing_in": "Signing in…",
+          "joining": "Opening the meeting…",
+          "waiting": "Waiting for the host to let {name} in…",
+          "in_call": "{name} is in the meeting.",
+          "rejoining": "Reconnecting to the meeting…",
+          "ended": "{name} left the meeting.",
+          "endedBecause": "Left the meeting: {reason}.",
+          "failed": "{name} could not join: {reason}."
+        },
+        "reason": {
+          "no_account": "no notetaker account was free",
+          "refused": "the meeting service refused it",
+          "meeting_not_found": "the meeting link was not found",
+          "join_timeout": "it could not get into the meeting in time",
+          "pod_lost": "its browser stopped unexpectedly",
+          "denied": "the host did not let it in",
+          "waiting_timeout": "nobody let it in from the waiting room",
+          "left": "it was asked to leave",
+          "operator_ended": "an operator ended it",
+          "browser_crashed": "its browser crashed",
+          "meeting_ended": "the meeting ended",
+          "removed": "it was removed from the meeting",
+          "alone": "everyone else had left",
+          "silent": "nobody had spoken for a while",
+          "max_duration": "it reached the longest meeting it may record",
+          "unknown": "no reason was given"
+        }
       }
     }
   },

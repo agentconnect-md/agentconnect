@@ -1878,8 +1878,8 @@ without the email integration has no such entry.
   - **Anonymous**: the bot joins as a guest named "AgentConnect Notetaker" without signing in,
     takes no account from the pool, and the host has to admit it. It carries the risk the first
     build found (§2): a guest join from one egress may be refused, and then the join fails.
-  - **The user's own Google account** is not built. The console shows it as coming later, and
-    the setting's values leave room for it. It needs a design of its own: it would put a
+  - **The user's own Google account** is not built. The console does not show it, and the
+    setting's values leave room for it. It needs a design of its own: it would put a
     person's Google session in a shared pod, where the organizational-unit bound of §6 does not
     hold.
 - **Quick join.** The integration's settings have a field for a Google Meet link. It accepts
@@ -1890,7 +1890,13 @@ without the email integration has no such entry.
   conversation then carries the meeting's events and the summary as for any join. It is the
   console's own chat send: no Control Plane route takes the link, so it stays on the data plane.
   The settings link to the conversation it started for as long as the page is open; the link is
-  not stored.
+  not stored. While that conversation's meeting is under way the Join button is disabled, and the
+  settings show where the bot is: asking the agent, opening the browser, signing in, opening the
+  meeting, waiting to be let in, in the meeting, or why it failed. The console reads this from
+  `GET /sessions/:sessionId/meeting`, which anyone who can see the session may call. The Control
+  Plane mints that session's `use` token, reads the service's `GET /v1/session/meeting` (the
+  session's newest meeting, its current attempt's state and the times; no content), and keeps
+  nothing.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is and that it records and transcribes.
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting

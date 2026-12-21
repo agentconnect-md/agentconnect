@@ -468,6 +468,26 @@ export const ServiceToRunner = z.discriminatedUnion('type', [
 ])
 export type ServiceToRunner = z.infer<typeof ServiceToRunner>
 
+// ---------------------------------------------------------------- the console's quick join (§14)
+
+/** The session's newest meeting and its current attempt, read with that session's token; it carries no content. */
+export const MEETING_SESSION_STATUS_PATH = '/v1/session/meeting'
+export const MeetingSessionStatus = z.object({
+  meeting: z
+    .object({
+      meetingId: z.string().uuid(),
+      state: MeetingServiceState,
+      reason: MeetingEndReason.optional(),
+      // What the current browser is doing: assigned before its browser starts, then signing in, joining, waiting.
+      attempt: AttemptState.optional(),
+      createdAt: z.string(),
+      admittedAt: z.string().optional(),
+      endedAt: z.string().optional()
+    })
+    .nullable()
+})
+export type MeetingSessionStatus = z.infer<typeof MeetingSessionStatus>
+
 /** What a runner may upload; `video` joins in phase 2. */
 export const RUNNER_FILE_KINDS = ['audio'] as const
 

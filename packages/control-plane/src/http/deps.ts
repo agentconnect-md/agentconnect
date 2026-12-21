@@ -589,6 +589,13 @@ export interface HttpDeps {
   meetingEventRelay?: Pick<MeetingEventRelay, 'relay'>
   /** The meeting service's shared secret on that route, read from its file; absent ⇒ only a projected token. */
   meetingServiceSecret?: () => Promise<string>
+  /** Reads a session's newest meeting from the service for the console (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingSessionStatus?: (
+    orgId: import('../domain/ids.js').OrgId,
+    agentId: string,
+    daemonId: string,
+    sessionId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingSessionStatus>
   events: SessionEventSink
   /** Per-credential sliding-window limits for MCP tool calls (agent-assistant.md
    *  §6.5). ONE instance per composition root — the MCP plugin is mounted twice

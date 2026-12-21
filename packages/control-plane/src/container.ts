@@ -3268,6 +3268,7 @@ export function buildContainer(
     ...(clusterWorkloadIdentity ? { clusterWorkloadIdentity } : {}),
     ...(meetingEventRelay ? { meetingEventRelay } : {}),
     ...(meetingGrants ? { agentMeetingIntegration: repos.agentMeetingIntegration } : {}),
+    ...(meetingGrants ? { meetingSessionStatus: meetingGrants.sessionStatus.bind(meetingGrants) } : {}),
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
     events,
     mcpRateLimit: new McpRateLimiter(clock),

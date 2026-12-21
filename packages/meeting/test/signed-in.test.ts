@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { joinMeeting, MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../src/join.js'
+import { accountEntry, joinMeeting, MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../src/join.js'
+import { matches } from '../src/meet-ui.js'
 import { UNKNOWN_PARTICIPANTS } from '../src/people.js'
 import { GOOGLE_SIGN_IN_URL, hasGoogleSession, SIGN_IN_TICKET_COOKIE, SIGN_IN_TIMEOUT_MS } from '../src/sign-in.js'
 import type { JoinStatus } from '../src/status.js'
@@ -341,6 +342,37 @@ describe('a signed-in join', () => {
       expect(final).toMatchObject({ state: 'failed', reason: 'internal' })
       expect(page().pressed).not.toContain('Someone Else someone@example.test')
       expect(asked).toHaveLength(0)
+    })
+
+    it("takes only the bot's whole address, never one that contains it or a row that shares its name", () => {
+      const where = { url: CHOOSER_URL, title: 'Sign in - Google Accounts' }
+      const row = (text: string, label: string, y: number) => ({
+        role: 'link' as const,
+        text,
+        label,
+        rect: { x: 0, y, width: 400, height: 60 },
+        disabled: false
+      })
+      const look = (...controls: ReturnType<typeof row>[]) => ({
+        text: 'Choose an account',
+        controls,
+        viewport: { width: 1280, height: 720 }
+      })
+      for (const other of [`x${EMAIL}`, `${EMAIL}.evil.example`, `${EMAIL}-x`, `a.${EMAIL}`]) {
+        expect(accountEntry(where, look(row(`AgentConnect Notetaker ${other}`, '', 0)), EMAIL)).toBeUndefined()
+      }
+      // Two rows share the display name; the bot's address is only in the second one's label.
+      const twins = look(
+        row('AgentConnect Notetaker', 'Someone Else someone@example.test', 0),
+        row('AgentConnect Notetaker', EMAIL, 100)
+      )
+      const entry = accountEntry(where, twins, EMAIL)!
+      expect(twins.controls.filter((control) => !control.disabled && matches(entry, control))).toEqual([
+        twins.controls[1]
+      ])
+      expect(
+        accountEntry(where, look(row(`AgentConnect Notetaker ${EMAIL.toUpperCase()}.`, '', 0)), EMAIL)
+      ).toBeDefined()
     })
   })
 

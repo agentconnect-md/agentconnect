@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@/lib/data'
+import type { MeetingSessionStatus } from '@agentconnect.md/protocol'
 import type { AgentMeetingIntegrationDto } from '@/lib/api'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -13,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   pgSend: vi.fn(() => true),
   sessions: [] as Array<{ id: string; realSessionId?: string }>,
   put: vi.fn(),
-  remove: vi.fn(async () => undefined)
+  remove: vi.fn(async () => undefined),
+  status: vi.fn(async (_sessionId: string): Promise<MeetingSessionStatus> => ({ meeting: null }))
 }))
 
 vi.mock('next/link', () => ({
@@ -30,7 +32,8 @@ vi.mock('@/components/console/PlaygroundProvider', () => ({
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   putAgentMeetingIntegration: mocks.put,
-  removeAgentMeetingIntegration: mocks.remove
+  removeAgentMeetingIntegration: mocks.remove,
+  fetchSessionMeeting: mocks.status
 }))
 
 const { AgentGoogleMeetingCard } = await import('./GoogleMeetingIntegration')
@@ -72,6 +75,8 @@ async function type(value: string) {
   })
 }
 
+const joinButton = () => host.querySelector<HTMLButtonElement>('button[data-quick-join]')!
+
 const submit = () =>
   act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
 
@@ -80,7 +85,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   changed = []
-  for (const mock of [mocks.openPlayground, mocks.pgSend, mocks.put, mocks.remove]) mock.mockClear()
+  for (const mock of [mocks.openPlayground, mocks.pgSend, mocks.put, mocks.remove, mocks.status]) mock.mockClear()
   mocks.sessions = []
   mocks.put.mockImplementation(async (_id: string, input: { joinMode: 'account' | 'anonymous' }) => ({
     integration: { ...integration, joinMode: input.joinMode }
@@ -88,16 +93,18 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await act(async () => root.unmount())
   host.remove()
   document.body.innerHTML = ''
 })
 
 describe('AgentGoogleMeetingCard', () => {
-  it("saves the agent's join mode and offers its own Google account only as coming later", async () => {
+  it("saves the agent's join mode and offers no join mode that is not built", async () => {
     await render()
     expect(mode('AgentConnect Google account').getAttribute('aria-checked')).toBe('true')
-    expect(mode('Your own Google account').hasAttribute('disabled')).toBe(true)
+    expect(host.querySelectorAll('[role="radio"]')).toHaveLength(2)
+    expect(host.textContent).not.toContain('Coming later')
     await act(async () => mode('Anonymous').click())
     expect(mocks.put).toHaveBeenCalledWith('a1', { joinMode: 'anonymous' })
     expect(changed.at(-1)?.integration?.joinMode).toBe('anonymous')
@@ -130,6 +137,76 @@ describe('AgentGoogleMeetingCard', () => {
     )
     const link = host.querySelector<HTMLAnchorElement>('[role="status"] a')!
     expect(link.getAttribute('href')).toBe('/acme/sessions/pg_a1_x')
+    expect(host.querySelector('[role="status"]')!.textContent).toContain('Asking Atlas to join…')
+    expect(joinButton().disabled).toBe(true)
+    // A second Join while the first is under way starts nothing.
+    await type('https://meet.google.com/xyz-abcd-efg')
+    await submit()
+    expect(mocks.openPlayground).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows the bot's live join steps from the service, then why it failed, and frees the button", async () => {
+    vi.useFakeTimers()
+    mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
+    const meeting = (state: string, more: Record<string, string> = {}) =>
+      ({
+        meeting: {
+          meetingId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
+          state,
+          createdAt: '2026-12-21T02:00:00.000Z',
+          ...more
+        }
+      }) as MeetingSessionStatus
+    const answers = [
+      { meeting: null },
+      meeting('joining', { attempt: 'assigned' }),
+      meeting('joining', { attempt: 'signing_in' }),
+      meeting('joining', { attempt: 'joining' }),
+      meeting('waiting', { attempt: 'waiting' }),
+      meeting('failed', { reason: 'denied' })
+    ]
+    mocks.status.mockImplementation(async () => answers.shift() ?? { meeting: null })
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    await submit()
+    const seen: string[] = []
+    for (let i = 0; i < 6; i++) {
+      seen.push(host.querySelector('[role="status"]')!.textContent!.replace('Open the conversation', '').trim())
+      if (i < 5) expect(joinButton().disabled).toBe(true)
+      await act(async () => vi.advanceTimersByTimeAsync(2_000))
+    }
+    expect(mocks.status).toHaveBeenCalledWith('session-1')
+    expect(seen).toEqual([
+      'Asking Atlas to join…',
+      'Opening the browser…',
+      'Signing in…',
+      'Opening the meeting…',
+      'Waiting for the host to let Atlas in…',
+      'Atlas could not join: the host did not let it in.'
+    ])
+    expect(host.querySelector('[role="status"]')!.getAttribute('data-quick-join-status')).toBe('failed')
+    expect(joinButton().disabled).toBe(false)
+    // A failed meeting is final: nothing is read after it.
+    const reads = mocks.status.mock.calls.length
+    await act(async () => vi.advanceTimersByTimeAsync(10_000))
+    expect(mocks.status.mock.calls.length).toBe(reads)
+  })
+
+  it('shows the bot in the meeting once admitted', async () => {
+    mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
+    mocks.status.mockResolvedValue({
+      meeting: {
+        meetingId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
+        state: 'in_call',
+        createdAt: '2026-12-21T02:00:00.000Z',
+        admittedAt: '2026-12-21T02:01:00.000Z'
+      }
+    })
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    await submit()
+    expect(host.querySelector('[role="status"]')!.textContent).toContain('Atlas is in the meeting.')
+    expect(joinButton().disabled).toBe(true)
   })
 
   it('links to the durable session once the daemon has made it', async () => {
