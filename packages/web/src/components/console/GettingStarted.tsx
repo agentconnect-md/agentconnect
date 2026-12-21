@@ -25,7 +25,7 @@ import {
   useSlackPlatformAppAvailable
 } from './GettingStartedChecklist'
 import { Button, Icon } from '@/components/ui'
-import { EscapeLayer } from '@/components/ui/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 // A r=10.5 progress ring (viewBox 0 0 26 26), rotated so it fills clockwise from 12
 // o'clock — the exact svg the design uses in the pill, drawer header and rail.
@@ -337,124 +337,123 @@ export default function GettingStarted() {
 
       {/* 1b — slide-over drawer */}
       {drawerOpen && (
-        <>
-          <EscapeLayer onEscape={() => setDrawerOpen(false)} />
-          <div
-            onClick={() => setDrawerOpen(false)}
-            className="fixed inset-0 z-[70] bg-[rgba(17,22,29,.26)] backdrop-blur-[2px]"
-          />
-          <aside className="fixed top-0 right-0 bottom-0 z-[80] flex w-full max-w-[400px] flex-col border-l border-(--border-default) bg-(--surface-card) shadow-(--shadow-xl)">
-            <div className="flex-none border-b border-(--border-subtle) py-[15px] pr-3 pl-[18px]">
-              <div className="flex items-center gap-[10px]">
-                <Ring ring={stepRing} size={26} track={3} />
-                <span className="min-w-0 flex-1 font-sans text-[15px] font-semibold leading-normal text-(--text-primary)">
-                  {t('title')}
-                </span>
-                <span className="font-mono text-[12px] leading-normal text-(--text-tertiary)">
-                  {t('step', { current: Math.min(step + 1, total), total })}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setDrawerOpen(false)}
-                  title={t('close')}
-                  className="flex h-7 w-7 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-(--text-tertiary) hover:bg-(--surface-hover)"
-                >
-                  <Icon name="x" size={16} />
-                </button>
-              </div>
-              <div className="mt-3 h-[5px] overflow-hidden rounded-[3px] bg-(--gray-150)">
-                <div
-                  className="h-full rounded-[3px] bg-(--brand)"
-                  style={{ width: `${Math.round(stepFraction * 100)}%` }}
-                />
-              </div>
+        // Below a modal's z-900: the setup modals this drawer opens stack above it and it stays open behind them.
+        <Dialog
+          bare
+          dismissOnBackdrop
+          onClose={() => setDrawerOpen(false)}
+          ariaLabel={t('title')}
+          scrimClassName="z-80 items-stretch justify-end bg-[rgba(17,22,29,.26)] p-0 backdrop-blur-[2px]"
+          className="flex h-full w-full max-w-[400px] flex-col border-l border-(--border-default) bg-(--surface-card) shadow-(--shadow-xl)"
+        >
+          <div className="flex-none border-b border-(--border-subtle) py-[15px] pr-3 pl-[18px]">
+            <div className="flex items-center gap-[10px]">
+              <Ring ring={stepRing} size={26} track={3} />
+              <span className="min-w-0 flex-1 font-sans text-[15px] font-semibold leading-normal text-(--text-primary)">
+                {t('title')}
+              </span>
+              <span className="font-mono text-[12px] leading-normal text-(--text-tertiary)">
+                {t('step', { current: Math.min(step + 1, total), total })}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                title={t('close')}
+                className="flex h-7 w-7 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-(--text-tertiary) hover:bg-(--surface-hover)"
+              >
+                <Icon name="x" size={16} />
+              </button>
             </div>
+            <div className="mt-3 h-[5px] overflow-hidden rounded-[3px] bg-(--gray-150)">
+              <div
+                className="h-full rounded-[3px] bg-(--brand)"
+                style={{ width: `${Math.round(stepFraction * 100)}%` }}
+              />
+            </div>
+          </div>
 
-            {/* All steps, one row each — the CURRENT step stays expanded (no toggle);
-                the others start collapsed and expand on click for a peek ahead/back. */}
-            <div className="flex-1 overflow-auto">
-              {gs.items.map((it, i) => {
-                const isCurrent = i === currentIndex
-                // A step behind the position was passed (live signal OR Next) — show it
-                // ticked; the body/CTA below stay on the honest `it.done`.
-                const passed = it.done || i < step
-                const open = isCurrent || expanded === it.key
-                return (
-                  <div
-                    key={it.key}
-                    onClick={isCurrent ? undefined : () => setExpanded((cur) => (cur === it.key ? null : it.key))}
-                    className={`flex gap-3 border-b border-(--border-subtle) py-3 pr-[14px] pl-4 last:border-b-0 ${
-                      isCurrent ? 'bg-(--brand-soft)' : 'cursor-pointer hover:bg-(--surface-hover)'
+          {/* All steps, one row each — the CURRENT step stays expanded (no toggle);
+              the others start collapsed and expand on click for a peek ahead/back. */}
+          <div className="flex-1 overflow-auto">
+            {gs.items.map((it, i) => {
+              const isCurrent = i === currentIndex
+              // A step behind the position was passed (live signal OR Next) — show it
+              // ticked; the body/CTA below stay on the honest `it.done`.
+              const passed = it.done || i < step
+              const open = isCurrent || expanded === it.key
+              return (
+                <div
+                  key={it.key}
+                  onClick={isCurrent ? undefined : () => setExpanded((cur) => (cur === it.key ? null : it.key))}
+                  className={`flex gap-3 border-b border-(--border-subtle) py-3 pr-[14px] pl-4 last:border-b-0 ${
+                    isCurrent ? 'bg-(--brand-soft)' : 'cursor-pointer hover:bg-(--surface-hover)'
+                  }`}
+                >
+                  <span
+                    className={`mt-[1px] flex h-[18px] w-[18px] flex-none items-center justify-center rounded-full ${
+                      passed
+                        ? 'bg-(--brand) text-white'
+                        : isCurrent
+                          ? 'border-[1.5px] border-(--brand)'
+                          : 'border-[1.5px] border-(--border-strong)'
                     }`}
                   >
+                    {passed && <Icon name="check" size={12} />}
+                  </span>
+                  <div className="min-w-0 flex-1">
                     <span
-                      className={`mt-[1px] flex h-[18px] w-[18px] flex-none items-center justify-center rounded-full ${
-                        passed
-                          ? 'bg-(--brand) text-white'
-                          : isCurrent
-                            ? 'border-[1.5px] border-(--brand)'
-                            : 'border-[1.5px] border-(--border-strong)'
+                      className={`font-sans text-[13.5px] leading-normal ${
+                        passed ? 'font-normal text-(--text-tertiary) line-through' : 'font-medium text-(--text-primary)'
                       }`}
                     >
-                      {passed && <Icon name="check" size={12} />}
+                      {copyFor(it)?.label ?? it.label}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className={`font-sans text-[13.5px] leading-normal ${
-                          passed
-                            ? 'font-normal text-(--text-tertiary) line-through'
-                            : 'font-medium text-(--text-primary)'
-                        }`}
-                      >
-                        {copyFor(it)?.label ?? it.label}
-                      </span>
-                      {open &&
-                        (it.key === 'slack' && slackOneClick ? (
-                          <div className="mt-[5px]" onClick={(e) => e.stopPropagation()}>
-                            <SlackSlideBody done={it.done} onManual={() => runFromDrawer(it.action)} />
+                    {open &&
+                      (it.key === 'slack' && slackOneClick ? (
+                        <div className="mt-[5px]" onClick={(e) => e.stopPropagation()}>
+                          <SlackSlideBody done={it.done} onManual={() => runFromDrawer(it.action)} />
+                        </div>
+                      ) : (
+                        <>
+                          <div className="mt-[5px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)">
+                            {copyFor(it)?.description ?? it.expl}
                           </div>
-                        ) : (
-                          <>
-                            <div className="mt-[5px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)">
-                              {copyFor(it)?.description ?? it.expl}
+                          {!it.done && (
+                            <div className="mt-[11px]" onClick={(e) => e.stopPropagation()}>
+                              <Button size="sm" onClick={() => runFromDrawer(it.action)}>
+                                {copyFor(it)?.action ?? it.ctaLabel}
+                              </Button>
                             </div>
-                            {!it.done && (
-                              <div className="mt-[11px]" onClick={(e) => e.stopPropagation()}>
-                                <Button size="sm" onClick={() => runFromDrawer(it.action)}>
-                                  {copyFor(it)?.action ?? it.ctaLabel}
-                                </Button>
-                              </div>
-                            )}
-                          </>
-                        ))}
-                    </div>
-                    {!isCurrent && (
-                      <span
-                        className="mt-[2px] flex flex-none self-start text-(--text-tertiary) transition-transform"
-                        style={{ transform: open ? 'rotate(180deg)' : 'none' }}
-                      >
-                        <Icon name="chevron-down" size={15} />
-                      </span>
-                    )}
+                          )}
+                        </>
+                      ))}
                   </div>
-                )
-              })}
-            </div>
+                  {!isCurrent && (
+                    <span
+                      className="mt-[2px] flex flex-none self-start text-(--text-tertiary) transition-transform"
+                      style={{ transform: open ? 'rotate(180deg)' : 'none' }}
+                    >
+                      <Icon name="chevron-down" size={15} />
+                    </span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
 
-            <div className="flex flex-none items-center border-t border-(--border-subtle) bg-(--surface-app) px-4 py-3">
-              {/* Dismisses the WHOLE Get Started (reopen from the account menu) — unlike
-                  the header's ×, which only closes the drawer and keeps the pill. */}
-              <Button variant="ghost" size="sm" onClick={skip}>
-                {t('skip')}
-              </Button>
-              <div className="flex-1" />
-              <Button size="sm" onClick={() => advance(step + 1)}>
-                {t('next')}
-                <Icon name="arrow-right" size={14} />
-              </Button>
-            </div>
-          </aside>
-        </>
+          <div className="flex flex-none items-center border-t border-(--border-subtle) bg-(--surface-app) px-4 py-3">
+            {/* Dismisses the WHOLE Get Started (reopen from the account menu) — unlike
+                the header's ×, which only closes the drawer and keeps the pill. */}
+            <Button variant="ghost" size="sm" onClick={skip}>
+              {t('skip')}
+            </Button>
+            <div className="flex-1" />
+            <Button size="sm" onClick={() => advance(step + 1)}>
+              {t('next')}
+              <Icon name="arrow-right" size={14} />
+            </Button>
+          </div>
+        </Dialog>
       )}
     </>
   )

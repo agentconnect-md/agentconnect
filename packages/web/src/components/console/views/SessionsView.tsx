@@ -69,6 +69,7 @@ import {
 import { RestrictedLock } from '@/components/console/VisibilityField'
 import { CoordinatorTag } from '@/components/console/CoordinatorTag'
 import { Avatar, Icon } from '@/components/ui'
+import { BottomSheet } from '@/components/ui/BottomSheet'
 import { roveSearchList } from '@/lib/menu-keys'
 import { useOrgs } from '@/lib/org-context'
 
@@ -915,61 +916,52 @@ export default function SessionsView() {
       )}
       {/* ── Mobile filter sheet ──────────────────────────────────────────────── */}
       {sheetOpen && (
-        <div className="msheet-scrim desktop:hidden" onClick={closeSheet}>
-          <div
-            className="max-h-[88vh] w-full overflow-y-auto rounded-t-2xl bg-(--surface-card) px-4 pt-2 pb-3 shadow-(--shadow-xl)"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="msheet-handle" />
-            <div className="flex items-center px-0 pb-1 pt-[2px]">
-              <span className="flex-1 font-sans text-[15px] font-semibold leading-normal">{t('filterSessions')}</span>
-              {filtActive && (
-                <button
-                  className="h-8 border-0 bg-transparent px-[10px] font-sans text-[13px] font-semibold leading-normal text-(--brand)"
-                  onClick={() => router.replace(orgPath('/sessions'))}
-                >
-                  {t('clearAll')}
-                </button>
-              )}
-            </div>
-            <PillSection
-              first
-              label={t('agent')}
-              options={agentOpts}
-              value={fAgent}
-              onPick={(v) => setFilter('agent', v)}
-            />
-            <PillSection
-              label={t('integration')}
-              options={integrationOpts}
-              value={fInt}
-              onPick={(v) => setFilter('integration', v)}
-            />
-            <PillSection
-              label={t('channel')}
-              options={channelOpts}
-              value={fChannel}
-              onPick={(v) => setFilter('channel', v)}
-              mono
-            />
-            <PillSection
-              label={t('trigger')}
-              options={triggerFlat}
-              value={fTriggerOption}
-              onPick={(v) => setFilter('trigger', v)}
-            />
-            <PillSection label={t('type')} options={kindOpts} value={kinds} onPick={toggleKind} />
-            <button
-              className="mt-[18px] flex h-[46px] w-full items-center justify-center rounded-[10px] border-0 bg-(--brand) font-sans text-[14px] font-semibold leading-normal text-white"
-              onClick={closeSheet}
-            >
-              {t('show', { count: totalCount })}
-            </button>
-            <div className="msheet-home">
-              <span className="home-pill" />
-            </div>
+        <BottomSheet onClose={closeSheet} ariaLabel={t('filterSessions')} className="px-4">
+          <div className="flex items-center px-0 pb-1 pt-[2px]">
+            <span className="flex-1 font-sans text-[15px] font-semibold leading-normal">{t('filterSessions')}</span>
+            {filtActive && (
+              <button
+                className="h-8 border-0 bg-transparent px-[10px] font-sans text-[13px] font-semibold leading-normal text-(--brand)"
+                onClick={() => router.replace(orgPath('/sessions'))}
+              >
+                {t('clearAll')}
+              </button>
+            )}
           </div>
-        </div>
+          <PillSection
+            first
+            label={t('agent')}
+            options={agentOpts}
+            value={fAgent}
+            onPick={(v) => setFilter('agent', v)}
+          />
+          <PillSection
+            label={t('integration')}
+            options={integrationOpts}
+            value={fInt}
+            onPick={(v) => setFilter('integration', v)}
+          />
+          <PillSection
+            label={t('channel')}
+            options={channelOpts}
+            value={fChannel}
+            onPick={(v) => setFilter('channel', v)}
+            mono
+          />
+          <PillSection
+            label={t('trigger')}
+            options={triggerFlat}
+            value={fTriggerOption}
+            onPick={(v) => setFilter('trigger', v)}
+          />
+          <PillSection label={t('type')} options={kindOpts} value={kinds} onPick={toggleKind} />
+          <button
+            className="mt-[18px] flex h-[46px] w-full items-center justify-center rounded-[10px] border-0 bg-(--brand) font-sans text-[14px] font-semibold leading-normal text-white"
+            onClick={closeSheet}
+          >
+            {t('show', { count: totalCount })}
+          </button>
+        </BottomSheet>
       )}
     </div>
   )
