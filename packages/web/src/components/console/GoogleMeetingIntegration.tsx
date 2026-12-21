@@ -302,6 +302,13 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
   const realSessionId = started ? pgSessionList.find((s) => s.id === started)?.realSessionId : undefined
   const startedHref = realSessionId ?? started
 
+  // The agent's few minutes count from the local send, so a session the daemon never makes still frees the form.
+  useEffect(() => {
+    if (!started) return
+    const timer = setTimeout(() => setQuiet(true), ASK_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [started])
+
   useEffect(() => {
     if (!realSessionId) return
     let stopped = false
@@ -318,7 +325,7 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
       }
       if (stopped) return
       if (last?.state === 'ended' || last?.state === 'failed') return
-      if (!last && Date.now() - since > ASK_WAIT_MS) return setQuiet(true)
+      if (!last && Date.now() - since > ASK_WAIT_MS) return
       timer = setTimeout(tick, last?.state === 'in_call' ? IN_CALL_POLL_MS : JOIN_POLL_MS)
     }
     void tick()

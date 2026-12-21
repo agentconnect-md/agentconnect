@@ -706,7 +706,7 @@ spec:
 {{- end }}
 {{- if and .Values.route.enabled $ms.host }}
 ---
-# The public surface is `/mcp` and `/v1/files`; the runner endpoints are reachable only in-cluster.
+# The public surface is `/mcp`, `/v1/files` and `/v1/session/meeting`; the runner endpoints are reachable only in-cluster.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -729,6 +729,9 @@ spec:
         - path:
             type: PathPrefix
             value: /v1/files
+        - path:
+            type: Exact
+            value: /v1/session/meeting
       backendRefs:
         - name: {{ $fullname }}-meeting-api
           port: {{ $ms.port }}

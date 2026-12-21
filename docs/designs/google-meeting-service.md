@@ -263,7 +263,7 @@ managed NetworkPolicy and the policies beside it allow:
   `meeting-api` runner endpoint in the control namespace, and DNS. Nothing else inside the
   cluster, and not the object store: recordings are uploaded through the service (§9.4);
 - **to the IdP:** meeting pods only;
-- **to `meeting-api`:** the deployment's ingress on `/mcp` and `/v1/files`, and meeting pods on
+- **to `meeting-api`:** the deployment's ingress on `/mcp`, `/v1/files` and `/v1/session/meeting`, and meeting pods on
   the runner endpoint;
 - **to the Control Plane's relay route of §9.3:** the service's pods.
 
@@ -926,7 +926,7 @@ can read that conversation or artifact can read the summary; §3.2 is the only a
 Bodies are JSON. An HTTP error is Fastify's shape with a machine code:
 `{ "statusCode": 409, "error": "Conflict", "code": "busy", "message": "…" }`. A tool error is an
 MCP tool result with `isError: true` and `structuredContent: { "code": "…", "message": "…" }`.
-Only `/mcp` and `/v1/files` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
+Only `/mcp`, `/v1/files` and `/v1/session/meeting` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
 document.
 
 ### 9.1 Tokens

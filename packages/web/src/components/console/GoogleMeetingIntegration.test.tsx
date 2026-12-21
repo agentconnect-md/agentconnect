@@ -192,6 +192,18 @@ describe('AgentGoogleMeetingCard', () => {
     expect(mocks.status.mock.calls.length).toBe(reads)
   })
 
+  it('frees Join after a few minutes when no durable session or meeting ever appears', async () => {
+    vi.useFakeTimers()
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    await submit()
+    expect(joinButton().disabled).toBe(true)
+    await act(async () => vi.advanceTimersByTimeAsync(3 * 60_000 + 1))
+    expect(host.querySelector('[role="status"]')!.textContent).toContain('Atlas has not started joining yet.')
+    expect(joinButton().disabled).toBe(false)
+    expect(mocks.status).not.toHaveBeenCalled()
+  })
+
   it('shows the bot in the meeting once admitted', async () => {
     mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
     mocks.status.mockResolvedValue({
