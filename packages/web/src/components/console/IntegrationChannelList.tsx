@@ -1,7 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import {
   agentCapabilitySource,
@@ -34,6 +33,7 @@ import {
 } from '@/components/console/decisions/routing/DecisionRoutingModal'
 import { RoutingEntry, type DispatchRouting } from '@/components/console/DefaultDispatchPicker'
 import { BotRoutingHover } from '@/components/console/decisions/routing/BotRoutingHover'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { useHoverCard } from '@/components/ui/HoverCard'
 import { SelfAgentTag } from '@/components/console/SelfAgentTag'
 import type { AgentIcon } from '@/lib/agent-icon'
@@ -561,29 +561,8 @@ export function rowMenuAction(
   }
 }
 
-/** Fixed-position placement of the portalled popover, measured off its button. */
-type PopoverBox = { style: { left?: number; right?: number; top?: number; bottom?: number } }
-
-/** Menu width and the room one needs below the button before it flips upward —
- *  a rough height bound, so nothing has to be measured in a second pass. */
+/** Width of the dispatch flyout. */
 const POPOVER_W = 240
-const POPOVER_H = 150
-
-/** Anchor the popover under its button, flipping up / right-aligning when the
- *  viewport edge is too close. Exported for its unit test — the flip corners are
- *  the whole reason this isn't inline. */
-export function placePopover(
-  btn: { left: number; right: number; top: number; bottom: number },
-  vw: number,
-  vh: number
-): PopoverBox {
-  const style: PopoverBox['style'] = {}
-  if (btn.left + POPOVER_W > vw - 8) style.right = Math.max(8, vw - btn.right)
-  else style.left = btn.left
-  if (btn.bottom + POPOVER_H > vh - 8 && btn.top > POPOVER_H) style.bottom = vh - btn.top + 6
-  else style.top = btn.bottom + 6
-  return { style }
-}
 
 /**
  * The row's ONE way out, worded by `rowMenuAction` — a bare icon button, not a menu: a
@@ -685,31 +664,8 @@ function DispatchPicker({
 }) {
   const t = useTranslations('Integrations.channelList')
   const translate: ChannelListTranslator = (key, values) => t(key as never, values as never)
-  const [box, setBox] = useState<PopoverBox | null>(null)
   const [saving, setSaving] = useState(false)
-  const btnRef = useRef<HTMLButtonElement>(null)
-  const open = box !== null
-  const close = useCallback(() => setBox(null), [])
-  // Host cards clip their rows, so the menu portals to fixed coordinates; scrolling and resizing dismiss it.
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
-    document.addEventListener('keydown', onKey, true)
-    window.addEventListener('scroll', close, true)
-    window.addEventListener('resize', close)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      window.removeEventListener('scroll', close, true)
-      window.removeEventListener('resize', close)
-    }
-  }, [open, close])
-  const toggle = () => {
-    const el = btnRef.current
-    if (open || !el) return close()
-    setBox(placePopover(el.getBoundingClientRect(), window.innerWidth, window.innerHeight))
-  }
   const claim = (id: string) => {
-    close()
     if (disabled || saving) return
     // Under routing, picking an agent leaves the decision for plain dispatch to that agent.
     if (routing?.active) return routing.onStop(id)
@@ -725,100 +681,103 @@ function DispatchPicker({
     'px-[9px] pb-1 pt-[6px] font-sans text-[10px] font-semibold uppercase leading-normal tracking-[0.08em] text-(--text-tertiary)'
   return (
     <span className="flex-none">
-      <button
-        ref={btnRef}
-        {...(routedHover ? card.triggerProps : {})}
-        onClick={() => {
-          card.hide()
-          toggle()
-        }}
-        title={
-          routedHover
-            ? undefined
-            : routed
-              ? translate('dispatch.routedButton', { name: routingName })
-              : translate('defaultDispatch.button', { agent: current.label })
-        }
-        aria-label={
-          routed
-            ? translate('dispatch.routedButton', { name: routingName })
-            : translate('defaultDispatch.button', { agent: current.label })
-        }
-        aria-expanded={open}
-        className={`flex h-7 cursor-pointer items-center gap-[6px] rounded-md border border-(--border-default) bg-(--surface-card) pl-[7px] pr-[6px] hover:border-(--border-strong) hover:bg-(--surface-hover) ${
-          saving ? 'opacity-60' : ''
-        }`}
+      <AnchoredFlyout
+        role="dialog"
+        ariaLabel={translate('dispatch.sendTo')}
+        width={POPOVER_W}
+        align="start"
+        gap={6}
+        trigger={({ open, toggle }) => (
+          <button
+            {...(routedHover ? card.triggerProps : {})}
+            onClick={() => {
+              card.hide()
+              toggle()
+            }}
+            title={
+              routedHover
+                ? undefined
+                : routed
+                  ? translate('dispatch.routedButton', { name: routingName })
+                  : translate('defaultDispatch.button', { agent: current.label })
+            }
+            aria-label={
+              routed
+                ? translate('dispatch.routedButton', { name: routingName })
+                : translate('defaultDispatch.button', { agent: current.label })
+            }
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            className={`flex h-7 cursor-pointer items-center gap-[6px] rounded-md border border-(--border-default) bg-(--surface-card) pl-[7px] pr-[6px] hover:border-(--border-strong) hover:bg-(--surface-hover) ${
+              saving ? 'opacity-60' : ''
+            }`}
+          >
+            {routed ? (
+              <>
+                <Icon name="split" size={13} className="flex-none text-(--brand)" />
+                <span className="mono max-w-[180px] truncate text-[11.5px] text-(--text-primary)">{routingName}</span>
+              </>
+            ) : (
+              <span className="av h-4 w-4 rounded-[4px]">
+                <AgentIconView icon={current.icon} runtime={current.runtime} size={16} />
+              </span>
+            )}
+            <Icon name="chevron-down" size={11} color="var(--text-tertiary)" />
+          </button>
+        )}
       >
-        {routed ? (
+        {({ close }) => (
           <>
-            <Icon name="split" size={13} className="flex-none text-(--brand)" />
-            <span className="mono max-w-[180px] truncate text-[11.5px] text-(--text-primary)">{routingName}</span>
-          </>
-        ) : (
-          <span className="av h-4 w-4 rounded-[4px]">
-            <AgentIconView icon={current.icon} runtime={current.runtime} size={16} />
-          </span>
-        )}
-        <Icon name="chevron-down" size={11} color="var(--text-tertiary)" />
-      </button>
-      {box &&
-        createPortal(
-          <>
-            <span className="fixed inset-0 z-[1090]" onClick={close} />
-            <div
-              className="fixed z-[1100] w-max min-w-[200px] max-w-[260px] rounded-lg border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)"
-              style={box.style}
-            >
-              <div className={heading}>{translate('dispatch.sendTo')}</div>
-              {members.map((member) => (
-                <button
-                  key={member.id}
-                  onClick={() => claim(member.id)}
-                  disabled={disabled || saving}
-                  aria-pressed={member.id === current.id && !routed}
-                  className={`flex w-full items-center gap-2 rounded-md border-0 bg-transparent px-[9px] py-[6px] text-left hover:bg-(--surface-hover) ${
-                    disabled || saving ? 'cursor-default opacity-60' : 'cursor-pointer'
-                  }`}
-                >
-                  <span className="av h-[18px] w-[18px] flex-none rounded-[5px]">
-                    <AgentIconView icon={member.icon} runtime={member.runtime} size={18} />
-                  </span>
-                  <span className="mono min-w-0 flex-1 truncate text-[11.5px] text-(--text-primary)">
-                    {member.label}
-                  </span>
-                  {member.id === viewer?.id && <SelfAgentTag />}
-                  <Icon
-                    name="check"
-                    size={13}
-                    className={`flex-none ${member.id === current.id && !routed ? 'text-(--brand)' : 'text-transparent'}`}
+            <div className={heading}>{translate('dispatch.sendTo')}</div>
+            {members.map((member) => (
+              <button
+                key={member.id}
+                onClick={() => {
+                  close()
+                  claim(member.id)
+                }}
+                disabled={disabled || saving}
+                aria-pressed={member.id === current.id && !routed}
+                className={`flex w-full items-center gap-2 rounded-md border-0 bg-transparent px-[9px] py-[6px] text-left hover:bg-(--surface-hover) ${
+                  disabled || saving ? 'cursor-default opacity-60' : 'cursor-pointer'
+                }`}
+              >
+                <span className="av h-[18px] w-[18px] flex-none rounded-[5px]">
+                  <AgentIconView icon={member.icon} runtime={member.runtime} size={18} />
+                </span>
+                <span className="mono min-w-0 flex-1 truncate text-[11.5px] text-(--text-primary)">{member.label}</span>
+                {member.id === viewer?.id && <SelfAgentTag />}
+                <Icon
+                  name="check"
+                  size={13}
+                  className={`flex-none ${member.id === current.id && !routed ? 'text-(--brand)' : 'text-transparent'}`}
+                />
+              </button>
+            ))}
+            {routing && (
+              <>
+                <div className="my-1 h-px bg-(--border-subtle)" />
+                <div className={heading}>{translate('dispatch.orDecision')}</div>
+                <div className="px-[9px] pb-[6px] pt-[2px]">
+                  <RoutingEntry
+                    name={routed ? routingName : null}
+                    canStop={routing.canStop}
+                    hover={routing.hover}
+                    onOpen={() => {
+                      close()
+                      routing.onOpen()
+                    }}
+                    onStop={() => {
+                      close()
+                      routing.onStop()
+                    }}
                   />
-                </button>
-              ))}
-              {routing && (
-                <>
-                  <div className="my-1 h-px bg-(--border-subtle)" />
-                  <div className={heading}>{translate('dispatch.orDecision')}</div>
-                  <div className="px-[9px] pb-[6px] pt-[2px]">
-                    <RoutingEntry
-                      name={routed ? routingName : null}
-                      canStop={routing.canStop}
-                      hover={routing.hover}
-                      onOpen={() => {
-                        close()
-                        routing.onOpen()
-                      }}
-                      onStop={() => {
-                        close()
-                        routing.onStop()
-                      }}
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-          </>,
-          document.body
+                </div>
+              </>
+            )}
+          </>
         )}
+      </AnchoredFlyout>
       {routedHover && card.card(routedHover)}
     </span>
   )

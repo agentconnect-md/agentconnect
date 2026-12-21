@@ -1,8 +1,7 @@
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Field } from '@/components/ui/Field'
 import { Segmented } from '@/components/ui/Segmented'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
@@ -12,7 +11,6 @@ import { EscapeLayer } from '@/components/ui/Scrim'
 import { roveSearchList } from '@/lib/menu-keys'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
-import { useOverlayRoot } from '@/components/ui/Dialog'
 import { CODE_HOST_PROJECTION, PICKABLE_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { featureFlagEnabled } from '@/lib/feature-flags'
 import type { AzureDevOpsRepositoryChoice } from '@/lib/azure-devops-repositories'
@@ -27,7 +25,6 @@ import type { RepositoryDecisionBlock } from '@/lib/repository-selector'
 // One tile per code host, so a new host is a tile rather than an edit here.
 export type WorkspaceMode = 'scratch' | CodeHostProvider | 'giturl'
 export type WorkspaceRepoAccess = 'read' | 'write'
-type RepositoryMenuStyle = { left: number; top: number; width: number; maxHeight: number }
 
 // Complete literal class strings keep access badges consistent anywhere the
 // workspace or one of its additional repositories is shown.
@@ -605,8 +602,7 @@ interface RepositoryPickerWords {
   searchPlaceholder: string
 }
 
-/** The provider-neutral picker chrome — trigger, portalled menu, search box and
- *  error row. Each code host supplies its own words and mark through a wrapper. */
+/** The provider-neutral picker chrome: trigger, flyout, search box and error row; each code host passes its words and mark. */
 function RepositoryPickerField({
   label,
   mark,
@@ -629,117 +625,80 @@ function RepositoryPickerField({
   note
 }: Omit<RepositoryPickerProps, 'label'> & RepositoryPickerWords) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
-  const triggerRef = useRef<HTMLDivElement>(null)
-  const [menuStyle, setMenuStyle] = useState<RepositoryMenuStyle | null>(null)
-  const overlayRoot = useOverlayRoot()
-
-  useLayoutEffect(() => {
-    if (!open) return
-    const rect = triggerRef.current?.getBoundingClientRect()
-    if (!rect) return
-    setMenuStyle({
-      left: rect.left,
-      top: rect.bottom + 5,
-      width: rect.width,
-      maxHeight: Math.min(340, Math.max(0, window.innerHeight - rect.bottom - 13))
-    })
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const scrollRoot = triggerRef.current?.closest<HTMLElement>('.modalbody, .overflow-y-auto')
-    scrollRoot?.addEventListener('scroll', onClose)
-    window.addEventListener('resize', onClose)
-    return () => {
-      scrollRoot?.removeEventListener('scroll', onClose)
-      window.removeEventListener('resize', onClose)
-    }
-  }, [open, onClose])
-
-  // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
-  const closeToTrigger = () => {
-    onClose()
-    triggerRef.current?.focus()
-  }
-
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{label}</span>
-      <div
-        ref={triggerRef}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        onKeyDown={(event) => {
-          if ((event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget) return
-          event.preventDefault()
-          onToggle()
-        }}
-        className="inp min-w-0 cursor-pointer gap-2"
-        title={value || undefined}
-        onClick={onToggle}
-      >
-        <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
-          {value ? (
-            <>
-              <Icon name={icon} size={16} color="var(--text-tertiary)" className="flex-none" />
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
-                title={value}
-              >
-                {value}
-              </span>
-              {badge && (
-                <span className="inline-flex h-[22px] flex-none items-center rounded-md bg-(--surface-active) px-2 font-mono text-[10.5px] font-semibold leading-normal text-(--text-secondary)">
-                  {badge}
-                </span>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="imark h-4 w-4 flex-none border-0 bg-transparent">{mark}</span>
-              <span className="truncate text-(--text-tertiary)">{loading ? loadingLabel : emptyLabel}</span>
-            </>
-          )}
-        </span>
-        <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
-      </div>
-      {open &&
-        menuStyle &&
-        overlayRoot &&
-        createPortal(
-          <>
-            <div className="fixed inset-0 z-[1090]" onClick={onClose} />
-            <EscapeLayer onEscape={closeToTrigger} />
-            <div
-              className="fmenu fixed z-[1100] min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
-              style={menuStyle}
-              onKeyDown={roveSearchList}
-            >
-              <input
-                aria-label={searchPlaceholder}
-                className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
-                value={query}
-                onChange={(event) => onQueryChange(event.target.value)}
-                onKeyDown={onSearchKeyDown}
-                placeholder={searchPlaceholder}
-                autoFocus
-              />
-              {error && (
-                <div className="flex items-center gap-2 px-2 py-[7px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
-                  <span className="min-w-0 flex-1">{error}</span>
-                  {onRetry && (
-                    <button type="button" className="lnk flex-none text-[12px]" onClick={onRetry}>
-                      {t('retry')}
-                    </button>
+      <AnchoredFlyout
+        role="dialog"
+        ariaLabel={label}
+        width={240}
+        matchTriggerWidth
+        maxHeight={340}
+        align="start"
+        className="p-2!"
+        triggerClassName="flex min-w-0"
+        open={open}
+        onOpenChange={(next) => (next ? onToggle() : onClose())}
+        trigger={({ toggle }) => (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            className="inp w-full min-w-0 cursor-pointer gap-2 text-left"
+            title={value || undefined}
+            onClick={toggle}
+          >
+            <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
+              {value ? (
+                <>
+                  <Icon name={icon} size={16} color="var(--text-tertiary)" className="flex-none" />
+                  <span
+                    className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
+                    title={value}
+                  >
+                    {value}
+                  </span>
+                  {badge && (
+                    <span className="inline-flex h-[22px] flex-none items-center rounded-md bg-(--surface-active) px-2 font-mono text-[10.5px] font-semibold leading-normal text-(--text-secondary)">
+                      {badge}
+                    </span>
                   )}
-                </div>
+                </>
+              ) : (
+                <>
+                  <span className="imark h-4 w-4 flex-none border-0 bg-transparent">{mark}</span>
+                  <span className="truncate text-(--text-tertiary)">{loading ? loadingLabel : emptyLabel}</span>
+                </>
               )}
-              {children}
-            </div>
-          </>,
-          overlayRoot
+            </span>
+            <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
+          </button>
         )}
+      >
+        {() => (
+          <div onKeyDown={roveSearchList}>
+            <input
+              aria-label={searchPlaceholder}
+              className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              onKeyDown={onSearchKeyDown}
+              placeholder={searchPlaceholder}
+            />
+            {error && (
+              <div className="flex items-center gap-2 px-2 py-[7px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+                <span className="min-w-0 flex-1">{error}</span>
+                {onRetry && (
+                  <button type="button" className="lnk flex-none text-[12px]" onClick={onRetry}>
+                    {t('retry')}
+                  </button>
+                )}
+              </div>
+            )}
+            {children}
+          </div>
+        )}
+      </AnchoredFlyout>
       {note}
     </div>
   )

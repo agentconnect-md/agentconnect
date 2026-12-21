@@ -116,7 +116,7 @@ async function fill(input: HTMLInputElement, value: string) {
 
 /** Type an exact owner/repo and let the debounced anonymous lookups elapse. */
 async function typeRepo(value: string) {
-  const search = document.querySelector<HTMLInputElement>('.fmenu input')
+  const search = document.querySelector<HTMLInputElement>('[data-anchored-flyout] input')
   if (!search) throw new Error('the repository search box is not open')
   await fill(search, value)
   await act(async () => {
@@ -126,7 +126,7 @@ async function typeRepo(value: string) {
 
 const openPicker = () =>
   act(async () =>
-    Array.from(document.querySelectorAll<HTMLDivElement>('.inp'))
+    Array.from(document.querySelectorAll<HTMLElement>('.inp'))
       .find((element) => element.textContent?.includes('Pick a repository') || element.textContent?.includes('acme/'))
       ?.click()
   )

@@ -43,9 +43,11 @@ afterEach(async () => {
 const toggle = () => host.querySelector<HTMLButtonElement>('button[role="switch"]')!
 
 const tooltip = () => host.querySelector<HTMLElement>('[title]')?.title ?? ''
+// The panel portals out of the header, so it is looked up in the document.
+const note = () => document.querySelector<HTMLElement>('[role="note"]')
 const details = async () => {
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
-  return host.querySelector('[role="note"]')?.textContent ?? ''
+  return note()?.textContent ?? ''
 }
 
 describe('DaemonAutoUpgradeSetting', () => {
@@ -93,19 +95,23 @@ describe('DaemonAutoUpgradeSetting', () => {
     expect(await details()).toContain('Auto-upgrade to v1.41.0 failed: rolled back: crashed on start')
   })
 
-  it('keeps the details inside a narrow viewport when the label sits near its right edge', async () => {
-    const width = window.innerWidth
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 320 })
-    try {
-      await render()
-      const label = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
-      label.getBoundingClientRect = () => ({ left: 200, bottom: 100 }) as DOMRect
-      await act(async () => label.click())
-      const panel = host.querySelector<HTMLElement>('[role="note"]')!
-      expect([panel.style.left, panel.style.width, panel.style.top]).toEqual(['24px', '280px', '106px'])
-    } finally {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
-    }
+  it('closes the details on Escape', async () => {
+    await render()
+    const label = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    await act(async () => label.click())
+    expect(note()).not.toBeNull()
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(note()).toBeNull()
+    expect(label.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('closes the details on a press outside', async () => {
+    await render()
+    expect(await details()).toContain('restarts only when the daemon is idle')
+    await act(async () => document.querySelector<HTMLElement>('[data-anchored-flyout-backdrop]')!.click())
+    expect(note()).toBeNull()
   })
 
   it('surfaces a refused change and returns the switch to the stored value', async () => {
