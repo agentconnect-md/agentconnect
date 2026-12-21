@@ -488,7 +488,7 @@ describe('GET /v1/agent/meetings (§14)', () => {
     const [transcribed] = await read(token('status'))
     expect(transcribed!.readyAt).toBeDefined()
     expect(transcribed).not.toHaveProperty('readyDeliveredAt')
-    await prisma.eventOutbox.create({ data: { meetingId, seq: 99, kind: 'ready', deliveredAt: new Date() } })
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyDeliveredAt: new Date() } })
     expect((await read(token('status')))[0]!.readyDeliveredAt).toBeDefined()
   })
 })

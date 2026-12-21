@@ -180,6 +180,8 @@ model Meeting {
   admittedAt       DateTime?       @map("admitted_at") @db.Timestamptz(3)
   endedAt          DateTime?       @map("ended_at") @db.Timestamptz(3)
   readyAt          DateTime?       @map("ready_at") @db.Timestamptz(3)
+  // When the session took the `ready` event; the outbox row that says so is pruned a day later.
+  readyDeliveredAt DateTime?       @map("ready_delivered_at") @db.Timestamptz(3)
   inCallSeconds    Int             @default(0) @map("in_call_seconds")
   expiresAt        DateTime?       @map("expires_at") @db.Timestamptz(3)
   purgedAt         DateTime?       @map("purged_at") @db.Timestamptz(3)

@@ -1911,8 +1911,9 @@ without the email integration has no such entry.
   shows the meeting's name as Meet's tab showed it in the call, or its code until then, and where
   the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
   joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
-  Each row links to its conversation; once the session has taken the `ready` event (its delivery
-  in the outbox, not the transcript's `readyAt` alone), the link reads "Meeting notes", because the
+  Each row links to its conversation; once the session has taken the `ready` event (`meeting.ready_delivered_at`,
+  stamped when the outbox delivers it and kept after the outbox row is pruned; not the
+  transcript's `readyAt` alone), the link reads "Meeting notes", because the
   notes are the agent's summary there (§21). A quick join's own meeting that newer meetings push
   out of the five stays on the status line through its session's read below. The finer steps
   come from the runner: `slot/state` carries a `step` within the attempt's state (`browser` while

@@ -101,6 +101,12 @@ export class EventSender {
           where: pending,
           data: { deliveredAt: answeredAt, attempts: { increment: 1 } }
         })
+        // The console's "Meeting notes" reads this after the outbox row is pruned (§14).
+        if (row.kind === 'ready')
+          await prisma.meeting.updateMany({
+            where: { id: row.meeting_id, readyDeliveredAt: null },
+            data: { readyDeliveredAt: answeredAt }
+          })
       } else if (result?.status === 'rejected') {
         this.log('event-rejected', { meeting: row.meeting_id, seq: row.seq, code: result.code ?? 'rejected' })
         await prisma.eventOutbox.updateMany({
