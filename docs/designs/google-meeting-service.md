@@ -42,7 +42,7 @@ here, built in the changes that follow):
   (§2, §19); the after-call diarized pass and its "Speaker N" labels (§7.2, §12.6, §12.8,
   decision 6); the agent mapping "Speaker N" to names from context, and "the service never
   claims who said a segment" (§7.2); `MEETING_CHUNK_SEC` (§4.5); the reference clips that
-  aligned labels across parts (§5.5). Decision 28 records it.
+  aligned labels across parts (§5.5). Decision 29 records it.
 
 **Changes in the tenth revision** (2026-12-18, the owner's decisions on where the integration lives; designed here, built in the change that follows):
 
@@ -759,7 +759,7 @@ the whole audio afterwards.
   for every document of its browser (`Page.addScriptToEvaluateOnNewDocument`), so it runs in the
   page's own world before Meet's code. Unlike the join's reads, which run in a world of their
   own, it must: it wraps `RTCPeerConnection` to see each remote audio track Meet receives and
-  its receiver.
+  its receiver. A guest join carries the same script.
   - Meet sends a call's audio on a few tracks, three as far as is known, and each carries
     whoever is loudest at that moment. The receiver's `getContributingSources()` gives the
     source on it now, with an audio level.
@@ -809,8 +809,9 @@ the whole audio afterwards.
   `ready`. Utterances of different speakers overlap and arrive as each one ends, so the live
   version is in order of arrival and the final one in order of time.
 - **Names in the transcript.** A segment's `speaker` is the name Meet showed everyone in the
-  call. The participant list of §7.4 still comes beside the transcript. Two participants who
-  show the same name cannot be told apart.
+  call, and is absent when no name was found. When two participants show the same name, the
+  one Meet listed later gets a number, "Ana (2)", for the rest of the meeting. The participant
+  list of §7.4 still comes beside the transcript.
 - **What is kept.** Speaker audio goes to the service and the gateway as chunks did, and is not
   stored: the stored recording is still the sink's mix (§7.1). Caption text is never kept or
   sent, and caption names and times stay in the runner for its attempt.
@@ -2373,7 +2374,9 @@ All made by the owner.
     times and never their text, only where the speaker audio has no name or fails. What is
     transcribed during the call is the transcript: the diarizing pass after the call is removed,
     which OpenAI's shutdown of `gpt-4o-transcribe-diarize` on 2027-02-26 would have forced
-    anyway (§7.2).
+    anyway. The owner kept the defaults: Meet's own caption language, no speaker where no name
+    is found, a number for a repeated name, the script on guest joins too, and only the mixed
+    recording stored (§7.2).
 
 ## 22. Decided later
 
