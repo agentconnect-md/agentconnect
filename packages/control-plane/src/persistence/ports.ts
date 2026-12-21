@@ -1374,6 +1374,8 @@ export interface ArtifactRepo {
   ): Promise<ArtifactRecord[]>
   /** The notes of one source, with or without a ready revision (notes.md §5). */
   findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
+  /** Of these meetings, the ids that still have Meeting Notes (google-meeting-service.md §9.3). */
+  meetingNotesPresent(meetings: readonly { orgId: string; agentId: string; meetingId: string }[]): Promise<string[]>
   /** Ready public artifacts directly in `folderId`, reached through a public path from `publicRootId`, newest first. */
   listInFolder(
     orgId: string,

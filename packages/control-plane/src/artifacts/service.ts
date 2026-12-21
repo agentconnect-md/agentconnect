@@ -324,6 +324,17 @@ export interface ArtifactService {
   foldersServed(): boolean
   /** Whether an artifact's document may carry `recording` files: the deployment has a meeting service (google-meeting-service.md §7.3). */
   recordingsServed(): boolean
+  /** Whether a publish's `meetingNotes` is filed in Meeting Notes: the deployment has a meeting service (google-meeting-service.md §8.4). */
+  meetingNotesServed(): boolean
+  /** Of these meetings, those that still have Meeting Notes, for the service's daily check (§9.3). */
+  meetingNotesPresent(meetings: readonly { orgId: string; agentId: string; meetingId: string }[]): Promise<string[]>
+  /** The meeting's notes when `viewer` may view them, else null (§8.4, §14). */
+  viewableMeetingNotes(
+    orgId: string,
+    principal: ViewCtx,
+    agentId: string,
+    meetingId: string
+  ): Promise<{ artifactId: string } | null>
   /** `artifact/folder/create`: a folder for the turn's person, with the defaults of where it was created (§15). */
   createFolder(orgId: string, req: ArtifactFolderCreateReq): Promise<ArtifactFolderCreateOk>
   /** `artifact/folder/list`: a page of the folders the turn's person can view (§15). */
@@ -667,6 +678,22 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
   ): Promise<TurnPerson> => {
     if (session.notesSource) return { kind: 'notes', initiatedBy: null }
     return initiator ? personOfInitiator(orgId, agentId, initiator) : personOfSession(session)
+  }
+
+  /** The session as a meeting's notes run would be: its source names the meeting, and the turn's member reads the notes (google-meeting-service.md §8.4). */
+  const meetingNotesSession = async (
+    orgId: string,
+    agentId: string,
+    session: SessionMetaRecord,
+    req: ArtifactPublishBeginReq
+  ): Promise<SessionMetaRecord> => {
+    if (!deps.meetingIntegration)
+      throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'this deployment files no meeting notes')
+    if (session.notesSource)
+      throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'a notes run writes only its own notes')
+    const person = req.initiator ? await personOfInitiator(orgId, agentId, req.initiator) : nobody
+    const memberUserIds = person.kind === 'member' && person.userId ? [person.userId] : []
+    return { ...session, notesSource: { kind: 'meeting', meetingId: req.meetingNotes!.meetingId, memberUserIds } }
   }
 
   /** A member as a viewer of what `subjects` name, with the identities and provider decisions they need. */
@@ -1027,7 +1054,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           `a revision holds at most ${REVISION_ROW_MAX_BYTES} bytes in all`
         )
       }
-      const session = await agentSession(orgId, agent.id, req.sessionId)
+      const own = await agentSession(orgId, agent.id, req.sessionId)
+      // The owner session's notes of a meeting are filed as a notes run's are (google-meeting-service.md §8.4).
+      const session = req.meetingNotes ? await meetingNotesSession(orgId, agent.id, own, req) : own
       // Notes are one Markdown file, so a steered run cannot publish a page in their place (notes.md §5).
       const meeting = session.notesSource?.kind === 'meeting'
       if (session.notesSource && !isNotesManifest(req.manifest, meeting)) {
@@ -1535,6 +1564,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
 
     foldersServed: () => deps.folders !== undefined,
     recordingsServed: () => deps.meetingIntegration !== undefined,
+    meetingNotesServed: () => deps.meetingIntegration !== undefined,
+    meetingNotesPresent: (meetings) => artifacts.meetingNotesPresent(meetings),
+    async viewableMeetingNotes(orgId, principal, agentId, meetingId) {
+      const notes = await artifacts.findNotes(orgId, { kind: 'meeting', agentId, meetingId })
+      if (!notes || notes.latestRevision === 0) return null
+      const viewer = await memberViewer(orgId, principal, artifactAccessSubjects(notes))
+      return artifactCan(ArtifactPermission.View, sharingOf(notes), viewer) ? { artifactId: notes.id } : null
+    },
 
     async createFolder(orgId, req) {
       const folders = requireFolders()

@@ -1,0 +1,135 @@
+// Recordings the meeting's notes link to (google-meeting-service.md §7.3, §8.4): kept past retention while the notes exist.
+import { readFileSync } from 'node:fs'
+import {
+  MEETING_NOTES_CHECK_MAX,
+  MEETING_SERVICE_NOTES_PATH,
+  MeetingNotesCheckResult,
+  type MeetingNotesCheckBody
+} from '@agentconnect.md/protocol'
+import type { Clock } from '../clock.js'
+import { errorName } from '../errors.js'
+import type { PrismaClient } from '../persistence/prisma.js'
+import { deleteAll, isKeptAudio, PURGE_DELETE_CONCURRENCY, PURGE_TX_TIMEOUT_MS } from '../scheduler/retention.js'
+import type { ObjectStore } from './object-store.js'
+
+/** A hold this young is left alone: its notes may still be publishing. */
+export const KEEP_GRACE_MS = 60 * 60_000
+const CHECK_TIMEOUT_MS = 30_000
+
+export class KeepUnavailableError extends Error {
+  override name = 'KeepUnavailableError'
+}
+
+export interface KeptRecordingsDeps {
+  prisma: PrismaClient
+  store: ObjectStore
+  clock: Clock
+  /** MEETING_S3_KEPT_TAGGING; without it nothing is kept. */
+  keptTagging?: string
+  /** CP_INTERNAL_URL and MEETING_CP_TOKEN_FILE, for the daily check; without them no hold is released. */
+  controlPlaneUrl?: string
+  tokenFile?: string
+  fetch?: typeof fetch
+  readFile?: (path: string) => string
+  log?: (event: string, fields?: Record<string, unknown>) => void
+}
+
+export class KeptRecordings {
+  constructor(private readonly deps: KeptRecordingsDeps) {}
+
+  /** Tags the meeting's audio as kept and marks the meeting; returns how many files it keeps. */
+  async keep(meetingId: string): Promise<number> {
+    const { prisma, store, clock, keptTagging } = this.deps
+    if (!keptTagging) throw new KeepUnavailableError('no kept tag is configured')
+    const files = (await prisma.recordingFile.findMany({ where: { meetingId } })).filter(isKeptAudio)
+    for (const file of files) await store.retag(file.objectKey, keptTagging)
+    // Each save renews the hold, so the daily check never releases one whose notes are still publishing.
+    await prisma.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: clock.now() } })
+    this.log('recording-kept', { meeting: meetingId, files: files.length })
+    return files.length
+  }
+
+  /** Asks the Control Plane which kept meetings still have notes and releases the rest; returns how many it released. */
+  async reconcile(): Promise<number> {
+    const { prisma, clock } = this.deps
+    if (!this.deps.controlPlaneUrl || !this.deps.tokenFile) return 0
+    const before = new Date(clock.now().getTime() - KEEP_GRACE_MS)
+    let after: string | undefined
+    let released = 0
+    for (;;) {
+      const page = await prisma.meeting.findMany({
+        where: { recordingKeptAt: { lt: before }, ...(after ? { id: { gt: after } } : {}) },
+        orderBy: { id: 'asc' },
+        select: { id: true, orgId: true, agentId: true, recordingKeptAt: true },
+        take: MEETING_NOTES_CHECK_MAX
+      })
+      if (page.length === 0) break
+      after = page[page.length - 1]!.id
+      const present = await this.present({
+        meetings: page.map((m) => ({ orgId: m.orgId, agentId: m.agentId, meetingId: m.id }))
+      })
+      for (const meeting of page) {
+        if (present.has(meeting.id)) continue
+        try {
+          if (await this.release(meeting.id, meeting.recordingKeptAt!)) released++
+        } catch (error) {
+          this.log('recording-release-failed', { meeting: meeting.id, error: errorName(error) })
+        }
+      }
+    }
+    if (released > 0) this.log('recordings-released', { count: released })
+    return released
+  }
+
+  /** Clears the hold; a purged meeting's audio goes with it, a live one's waits for retention. */
+  private async release(meetingId: string, keptAt: Date): Promise<boolean> {
+    const { prisma, store } = this.deps
+    return prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
+        const meeting = await tx.meeting.findUniqueOrThrow({
+          where: { id: meetingId },
+          select: { purgedAt: true, recordingKeptAt: true }
+        })
+        // A save since the check renewed the hold.
+        if (meeting.recordingKeptAt?.getTime() !== keptAt.getTime()) return false
+        if (meeting.purgedAt) {
+          const files = (await tx.recordingFile.findMany({ where: { meetingId } })).filter(isKeptAudio)
+          await deleteAll(
+            store,
+            files.map((file) => file.objectKey),
+            PURGE_DELETE_CONCURRENCY
+          )
+          await tx.recordingFile.updateMany({
+            where: { id: { in: files.map((file) => file.id) } },
+            data: { state: 'deleted', uploadId: null, parts: [] }
+          })
+        }
+        await tx.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: null } })
+        return true
+      },
+      { timeout: PURGE_TX_TIMEOUT_MS }
+    )
+  }
+
+  private async present(body: MeetingNotesCheckBody): Promise<Set<string>> {
+    const token = (this.deps.readFile ?? ((p: string) => readFileSync(p, 'utf8')))(this.deps.tokenFile!).trim()
+    const res = await (this.deps.fetch ?? fetch)(`${this.deps.controlPlaneUrl}${MEETING_SERVICE_NOTES_PATH}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
+    })
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined)
+      throw new Error(`control plane answered HTTP ${res.status}`)
+    }
+    const parsed = MeetingNotesCheckResult.safeParse(await res.json().catch(() => undefined))
+    if (!parsed.success) throw new Error('control plane answered in an unknown shape')
+    return new Set(parsed.data.present)
+  }
+
+  private log(event: string, fields: Record<string, unknown> = {}): void {
+    this.deps.log?.(event, fields)
+  }
+}

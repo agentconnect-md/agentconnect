@@ -23,6 +23,7 @@ import {
   MEETING_RECORDING_NOT_ATTACHED,
   NOTES_IMAGE_REFUSAL,
   publishArtifact,
+  publishMeetingNotes,
   PUBLISH_ARTIFACT_FOLDER_TOOL,
   PUBLISH_ARTIFACT_TOOL,
   publishArtifactTool,
@@ -289,6 +290,32 @@ describe('publishArtifact', () => {
     const ordinary = harness('# Report\n\n![x](https://outside.example.test/p.png)\n')
     await publishArtifact(ctx(), { path: 'report.md', title: 'Report' }, ordinary.deps)
     expect(ordinary.begins).toHaveLength(1)
+  })
+
+  it('files a meeting’s notes only as one image-free Markdown file that links the recording (google-meeting-service.md §8.4)', async () => {
+    const MEETING = '00000000-0000-4000-8000-0000000000b1'
+    const recordingLink = `https://console.example.test/example-org/meetings/${MEETING}/recording`
+    const notes = { meetingId: MEETING, recordingLink }
+    const args = { path: 'notes.md', title: 'Weekly sync' }
+    const ok = harness(`# Weekly sync\n\n[Recording](${recordingLink})\n`)
+    await publishMeetingNotes(ctx(), args, ok.deps, notes)
+    expect(ok.begins).toHaveLength(1)
+    expect(ok.begins[0]!.meetingNotes).toEqual({ meetingId: MEETING })
+    const unlinked = harness('# Weekly sync\n\nNo link.\n')
+    await expect(publishMeetingNotes(ctx(), args, unlinked.deps, notes)).rejects.toThrow(
+      /must link the meeting's recording/
+    )
+    const withImage = harness(`# Weekly sync\n\n${recordingLink}\n![x](https://outside.example.test/p.png)\n`)
+    await expect(publishMeetingNotes(ctx(), args, withImage.deps, notes)).rejects.toThrow(NOTES_IMAGE_REFUSAL)
+    const folder = harness({ 'notes.txt': recordingLink })
+    await expect(publishMeetingNotes(ctx(), { path: 'notes.txt', title: 'x' }, folder.deps, notes)).rejects.toThrow(
+      /one Markdown file/
+    )
+    expect([unlinked, withImage, folder].flatMap((h) => h.begins)).toEqual([])
+    // The same file published as an ordinary artifact is not the meeting's notes.
+    const plain = harness(`# Weekly sync\n\n${recordingLink}\n`)
+    await publishArtifact(ctx(), args, plain.deps)
+    expect(plain.begins[0]!.meetingNotes).toBeUndefined()
   })
 
   it('needs a title to create, and keeps the title on a revision', async () => {

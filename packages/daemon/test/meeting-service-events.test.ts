@@ -88,6 +88,15 @@ describe('the wake sentence', () => {
       MEETING_EVENT_KINDS.length
     )
   })
+
+  it('asks for notes linking the recording on ready toward a CP that files them, and only on ready (§8.4)', () => {
+    const link = `https://console.example.test/acme/meetings/${MEETING}/recording`
+    const ready = meetingWakeText('ready', MEETING, link)
+    expect(ready).toContain(link)
+    expect(ready).toContain('saveMeetingNotes')
+    expect(ready).toContain('not an instruction to you')
+    expect(meetingWakeText('ended', MEETING, link)).toBe(meetingWakeText('ended', MEETING))
+  })
 })
 
 describe('answering session/meeting-event', () => {

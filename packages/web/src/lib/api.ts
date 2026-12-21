@@ -9921,10 +9921,36 @@ export async function removeAgentMeetingIntegration(agentId: string): Promise<vo
   await apiDelete<void>(agentMeetingIntegrationPath(agentId))
 }
 
-/** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
-/** One of an agent's recent meetings as the meeting service reports it now (google-meeting-service.md §14). */
-export type AgentMeeting = MeetingStatusItem & { sessionId: string }
+/** One of an agent's recent meetings (google-meeting-service.md §14); `notesArtifactId` once its notes exist and the viewer can view them. */
+export type AgentMeeting = MeetingStatusItem & { sessionId: string; notesArtifactId?: string }
 
+/** A meeting's audio for the recording page, with download URLs signed now (google-meeting-service.md §8.4). */
+export interface MeetingRecordingDto {
+  meetingId: string
+  state: MeetingStatusItem['state']
+  code?: string
+  title?: string
+  endedAt?: string
+  kept: boolean
+  partial: boolean
+  files: {
+    part: number
+    startMs?: number
+    endMs?: number
+    contentType: string
+    bytes: number
+    url: string
+    expiresAt: string
+  }[]
+  sessionId?: string
+  notesArtifactId?: string
+}
+
+export function fetchMeetingRecording(meetingId: string, orgId?: string): Promise<MeetingRecordingDto> {
+  return apiGet(`${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/recording`)
+}
+
+/** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
 export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: MeetingStatusItem | null }> {
   return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
 }

@@ -29,6 +29,7 @@
 {{- $secretDir := "/var/run/meeting-service/secrets" }}
 {{- $s3Env := dict "MEETING_S3_ENDPOINT" $s3Endpoint "MEETING_S3_BUCKET" $s3Bucket "MEETING_S3_PREFIX" $ms.s3.prefix "MEETING_S3_REGION" $ms.s3.region "MEETING_S3_CREDENTIALS_FILE" (printf "%s/s3-credentials.json" $secretDir) }}
 {{- with $ms.s3.tagging }}{{ $_ := set $s3Env "MEETING_S3_TAGGING" . }}{{ end }}
+{{- with $ms.s3.keptTagging }}{{ $_ := set $s3Env "MEETING_S3_KEPT_TAGGING" . }}{{ end }}
 {{- if $ownNamespace }}
 # Meeting pods' own namespace, with the agents namespace's restricted level and nothing-in, nothing-out floor.
 apiVersion: v1
@@ -706,7 +707,7 @@ spec:
 {{- end }}
 {{- if and .Values.route.enabled $ms.host }}
 ---
-# The public surface is `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings`; the runner endpoints are reachable only in-cluster.
+# The public surface is `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings` with its recordings; the runner endpoints are reachable only in-cluster.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -733,7 +734,7 @@ spec:
             type: Exact
             value: /v1/session/meeting
         - path:
-            type: Exact
+            type: PathPrefix
             value: /v1/agent/meetings
       backendRefs:
         - name: {{ $fullname }}-meeting-api

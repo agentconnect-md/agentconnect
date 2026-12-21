@@ -188,6 +188,8 @@ import {
   MEETINGS_FEATURE,
   MEETING_JOIN_FEATURE,
   MEETING_SERVICE_FEATURE,
+  MEETING_SERVICE_NOTES_FEATURE,
+  meetingRecordingPagePath,
   MEETING_TRANSCRIPT_READS_FEATURE,
   NOTES_MEETING_FEATURE,
   NOTES_MEETING_ATTENDEES_FEATURE,
@@ -1264,7 +1266,7 @@ import { saveAttachmentTo, type SaveAttachmentTarget } from './mcp/ops/save-atta
 import type { ShareReadResult, ShareTargetResult } from './mcp/ops/share-file.js'
 import { organizationArtifactDefault } from './artifacts/default-access.js'
 import type { ArtifactPort, ArtifactSourceResult, ArtifactTurn } from './mcp/ops/artifacts.js'
-import { artifactToolsFor } from './mcp/ops/artifacts.js'
+import { artifactToolsFor, publishMeetingNotes } from './mcp/ops/artifacts.js'
 import { ArtifactToolError } from './artifacts/manifest.js'
 import { replaceOutputsDir } from './artifacts/outputs-dir.js'
 import { putObjectBytes } from './source-cache/put-object.js'
@@ -3029,12 +3031,23 @@ export class Daemon {
       const asker = (await this.readAskersFor(ctx).catch(() => NOBODY)).people[0]
       return asker ? await this.meetingRequesterIdOf(ctx.agentId, asker) : undefined
     },
-    orgFor: (agentId) => this.orgForAgent(agentId)
+    orgFor: (agentId) => this.orgForAgent(agentId),
+    notesServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true,
+    recordingLink: (_agentId, meetingId) => this.meetingRecordingLink(meetingId),
+    saveNotes: async (ctx, args, notes) => {
+      const saved = await publishMeetingNotes(ctx, args, { artifacts: this.artifactPort() }, notes)
+      // Meeting notes open on the notes page, beside their source.
+      return { ...saved, link: this.notesLink(saved.artifactId) }
+    }
   })
   /** The service's events, each a bounded body-free wake of the session that started the meeting (§8.3). */
   private readonly meetingEventWakes = new MeetingEventWakes({
     state: () => this.store.meetingService,
     deliver: (event, text) => this.deliverMeetingEvent(event, text),
+    recordingLink: (event) =>
+      this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true
+        ? this.meetingRecordingLink(event.meetingId)
+        : undefined,
     now: () => this.clock.now(),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
@@ -15598,6 +15611,11 @@ export class Daemon {
   /** Whether the CP advertises the meeting service (google-meeting-service.md §8.1); the first build's tools stand in otherwise. */
   private meetingServiceServed(): boolean {
     return this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_FEATURE) === true
+  }
+
+  /** The console page a meeting's notes link its recording at (§8.4); undefined until the org's slug is known. */
+  private meetingRecordingLink(meetingId: string): string | undefined {
+    return this.cpOrgSlug ? `${this.webAppBase()}${meetingRecordingPagePath(this.cpOrgSlug, meetingId)}` : undefined
   }
 
   /** The requester a join grant names: a member's linked console account, else their platform identity (§9.1). */

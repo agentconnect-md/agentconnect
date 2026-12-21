@@ -9689,5 +9689,25 @@
       "retry": "Retry",
       "empty": "No transcript"
     }
+  },
+  "MeetingRecording": {
+    "crumb": "Meeting recording",
+    "title": "Recording of {name}",
+    "endedAt": "Ended {when}",
+    "part": "Part {n}",
+    "download": "Download",
+    "partial": "Part of the recording is missing, because the notetaker's browser stopped during the call.",
+    "kept": "Kept for as long as the meeting notes exist.",
+    "temporary": "Deleted with the meeting's other files a few days after the meeting.",
+    "notes": "Meeting notes",
+    "conversation": "Open the conversation",
+    "expired": "Reloading the link…",
+    "notFound": "Recording not found",
+    "notFoundBody": "The meeting does not exist, or you cannot see its conversation or its notes.",
+    "gone": "This recording was deleted",
+    "goneBody": "Recordings are deleted with the meeting's files, or when the notes that kept them are deleted.",
+    "loadError": "Couldn't load the recording.",
+    "retry": "Try again",
+    "notEnabled": "This deployment has no meeting service."
   }
 }

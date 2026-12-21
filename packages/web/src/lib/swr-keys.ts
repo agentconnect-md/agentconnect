@@ -85,6 +85,7 @@ export const consoleKeys = {
   handbookLearning: (orgId: string | null | undefined) => consoleKey(orgId, 'handbook-learning'),
   /** One capability request, as its page shows it. */
   capabilityRequest: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'capability-request', id),
+  meetingRecording: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'meeting-recording', id),
   /** An agent's open capability requests. */
   agentCapabilityRequests: (orgId: string | null | undefined, agentId: string) =>
     consoleKey(orgId, 'agent-capability-requests', agentId),

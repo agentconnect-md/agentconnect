@@ -9689,5 +9689,25 @@
       "retry": "重试",
       "empty": "没有转写内容"
     }
+  },
+  "MeetingRecording": {
+    "crumb": "会议录音",
+    "title": "{name} 的录音",
+    "endedAt": "结束于 {when}",
+    "part": "第 {n} 段",
+    "download": "下载",
+    "partial": "录音缺少一部分：通话期间记录员的浏览器中断过。",
+    "kept": "只要会议纪要还在，录音就会保留。",
+    "temporary": "会议结束几天后，随会议的其他文件一起删除。",
+    "notes": "会议纪要",
+    "conversation": "打开对话",
+    "expired": "正在刷新链接…",
+    "notFound": "找不到录音",
+    "notFoundBody": "会议不存在，或者你无法查看它的对话和纪要。",
+    "gone": "录音已删除",
+    "goneBody": "录音会随会议文件一起删除，或在保留它的纪要被删除时删除。",
+    "loadError": "无法加载录音。",
+    "retry": "重试",
+    "notEnabled": "此部署没有会议服务。"
   }
 }

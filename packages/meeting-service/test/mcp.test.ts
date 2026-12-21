@@ -6,6 +6,8 @@ import {
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_TOOL_NAMES,
+  MeetingRecordingRead,
+  meetingRecordingPath,
   ServiceToRunner,
   meetingSessionToken,
   parseMeetingTokenKeys,
@@ -27,7 +29,7 @@ const DAEMON = '4c1a7e2b-9d3f-4a6b-8e5c-7f2d1b0a9c33'
 const MEET = 'https://meet.google.com/abc-defg-hij'
 const [KEY] = parseMeetingTokenKeys('t'.repeat(40))
 const DOWNLOAD_KEY = Buffer.from('d'.repeat(32))
-const config = apiConfig()
+const config = apiConfig({ MEETING_S3_KEPT_TAGGING: 'ac-cache=live' })
 
 let app: MeetingServiceApp
 let base: string
@@ -199,7 +201,7 @@ afterEach(async () => {
 })
 
 describe('POST /mcp (§9.2)', () => {
-  it('answers 401 without a valid token, 405 to a stream or session request, and lists the six tools', async () => {
+  it('answers 401 without a valid token, 405 to a stream or session request, and lists the tools', async () => {
     const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
     const post = (authorization?: string) =>
       fetch(`${base}/mcp`, {
@@ -497,6 +499,7 @@ describe('recordings and downloads (§9.6)', () => {
   async function ready() {
     const { meetingId, attemptId } = await joined()
     expect(await call(token('use'), 'getRecording', { meetingId })).toMatchObject(refusal('not_ready'))
+    expect(await call(token('use'), 'keepRecording', { meetingId })).toMatchObject(refusal('not_ready'))
     const audio = Buffer.from('OggS-audio-bytes')
     const transcript = Buffer.from('{"segments":[]}')
     store.objects.set(`org-1/${meetingId}/audio-1.ogg`, audio)
@@ -579,5 +582,77 @@ describe('recordings and downloads (§9.6)', () => {
     const { meetingId } = await ready()
     downloadKey = undefined
     expect(await call(token('use'), 'getRecording', { meetingId })).toMatchObject(refusal('unavailable'))
+  })
+
+  describe('a recording the notes keep (§8.4)', () => {
+    const read = (meetingId: string, bearer?: string) =>
+      fetch(
+        `${base}${meetingRecordingPath(meetingId)}`,
+        bearer ? { headers: { authorization: `Bearer ${bearer}` } } : {}
+      )
+    const local = (url: string) => {
+      const parsed = new URL(url)
+      return `${base}${parsed.pathname}${parsed.search}`
+    }
+
+    it('keeps the audio for the owner session alone, once ready, and retags it with the kept tag', async () => {
+      const { meetingId: id } = await ready()
+      expect(await call(token('use', { ses: 'session-2' }), 'keepRecording', { meetingId: id })).toMatchObject(
+        refusal('forbidden')
+      )
+      expect(await call(token('status'), 'keepRecording', { meetingId: id })).toMatchObject(refusal('forbidden'))
+      const kept = await call(token('use'), 'keepRecording', { meetingId: id })
+      expect(kept.structuredContent).toEqual({ kept: true, files: 1 })
+      expect(store.tags.get(`org-1/${id}/audio-1.ogg`)).toBe('ac-cache=live')
+      expect(store.tags.has(`org-1/${id}/transcript.json`)).toBe(false)
+      expect((await prisma.meeting.findUniqueOrThrow({ where: { id } })).recordingKeptAt).not.toBeNull()
+    })
+
+    it('serves kept audio after the meeting is purged, and nothing else of it', async () => {
+      const { meetingId } = await ready()
+      const files = (await call(token('use'), 'getRecording', { meetingId })).structuredContent!.files as {
+        kind: string
+        url: string
+      }[]
+      await call(token('use'), 'keepRecording', { meetingId })
+      await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date(), expiresAt: new Date() } })
+      await prisma.recordingFile.updateMany({ where: { meetingId, kind: 'transcript' }, data: { state: 'deleted' } })
+      expect((await fetch(local(files[0]!.url))).status).toBe(200)
+      expect((await fetch(local(files[1]!.url))).status).toBe(410)
+      await prisma.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: null } })
+      expect((await fetch(local(files[0]!.url))).status).toBe(410)
+    })
+
+    it("answers the meeting's audio with fresh URLs to a status token of its organization alone", async () => {
+      const { meetingId, audio } = await ready()
+      expect((await read(meetingId)).status).toBe(401)
+      expect((await read(meetingId, token('use'))).status).toBe(401)
+      expect((await read(meetingId, token('status', { org: 'org-2' }))).status).toBe(404)
+      expect((await read(crypto.randomUUID(), token('status'))).status).toBe(404)
+      const res = await read(meetingId, token('status', { agt: '00000000-0000-0000-0000-000000000000' }))
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      const body = MeetingRecordingRead.parse(await res.json())
+      expect(body).toMatchObject({
+        meetingId,
+        agentId: AGENT,
+        sessionId: 'session-1',
+        code: 'abc-defg-hij',
+        kept: false,
+        partial: true,
+        gone: false
+      })
+      expect(body.files).toHaveLength(1)
+      expect(body.files[0]).toMatchObject({ part: 1, contentType: 'audio/ogg', bytes: audio.length })
+      expect(Buffer.from(await (await fetch(local(body.files[0]!.url))).arrayBuffer())).toEqual(audio)
+
+      await prisma.meeting.update({ where: { id: meetingId }, data: { expiresAt: new Date(Date.now() - 1000) } })
+      const expired = MeetingRecordingRead.parse(await (await read(meetingId, token('status'))).json())
+      expect(expired).toMatchObject({ gone: true, files: [] })
+      await call(token('use'), 'keepRecording', { meetingId })
+      const kept = MeetingRecordingRead.parse(await (await read(meetingId, token('status'))).json())
+      expect(kept).toMatchObject({ gone: false, kept: true })
+      expect(kept.files).toHaveLength(1)
+    })
   })
 })

@@ -33,6 +33,8 @@ export interface ObjectStore {
   concat(target: string, sources: readonly string[], contentType: string): Promise<number>
   /** The bucket's lifecycle configuration XML, or null when it has none (§10.4). */
   bucketLifecycle(): Promise<string | null>
+  /** Replaces an object's tags with `tagging`, `key=value` pairs joined by `&`, as a kept recording's are (§7.3). */
+  retag(key: string, tagging: string): Promise<void>
 }
 
 export interface ObjectStoreOptions {
@@ -171,6 +173,23 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
     async delete(key) {
       await (await ok(await send({ method: 'DELETE', key }), 'DELETE', [200, 204, 404])).arrayBuffer()
     },
+    async retag(key, tagging) {
+      const xml = `<Tagging><TagSet>${taggingTags(tagging)
+        .map((tag) => `<Tag><Key>${xmlText(tag.key)}</Key><Value>${xmlText(tag.value)}</Value></Tag>`)
+        .join('')}</TagSet></Tagging>`
+      await (
+        await ok(
+          await send({
+            method: 'PUT',
+            key,
+            query: { tagging: '' },
+            headers: { 'content-type': 'application/xml' },
+            body: xml
+          }),
+          'PUT tagging'
+        )
+      ).arrayBuffer()
+    },
     async bucketLifecycle() {
       const res = await send({ method: 'GET', key: null, query: { lifecycle: '' } })
       if (res.status === 404) {
@@ -249,12 +268,24 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
   return store
 }
 
+const xmlText = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
 /** One process's store, for tests; `lifecycle` is what `bucketLifecycle` answers, or throws when it is an error. */
-export function memoryObjectStore(): ObjectStore & { objects: Map<string, Buffer>; lifecycle: string | null | Error } {
+export function memoryObjectStore(): ObjectStore & {
+  objects: Map<string, Buffer>
+  tags: Map<string, string>
+  lifecycle: string | null | Error
+} {
   const objects = new Map<string, Buffer>()
+  const tags = new Map<string, string>()
   return {
     objects,
+    tags,
     lifecycle: null,
+    async retag(key, tagging) {
+      if (!objects.has(key)) throw new ObjectStoreError(404, 'PUT tagging')
+      tags.set(key, tagging)
+    },
     async bucketLifecycle() {
       if (this.lifecycle instanceof Error) throw this.lifecycle
       return this.lifecycle
@@ -282,6 +313,7 @@ export function memoryObjectStore(): ObjectStore & { objects: Map<string, Buffer
     },
     async delete(key) {
       objects.delete(key)
+      tags.delete(key)
     },
     async concat(target, sources) {
       const joined = Buffer.concat(sources.map((source) => objects.get(source) ?? Buffer.alloc(0)))

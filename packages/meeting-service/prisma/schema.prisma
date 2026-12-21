@@ -185,6 +185,8 @@ model Meeting {
   inCallSeconds    Int             @default(0) @map("in_call_seconds")
   expiresAt        DateTime?       @map("expires_at") @db.Timestamptz(3)
   purgedAt         DateTime?       @map("purged_at") @db.Timestamptz(3)
+  // Set while the meeting's notes link its recording, which then outlives the 7 days (§8.4).
+  recordingKeptAt  DateTime?       @map("recording_kept_at") @db.Timestamptz(3)
 
   attempts     MeetingAttempt[]
   history      MeetingStateHistory[]

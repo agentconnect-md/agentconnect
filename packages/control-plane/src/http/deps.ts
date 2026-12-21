@@ -601,6 +601,11 @@ export interface HttpDeps {
     orgId: import('../domain/ids.js').OrgId,
     agentId: string
   ) => Promise<import('@agentconnect.md/protocol').MeetingAgentMeetings>
+  /** Reads a meeting's audio with fresh download URLs for the recording page (google-meeting-service.md §8.4); absent ⇒ no meeting service. */
+  meetingRecording?: (
+    orgId: import('../domain/ids.js').OrgId,
+    meetingId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingRecordingRead | null>
   events: SessionEventSink
   /** Per-credential sliding-window limits for MCP tool calls (agent-assistant.md
    *  §6.5). ONE instance per composition root — the MCP plugin is mounted twice
@@ -706,7 +711,10 @@ export interface HttpDeps {
   /** Shared-file snapshots (agent-authored-attachments.md §4.1); absent ⇒ every snapshot read is not found. */
   sessionFiles?: Pick<SessionFileService, 'download'>
   /** Artifacts (artifacts.md §8.1, §12); absent ⇒ every artifact route answers 409 ARTIFACTS_NOT_ENABLED. */
-  artifacts?: Pick<ArtifactService, 'fileDownload' | 'deleteArtifact' | 'reap' | 'fork' | 'restore'>
+  artifacts?: Pick<
+    ArtifactService,
+    'fileDownload' | 'deleteArtifact' | 'reap' | 'fork' | 'restore' | 'meetingNotesPresent' | 'viewableMeetingNotes'
+  >
   /** Share links to one artifact revision (artifacts.md §8.3); only used while `artifacts` is present. */
   artifactShares: ArtifactShareService
 }

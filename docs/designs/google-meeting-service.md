@@ -23,6 +23,22 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the twelfth revision** (2026-12-21, the owner's decision to build the notes now;
+this overrides what §21 and §22 left for later):
+
+- **Meeting notes are an artifact document in the organization's Meeting Notes folder**, the
+  product-kept folder that the first notes filed create. The owner session writes them after
+  `ready` and saves them with `saveMeetingNotes`; organization owners and the requester read
+  them (§8.4).
+- **The recording is only a link in the notes, never an artifact.** It stays in the service's
+  storage, so the artifact size limit does not apply. While the notes exist the service keeps
+  the audio past its 7 days; without notes it is a temporary file deleted after 7 days (§7.3,
+  §8.4).
+- **The link does not expire.** It opens a console page that checks access on every visit and
+  signs fresh 15-minute download URLs (§8.4, §9.3).
+- **Recent meetings link to the notes** once they exist (§14).
+- Video stays in phase 2.
+
 **Changes in the eleventh revision** (2026-12-21, the owner's decision on speakers; designed
 here, built in the changes that follow):
 
@@ -849,31 +865,22 @@ the whole audio afterwards.
 - **Temporary.** A meeting's files and transcript are deleted `MEETING_RETENTION_DAYS` after it
   ends, 7 days by default (§10.4). Nothing else deletes them earlier: not removing the
   integration, and not deleting the organization or the agent.
-- **Kept by becoming an artifact.** What should outlive that, the agent publishes into an
-  artifact: it downloads the file into its session's files and calls the existing
-  `publishArtifact`. From then on that is the artifact's own copy, kept until the artifact is
-  deleted and shared by the artifact's rules ([artifacts.md](artifacts.md)); the service's copy
-  still expires after 7 days.
-- **A recording is not held to the artifact size limit.** A revision holds at most 200 MB
-  ([artifacts.md](artifacts.md) §10.2), and a recording published into an artifact stands
-  outside that sum. The manifest role `recording`, which that section already defines for the
-  first design's notes, is what carries it: the role is widened from a meeting's notes to an
-  artifact an agent publishes. The Control Plane keeps no meeting record, so it cannot check
-  that the file came from a meeting. What it checks is that the publishing agent has the
-  integration, that the file's type is audio (video too in phase 2), and that the revision
-  also holds a document. A revision may hold several such files, one per audio part of a
-  meeting whose browser was restarted (§5.5), where the notes' rule allowed one. As there, the file still counts as one of the
-  revision's files and toward the organization's total, and the deployment's transfer cap still
-  bounds it.
-- **In the artifact's document a recording is only a link.** The document names the stored
-  file and links to it; it never embeds the bytes.
-- **Publishing is a copy, and the copy stays because it is the simpler rule.** Both live in the
-  same object store, but the artifact store keeps a full copy per revision under its own keys
-  and deletes by those keys, so an artifact that pointed into the service's prefix would give
-  one object two owners of its lifetime. The cost is one download and one upload through the
-  agent's daemon and, for at most 7 days, two copies in the store.
-- **Decided later:** how a meeting's artifact is organised, that is its layout, its folder, and
-  whether the notes and the recording are one artifact or two (§22).
+- **Kept by the meeting's notes** (twelfth revision). The recording is never copied into an
+  artifact. The meeting's notes (§8.4) link to it, and while those notes exist the service
+  keeps the meeting's audio files past their 7 days. The transcript, the chat and the
+  participants still go at 7 days, since the notes hold what was said. Once the notes are
+  deleted, the next daily check deletes the audio as well (§10.4). A recording that no notes
+  link to is a temporary file and is deleted after 7 days.
+- **No artifact size limit applies**, because the recording is not part of any revision.
+- **Keeping it in the bucket.** The lifecycle rule that backs up retention (§10.4) must not
+  delete a kept file. When the notes are saved, the service rewrites each audio object's tags
+  to `MEETING_S3_KEPT_TAGGING`, and the bucket's rules must expire only the tag the service
+  writes with (`MEETING_S3_TAGGING`) and never the kept one. The startup check reports a rule
+  that would expire kept objects. Without `MEETING_S3_KEPT_TAGGING`, notes are still saved, but
+  their recording link works only for the 7 days.
+- **The earlier copy path is superseded.** The tenth revision let an agent copy a recording into
+  an artifact with the manifest role `recording`. Notes never do that. The copy path goes with
+  the old path's removal (§19).
 - **Download goes through the service.** `getRecording` returns URLs on the service itself,
   valid for 15 minutes (§9.6). The agent downloads in its own sandbox, and the object store is
   never exposed to it.
@@ -1016,9 +1023,51 @@ content with the tools. It has the shape of the pull-request feedback continuati
 - The general webhook (the relay's `/webhooks/in/:token`) was not chosen: it needs a hook and a
   capability URL per agent and carries a body, which is more rules.
 
-**The summary.** The owner session reads the transcript when `ready` arrives, writes the
-summary in its own conversation, and may save it with the existing `publishArtifact`. Whoever
-can read that conversation or artifact can read the summary; §3.2 is the only audience rule.
+**The notes.** When `ready` arrives, the owner session reads the transcript, writes the
+meeting's notes and saves them with `saveMeetingNotes` (§8.4). The wake's sentence gives the
+recording link the notes must contain. It then tells the person who asked where the notes are.
+A daemon whose Control Plane does not file meeting notes keeps the earlier sentence: the
+session writes the summary in its own conversation.
+
+### 8.4 Meeting notes and the recording link
+
+The twelfth revision. It uses the first design's Meeting Notes folder and its notes audience
+([meeting-notetaker.md](meeting-notetaker.md) §6, [notes.md](notes.md) D12), but no notes run:
+the owner session writes the notes itself.
+
+- **`saveMeetingNotes({ meetingId, path, title? })`** is a daemon tool. It is listed beside the
+  meeting tools to a session that has meetings, toward a Control Plane advertising
+  `meeting-service-notes-v1`. `path` is one Markdown file in the session's files, with no image, and it
+  must contain the meeting's recording link. A file without the link is refused, and the
+  refusal gives the link.
+- **Order.** The daemon first calls the service's `keepRecording` with the session's `use`
+  token. That call is also the owner check: only the owner session's token passes, and only
+  after `ready`. The daemon then publishes the file through the artifact path, with
+  `meetingNotes: { meetingId }` on the publish. If the service has no kept tag configured,
+  `keepRecording` answers `unavailable` and the notes are still published, with a notice that
+  the link works for 7 days. If the publish fails, the hold has no notes behind it, and the
+  daily check releases it.
+- **Filing.** The Control Plane files such a publish as notes with the source
+  `{ kind: 'meeting', agentId, meetingId }`, as it files a notes run's. It puts them in the
+  organization's Meeting Notes folder, which the first notes filed create. The notes have no
+  owner. Organization owners read them, and so does the requester, who is the member the turn
+  acts for. A later save from the same agent for the same meeting adds a revision to the same
+  notes. People view the notes and do not edit, move or fork them (Notes D12). The Control
+  Plane keeps no meeting record and cannot check that the meeting exists. It checks that the
+  agent has the integration, that the session is not a notes run, and that the revision is one
+  Markdown file. The daemon, which holds the session, proved ownership with `keepRecording`.
+- **The recording link** is `<console>/<org>/meetings/<meetingId>/recording`, a console page.
+  It holds no secret, so it can sit in a document and never expires. On each visit the page
+  calls `GET /meetings/:meetingId/recording` on the Control Plane, which signs a `status` token
+  for the organization and reads the service's
+  `GET /v1/agent/meetings/:meetingId/recording` (§9.3). The service answers with the meeting's
+  agent, owner session, state and audio files, each with a fresh 15-minute download URL. The
+  Control Plane answers the caller only if they can see the owner session, or can view the
+  meeting's notes. Anyone else gets 404. The page plays each part and offers a download, and
+  asks again when a URL has expired. For a recording that is gone, purged or released, the
+  Control Plane answers 410 to a caller who passed the access check, and the page says so.
+- **What it does not do.** The Control Plane stores no recording and no URL. A download URL is
+  still a bearer capability for 15 minutes (§9.6), which the page uses at once.
 
 ## 9. API
 
@@ -1169,6 +1218,10 @@ output: {
 // sendChat
 input:  { meetingId: string, text: string }
 output: { sent: true, at: string }
+
+// keepRecording: called by the daemon for saveMeetingNotes (§8.4), never listed to the agent.
+input:  { meetingId: string }
+output: { kept: true, files: number }
 ```
 
 | Tool error       | Returned by                      | When                                                                               |
@@ -1183,9 +1236,9 @@ output: { sent: true, at: string }
 | `too_long`       | `sendChat`                       | The text is over the limit.                                                        |
 | `rate_limited`   | `sendChat`                       | Over the rate.                                                                     |
 | `chat_disabled`  | `sendChat`                       | The host has turned chat off.                                                      |
-| `not_ready`      | `getRecording`                   | `ready` has not been sent yet.                                                     |
-| `expired`        | `readTranscript`, `getRecording` | Retention has deleted the content.                                                 |
-| `unavailable`    | all                              | The service cannot answer now.                                                     |
+| `not_ready`      | `getRecording`, `keepRecording`  | `ready` has not been sent yet.                                                     |
+| `expired`        | `readTranscript`, `getRecording` | Retention has deleted the content; for `keepRecording`, the audio.                 |
+| `unavailable`    | all                              | The service cannot answer now; for `keepRecording`, no kept tag is configured.     |
 
 `joinMeeting` is idempotent on (`ses`, `idempotencyKey`): a repeat returns the first answer,
 which the invite scheduler relies on (§13). The scheduler's key is a hash of the event's uid,
@@ -1231,8 +1284,34 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
   that the tools stop as well until the Control Plane is back. The runner's leave rules still
   end the meeting.
 
-**Nothing else.** The Control Plane has no route to the service, and there is no usage report,
-no standing poll and no deletion call. An agent that was deleted cannot join, because no grant
+**Service to Control Plane: which notes still exist** (twelfth revision). Once a day the
+leader asks about each meeting whose recording it keeps (§8.4), 100 at a time, with the same
+credential:
+
+```text
+POST /internal/meeting-service/notes
+  { meetings: [{ orgId, agentId, meetingId }] }        // at most 100
+→ { present: [meetingId] }                             // those that still have Meeting Notes
+```
+
+The Control Plane answers from its notes rows alone. A meeting left out of `present` loses its
+hold (§10.4). A failed call changes nothing, and the next day asks again.
+
+**Control Plane to service: reads with a `status` token.** The Control Plane signs a `status`
+token for the console's reads: the recent meetings (§14) and a recording (§8.4):
+
+```text
+GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
+→ { meetingId, agentId, sessionId, state, code, title?, endedAt?,
+    kept: boolean, partial: boolean, gone: boolean,
+    files: [{ part, startMs?, endMs?, contentType, bytes, url, expiresAt }] }
+```
+
+It answers 404 for a meeting of another organization. Once the audio is gone it sets `gone`
+and lists no file, so the Control Plane checks the caller's access before it says so. It signs
+URLs only for audio files, never for the transcript.
+
+**Nothing else.** There is no usage report, no standing poll and no deletion call. An agent that was deleted cannot join, because no grant
 is signed for it (§9.1), and an event for a session that is gone is answered `session_gone` and
 dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 
@@ -1379,6 +1458,7 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 | `admitted_at`        | timestamptz | null until first `in_call`; the start of the meeting's clock.    |
 | `ended_at`           | timestamptz | null until `ended` or `failed`.                                  |
 | `ready_at`           | timestamptz | null until `ready` is sent.                                      |
+| `recording_kept_at`  | timestamptz | null unless notes link the recording (§8.4); cleared on release. |
 | `in_call_seconds`    | int         | Metered time in the call, summed over attempts.                  |
 | `expires_at`         | timestamptz | null until it ends; then `ended_at` plus retention.              |
 | `purged_at`          | timestamptz | null until content is deleted.                                   |
@@ -1642,12 +1722,17 @@ All run in the scheduler, on the `meeting-api` replica that holds the Lease.
 | Job               | Every      | Does                                                                                                                                             |
 | ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Retention         | 1 hour     | For a meeting past `expires_at`: deletes its objects, segments, participants and chat text, sets `purged_at`. The meeting row stays for 90 days. |
-| Bucket lifecycle  | at startup | Checks the prefix has a lifecycle rule of `MEETING_RETENTION_DAYS` plus one day, as a backstop for the job above.                                |
+| Bucket lifecycle  | at startup | Checks the prefix has a lifecycle rule of `MEETING_RETENTION_DAYS` plus one day, as a backstop for the job above, and none for the kept tag.     |
 | Tickets           | 10 minutes | Deletes tickets expired for an hour.                                                                                                             |
 | Signature audit   | 1 day      | Deletes rows older than `MEETING_AUDIT_RETENTION_DAYS`.                                                                                          |
 | Outbox            | 1 hour     | Deletes delivered rows after a day, and marks undelivered ones dropped after `MEETING_OUTBOX_MAX_AGE_SEC`.                                       |
 | Open uploads      | 10 minutes | Completes, with the parts it has, a multipart upload whose attempt ended, or aborts one with no part.                                            |
 | History and usage | 1 day      | Deletes state history of meetings purged 90 days ago, and those meeting rows. Usage rows are kept a year.                                        |
+| Kept recordings   | 1 day      | Asks the Control Plane which kept meetings still have notes (§9.3); for the rest, clears the hold and deletes the audio of a purged meeting.     |
+
+A meeting whose recording is kept (§8.4) is purged like any other, except for its audio files:
+they stay with their rows, the files route still serves them, and the meeting row is not
+deleted while the hold lasts.
 
 Retention deletes the keys the meeting's rows name: each `recording_file` object, each part an
 audio file was sent in, and `transcript.json`, 16 at a time so a long recording's hundreds of
@@ -1884,12 +1969,14 @@ sequenceDiagram
     J->>C: POST events ready
     C->>D: session/meeting-event
     D->>A: "Meeting X: the transcript and recording are ready"
-    A->>D: readTranscript, getRecording
-    D-->>A: segments, participants, download URLs
-    A->>F: GET /v1/files with the signature, in its sandbox
-    F->>O: read the object
-    F-->>A: the file
-    A->>A: write the summary in the conversation, or reply to the invite mail
+    A->>D: readTranscript
+    D-->>A: segments, participants
+    A->>D: saveMeetingNotes with the recording link
+    D->>F: keepRecording
+    F->>O: tag the audio as kept
+    D->>C: publish the notes, meetingNotes set
+    C->>C: file them in Meeting Notes
+    A->>A: give the notes' link in the conversation, or reply to the invite mail
 ```
 
 ### 12.7 A browser crashes during the call
@@ -1967,7 +2054,7 @@ without the email integration has no such entry.
 - **The notice, in the add flow.** Adding the integration shows a one-time notice and asks to
   confirm it before anything is saved: a bot joins, records audio and transcribes; the
   recording and the transcript are kept by the deployment's meeting service for the configured
-  number of days, 7 by default, unless the agent saves them as an artifact, and deleting the
+  number of days, 7 by default, the recording longer while the meeting's notes link to it, and deleting the
   organization does not remove them sooner (§7.3); whoever can continue the conversation that
   started a join can get them (§3.2); a meeting in progress is not stopped by removing the
   integration; and use must follow Meet's terms. The confirmation is recorded on the agent's
@@ -2006,10 +2093,12 @@ without the email integration has no such entry.
   shows the meeting's name as Meet's tab showed it in the call, or its code until then, and where
   the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
   joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
-  Each row links to its conversation; once the session has taken the `ready` event (`meeting.ready_delivered_at`,
-  stamped when the outbox delivers it and kept after the outbox row is pruned; not the
-  transcript's `readyAt` alone), the link reads "Meeting notes", because the
-  notes are the agent's summary there (§21). A quick join's own meeting that newer meetings push
+  Each row links to the meeting's notes once they exist and the viewer can view them (§8.4):
+  the Control Plane looks up the notes by agent and meeting and adds their artifact id. Until
+  then the row links to its conversation, and once the session has taken the `ready` event
+  (`meeting.ready_delivered_at`, stamped when the outbox delivers it and kept after the outbox
+  row is pruned; not the transcript's `readyAt` alone) that link reads "Meeting notes", because
+  the agent is writing them there. A quick join's own meeting that newer meetings push
   out of the five stays on the status line through its session's read below. The finer steps
   come from the runner: `slot/state` carries a `step` within the attempt's state (`browser` while
   the browser starts, `sign_in` at Google's sign-in, `opening` on the way to the meeting,
@@ -2032,9 +2121,8 @@ without the email integration has no such entry.
 - **Two limits.** A full pool answers `busy`, and a suspended organization's join is refused
   by the Control Plane (§9.1). Neither is a credit check.
 - **Removing it.** Removing the integration from an agent refuses that agent's new joins:
-  `joinMeeting` is no longer offered. A recording can then no longer be published into an
-  artifact outside the revision limit (§7.3), so what the agent wants to keep it should publish
-  before the integration is removed. A meeting already in progress is not ended; it runs
+  `joinMeeting` is no longer offered. The session that started a meeting can still save its
+  notes, and notes already saved keep their recording. A meeting already in progress is not ended; it runs
   to its end by its own leave rules. The session that started it keeps `leaveMeeting`,
   `sendChat` and the read tools, `getMeeting`, `readTranscript` and `getRecording`, for meetings
   that already exist, so it can still stop the bot, read what was recorded and post in the call's chat (§8.1). Turning
@@ -2206,8 +2294,12 @@ Plane's suite does):
   and leave a meeting that exists;
 - an anonymous join: no account is picked, `slot/start` carries none, and the runner joins as a
   guest;
-- a recording published into an artifact with the role `recording` stands outside the 200 MB
-  sum;
+- `saveMeetingNotes`: refused without the recording link or from another session; filed in
+  Meeting Notes with the requester as a member; a second save is a revision of the same notes;
+  the audio's tags change to the kept tag; retention keeps the audio of a kept meeting and
+  deletes its transcript; the daily check releases a hold whose notes were deleted; the
+  recording page answers only someone who can see the owner session or the notes, and never
+  stores a URL;
 - **a fake Meet page:** a static site that reproduces the sign-in redirect, the join screen, the
   waiting room, the call, the participant panel, the chat panel, chat turned off, the "still
   there" prompt and the end screen. A real Chrome under Xvfb drives it with the runner, a fake
@@ -2233,22 +2325,22 @@ server's message unchanged, failing closed with no answer and allowing with no r
 Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is merged behind
 `MEETINGS_ENABLED`, which is on only on a test deployment, so no data is migrated.
 
-| Existing                                                                                             | Outcome                                                                                                                                         |
-| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                         |
-| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                         |
-| Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with one attempt and no retries; a signed-in join never falls back to it |
-| In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink              |
-| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                    |
-| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | Removed; the agent writes the summary itself                                                                                                    |
-| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix                                                                                             |
-| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                |
-| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                     |
-| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from the participant panel with an audio veto, silence from the audio level (§7.4)                                  |
-| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                     |
-| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                      |
-| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                   |
-| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                  |
+| Existing                                                                                             | Outcome                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                          |
+| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                          |
+| Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with one attempt and no retries; a signed-in join never falls back to it  |
+| In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink               |
+| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                     |
+| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed |
+| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                            |
+| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                 |
+| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                      |
+| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from the participant panel with an audio veto, silence from the audio level (§7.4)                                   |
+| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                      |
+| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                       |
+| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                    |
+| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                   |
 
 **Migration.** Once the new path works on a test deployment, one pull request removes the old
 path. Keeping the daemon join as a fallback would mean two join paths, two audio paths and two
@@ -2395,6 +2487,14 @@ All made by the owner.
     is found, a number for a repeated name, the script on guest joins too, and only the mixed
     recording stored (§7.2).
 
+30. **Meeting notes now** (2026-12-21), overriding what decision 17 and §22 left for later.
+    Notes are an artifact document in the Meeting Notes folder, made by the first notes. The
+    recording stays in the service's storage, is only a link in the notes and is no artifact,
+    so the artifact size limit does not apply. A recording the notes link to follows the notes'
+    lifetime; any other is a temporary file kept 7 days. The link re-signs on each visit after
+    an access check, so it does not die after 15 minutes. Recent meetings link to the notes.
+    Video stays in phase 2 (§7.3, §8.4, §14).
+
 ## 22. Decided later
 
 No question is open. Two things are left for a later decision, and phase 1's service does not
@@ -2402,6 +2502,4 @@ need them:
 
 - **Whether a deployment can hold anonymous joins back**, for example on a shared pool, if
   milestone 1 finds that guest joins hurt signed-in ones (§6).
-- **How a meeting's artifact is organised:** its layout, its folder, and whether the notes and
-  the recording are one artifact or two. What is fixed already is §7.3: a recording published
-  into an artifact stands outside the 200 MB revision limit, and the document links to it.
+- How a meeting's notes are laid out beyond what §8.4 fixes, which decision 30 leaves open.

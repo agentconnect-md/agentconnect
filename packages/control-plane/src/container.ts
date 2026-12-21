@@ -3271,7 +3271,8 @@ export function buildContainer(
     ...(meetingGrants
       ? {
           meetingSessionStatus: meetingGrants.sessionStatus.bind(meetingGrants),
-          meetingAgentMeetings: meetingGrants.agentMeetings.bind(meetingGrants)
+          meetingAgentMeetings: meetingGrants.agentMeetings.bind(meetingGrants),
+          meetingRecording: meetingGrants.meetingRecording.bind(meetingGrants)
         }
       : {}),
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),

@@ -5,6 +5,7 @@ import {
   GetRecordingOutput,
   JoinMeetingInput,
   JoinMeetingOutput,
+  KeepRecordingOutput,
   LeaveMeetingOutput,
   MeetingRef,
   ReadTranscriptInput,
@@ -131,6 +132,16 @@ export function createMeetingMcpServer(
       annotations: acting
     },
     run('sendChat', (args: { meetingId: string; text: string }) => tools.sendChat(caller, args))
+  )
+  server.registerTool(
+    'keepRecording',
+    {
+      description: "Keep the meeting's audio for as long as the notes that link to it exist.",
+      inputSchema: MeetingRef,
+      outputSchema: KeepRecordingOutput,
+      annotations: acting
+    },
+    run('keepRecording', (args: { meetingId: string }) => tools.keepRecording(caller, args.meetingId))
   )
   return server
 }
