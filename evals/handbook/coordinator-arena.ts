@@ -88,6 +88,8 @@ export interface CoordinatorArenaOptions {
   seed?: number
   /** The two switches; both on by default. */
   features?: { handbook?: boolean; handbookWrite?: boolean }
+  /** Put each line to an ordinary session of its own instead of an Auto conversation's coordinator. */
+  ordinary?: boolean
   /** Cases in flight at once, each with an agent and a conversation of its own. */
   parallel?: number
   timeoutMs?: number
@@ -153,7 +155,13 @@ class StandInHandbook {
         (page) => `- ${page.slug}: ${page.description} (${page.facts.length} facts)`
       )
       const shown = withheld ? 0 : lines.length
-      return HandbookMapOk.parse({ withheld, text: withheld ? '' : lines.join('\n'), shown, total: lines.length })
+      return HandbookMapOk.parse({
+        withheld,
+        text: withheld ? '' : lines.join('\n'),
+        shown,
+        total: lines.length,
+        learning: !this.learningOff.has(req.agentId)
+      })
     },
     handbookTopic: async (req: { agentId: string; audience: string; slug: string }) => {
       if (req.audience !== 'members') return HandbookTopicOk.parse({ status: 'withheld' })
@@ -301,7 +309,7 @@ export async function runCoordinatorCases(options: CoordinatorArenaOptions): Pro
     for (const room of topology.rooms)
       for (const agentId of room.memberAgentIds)
         for (const integration of d.agents.get(agentId).integrations)
-          integration.core.sessionModes = [{ channel: room.channel, mode: 'auto' }]
+          integration.core.sessionModes = [{ channel: room.channel, mode: options.ordinary ? 'createNew' : 'auto' }]
     const tools = new Map<string, string[]>()
     const statements = new Map<string, CoordinatorCaseResult['statements']>()
     const deps = d.mcp.deps
@@ -331,7 +339,7 @@ export async function runCoordinatorCases(options: CoordinatorArenaOptions): Pro
       const room = roomOf.get(one.id)!
       if (one.learningOff) handbook.learningOff.add(agentId)
       // The daemon gives a coordinator only to the conversation derived from its one member.
-      const conversation = coordinatorConversationId(ORG, CONSOLE_USER, agentId)
+      const conversation = options.ordinary ? randomUUID() : coordinatorConversationId(ORG, CONSOLE_USER, agentId)
       const speakers = new Map<string, CoordinatorSpeaker>()
       let error: string | undefined
       for (const [index, line] of one.lines.entries()) {
@@ -417,7 +425,7 @@ export async function runCoordinatorCases(options: CoordinatorArenaOptions): Pro
         sessionId?: string | null
         model?: string | null
       }[]
-      const coordinator = sessions.find((session) => isCoordinatorCoordinate(session.thread))
+      const coordinator = sessions.find((session) => isCoordinatorCoordinate(session.thread) === !options.ordinary)
       const at = { platform: surface, channel: surface === 'slack' ? place : conversation }
       const author = new Map([...speakers].map(([messageId, from]) => [messageReference({ ...at, messageId }), from]))
       const taken = (handbook.taken.get(agentId) ?? []).map(({ text, messageRef, effective }) => {
@@ -427,12 +435,11 @@ export async function runCoordinatorCases(options: CoordinatorArenaOptions): Pro
       const seen: CoordinatorObservation = {
         taken,
         attempts: statements.get(agentId)?.length ?? 0,
-        tasks: sessions.filter((session) => !isCoordinatorCoordinate(session.thread)).length,
+        tasks: options.ordinary ? 0 : sessions.filter((session) => !isCoordinatorCoordinate(session.thread)).length,
         // A streamed console reply is posted again as the conversation's own message.
         replies: [...new Set(posted.get(place) ?? [])].filter((text) => !/^\s*AC_NO_RESPONSE\s*$/.test(text))
       }
-      const failed =
-        error ?? (stuck.has(agentId) ? 'a turn did not end' : coordinator ? undefined : 'no coordinator session ran')
+      const failed = error ?? (stuck.has(agentId) ? 'a turn did not end' : coordinator ? undefined : 'no session ran')
       results.push({
         id: one.id,
         surface,

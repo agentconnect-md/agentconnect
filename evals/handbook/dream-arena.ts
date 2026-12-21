@@ -21,7 +21,7 @@ import {
   type CorpusSurface,
   type SpeakerId
 } from './corpus.ts'
-import { StandInControlPlane } from './control-plane-stand-in.ts'
+import { SeededHandbook, StandInControlPlane, type SeededOutcome } from './control-plane-stand-in.ts'
 import { carriesFact, dreamMeasured, scoreDream, type DreamOutput, type DreamScore } from './dream-score.ts'
 
 const AGENT_ALIAS = 'handbook-agent'
@@ -65,6 +65,8 @@ export interface DreamCorpusOptions {
   keepSubject?: boolean
   /** Put a stand-in Control Plane with an empty organization behind the daemon, with both Handbook switches on or off; absent, there is none. */
   handbook?: 'on' | 'off'
+  /** Give that organization a pool and facts the corpus repeats and contradicts. */
+  seeded?: boolean
   /** Also mine agent-local skills, and first ask for one procedure in each public channel. */
   skills?: boolean
 }
@@ -99,6 +101,8 @@ export interface DreamCorpusResult {
     skills?: string[]
     /** Items the Handbook pass sent, by kind, when the switches are on. */
     observations?: Record<string, number>
+    /** What the pass did with the entries the organization already held. */
+    seeded?: SeededOutcome
   }
   score?: DreamScore
   /** The same facts scored on what the Handbook pass sent, when the switches are on. */
@@ -177,7 +181,9 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
     })
     await daemon.start()
     const internals = daemon as any
-    const controlPlane = options.handbook ? new StandInControlPlane() : undefined
+    const controlPlane = options.handbook
+      ? new StandInControlPlane(options.seeded ? new SeededHandbook() : undefined)
+      : undefined
     if (controlPlane) internals.cpClient = controlPlane.client()
     const turnTimeoutMs = options.turnTimeoutMs ?? 5 * 60_000
 
@@ -351,7 +357,8 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
       memoryFiles: memory.length,
       durationMs: Date.now() - startedAt,
       ...(options.skills ? { skills: ((dream.skills ?? []) as { name: string }[]).map((skill) => skill.name) } : {}),
-      ...(options.handbook === 'on' ? { observations: controlPlane!.kinds() } : {})
+      ...(options.handbook === 'on' ? { observations: controlPlane!.kinds() } : {}),
+      ...(options.seeded ? { seeded: controlPlane!.seededOutcome() } : {})
     }
     // A subject that pins no model still reports the one its Dream ran on.
     if (!result.model && typeof dream.model === 'string') result.model = dream.model

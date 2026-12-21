@@ -18,7 +18,11 @@ const named = new Set(list(process.env.AGENTCONNECT_EVAL_HANDBOOK_CASES))
 const ARM = process.env.AGENTCONNECT_EVAL_HANDBOOK_ARM?.trim() || 'current'
 const READS_ONLY = process.env.AGENTCONNECT_EVAL_HANDBOOK_WRITE === '0'
 const ARTIFACT_DIR = join(process.cwd(), '.artifacts', 'evaluation', 'handbook-coordinator', ARM)
+/** One addressed line in a session of its own, where no task is the coordinator's to open. */
+const ORDINARY = process.env.AGENTCONNECT_EVAL_HANDBOOK_ORDINARY === '1'
 const cases = COORDINATOR_CASES.filter((one) => named.size === 0 || named.has(one.id))
+  .filter((one) => !ORDINARY || (one.lines.length === 1 && one.lines[0]!.addressed))
+  .map((one) => (ORDINARY ? { ...one, expect: { ...one.expect, task: undefined } } : one))
 
 const results: (CoordinatorCaseResult & { trial: number })[] = []
 
@@ -58,6 +62,7 @@ describe.skipIf(!subjectRoot || templateAgentIds.length === 0)('the Handbook thr
             seed: trial,
             cases: cases.filter((one) => surface === 'slack' || !one.slackOnly),
             artifactDir: ARTIFACT_DIR,
+            ...(ORDINARY ? { ordinary: true } : {}),
             ...(READS_ONLY ? { features: { handbookWrite: false } } : {}),
             subject: { kind: 'real', subjectRoot: subjectRoot!, templateAgentIds }
           })

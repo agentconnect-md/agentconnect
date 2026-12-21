@@ -60,9 +60,9 @@ export function retiredKeyError(raw: unknown): string | undefined {
   return undefined
 }
 
-/** Turns `features.handbook` on (`true` or `1`) where the config file does not state it. */
+/** Sets `features.handbook` (`true`/`1` or `false`/`0`) where the config file does not state it. */
 export const HANDBOOK_ENV = 'AC_HANDBOOK'
-/** Turns `features.handbookWrite` on (`true` or `1`) where the config file does not state it. */
+/** Sets `features.handbookWrite` (`true`/`1` or `false`/`0`) where the config file does not state it. */
 export const HANDBOOK_WRITE_ENV = 'AC_HANDBOOK_WRITE'
 
 export function loadConfig(
@@ -157,11 +157,17 @@ export function loadConfig(
     cfg.security.workspaceGitAllowedOrigins = parsed.data
   }
 
-  // The two Handbook switches, for a daemon born with no config file: on by env where the file states nothing.
+  // The two Handbook switches, for a daemon born with no config file: set by env where the file states nothing.
   const declaredFeatures = (raw as { features?: Record<string, unknown> } | null)?.features
-  const envOn = (name: string): boolean => ['true', '1'].includes(process.env[name]?.trim().toLowerCase() ?? '')
-  if (declaredFeatures?.handbook === undefined && envOn(HANDBOOK_ENV)) cfg.features.handbook = true
-  if (declaredFeatures?.handbookWrite === undefined && envOn(HANDBOOK_WRITE_ENV)) cfg.features.handbookWrite = true
+  for (const [feature, name] of [
+    ['handbook', HANDBOOK_ENV],
+    ['handbookWrite', HANDBOOK_WRITE_ENV]
+  ] as const) {
+    const value = process.env[name]?.trim().toLowerCase() ?? ''
+    if (declaredFeatures?.[feature] !== undefined) continue
+    if (['true', '1'].includes(value)) cfg.features[feature] = true
+    else if (['false', '0'].includes(value)) cfg.features[feature] = false
+  }
 
   cfg.agentsDir = o.agentsDir ?? cfg.agentsDir ?? defaultAgentsDir(root)
   return cfg

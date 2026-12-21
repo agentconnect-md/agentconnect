@@ -95,7 +95,8 @@ function scaffold(options: { handbook?: boolean; assistantMode?: boolean } = {})
       version: 1,
       controlPlane: { enabled: false },
       runtimes: { claude: { command: 'node', args: ['unused'] } },
-      ...(options.handbook === undefined ? {} : { features: { handbook: options.handbook } })
+      // These cases read alone; the write side has its own file.
+      features: { handbook: options.handbook ?? false, handbookWrite: false }
     })
   )
   const adir = join(root, 'agents', 'bot-a')
@@ -194,7 +195,6 @@ const older = (feature: string) => feature !== HANDBOOK_FEATURE
 
 describe('with the switch off, or toward a Control Plane that does not serve the Handbook', () => {
   it.each([
-    ['the switch absent', scaffold(), every, false],
     ['the switch off', scaffold({ handbook: false }), every, false],
     ['an older Control Plane', scaffold({ handbook: true }), older, true]
   ])('%s reads nothing and answers as today', async (_name, root, advertises, offered) => {

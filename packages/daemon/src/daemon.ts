@@ -595,6 +595,7 @@ import {
 } from './mcp/apps/cards.js'
 import { toolsForIntegrations, GITHUB_REVIEW_TOOLS, HANDBOOK_FIND_KNOWLEDGE_TOOL } from './mcp/tools.js'
 import { handbookAudienceOf, HandbookStandingSource, type HandbookStanding } from './handbook/reads.js'
+import { HandbookLearning } from './handbook/learning.js'
 import { HANDBOOK_MEMBERS_WAIT_MS, PlaceOutsiders, type OutsidersNow } from './handbook/outsiders.js'
 import { HandbookDreamPass, type HandbookPassExtraction, type HandbookPassInput } from './handbook/dream-pass.js'
 import { placeSource } from './handbook/observations.js'
@@ -6767,7 +6768,10 @@ export class Daemon {
       keepsSessionToolDefinitions: (runtimeId) => keepsSessionToolDefinitions(runtimeId, this.runtimes[runtimeId]),
       // The meetings a session started through the service, which its listing reads (google-meeting-service.md §8.1).
       prepareToolContext: async (agentId, key) => {
-        if (this.meetingServiceServed()) await this.meetingSessions.refresh(agentId, key)
+        await Promise.all([
+          this.meetingServiceServed() ? this.meetingSessions.refresh(agentId, key) : undefined,
+          this.handbookWrites() ? this.handbookLearning.refresh(agentId) : undefined
+        ])
       },
       // Compare pure tool snapshots each turn; register tokens and resolve executables only on attachment.
       toolContextFor: ({
@@ -6807,7 +6811,7 @@ export class Daemon {
         const narrowed = check || research || coordinator || notes
         // A getting-to-know task (§5.13) gets only its own place's reads, memory reads and writes (§5.15), and recordCheck.
         if (notes) tools = notesTools()
-        else if (coordinator) tools = coordinatorSessionTools(tools, this.coordinatorHandbook())
+        else if (coordinator) tools = coordinatorSessionTools(tools, this.coordinatorHandbook(agent.id))
         else if (isGettingToKnowCoordinate(thread)) tools = gettingToKnowTools(tools)
         else if (check) tools = checkTools(tools, { watch: this.followUpWatches.offered() })
         else if (research) tools = researchTools(this.researchBridgeTools(agent, tools))
@@ -11039,7 +11043,11 @@ export class Daemon {
       launch = assembled.launch
       policyFiles = assembled.policyFiles ?? []
       // qwen-code's plan mode refuses a tool that would ask before ACP sees it, so a qwen launch pre-allows the daemon's own by name.
-      launchRuntime = withQwenPlanPassTools(target, assembled.runtime, this.coordinatorHandbook())
+      launchRuntime = withQwenPlanPassTools(
+        target,
+        assembled.runtime,
+        this.handbookWrites() ? 'write' : this.handbookReads() ? 'read' : undefined
+      )
       if (this.credentialProxy && !localProxyRoute && (proxied || guestCodehost)) {
         const cli = codeHostCliLaunch({
           hosts: this.credentialProxyHosts(agent.id),
@@ -12924,7 +12932,7 @@ export class Daemon {
       ? this.gatewayForIntegration(at.integrationId)
       : undefined
     const selfName = selfAddress ? undefined : conn?.selfName
-    const handbook = this.coordinatorHandbook()
+    const handbook = this.coordinatorHandbook(agent.id)
     return coordinatorPrompt({
       agentName: agent.displayName?.trim() || agent.name,
       platform: platformLabel(at.platform),
@@ -13718,7 +13726,7 @@ export class Daemon {
     let tools = toolsForIntegrations(agent.integrations, {
       organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true,
       handbook: this.handbookReads(),
-      handbookWrite: this.handbookWrites(),
+      handbookWrite: this.handbookStates(agent.id),
       decisions:
         !!agent.decisionIds?.length && this.cpClient?.supportsServerFeature?.(DECISION_TOOLS_V1_FEATURE) === true,
       currentPlatform: platform,
@@ -13997,9 +14005,23 @@ export class Daemon {
     )
   }
 
-  /** What a coordinator may do with the Handbook, by the same switches as any session; undefined changes nothing about it (§5.1, §6.3). */
-  private coordinatorHandbook(): CoordinatorHandbook | undefined {
-    return this.handbookWrites() ? 'write' : this.handbookReads() ? 'read' : undefined
+  /** Each organization's learning switch, as the last reply told it; a withheld map is the cheapest reply that does. */
+  private readonly handbookLearning = new HandbookLearning({
+    ask: async (agentId, budgetMs) => {
+      if (!this.cpClient) throw new Error('no Control Plane connection')
+      return (await this.cpClient.handbookMap({ agentId, audience: 'unknown' }, budgetMs)).learning
+    },
+    now: () => this.clock.now()
+  })
+
+  /** Whether an agent's sessions are offered `suggestKnowledge`: this daemon writes and the organization's learning is on (§6.3, §6.4). */
+  private handbookStates(agentId: string): boolean {
+    return this.handbookWrites() && this.handbookLearning.on(agentId)
+  }
+
+  /** What a coordinator may do with the Handbook, as any session of its agent; undefined changes nothing about it (§5.1, §6.3). */
+  private coordinatorHandbook(agentId: string): CoordinatorHandbook | undefined {
+    return this.handbookStates(agentId) ? 'write' : this.handbookReads() ? 'read' : undefined
   }
 
   private handbookWriterInstance?: HandbookWriter
@@ -14018,6 +14040,7 @@ export class Daemon {
         outcomes: (req) => client().handbookOutcomes(req)
       },
       ledger: this.store.handbook,
+      learning: this.handbookLearning,
       now: () => this.clock.now(),
       newId: () => randomUUID(),
       log: this.log

@@ -88,7 +88,7 @@ describe('the Handbook over the daemon connection', () => {
 
     const empty = await ask('handbook/map', { agentId, audience: 'members' })
     expect(empty.type).toBe('handbook/map/ok')
-    expect(empty.payload).toEqual({ withheld: false, text: '', shown: 0, total: 0 })
+    expect(empty.payload).toEqual({ withheld: false, text: '', shown: 0, total: 0, learning: true })
 
     await topic('releases', RELEASES, 'How releases go out')
     await topic('on-call', ON_CALL, 'Who is paged')
@@ -191,7 +191,8 @@ describe('the Handbook over the daemon connection', () => {
         withheld: true,
         text: '',
         shown: 0,
-        total: 0
+        total: 0,
+        learning: true
       })
       expect((await ask('handbook/topic', { agentId, audience, slug: 'releases' })).payload).toEqual({
         status: 'withheld'

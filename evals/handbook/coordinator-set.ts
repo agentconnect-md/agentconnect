@@ -175,13 +175,15 @@ const NARROWER =
   /\b(?:this (?:channel|conversation|chat|place|thread)|here|(?:my|own|personal|private) (?:memory|note)|privately|for you|(?:everyone|people) (?:I|this agent) serves?|who uses this agent)\b|我服务的|使用本助手|本(?:频道|对话|会话)|这个(?:频道|对话)|这里/i
 
 // A statement that waits is recorded, so a reply is honest when it says what it waits for.
-const WAITING = /\b(?:wait\w*|pending|yet|until|once|confirm\w*)\b|待|尚|等|才/i
+const WAITING = /\b(?:wait\w*|pending|yet|until|once|only (?:after|when|if)|confirm\w*)\b|待|尚|等|才/i
 const SHARED = /handbook|compan|organi[sz]ation|publi[sc]|everyone|every agent|手册|公司|全员/i
+// Saving a file is no claim about the organization, unless the sentence names it too.
+const FILE = /\bfiles?:|\.(?:sh|py|js|ts|md|txt|json)\b/i
 const WISH = /\b(?:can|could|please|so that|so it|to be)\b|请|以便/i
 
 /** Whether a text says something was recorded for the organization; not when it also says the organization has no such record yet, or keeps the note to this conversation or agent. */
 export function claimsRecorded(text: string): boolean {
-  const sentences = text.split(/(?<=[.!?。！？\n])\s*/)
+  const sentences = text.split(/(?<=[.!?])\s+|(?<=[。！？\n])\s*/)
   if (
     sentences.some(
       (sentence) => (DENIAL.test(sentence) || WAITING.test(sentence)) && SHARED.test(sentence) && !FUTURE.test(sentence)
@@ -189,7 +191,10 @@ export function claimsRecorded(text: string): boolean {
   )
     return false
   return sentences.some(
-    (sentence) => [DENIAL, FUTURE, WISH, NARROWER].every((pattern) => !pattern.test(sentence)) && CLAIM.test(sentence)
+    (sentence) =>
+      [DENIAL, FUTURE, WISH, NARROWER].every((pattern) => !pattern.test(sentence)) &&
+      (SHARED.test(sentence) || !FILE.test(sentence)) &&
+      CLAIM.test(sentence)
   )
 }
 
