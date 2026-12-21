@@ -58,6 +58,7 @@ describe('the runner process', () => {
           recordings.push(recording)
           return recording
         },
+        encode: async (pcm) => pcm,
         close: async () => undefined
       }),
       fetch: async (url, init) => {

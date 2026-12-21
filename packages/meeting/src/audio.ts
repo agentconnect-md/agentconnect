@@ -176,9 +176,15 @@ export class Recorder {
       chunkMs?: number
       // Given, cuts at pauses instead of every `chunkMs`; a new one per capture.
       cutter?: () => PcmCutter
+      // Given, the cuts are kept unencoded for this long instead of handed over, until `release`.
+      holdMs?: number
     }
-  ) {}
+  ) {
+    this.holding = !!options.holdMs
+  }
   private cutter: PcmCutter | undefined
+  private holding: boolean
+  private kept: { startedAt: number; pcm: Buffer }[] = []
 
   start(): void {
     if (this.stopping) return
@@ -226,7 +232,22 @@ export class Recorder {
 
   // A cut at a pause, placed by its first sample from the capture's start.
   private cutAt(piece: { startSample: number; pcm: Buffer }): void {
-    this.encode(Math.round(this.anchor! + (piece.startSample * 1000) / SAMPLE_RATE), piece.pcm)
+    const startedAt = Math.round(this.anchor! + (piece.startSample * 1000) / SAMPLE_RATE)
+    if (!this.holding) return this.encode(startedAt, piece.pcm)
+    this.kept.push({ startedAt, pcm: piece.pcm })
+    const oldest = this.options.now() - this.options.holdMs!
+    while (this.kept[0] && this.kept[0].startedAt + this.kept[0].pcm.length / BYTES_PER_MS < oldest) this.kept.shift()
+  }
+
+  /** Stops holding: the held cuts from `fromMs` on are handed over, the first trimmed to start there, and every later cut goes at once. */
+  release(fromMs: number): void {
+    if (!this.holding) return
+    this.holding = false
+    for (const { startedAt, pcm } of this.kept.splice(0)) {
+      const skip = Math.max(0, Math.round((fromMs - startedAt) * BYTES_PER_MS))
+      const rest = pcm.subarray(skip - (skip % 2))
+      if (rest.length >= MIN_TAIL_MS * BYTES_PER_MS) this.encode(Math.max(startedAt, Math.round(fromMs)), rest)
+    }
   }
 
   private encode(startedAt: number, piece: Buffer): void {

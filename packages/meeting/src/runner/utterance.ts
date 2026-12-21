@@ -68,6 +68,10 @@ export class UtteranceCutter {
   /** Ends the utterance in progress, as when its source goes or the capture stops. */
   flush(): Utterance[] {
     const out: Utterance[] = []
+    // The part frame left over is the source's last sound.
+    if (this.speaking && this.carry.length >= 2 && !this.quiet)
+      this.frames.push({ pcm: this.carry.subarray(0, this.carry.length - (this.carry.length % 2)), db: 0 })
+    this.carry = Buffer.alloc(0)
     if (this.speaking) this.end(out)
     this.frames = []
     this.first = this.next

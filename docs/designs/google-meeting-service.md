@@ -772,12 +772,15 @@ the whole audio afterwards.
     only those whose last playout is within 100 ms of the frame's are compared. A frame with
     sound but no such source keeps its receiver as its source, with no name, so it is named
     from the captions like any unnamed source and never dropped.
-  - From the data channel on which Meet sends its list of participants, it reads which source
-    belongs to which participant and the name Meet shows for them. A screen share's source
-    belongs to its presenter.
-  - It hands frames and names to the runner over a DevTools binding with a random name per
-    browser. Nothing leaves the container but through the runner, which takes at most 50
-    sources, names of 256 characters and a second of audio per call, and drops the rest.
+  - From the data channel on which Meet sends its list of participants, and from the answer of
+    Meet's own call that lists everyone when the page opens, it reads which source belongs to
+    which participant and the name Meet shows for them. A screen share's source belongs to its
+    presenter. The runner decodes both, so the page only passes the bytes on.
+  - It queues frames and names under a function with a random name per browser, which the
+    runner drains from DevTools every 250 ms. A DevTools binding would need the Runtime domain
+    on for the whole call, which a page can notice; the script needs only the Page domain.
+    Nothing leaves the container but through the runner, which takes at most 50 sources, names
+    of 256 characters and a second of audio per item, and drops the rest.
   - `MEETING_SPEAKER_AUDIO` turns the script off for a deployment; the runner then uses the
     mixed audio below from the start. That path, with caption names, is also the floor if
     milestone 1 refutes the script.
@@ -2145,7 +2148,7 @@ meeting code appears only as a hash, since the code is what lets someone knock.
   the service, so the object store is never exposed.
 - **A second caller of the key server** (§7.2): part of the external work, not built here.
 - **A script in Meet's page** (§7.2): it runs in Meet's origin with the page's rights, in the
-  bot's own browser only, and reaches nothing but the runner, through a DevTools binding. It
+  bot's own browser only, and reaches nothing but the runner, which drains it over DevTools. It
   sends no network request of its own. Meet may notice a wrapped `RTCPeerConnection`; that risk
   is to the join, measured in milestone 1, and not to anyone's data.
 - **Chrome without its sandbox** (§5.1): a `restricted` pod has no user namespaces and no

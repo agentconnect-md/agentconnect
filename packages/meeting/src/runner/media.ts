@@ -10,6 +10,7 @@ import type { UtteranceLimits } from './utterance.js'
 export interface RecordingHooks {
   chunkMs: number
   utterances?: UtteranceLimits
+  holdMs?: number
   onChunk: (chunk: AudioChunk) => void
   onFile: (data: Buffer) => void
   onLevel: (at: number, db: number) => void
@@ -18,6 +19,8 @@ export interface RecordingHooks {
 
 export interface Recording {
   start(): void
+  // Hands over the held mixed audio from `fromMs` on, and later audio at once.
+  release(fromMs: number): void
   level(): number
   stop(): Promise<void>
 }
@@ -26,6 +29,8 @@ export interface SlotMedia {
   // The browser's environment: the server and the attempt's sink.
   readonly env: NodeJS.ProcessEnv
   recording(hooks: RecordingHooks): Recording
+  // Encodes one utterance's PCM as Ogg Opus.
+  encode(pcm: Buffer): Promise<Buffer>
   // Removes the sink, stops the server and deletes the attempt's directory; safe to call more than once.
   close(): Promise<void>
 }
@@ -73,6 +78,7 @@ export function systemMedia(options: {
           log: options.log,
           ...hooks
         }),
+      encode: opusenc(tools),
       close
     }
   }

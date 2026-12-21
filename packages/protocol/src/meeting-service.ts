@@ -343,6 +343,8 @@ export const RunnerLimits = z.object({
   // Silence that ends an utterance, and its longest length (§7.2).
   utteranceSilenceMs: z.number().int().positive().optional(),
   utteranceMaxMs: z.number().int().positive().optional(),
+  // Whether the runner takes each speaker's audio from the page, falling back to the mixed audio (§7.2).
+  speakerAudio: z.boolean().optional(),
   display: z.object({ width: z.number().int().positive(), height: z.number().int().positive() })
 })
 export type RunnerLimits = z.infer<typeof RunnerLimits>

@@ -94,7 +94,11 @@ export class FakeRecording implements Recording {
   started = 0
   stopped = 0
   levelDb = -30
+  released: number[] = []
   constructor(readonly hooks: RecordingHooks) {}
+  release(fromMs: number): void {
+    this.released.push(fromMs)
+  }
   start(): void {
     this.started++
   }
@@ -131,12 +135,17 @@ export function slotHarness(options: Partial<SlotOptions> = {}) {
   const closed: string[] = []
   const events: string[] = []
   let sweeps = 0
+  let encodeFails = false
   const media: OpenMedia = async (attemptId) => ({
     env: { PULSE_SERVER: 'unix:/tmp/meeting-runner/x/pulse/native', PULSE_SINK: `meeting_${attemptId.slice(0, 8)}` },
     recording: (hooks) => {
       const recording = new FakeRecording(hooks)
       recordings.push(recording)
       return recording
+    },
+    encode: async (pcm) => {
+      if (encodeFails) throw new Error('opusenc failed')
+      return Buffer.from(`ogg:${pcm.length}`)
     },
     close: async () => {
       closed.push(attemptId)
@@ -194,6 +203,7 @@ export function slotHarness(options: Partial<SlotOptions> = {}) {
     sweeps: () => sweeps,
     frames,
     states,
-    advance
+    advance,
+    failEncodes: () => void (encodeFails = true)
   }
 }

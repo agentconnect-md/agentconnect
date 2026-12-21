@@ -70,6 +70,10 @@ export interface MeetPage {
   location(): Promise<PageLocation | null>
   // The tab's last history entries, oldest first, as origin and path only.
   trail?(): Promise<string[]>
+  // Registers a script that runs in the page's own world in every document it loads from now on, before the document's scripts.
+  addScriptOnNewDocument?(source: string): Promise<void>
+  // Runs an expression in the page's own world and returns its value; null when it fails.
+  evaluateMain?(expression: string): Promise<unknown>
   // Calls a function in the page's own world on a holder kept across calls, with its RTCPeerConnections when `peers`; null when the call cannot be made, a throw when the function threw.
   callWithPeers(functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown>
 }
@@ -252,6 +256,16 @@ export class CdpMeetPage implements MeetPage {
     } catch {
       return undefined
     }
+  }
+
+  async addScriptOnNewDocument(source: string): Promise<void> {
+    // The script runs only with the Page domain on; Runtime stays off, which the page could notice.
+    await this.connection.send('Page.enable', {}, this.sessionId)
+    await this.connection.send('Page.addScriptToEvaluateOnNewDocument', { source }, this.sessionId)
+  }
+
+  evaluateMain(expression: string): Promise<unknown> {
+    return this.evaluate(expression)
   }
 
   async controlAt(x: number, y: number): Promise<ControlHit | null> {
