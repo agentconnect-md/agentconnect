@@ -76,6 +76,10 @@ class FakeJoin implements MeetingJoin {
     return UNKNOWN_PARTICIPANTS
   }
 
+  async title(): Promise<string | undefined> {
+    return undefined
+  }
+
   async leave(): Promise<JoinStatus> {
     this.leaves++
     this.finish({ state: 'ended', detail: 'left the call' })

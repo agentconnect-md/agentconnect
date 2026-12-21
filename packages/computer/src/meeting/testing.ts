@@ -54,6 +54,10 @@ export class FakeJoin implements MeetingJoin {
     return UNKNOWN_PARTICIPANTS
   }
 
+  async title(): Promise<string | undefined> {
+    return undefined
+  }
+
   async leave(): Promise<JoinStatus> {
     this.leaves++
     if (this.current.state !== 'ended' && this.current.state !== 'failed')

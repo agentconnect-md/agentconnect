@@ -68,6 +68,7 @@ import type {
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentMeetingsSetting, MeetingState } from '@agentconnect.md/protocol/meetings'
+import type { MeetingStatusItem } from '@agentconnect.md/protocol'
 import { isSubsessionCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import { isCoordinatorCoordinate } from '@agentconnect.md/protocol/append-coordinate'
 import {
@@ -9922,7 +9923,7 @@ export async function removeAgentMeetingIntegration(agentId: string): Promise<vo
 
 /** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
 /** One of an agent's recent meetings as the meeting service reports it now (google-meeting-service.md §14). */
-export type AgentMeeting = import('@agentconnect.md/protocol').MeetingStatusItem & { sessionId: string }
+export type AgentMeeting = MeetingStatusItem & { sessionId: string }
 
 export function fetchAgentMeetings(agentId: string): Promise<{ meetings: AgentMeeting[] }> {
   return apiGet(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`)
