@@ -191,16 +191,18 @@ export const MEETING_END_REASONS = [
 export const MeetingEndReason = z.enum(MEETING_END_REASONS)
 export type MeetingEndReason = z.infer<typeof MeetingEndReason>
 
-export const MEETING_TOOL_NAMES = [
+/** The six tools an agent is listed (§8.2). */
+export const MEETING_AGENT_TOOL_NAMES = [
   'joinMeeting',
   'getMeeting',
   'leaveMeeting',
   'readTranscript',
   'getRecording',
-  'sendChat',
-  // The daemon's own call for saveMeetingNotes (§8.4); never listed to an agent.
-  'keepRecording'
+  'sendChat'
 ] as const
+
+/** Every tool the service serves: the six, and keepRecording, the daemon's own call for saveMeetingNotes (§8.4). */
+export const MEETING_TOOL_NAMES = [...MEETING_AGENT_TOOL_NAMES, 'keepRecording'] as const
 export type MeetingToolName = (typeof MEETING_TOOL_NAMES)[number]
 
 export const MEETING_TOOL_ERROR_CODES = [
