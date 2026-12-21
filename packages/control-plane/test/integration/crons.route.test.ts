@@ -163,6 +163,29 @@ describe('cron replication CP→daemon (REST → cron/upsert·remove)', () => {
     expect((await prisma.cronDef.findUnique({ where: { id: cronId } }))?.timezone).toBe('America/New_York')
   })
 
+  it('sets, keeps and clears whether a schedule shows its reply in its anchor', async () => {
+    const agentId = randomUUID()
+    await seedAgent(prisma, agentId)
+    const cronId = randomUUID()
+    const { app } = withSpy()
+    const put = (payload: Record<string, unknown>) =>
+      app.app.inject({ method: 'PUT', url: `${ORG}/crons/${cronId}`, payload })
+    const shown = (res: { json(): unknown }) => (res.json() as { replyInAnchor: boolean }).replyInAnchor
+
+    const created = await put(body(agentId))
+    const turnedOn = await put(body(agentId, { replyInAnchor: true }))
+    // A body that omits it keeps it, as the list's on/off switch sends.
+    const kept = await put(body(agentId, { trigger: 'a different prompt' }))
+    const stored = await prisma.cronDef.findUnique({ where: { id: cronId } })
+    const turnedOff = await put(body(agentId, { replyInAnchor: false }))
+
+    expect(shown(created)).toBe(false)
+    expect(shown(turnedOn)).toBe(true)
+    expect(shown(kept)).toBe(true)
+    expect(stored?.replyInAnchor).toBe(true)
+    expect(shown(turnedOff)).toBe(false)
+  })
+
   it('sets, keeps, refuses and clears a schedule’s end', async () => {
     const agentId = randomUUID()
     await seedAgent(prisma, agentId)

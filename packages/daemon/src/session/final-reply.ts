@@ -30,6 +30,7 @@ export class FinalReplyCollector {
   private readonly messages = new Map<MessageKey, ReplyCandidate>()
   private nextOrder = 0
   private lastCommentarySeen = -1
+  private lastWorkSeen = -1
   private readonly legacyRuns: ReplyCandidate[] = []
   private legacyCurrent?: ReplyCandidate
 
@@ -39,7 +40,10 @@ export class FinalReplyCollector {
     if (!u) return
     const kind = typeof u.sessionUpdate === 'string' ? u.sessionUpdate : undefined
     if (kind !== 'agent_message_chunk') {
-      if (this.work.opens(u)) this.commitLegacyBoundary()
+      if (this.work.opens(u)) {
+        this.commitLegacyBoundary()
+        this.lastWorkSeen = this.nextOrder++
+      }
       return
     }
 
@@ -97,19 +101,27 @@ export class FinalReplyCollector {
   finalText(completed = true): string | undefined {
     const explicit = this.explicitFinalText()
     if (explicit || !completed) return replyText(explicit)
+    return replyText(this.unknownText(false))
+  }
 
+  // Like finalText, but phase-less text from before the last tool call never stands in for the answer.
+  answerAfterWork(): string | undefined {
+    return replyText(this.explicitFinalText() ?? this.unknownText(true))
+  }
+
+  private unknownText(afterWork: boolean): string | undefined {
     // Phase-less or late-phase adapters use the newest unknown after commentary, excluding adapter status text.
-    const unknown = [...this.messages.values(), ...this.legacyRuns, ...(this.legacyCurrent ? [this.legacyCurrent] : [])]
+    return [...this.messages.values(), ...this.legacyRuns, ...(this.legacyCurrent ? [this.legacyCurrent] : [])]
       .filter(
         (candidate) =>
           candidate.phase === 'unknown' &&
           candidate.text.trim() &&
           !isKnownNonReplyText(candidate.text) &&
-          candidate.lastSeen > this.lastCommentarySeen
+          candidate.lastSeen > this.lastCommentarySeen &&
+          (!afterWork || candidate.firstSeen > this.lastWorkSeen)
       )
       .sort((a, b) => a.lastSeen - b.lastSeen)
       .at(-1)?.text
-    return replyText(unknown)
   }
 
   private explicitFinalText(): string | undefined {

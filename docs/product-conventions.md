@@ -636,6 +636,25 @@ nothing and the turn is unaffected, and origins with no inbound message to point
 at — a schedule, another agent's wake, a session opened in the console — do not
 acknowledge anything.
 
+## A schedule or webhook can show its run's reply in its post
+
+A schedule or webhook that posts to a channel opens each run with a fixed post, such
+as `⏰ Nightly deploy check · 2026-12-28 18:16 America/New_York`, and the agent
+replies in that post's thread. With "Reply shows: In the post", the channel shows the
+outcome instead of the fixed line once the run ends:
+
+- **An answer** replaces the post, with its reply footer, and the thread copy is
+  deleted, so the thread keeps only the work.
+- **A run with nothing to say** turns the post into its first line followed by
+  ": nothing to report".
+- **A failed run** turns the post into the failure notice.
+
+The answer stays in the thread, and the post keeps its fixed line, when the answer
+spans several thread messages or addresses an agent or a person, because only the
+thread message carries those recipients. An interrupted run, or one a person's
+message joined, leaves the post as it was. The console offers the choice only for a
+platform that can edit and delete a post (Slack today).
+
 ## A message sent during a running turn steers that turn
 
 Someone who writes to an agent while it is still working is usually correcting or

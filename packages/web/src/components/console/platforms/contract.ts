@@ -820,6 +820,8 @@ export interface WebPlatformModule<TApi = unknown> {
   agentPending?: WebAgentPendingFacet
   /** Its thread shape, which draws a coordinator's page as roots with their threads; absent ⇒ the flat transcript. */
   threadShape?: WebThreadShape
+  /** Mirrors the daemon connection implementing `editPost` and `deletePost`: a schedule's or webhook's post can show the run's reply; absent ⇒ it cannot. */
+  replacesTriggerPost?: boolean
   /** This platform's transcript renderer, resolved per row by `MessageText`; absent ⇒ the core default. A component so the host's memo holds; load a parser lazily (Google Chat). */
   textRenderer?: ComponentType<{ text: string }>
   /**

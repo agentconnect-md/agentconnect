@@ -33,6 +33,7 @@ import {
 import { randomUuid } from '@/lib/random-uuid'
 import { AgentIconView } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { ReplyShowsField, canReplyInAnchor } from '@/components/console/ReplyShowsField'
 import { VisibilityField, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { useLocale, useTranslations } from 'next-intl'
 import { DialogHeader } from '@/components/ui/Dialog'
@@ -134,6 +135,7 @@ export default function AddCronModal({
   const [endsAt, setEndsAt] = useState(initialEndsAt)
   const [target, setTarget] = useState<Target>(storedTarget(cron ?? undefined))
   const [trigger, setTrigger] = useState(prefill?.trigger ?? cron?.trigger ?? '')
+  const [replyInAnchor, setReplyInAnchor] = useState(cron?.replyInAnchor ?? false)
   const [sharing, setSharing] = useState<SharingValue>({
     visibility: cron?.visibility ?? 'org',
     sharedWith: cron?.sharedWith ?? []
@@ -143,6 +145,7 @@ export default function AddCronModal({
   const [err, setErr] = useState<string | null>(null)
 
   const targetOptions = useTargetOptions(agentId)
+  const offerReplyInAnchor = canReplyInAnchor(target, targetOptions)
 
   const editing = !!cron
   // The effective expression: Custom drives the raw field, presets compose it.
@@ -190,6 +193,7 @@ export default function AddCronModal({
         // the current state (managed from the crons list / schedule detail page).
         enabled: cron?.enabled ?? true,
         until,
+        replyInAnchor: offerReplyInAnchor && replyInAnchor,
         // Atomic restricted-create: the visibility rides the create body (the CP
         // honors it only on create). On EDIT it goes through the dedicated /sharing
         // endpoint below, since the content upsert never touches sharing.
@@ -444,6 +448,10 @@ export default function AddCronModal({
         </div>
 
         <TargetChannelField agentId={agentId} value={target} onChange={setTarget} className="mt-[14px]" />
+
+        {offerReplyInAnchor && (
+          <ReplyShowsField value={replyInAnchor} onChange={setReplyInAnchor} className="mt-[14px]" />
+        )}
 
         <VisibilityField value={sharing} onChange={setSharing} disabled={!!cron && !cron.canManageSharing} />
 
