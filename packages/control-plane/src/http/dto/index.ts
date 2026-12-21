@@ -3692,6 +3692,8 @@ export const UpsertCronBody = z.object({
   enabled: z.boolean().default(true),
   // The schedule's end: its last run is the last one at or before this, after which it stays, ended. Null clears it; omitted keeps the one it has.
   until: z.string().datetime({ offset: true }).nullable().optional(),
+  // Show each targeted run's final reply in its channel anchor; omitted keeps the current setting.
+  replyInAnchor: z.boolean().optional(),
   // Initial visibility — honored only on CREATE (a fresh cron id); on an EDIT it is
   // ignored (sharing changes go through PUT /crons/:id/sharing). `sharedWith` is
   // intersected with current org members in the route.
@@ -3712,6 +3714,7 @@ export const CronDto = z.object({
   trigger: z.string(),
   enabled: z.boolean(),
   until: z.string().nullable(), // its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end
+  replyInAnchor: z.boolean(), // a targeted fire's anchor is edited to show the run's final reply
   lastRunAt: z.string().nullable(),
   createdBy: z.string().nullable(), // creator's userId (web resolves to a name / "You"); null for CLI/legacy
   createdAt: z.string(),
@@ -3783,6 +3786,12 @@ export const CreateWebhookHookBody = HookBodyBase.extend({
     .optional()
     .describe(
       'What the agent should do with each delivery. When set, the request body is passed after it as data rather than read as the instruction; empty or null clears it, and omitting it on update keeps the stored value.'
+    ),
+  replyInAnchor: z
+    .boolean()
+    .optional()
+    .describe(
+      "With a target, edit each delivery's anchor post to show the run's final reply instead of only replying in its thread. Defaults to false; omitting it on update keeps the stored value."
     ),
   // Mint a per-hook HMAC signing secret (X-AC-Signature); echoed EXACTLY ONCE in
   // the create response, never retrievable after.
@@ -3959,6 +3968,7 @@ export const HookDto = z.object({
   sessionMode: HookSessionModeEnum,
   enabled: z.boolean(),
   instructions: z.string().nullable(), // webhook kind only; null ⇒ the payload is the instruction
+  replyInAnchor: z.boolean(), // webhook kind only; a targeted delivery's anchor shows the run's final reply
   // The full ingress URL (PUBLIC_RELAY_URL-based). A capability URL — surfaced
   // only to callers with edit rights (configuring senders needs it); null otherwise.
   // The full ingress URL (PUBLIC_RELAY_URL-based) — a capability URL, surfaced to

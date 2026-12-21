@@ -197,6 +197,20 @@ The agent description remains standing context either way.
 An optional target integration and channel can anchor output using the same
 target model as scheduled triggers. Without a target, the turn is headless.
 
+A generic webhook with a target may set `replyInAnchor`. The CP compiles it onto
+the rule's `webhook` member and the relay carries it on each targeted delivery's
+`RdMsgHook`. Once the first turn under a newly posted anchor is delivered, the
+daemon edits that anchor to the turn's final answer, where the connection offers
+`editPost` (Slack), so the conversation shows the reply as one top-level post
+while the thread keeps the work. The thread message that repeats the whole answer
+is then deleted where the connection offers `deletePost`; an answer split over
+several messages stays there and the anchor is not edited. The console offers the setting only where the
+web platform module declares `replacesTriggerPost`. It leaves the anchor as it was for an empty or
+silent answer, an interrupted turn, a turn a person's message joined, and a
+delivery that named a thread with `X-AC-Thread`, which posts no anchor. An older
+relay or daemon ignores the field and the anchor stays. Code-host hooks keep
+their anchor, which carries the repository link.
+
 ### Continuing a Thread and Reading It Back
 
 A service often reacts to a conversation that already exists: a person and the

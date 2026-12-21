@@ -2274,6 +2274,11 @@ export class SlackConnection implements PlatformConnection {
     })
   }
 
+  /** The gateway's `editPost`: re-stamps the author id, since chat.update drops metadata it is not given. */
+  async editPost(channel: string, ts: string, text: string, identity?: { agentAuthorId?: string }): Promise<boolean> {
+    return await this.updateMessage(channel, ts, text, false, identity?.agentAuthorId)
+  }
+
   /** Post blocks verbatim with a notification fallback and no unfurls; return the ts for later edits. */
   async postBlocks(
     channel: string,
@@ -2687,6 +2692,11 @@ export class SlackConnection implements PlatformConnection {
         }
       })
       .catch(() => {})
+  }
+
+  /** The gateway's `deletePost`. */
+  async deletePost(channel: string, ts: string): Promise<boolean> {
+    return await this.deleteMessage(channel, ts)
   }
 
   /** Delete one of this app's own messages. Used when chronological re-anchoring

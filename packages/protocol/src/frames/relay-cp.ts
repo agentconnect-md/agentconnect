@@ -685,7 +685,9 @@ export const RcHookAssign = z
         urlToken: z.string().min(1), // ingress routing key (capability URL)
         hmacSecret: z.string().optional(), // optional X-AC-Signature key
         // Only to relays advertising HOOK_INSTRUCTIONS_V1_FEATURE: an older one would drop it and run the payload as the instruction.
-        instructions: HookInstructions.optional()
+        instructions: HookInstructions.optional(),
+        // A targeted delivery's anchor is edited to the run's final reply; an older relay drops it.
+        replyInAnchor: z.boolean().optional()
       })
       .optional(),
     // kind=github (P2) — required for that kind, unless the rule is installation-wide

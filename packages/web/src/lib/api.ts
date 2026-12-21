@@ -940,6 +940,7 @@ export interface CronDto {
   trigger: string
   enabled: boolean
   until: string | null // its last run is the last one at or before this; after it the schedule stays, ended. Null ⇒ no end
+  replyInAnchor?: boolean // show a targeted run's final reply in its anchor
   lastRunAt: string | null
   createdBy: string | null // creator's userId (resolved to a name / "You" in the UI); null for CLI/legacy
   createdAt: string // ISO-8601
@@ -965,6 +966,7 @@ export interface UpsertCronInput {
   trigger: string
   enabled: boolean
   until?: string | null // the schedule's end; null clears it, omitted keeps the one it has
+  replyInAnchor?: boolean // show a targeted run's final reply in its anchor; omitted keeps the current setting
   visibility?: ResourceVisibility // initial visibility — honored only on create (a fresh id)
   sharedWith?: string[] // initial share set (create only; intersected with members server-side)
 }
@@ -6019,6 +6021,7 @@ export interface HookDto {
   sessionMode: 'perDelivery' | 'perThread' | 'perSubject' | 'shared'
   enabled: boolean
   instructions?: string | null // webhook kind: put ahead of each delivery's payload
+  replyInAnchor?: boolean // webhook kind: show a targeted run's final reply in its anchor
   url: string | null
   hmacConfigured: boolean
   targetPlatform?: string
@@ -6285,10 +6288,16 @@ export async function createHook(input: CreateHookInput): Promise<CreatedHookDto
   return hook
 }
 
-/** Change a generic webhook's instructions and target; the rest of the whole-definition PUT echoes the stored hook. */
+/** Change a generic webhook's instructions, target and where its reply shows; the PUT echoes the rest of the stored hook. */
 export async function updateWebhook(
   hook: HookDto,
-  edit: { instructions: string; targetPlatform: string; targetChannel?: string; targetIntegrationId?: string }
+  edit: {
+    instructions: string
+    targetPlatform: string
+    targetChannel?: string
+    targetIntegrationId?: string
+    replyInAnchor?: boolean
+  }
 ): Promise<HookDto> {
   return apiPut<HookDto>(`${orgBase()}/hooks/${encodeURIComponent(hook.id)}`, {
     kind: 'webhook',
@@ -6299,7 +6308,8 @@ export async function updateWebhook(
     instructions: edit.instructions.trim() || null,
     targetPlatform: edit.targetPlatform,
     ...(edit.targetChannel ? { targetChannel: edit.targetChannel } : {}),
-    ...(edit.targetChannel && edit.targetIntegrationId ? { targetIntegrationId: edit.targetIntegrationId } : {})
+    ...(edit.targetChannel && edit.targetIntegrationId ? { targetIntegrationId: edit.targetIntegrationId } : {}),
+    ...(edit.targetChannel && edit.replyInAnchor !== undefined ? { replyInAnchor: edit.replyInAnchor } : {})
   })
 }
 

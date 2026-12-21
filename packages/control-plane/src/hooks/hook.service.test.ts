@@ -277,6 +277,13 @@ describe('HookService.compile', () => {
     expect((await svc.compile(hook({ instructions: null })))?.webhook).toEqual({ urlToken: 'whk_tok1' })
   })
 
+  it('asks for the reply in the anchor only for a hook that has a target', async () => {
+    const { svc } = make({ secret: null })
+    const targeted = hook({ replyInAnchor: true, targetChannel: 'C123', targetPlatform: 'slack' })
+    expect((await svc.compile(targeted))?.webhook).toEqual({ urlToken: 'whk_tok1', replyInAnchor: true })
+    expect((await svc.compile(hook({ replyInAnchor: true })))?.webhook).toEqual({ urlToken: 'whk_tok1' })
+  })
+
   it('carries an anchoring target only when a channel is set', async () => {
     const { svc } = make()
     const withTarget = await svc.compile(

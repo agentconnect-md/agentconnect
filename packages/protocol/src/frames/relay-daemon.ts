@@ -1430,6 +1430,8 @@ export const RdMsgHook = z.object({
   target: CronTarget.optional(), // output anchoring; absent ⇒ headless
   // A thread in `target.channel` (Slack: its ts) whose session the turn joins with no anchor; needs a target and `hook-target-thread-v1`.
   targetThread: z.string().min(1).max(200).optional(),
+  // A generic hook's anchor is edited to the run's final reply; an older daemon ignores it.
+  replyInAnchor: z.boolean().optional(),
   // The evaluation host's copy of a routed event (code-host-decisions.md §5): recorded, then judged for `candidates`; never run itself.
   routing: RdHookRouting.optional(),
   // A routed fire to a selected agent: why it was chosen, rendered as evidence beside the event.

@@ -75,6 +75,8 @@ export const slackModule: WebPlatformModule<SlackApi> = {
         ? `https://app.slack.com/client/${encodeURIComponent(workspaceId)}/${encodeURIComponent(channelId)}/thread/${encodeURIComponent(`${channelId}-${rootId}`)}`
         : undefined
   },
+  // chat.update lets a schedule's or webhook's post show the run's reply.
+  replacesTriggerPost: true,
   messageIdentity: (row) => (SLACK_NATIVE_TS.test(row.ts) ? `ts:${row.ts}` : null),
   // Slack rows carry the workspace's own send-time, and a page must present
   // them in it: the daemon `seq` is ingest order, which reorders a burst that

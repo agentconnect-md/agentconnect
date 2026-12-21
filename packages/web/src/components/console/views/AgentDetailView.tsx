@@ -136,6 +136,7 @@ import {
   botCardCopy,
   platformAgentCard,
   platformAgentPending,
+  platformReplacesTriggerPost,
   withCredentialCode
 } from '@/components/console/platforms/registry'
 import { NewChannelsDefault } from '@/components/console/NewChannelsDefault'
@@ -204,6 +205,7 @@ import { BuiltinBadge } from '@/components/console/BuiltinBadge'
 import { NotFound } from '@/components/console/NotFound'
 import { TrustedUsersField, type TrustedUsersFlush } from '@/components/console/TrustedUsersField'
 import { Button, Icon } from '@/components/ui'
+import { Segmented } from '@/components/ui/Segmented'
 import { agentFilterPlacement, coordinatorFilterLabel, useCoordinatorFilterProviders } from '@/lib/coordinator-filter'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
@@ -3961,6 +3963,10 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
   const [draft, setDraft] = useState(hook.instructions ?? '')
   const [target, setTarget] = useState<Target>(storedTarget(hook))
   const targetOptions = useTargetOptions(hook.agentId ?? '')
+  // Where a targeted delivery's reply shows: the anchor's thread, or the anchor post itself.
+  const [replyInAnchor, setReplyInAnchor] = useState(hook.replyInAnchor ?? false)
+  const canReplyInAnchor =
+    !!target.channel && platformReplacesTriggerPost(targetInput(target, targetOptions).targetPlatform)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const save = async () => {
@@ -3968,7 +3974,13 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
     setSaving(true)
     setErr(null)
     try {
-      onDone(await updateWebhook(hook, { instructions: draft, ...targetInput(target, targetOptions) }))
+      onDone(
+        await updateWebhook(hook, {
+          instructions: draft,
+          ...targetInput(target, targetOptions),
+          replyInAnchor: canReplyInAnchor && replyInAnchor
+        })
+      )
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       setSaving(false)
@@ -3993,6 +4005,25 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
         hint={t('webhookTargetHint')}
         className="mt-3"
       />
+      {canReplyInAnchor && (
+        <div className="fld mt-3">
+          <span className="fldlbl">{t('webhookReplyShows')}</span>
+          <Segmented
+            ariaLabel={t('webhookReplyShows')}
+            size="sm"
+            value={replyInAnchor}
+            onChange={setReplyInAnchor}
+            options={[
+              { value: false, label: t('webhookReplyInThread') },
+              { value: true, label: t('webhookReplyInAnchor') }
+            ]}
+            className="self-start"
+          />
+          <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+            {replyInAnchor ? t('webhookReplyInAnchorHint') : t('webhookReplyInThreadHint')}
+          </span>
+        </div>
+      )}
       {err && <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
       <div className="mt-2 flex justify-end gap-2">
         <Button variant="ghost" onClick={() => onDone()}>

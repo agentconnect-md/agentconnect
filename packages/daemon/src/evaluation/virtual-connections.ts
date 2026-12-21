@@ -370,6 +370,12 @@ export class VirtualSlackConnection implements PlatformConnection {
     await this.record('chrome', channel, text)
   }
 
+  /** A trigger's anchor edit, recorded as chrome like `updateMessage`: it replaces a post, never adds a reply. */
+  async editPost(channel: string, _ts: string, text: string): Promise<boolean> {
+    await this.record('chrome', channel, text)
+    return true
+  }
+
   async postBlocks(
     channel: string,
     _blocks: unknown[],

@@ -4173,6 +4173,8 @@ export interface UpsertCronInput {
   enabled?: boolean
   /** Its last run is the last one at or before this; absent ⇒ no end, on an edit too. */
   until?: Date
+  /** Show each targeted run's final reply in its anchor; omitted keeps the stored value. */
+  replyInAnchor?: boolean
   /** Creator (WebUI user) — stamped on CREATE only; an edit through the same
    *  upsert never reassigns it. */
   createdByUserId?: string
@@ -4201,6 +4203,8 @@ export interface CronRecord {
   enabled: boolean
   /** Its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end. */
   until: Date | null
+  /** A targeted fire's anchor is edited to show the run's final reply. */
+  replyInAnchor: boolean
   lastRunAt: Date | null
   /** Creator, joined for the console (audit); null for CLI/legacy rows. */
   createdBy: { userId: string; displayName: string | null; email: string } | null
@@ -4347,6 +4351,8 @@ export interface UpsertHookInput {
   enabled?: boolean
   /** Webhook kind: owner-authored instructions; null clears, absent preserves the stored value. */
   instructions?: string | null
+  /** Webhook kind: show each targeted run's final reply in its anchor; omitted keeps the stored value. */
+  replyInAnchor?: boolean
   /** REQUIRED for kind=gitlab and kind=gitea: the instance `repoId` names, joining
    *  the host's axis fence inside the insert transaction. Omitting it on such a hook
    *  is refused, because a disabled hook takes no binding lease of any kind. */
@@ -4394,6 +4400,7 @@ export interface HookRecord {
   sessionMode: HookSessionMode
   urlToken: string | null // webhook kind only; capability URL — surfaced to canEdit only
   instructions?: string | null // webhook kind only; put ahead of each fenced delivery payload
+  replyInAnchor?: boolean // webhook kind only; a targeted delivery's anchor is edited to the run's final reply
   /** Whether a signing secret exists (the secret itself NEVER rides a record). */
   hmacConfigured: boolean
   // ── kind=github (P2) ──

@@ -91,6 +91,7 @@ function toDto(h: HookRecord, publicRelayUrl?: string): HookDtoT {
     sessionMode: h.sessionMode,
     enabled: h.enabled,
     instructions: h.instructions ?? null,
+    replyInAnchor: h.replyInAnchor ?? false,
     url: h.urlToken && publicRelayUrl ? hookIngressUrl(publicRelayUrl, h.urlToken) : null,
     hmacConfigured: h.hmacConfigured,
     repoId: h.repoId?.toString() ?? null,
@@ -807,6 +808,7 @@ export function hookRoutes(deps: HttpDeps) {
             ? {
                 sessionMode: req.body.sessionMode,
                 instructions: req.body.instructions || null,
+                replyInAnchor: req.body.replyInAnchor ?? false,
                 urlToken: `whk_${randomBytes(16).toString('hex')}`,
                 hmacSecret: req.body.hmac ? `whsec_${randomBytes(32).toString('hex')}` : null
               }
@@ -1182,6 +1184,7 @@ export function hookRoutes(deps: HttpDeps) {
         // repoId is recomputed; a stale/foreign repo fails the same as on create).
         let kindFields: { sessionMode: HookRecord['sessionMode'] } & Partial<{
           instructions: string | null
+          replyInAnchor: boolean
           repoId: bigint
           repoFullName: string
           installationId: bigint
@@ -1579,7 +1582,8 @@ export function hookRoutes(deps: HttpDeps) {
           const instructions = req.body.instructions
           kindFields = {
             sessionMode: req.body.sessionMode,
-            ...(instructions !== undefined ? { instructions: instructions || null } : {})
+            ...(instructions !== undefined ? { instructions: instructions || null } : {}),
+            ...(req.body.replyInAnchor !== undefined ? { replyInAnchor: req.body.replyInAnchor } : {})
           }
         }
         // PgHookRepo owns the hook-level lifecycle transaction: binding/mode/
