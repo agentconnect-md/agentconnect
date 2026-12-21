@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { PgDutyGroupRepo } from '../../src/persistence/index.js'
 import { DutyRecomputeSweep } from '../../src/orchestrator/dutyRecompute.js'
+import { DUTY_LEASE_DEFAULTS, DutyLeaseService } from '../../src/orchestrator/dutyLease.js'
 import type { DutyReconcilePlan } from '../../src/domain/duty.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 import { DEFAULT_DAEMON_CAPABILITIES } from '../fixtures/seed.js'
@@ -340,7 +341,7 @@ describe('duty recompute sweep (real Postgres)', () => {
 })
 
 describe('incumbent placement fence (real Postgres)', () => {
-  it('a full placement move-away vacates the lease so the new incumbent can claim', async () => {
+  it('a full placement move-away frees the group only at the old lease horizon', async () => {
     await seedDaemons()
     await seedAgent(AGENT, 'agent-1', M1)
     await seedBot(BOT, 'socket')
@@ -349,15 +350,77 @@ describe('incumbent placement fence (real Postgres)', () => {
     await s.tick()
     await repo.claimVacant(M1, 1, new Date(clock.now()), LEASE_MS)
 
-    // The agent moves to M2: the next tick vacates M1's lease, and only M2 can claim.
+    // The agent moves to M2: the next tick takes M1's lease away, but M1 has not fenced yet.
     await prisma.agent.update({ where: { id: AGENT }, data: { daemonId: M2 } })
     await s.tick()
     expect(await repo.listHeldBy(M1)).toEqual([])
+    clock.advance(LEASE_MS)
+    await s.tick()
+    const horizon = new Date(clock.now())
+    expect(await repo.claimVacant(M2, 5, horizon, LEASE_MS)).toEqual([])
+    const refused = await repo.claimAgentHome(ORG, AgentId(AGENT), M2, horizon, LEASE_MS)
+    expect(refused).toMatchObject({ granted: false, holder: null })
+
+    clock.advance(1)
     const now = new Date(clock.now())
     expect(await repo.claimVacant(M1, 5, now, LEASE_MS)).toEqual([])
     const grants = await repo.claimVacant(M2, 5, now, LEASE_MS)
     expect(grants).toHaveLength(1)
     expect(grants[0]!.term).toBe(2n)
+  })
+
+  it('two members’ heartbeats never overlap across a taken lease', async () => {
+    await seedDaemons()
+    await seedAgent(AGENT, 'agent-1', M1)
+    const { repo, clock, sweep: s } = sweep()
+    await s.tick()
+    const service = new DutyLeaseService(repo, clock, { ...DUTY_LEASE_DEFAULTS, recoveryGraceMs: 0 })
+    type Held = { groupId: string; term: string }[]
+    const beat = async (daemonId: DaemonId, held: Held) => {
+      const frames: { type: string; payload: unknown }[] = []
+      await service.onHeartbeat(daemonId, { held, headroom: 5 }, (type, payload) => void frames.push({ type, payload }))
+      return frames
+    }
+    const first = await beat(M1, [])
+    const [grant] = (first[0]!.payload as { grants: Held }).grants
+    const held = [{ groupId: grant!.groupId, term: grant!.term }]
+
+    await prisma.agent.update({ where: { id: AGENT }, data: { daemonId: M2 } })
+    await s.tick()
+    // M2 beats first: M1 still serves the group and has heard nothing.
+    expect((await beat(M2, [])).map((f) => f.type)).toEqual(['duty/renewed'])
+    expect((await beat(M1, held)).map((f) => f.type)).toEqual(['duty/revoke', 'duty/renewed'])
+
+    clock.advance(LEASE_MS + 1)
+    expect((await beat(M2, [])).map((f) => f.type)).toEqual(['duty/grant', 'duty/renewed'])
+  })
+
+  it('a taken group joins a held one only after its old holder has fenced', async () => {
+    await seedDaemons()
+    await seedAgent(AGENT, 'agent-1', M1)
+    await seedAgent(AGENT2, 'agent-2', M2)
+    await seedBot(BOT, 'socket')
+    await seedIntegration(INTEG, AGENT, BOT)
+    const { repo, clock, sweep: s } = sweep()
+    await s.tick()
+    await repo.claimVacant(M1, 1, new Date(clock.now()), LEASE_MS)
+    await repo.claimVacant(M2, 1, new Date(clock.now()), LEASE_MS)
+    await prisma.agent.update({ where: { id: AGENT2 }, data: { daemonId: M1 } })
+    await s.tick()
+    expect(await repo.listHeldBy(M2)).toEqual([])
+
+    // The shared bot now merges both agents while M2 may still serve the second one.
+    await seedIntegration(INTEG2, AGENT2, BOT)
+    clock.advance(1000)
+    await repo.renewHeld(M1, new Date(clock.now()), LEASE_MS)
+    await s.tick()
+    expect(await repo.holdsAgent(M1, AgentId(AGENT2), new Date(clock.now()))).toBe(false)
+    expect(await repo.holdsAgent(M1, AgentId(AGENT), new Date(clock.now()))).toBe(true)
+
+    clock.advance(LEASE_MS)
+    await repo.renewHeld(M1, new Date(clock.now()), LEASE_MS)
+    await s.tick()
+    expect(await repo.holdsAgent(M1, AgentId(AGENT2), new Date(clock.now()))).toBe(true)
   })
 
   it('a PARTIAL move-away now vacates the lease, because the holder is no longer eligible for all of it', async () => {

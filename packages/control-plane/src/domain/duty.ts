@@ -26,12 +26,16 @@ export interface DutyGroupWrite {
   members: DutyMemberKey[]
   /** Non-null ⇒ the group is held and composition changed: re-grant to this holder at a bumped term. */
   regrantTo: string | null
+  /** Set only with a null `regrantTo`: a member may still be served under a taken lease until then. */
+  notBefore?: Date
 }
 
 export interface DutyGroupCreate {
   members: DutyMemberKey[]
   /** Non-null ⇒ a pure split remainder of one held group: grant to that holder (no eviction). */
   grantTo: string | null
+  /** As on {@link DutyGroupWrite}. */
+  notBefore?: Date
 }
 
 export interface DutySupersession {

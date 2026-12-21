@@ -16,6 +16,8 @@ export interface ExistingDutyGroup {
   /** Live holdership as the caller judges it: holder set AND lease not expired. */
   held: boolean
   holder: string | null
+  /** Until when a daemon may still serve the group: its live lease, or the lease the recompute took away. */
+  horizon?: Date | null
   members: DutyMemberKey[]
 }
 
@@ -28,6 +30,7 @@ export function toExistingDutyGroups(
     groupId: r.groupId,
     held: r.holder !== null && r.expiresAt !== null && r.expiresAt > now,
     holder: r.holder,
+    horizon: r.expiresAt !== null && r.expiresAt > now ? r.expiresAt : null,
     members: r.members
   }))
 }
@@ -137,6 +140,18 @@ export function planDutyReconcile(existing: ExistingDutyGroup[], components: Com
   const memberToHeldGroup = new Map<string, ExistingDutyGroup>()
   for (const g of existing) if (g.held) for (const m of g.members) memberToHeldGroup.set(keyOf(m), g)
 
+  // Groups that somebody may still be serving, by member.
+  const memberToHorizonGroup = new Map<string, ExistingDutyGroup>()
+  for (const g of existing) if (g.horizon) for (const m of g.members) memberToHorizonGroup.set(keyOf(m), g)
+  const stillServed = (c: ComputedComponent) =>
+    c.members.map((m) => memberToHorizonGroup.get(keyOf(m))).filter((g) => g !== undefined)
+  // A vacant result inherits the latest horizon of its members, so no claim overtakes the fence.
+  const notBefore = (c: ComputedComponent): { notBefore?: Date } => {
+    const latest = Math.max(0, ...stillServed(c).map((g) => g.horizon!.getTime()))
+    return latest > 0 ? { notBefore: new Date(latest) } : {}
+  }
+  let grantsTakenGroup = false
+
   comps.forEach((c, i) => {
     const assigned = compAssignee.get(i)
     if (assigned) {
@@ -144,18 +159,27 @@ export function planDutyReconcile(existing: ExistingDutyGroup[], components: Com
         assigned.members.length === c.members.length &&
         assigned.members.every((m, j) => keyOf(m) === keyOf(c.members[j]!))
       if (same) plan.unchanged.push(assigned.groupId)
-      else
+      else {
+        const regrantTo = assigned.held ? assigned.holder : null
+        if (regrantTo !== null && stillServed(c).some((g) => !g.held)) grantsTakenGroup = true
         plan.writes.push({
           groupId: assigned.groupId,
           members: c.members,
-          regrantTo: assigned.held ? assigned.holder : null
+          regrantTo,
+          ...(regrantTo === null ? notBefore(c) : {})
         })
+      }
       return
     }
     const contributors = new Set(c.members.map((m) => memberToHeldGroup.get(keyOf(m))).filter((g) => g !== undefined))
     const sole = contributors.size === 1 ? [...contributors][0]! : null
-    plan.creates.push({ members: c.members, grantTo: sole ? sole.holder : null })
+    if (sole && stillServed(c).some((g) => !g.held)) grantsTakenGroup = true
+    plan.creates.push({ members: c.members, grantTo: sole ? sole.holder : null, ...(sole ? {} : notBefore(c)) })
   })
+
+  // A taken group joins a held one only after its old holder has fenced; the next recompute retries.
+  if (grantsTakenGroup)
+    return { unchanged: existing.map((g) => g.groupId).sort(), writes: [], creates: [], deletes: [], superseded: [] }
 
   for (const g of existing) {
     if (groupAssignedComp.has(g.groupId)) continue
