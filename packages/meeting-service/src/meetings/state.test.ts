@@ -22,6 +22,9 @@ describe('the meeting state machine (§11)', () => {
     expect(step(at('joining'), { state: 'in_call' }, opts)).toMatchObject({ to: 'in_call', event: 'admitted' })
     expect(step(at('rejoining'), { state: 'in_call' }, opts)).toEqual({ kind: 'move', to: 'in_call' })
     expect(step(at('rejoining'), { state: 'waiting' }, opts)).toEqual({ kind: 'none' })
+    expect(step(at('waiting'), { state: 'joining' }, opts)).toEqual({ kind: 'move', to: 'joining' })
+    expect(step(at('joining'), { state: 'joining' }, opts)).toEqual({ kind: 'none' })
+    expect(step(at('in_call'), { state: 'joining' }, opts)).toEqual({ kind: 'none' })
   })
 
   it('fails a join with its reason, and a timeout for anything unknown', () => {

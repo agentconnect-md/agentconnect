@@ -56,7 +56,7 @@ export class FakeJoin implements MeetingJoin {
     this.options.onSignedIn?.()
   }
 
-  move(state: 'waiting' | 'in_call'): void {
+  move(state: 'joining' | 'waiting' | 'in_call'): void {
     this.current = { ...this.current, state }
     this.options.onStatus?.(this.status())
   }

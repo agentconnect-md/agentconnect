@@ -391,6 +391,13 @@ export const SlotCrashed = z.object({
   what: z.enum(['browser', 'recorder']),
   at: At
 })
+/** Google asked the bot to sign in again after it opened the meeting: one more ticket for the same attempt (google-meeting-service.md §12.3). */
+export const SlotReauth = z.object({
+  type: z.literal('slot/reauth'),
+  n: N,
+  attemptId: AttemptId,
+  at: At
+})
 export const SlotChatResult = z.object({
   type: z.literal('slot/chat/result'),
   n: N,
@@ -407,7 +414,8 @@ export const RunnerToService = z.discriminatedUnion('type', [
   SlotObservation,
   SlotAudio,
   SlotCrashed,
-  SlotChatResult
+  SlotChatResult,
+  SlotReauth
 ])
 export type RunnerToService = z.infer<typeof RunnerToService>
 
@@ -442,10 +450,43 @@ export const SlotChat = z.object({
   text: z.string().min(1).max(2000)
 })
 export const SlotLeave = z.object({ type: z.literal('slot/leave'), attemptId: AttemptId, reason: AttemptReason })
+/** The answer to a reauth: a fresh single-use ticket, or none when the attempt may not sign in again. */
+export const SlotTicket = z.object({
+  type: z.literal('slot/ticket'),
+  attemptId: AttemptId,
+  ticket: z.string().min(1).max(256).optional()
+})
 export const RunnerDrain = z.object({ type: z.literal('runner/drain') })
 
-export const ServiceToRunner = z.discriminatedUnion('type', [RunnerAck, SlotStart, SlotChat, SlotLeave, RunnerDrain])
+export const ServiceToRunner = z.discriminatedUnion('type', [
+  RunnerAck,
+  SlotStart,
+  SlotChat,
+  SlotLeave,
+  SlotTicket,
+  RunnerDrain
+])
 export type ServiceToRunner = z.infer<typeof ServiceToRunner>
+
+// ---------------------------------------------------------------- the console's quick join (§14)
+
+/** The session's newest meeting and its current attempt, read with that session's token; it carries no content. */
+export const MEETING_SESSION_STATUS_PATH = '/v1/session/meeting'
+export const MeetingSessionStatus = z.object({
+  meeting: z
+    .object({
+      meetingId: z.string().uuid(),
+      state: MeetingServiceState,
+      reason: MeetingEndReason.optional(),
+      // What the current browser is doing: assigned before its browser starts, then signing in, joining, waiting.
+      attempt: AttemptState.optional(),
+      createdAt: z.string(),
+      admittedAt: z.string().optional(),
+      endedAt: z.string().optional()
+    })
+    .nullable()
+})
+export type MeetingSessionStatus = z.infer<typeof MeetingSessionStatus>
 
 /** What a runner may upload; `video` joins in phase 2. */
 export const RUNNER_FILE_KINDS = ['audio'] as const

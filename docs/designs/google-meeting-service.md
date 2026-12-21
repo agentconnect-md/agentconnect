@@ -263,7 +263,7 @@ managed NetworkPolicy and the policies beside it allow:
   `meeting-api` runner endpoint in the control namespace, and DNS. Nothing else inside the
   cluster, and not the object store: recordings are uploaded through the service (§9.4);
 - **to the IdP:** meeting pods only;
-- **to `meeting-api`:** the deployment's ingress on `/mcp` and `/v1/files`, and meeting pods on
+- **to `meeting-api`:** the deployment's ingress on `/mcp`, `/v1/files` and `/v1/session/meeting`, and meeting pods on
   the runner endpoint;
 - **to the Control Plane's relay route of §9.3:** the service's pods.
 
@@ -614,7 +614,9 @@ Whoever holds it can sign in as any user the SSO profile covers.
 3. **The IdP signs only its own bots' sign-ins.**
    - It is reachable only inside the cluster, and a NetworkPolicy admits only meeting pods.
    - A ticket is single-use, valid for two minutes, bound to the pod's address, one per
-     browser start, and created by the service when it assigns the account.
+     browser start, and created by the service when it assigns the account. An attempt may get
+     one more, sent only over the socket of the slot that holds it while it is still joining,
+     when Google asks for the account again after the meeting opened (§12.3).
    - The signed email comes from the account record the ticket names, never from the request.
    - The assertion consumer URL and the issuer must be Google's fixed values for the account's
      domain, or the configured per-profile profile's own (`MEETING_GOOGLE_SSO_ACS_URL`,
@@ -924,7 +926,7 @@ can read that conversation or artifact can read the summary; §3.2 is the only a
 Bodies are JSON. An HTTP error is Fastify's shape with a machine code:
 `{ "statusCode": 409, "error": "Conflict", "code": "busy", "message": "…" }`. A tool error is an
 MCP tool result with `isError: true` and `structuredContent: { "code": "…", "message": "…" }`.
-Only `/mcp` and `/v1/files` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
+Only `/mcp`, `/v1/files` and `/v1/session/meeting` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
 document.
 
 ### 9.1 Tokens
@@ -1688,6 +1690,17 @@ still fails as `sign_in_failed`, no sooner than those 15 seconds. Once signed in
 code that names no meeting by sending the browser to its home page instead of an error page. A
 meeting tab that stays there for five seconds fails as `meeting_not_found`.
 
+Meet can also send the tab back to Google's sign-in pages after the knock, which withdraws it. On
+Google's account chooser the runner presses the one entry that names the bot's own email, after
+setting a fresh single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`).
+Google then either asks the IdP again or continues on its own, and the runner presses through the
+same confirmation pages as above. Back on Meet, it knocks again. This happens at most once per
+attempt. Meanwhile the attempt reports `joining`, not `waiting`. Any other Google page, or a
+second chooser, fails the join within five seconds as `join_timeout`, never as a failed sign-in, so
+the account stays healthy. Each Google page the tab reaches is logged once: origin and path,
+the flow parameters of its query, its continue target's origin and path, title, headings, button
+and link labels, and the history entries that led there.
+
 ### 12.4 Admitted, in the call, a mention, then `sendChat`
 
 ```mermaid
@@ -1865,8 +1878,8 @@ without the email integration has no such entry.
   - **Anonymous**: the bot joins as a guest named "AgentConnect Notetaker" without signing in,
     takes no account from the pool, and the host has to admit it. It carries the risk the first
     build found (§2): a guest join from one egress may be refused, and then the join fails.
-  - **The user's own Google account** is not built. The console shows it as coming later, and
-    the setting's values leave room for it. It needs a design of its own: it would put a
+  - **The user's own Google account** is not built. The console does not show it, and the
+    setting's values leave room for it. It needs a design of its own: it would put a
     person's Google session in a shared pod, where the organizational-unit bound of §6 does not
     hold.
 - **Quick join.** The integration's settings have a field for a Google Meet link. It accepts
@@ -1877,7 +1890,13 @@ without the email integration has no such entry.
   conversation then carries the meeting's events and the summary as for any join. It is the
   console's own chat send: no Control Plane route takes the link, so it stays on the data plane.
   The settings link to the conversation it started for as long as the page is open; the link is
-  not stored.
+  not stored. While that conversation's meeting is under way the Join button is disabled, and the
+  settings show where the bot is: asking the agent, opening the browser, signing in, opening the
+  meeting, waiting to be let in, in the meeting, or why it failed. The console reads this from
+  `GET /sessions/:sessionId/meeting`, which anyone who can see the session may call. The Control
+  Plane mints that session's `use` token, reads the service's `GET /v1/session/meeting` (the
+  session's newest meeting, its current attempt's state and the times; no content), and keeps
+  nothing.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is and that it records and transcribes.
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting

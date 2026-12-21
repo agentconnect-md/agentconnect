@@ -66,8 +66,10 @@ export function step(meeting: MeetingFacts, report: AttemptReport, opts: { rejoi
   switch (state) {
     case 'assigned':
     case 'signing_in':
-    case 'joining':
       return { kind: 'none' }
+    // A knock that Google turned into a sign-in leaves the waiting room until a real one shows again.
+    case 'joining':
+      return meeting.state === 'waiting' ? { kind: 'move', to: 'joining' } : { kind: 'none' }
     case 'waiting':
       return meeting.state === 'joining' ? { kind: 'move', to: 'waiting' } : { kind: 'none' }
     case 'in_call':

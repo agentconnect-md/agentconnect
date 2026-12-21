@@ -102,6 +102,7 @@ import { internalUsageRoutes } from './routes/internal-usage.js'
 import { internalSessionPolicyRoutes } from './routes/internal-session-policy.js'
 import { internalMeetingServiceRoutes } from './routes/internal-meeting-service.js'
 import { agentMeetingIntegrationRoutes } from './routes/agent-meeting-integration.js'
+import { sessionMeetingRoutes } from './routes/session-meeting.js'
 import { streamRoutes } from './routes/stream.js'
 import { mcpRoutes } from './mcp/routes.js'
 import { oauthConsentRoutes } from './oauth/consent.js'
@@ -433,6 +434,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(webchatMcpOperationRoutes(deps))
           await scope.register(integrationRoutes(deps))
           await scope.register(agentMeetingIntegrationRoutes(deps))
+          await scope.register(sessionMeetingRoutes(deps))
           // Org-scoped platform routes from the registry (§9 `installRoutes('org')`):
           // the install funnels' wizard endpoints and the per-user provider tooling
           // credential surface (Slack's App Configuration token).
