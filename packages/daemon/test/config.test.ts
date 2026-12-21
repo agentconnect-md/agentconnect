@@ -237,30 +237,34 @@ describe('loadConfig', () => {
     }
     const none = { [HANDBOOK_ENV]: undefined, [HANDBOOK_WRITE_ENV]: undefined }
 
-    it('are both off unless something turns them on', () => {
+    it('are both on unless something turns them off', () => {
       const cfg = withEnv(none, () => loadConfig({ root: tmpRoot({ version: 1 }) }))
-      expect(cfg.features.handbook).toBe(false)
-      expect(cfg.features.handbookWrite).toBe(false)
-      expect(ConfigSchema.parse({ version: 1, features: { handbook: true } }).features.handbookWrite).toBe(false)
+      expect(cfg.features).toMatchObject({ handbook: true, handbookWrite: true })
+      const other = withEnv(none, () =>
+        loadConfig({ root: tmpRoot({ version: 1, features: { sessionSteering: false } }) })
+      )
+      expect(other.features).toMatchObject({ handbook: true, handbookWrite: true, sessionSteering: false })
     })
 
     it('are read from the config file, each on its own', () => {
-      const root = tmpRoot({ version: 1, features: { handbook: true, handbookWrite: true } })
+      const root = tmpRoot({ version: 1, features: { handbook: false, handbookWrite: false } })
       const cfg = withEnv(none, () => loadConfig({ root }))
-      expect(cfg.features).toMatchObject({ handbook: true, handbookWrite: true })
-      const reads = withEnv(none, () => loadConfig({ root: tmpRoot({ version: 1, features: { handbook: true } }) }))
+      expect(cfg.features).toMatchObject({ handbook: false, handbookWrite: false })
+      const reads = withEnv(none, () =>
+        loadConfig({ root: tmpRoot({ version: 1, features: { handbookWrite: false } }) })
+      )
       expect(reads.features).toMatchObject({ handbook: true, handbookWrite: false })
     })
 
-    it.each(['true', '1', ' TRUE '])('are turned on by the environment where the file is silent (%j)', (value) => {
+    it.each(['false', '0', ' FALSE '])('are turned off by the environment where the file is silent (%j)', (value) => {
       const cfg = withEnv({ [HANDBOOK_ENV]: value, [HANDBOOK_WRITE_ENV]: value }, () =>
         loadConfig({ root: tmpRoot({ version: 1 }) })
       )
-      expect(cfg.features).toMatchObject({ handbook: true, handbookWrite: true })
+      expect(cfg.features).toMatchObject({ handbook: false, handbookWrite: false })
     })
 
     it('are set one at a time', () => {
-      const cfg = withEnv({ [HANDBOOK_ENV]: 'true', [HANDBOOK_WRITE_ENV]: undefined }, () =>
+      const cfg = withEnv({ [HANDBOOK_ENV]: undefined, [HANDBOOK_WRITE_ENV]: 'false' }, () =>
         loadConfig({ root: tmpRoot({ version: 1, features: { sessionSteering: false } }) })
       )
       expect(cfg.features).toMatchObject({ handbook: true, handbookWrite: false, sessionSteering: false })
@@ -272,11 +276,11 @@ describe('loadConfig', () => {
       expect(cfg.features).toMatchObject({ handbook: false, handbookWrite: false })
     })
 
-    it.each(['', 'false', '0', 'yes', 'on'])('stay off for any other value (%j)', (value) => {
+    it.each(['', 'true', '1', 'off', 'no'])('stay on for any other value (%j)', (value) => {
       const cfg = withEnv({ [HANDBOOK_ENV]: value, [HANDBOOK_WRITE_ENV]: value }, () =>
         loadConfig({ root: tmpRoot({ version: 1 }) })
       )
-      expect(cfg.features).toMatchObject({ handbook: false, handbookWrite: false })
+      expect(cfg.features).toMatchObject({ handbook: true, handbookWrite: true })
     })
   })
 

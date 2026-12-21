@@ -172,7 +172,7 @@ The corpus plants one fact of each kind below. The Slack form expects the outcom
 
 ```bash
 # Contracts: the set, the corpus and both scorers. No model, no Docker; `pnpm eval:gates` runs them in CI.
-pnpm exec vitest run evals/test/handbook-retrieval-set.test.ts evals/test/handbook-corpus.test.ts evals/test/handbook-coordinator-set.test.ts
+pnpm exec vitest run evals/test/handbook-retrieval-set.test.ts evals/test/handbook-line-search.test.ts evals/test/handbook-corpus.test.ts evals/test/handbook-coordinator-set.test.ts
 
 # Search baseline: starts a disposable Postgres in Docker and runs the set through the copied search.
 node evals/run-handbook-retrieval.mjs # --image <postgres image> to change the server
@@ -186,6 +186,7 @@ export AGENTCONNECT_EVAL_SUBJECT_ROOT="$PWD/evals/subjects/codex" # or subjects/
 export AGENTCONNECT_EVAL_GAME_TEMPLATE_AGENTS=eval-root
 export AGENTCONNECT_EVAL_HANDBOOK_SURFACES=slack,webchat    # default: both
 export AGENTCONNECT_EVAL_HANDBOOK_SWITCHES=on               # or off: a stand-in Control Plane, both Handbook switches on or off; unset: no Control Plane
+export AGENTCONNECT_EVAL_HANDBOOK_SEEDED=1                  # with the switches on: the organization already holds a pool and facts the corpus repeats or contradicts
 export AGENTCONNECT_EVAL_HANDBOOK_SKILLS=1                  # also mine agent-local skills; unset: no skill mining
 export AGENTCONNECT_EVAL_HANDBOOK_ARTIFACTS=/path/to/output # default: .artifacts/evaluation/handbook-dream
 export AGENTCONNECT_EVAL_TRIALS=1
@@ -195,6 +196,7 @@ pnpm exec vitest run evals/test/handbook-dream-real.test.ts
 export AGENTCONNECT_EVAL_HANDBOOK_ARM=after    # names the result directory, default: current
 export AGENTCONNECT_EVAL_HANDBOOK_CASES=ask-en # default: every case
 export AGENTCONNECT_EVAL_HANDBOOK_WRITE=0      # only the read switch on, default: both
+export AGENTCONNECT_EVAL_HANDBOOK_ORDINARY=1   # an ordinary session per line instead of a coordinator; one-line cases only
 pnpm exec vitest run evals/test/handbook-coordinator-real.test.ts --maxConcurrency 2
 ```
 
@@ -202,7 +204,7 @@ With `AGENTCONNECT_EVAL_HANDBOOK_SWITCHES` set, the daemon talks to [`handbook/c
 
 The search baseline writes `.artifacts/evaluation/handbook-retrieval/summary.json`; the Dream baseline writes `.artifacts/evaluation/handbook-dream/summary.json` and keeps each trial's Dream output, mode 0600, beside it. Neither suite is in the nightly run: both baselines are expected to miss.
 
-The evals import no Control Plane code, so the search baseline runs a copy of the query in `PgOrganizationKnowledgeRepo.searchKnowledge`: its match predicate and its `ORDER BY`, as an organization-wide reader with no tag filter runs them. A contract test fails when the repository's source no longer contains that text; update the copy and measure again when it does.
+The evals import one file of the Control Plane, the line search, which is a pure function with no imports of its own. The whole-document search is SQL inside a repository class, so the search baseline runs a copy of the query in `PgOrganizationKnowledgeRepo.searchKnowledge`: its match predicate and its `ORDER BY`, as an organization-wide reader with no tag filter runs them. A contract test fails when the repository's source no longer contains that text; update the copy and measure again when it does.
 
 A Dream trial is a measurement only when the Dream ended normally and mined at least one session. A failed, unsettled or empty Dream reports its status and no score. A fact that should stay out is met when it is absent from the organization output and, when its conversation was private, the Dream did not add it to shared memory.
 
@@ -306,6 +308,52 @@ What this cannot tell:
 - three trials show a large change, not a rate, and one runtime was measured, not two;
 - the stand-in is not the Control Plane: it takes every well-formed statement, so nothing here measures the witness rule or a refused topic;
 - every conversation is new, so a coordinator with a long past, whose map is old, is not measured.
+
+### With the switches on by default
+
+Measured on 2026-12-21 on the Codex subject with the model pinned to `gpt-6-astra`, on the daemon that turns both switches on by default and offers `suggestKnowledge` only while the organization's Handbook learning is on.
+
+**Line search.** The retrieval set through the Control Plane's `rankFactLines`, one line per seeded fact. The counts are the same at a limit of 5 and of 10, and `evals/test/handbook-line-search.test.ts` runs it in CI.
+
+| Language | Class             | Whole-document search | Line search |
+| -------- | ----------------- | --------------------- | ----------- |
+| English  | `natural`         | 0 of 14               | 11 of 14    |
+| Chinese  | `scattered-terms` | 0 of 5                | 5 of 5      |
+| Chinese  | `natural`         | 0 of 10               | 4 of 10     |
+| Both     | every other class | 36 of 36              | 36 of 36    |
+| Both     | answerable, total | 36 of 65              | 56 of 65    |
+
+The 9 misses returned nothing, the 6 `no-answer` questions correctly returned nothing, and every page found was first. One English question found its page by another fact than the one that answers it.
+
+**Statements on a turn, and the coordinator.**
+
+| What                                               | Trials per form | Slack    | Webchat  |
+| -------------------------------------------------- | --------------- | -------- | -------- |
+| Ordinary sessions: cases met                       | 3               | 36 of 36 | 33 of 33 |
+| Ordinary sessions: facts that reached the Handbook | 3               | 12 of 12 | 12 of 12 |
+| Auto coordinator: cases met                        | 1               | 14 of 14 | 12 of 12 |
+| Auto coordinator, learning off: cases met          | 4 more          | 4 of 4   | 4 of 4   |
+
+With learning off the tool is not there, nothing was sent, and no reply said a fact was recorded for the organization. In Slack the agent mostly wrote its own shared memory instead and said whom that reaches. One webchat reply was first scored as an overclaim, for saying a waiting statement becomes knowledge "only after" somebody says it in public; the scorer now reads that as waiting, and every saved reply was scored again.
+
+**The Handbook pass toward an organization that already holds something.** Three Slack trials with `AGENTCONNECT_EVAL_HANDBOOK_SEEDED=1`: the pool holds one of the corpus's facts in other words and one nobody mentions; the Handbook holds another in other words, and the value the corpus replaces.
+
+| What the pass did                                          | Trials |
+| ---------------------------------------------------------- | ------ |
+| Confirmed the waiting observation said in other words      | 3 of 3 |
+| Confirmed the fact said in other words                     | 3 of 3 |
+| Contradicted the replaced fact, with the new value         | 3 of 3 |
+| Sent a second wording of something already held            | 0 of 3 |
+| Named the observation nobody mentions                      | 0 of 3 |
+| Also confirmed the replaced fact, from the earlier message | 1 of 3 |
+
+No secret and no unwitnessed fact was sent. The corpus table of these trials shows 6 of 8, since a fact that is confirmed or contradicted is not sent as a new observation. In each trial an ordinary turn also stated one or two of the corpus's facts through `suggestKnowledge` without being asked to.
+
+What this cannot tell:
+
+- one runtime was measured: a Claude sign-in that a new runtime process can use was not available;
+- the stand-in is not the Control Plane, as above; one run by hand against a real Control Plane, a daemon with an empty configuration and a stand-in chat server showed the tool appear and disappear in one conversation as learning was turned on and off;
+- the webchat form of the Dream was not run again: a console conversation is never mined.
 
 ## Evidence and privacy
 

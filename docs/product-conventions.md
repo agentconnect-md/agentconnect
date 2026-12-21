@@ -2493,8 +2493,8 @@ as a task of that conversation.
   running.
 - **As a task.** It is listed among the DM conversation's tasks as "Organization research" and
   counts against the agent's limit of running tasks; `stopTask` or the console's Stop ends a round.
-  The console offers no button to run it; the Knowledge page's Handbook group says when it
-  finished and which agent ran it.
+  The console offers no button to run it; while a round runs, the Knowledge page's Handbook group
+  says so.
 
 ## Assistant-mode proposals
 
@@ -2715,8 +2715,8 @@ listed under Handbook on the Knowledge page.
   the Knowledge page, line by line, and may clear one; a save that does not fit the shape is
   refused at the failing line.
 - **What an agent offers the organization.** Facts for the Handbook, one sentence at a time, and
-  only on a daemon with both Handbook switches on (`features.handbook` and
-  `features.handbookWrite`, off by default). `suggestKnowledge` states one from a turn, and a
+  only while the organization's Handbook learning is on, which an owner sets under Knowledge →
+  Topics. `suggestKnowledge` states one from a turn, and a
   Dream sends what it learned in a pass of its own
   ([organization-handbook.md](designs/organization-handbook.md) §6). Anywhere else the tool is not
   offered, and a call to it is an error: an agent is never told that a fact was recorded or is

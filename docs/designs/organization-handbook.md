@@ -262,13 +262,14 @@ optional `##` sections.
 | Topic map          | Every agent that may read at least one topic | Up to 4 KB                             | New                        |
 
 **The switch.** The daemon's half sits behind one setting, `features.handbook` in the daemon's
-`config.json`, off by default. With it on, the daemon advertises `handbook-v1` (§8) and reads
+`config.json`, on by default. With it on, the daemon advertises `handbook-v1` (§8) and reads
 the Handbook only toward a Control Plane that advertises `handbook-v1` and
 `organization-knowledge-v1`. With it off, or toward an older Control Plane, the daemon builds a
 session's context, its tool descriptions and its tool results exactly as it did before this
-design. An operator can set the switch by environment variable instead, `AC_HANDBOOK` as `true`
-or `1`, which is read only where the config file does not state it. A daemon of the managed pool
-has no config file, so this is how one turns the Handbook on. There is no command-line flag.
+design. It is a kill switch: nobody has to turn it on. An operator can set it by environment
+variable instead, `AC_HANDBOOK` as `false` or `0` (`true` or `1` for on), which is read only where
+the config file does not state it. A daemon of the managed pool has no config file, so this is how
+one turns the Handbook off. There is no command-line flag.
 
 **The block.** What the Handbook adds is its own block of standing context, after the memory
 index and on the same channel. It is not part of the memory index, of the rules re-asserted on
@@ -473,9 +474,10 @@ Nothing in this stage touches the Handbook.
 
 ### 6.2 Stage two: the agent's Dream
 
-The daemon's write side is built and off by default. It runs only with `features.handbookWrite`
-and `features.handbook` both on (§13) and toward a Control Plane that advertises
-`handbook-write-v1`. With it off a Dream is its memory pass alone and tells the organization nothing.
+The daemon's write side is built. It runs only with `features.handbookWrite` and
+`features.handbook` both on, as they are by default (§13), toward a Control Plane that advertises
+`handbook-write-v1`, and while the organization's Handbook learning is on (§6.4). Without all three
+a Dream is its memory pass alone and tells the organization nothing.
 
 A Dream runs as it does today: per agent, on the agent's own runtime, in a verified read-only
 mode, over the shared-layer sessions since the last Dream. Its memory rebuild and the rules for
@@ -652,7 +654,8 @@ The message that starts a turn is checked the same way before a statement takes 
 
 With the daemon's write side on, `suggestKnowledge` submits an observation instead of a
 suggestion: one sentence, its topic, and a one-line description when the topic is new. With it
-off an agent is offered no such tool, since the Control Plane no longer takes suggestions (§8).
+off, or while the organization's Handbook learning is off (§6.4), an agent is offered no such tool,
+since nothing would take the sentence (§8, §13). A coordinator's instructions leave it out too.
 Its turn rules do not carry over as they are. The rules of organization-knowledge.md §16.1 let a
 private conversation and a scheduled run suggest because an owner reviewed the result, or
 because an unreviewed entry was found by its author alone. Neither holds here: a fact reaches
@@ -726,7 +729,7 @@ waiting and why, or counted as evidence. A refused call says why, and the agent 
 in the conversation's own memory layer, as today.
 
 A statement is never held for later: when the Control Plane is out of reach the call is refused.
-When a reply says learning is off, the agent's statements are refused on the daemon for 10
+A call can still arrive after learning was turned off, from a turn that began before. When a reply says learning is off, the agent's statements are refused on the daemon for 10
 minutes, and the next one after that asks again.
 
 Assistant-mode agents keep writing About, Channels and People directly
@@ -1187,7 +1190,7 @@ Plane, never from the payload, and payloads are strict: an extra field is refuse
 leaves out topic pages and People.
 
 - `handbook/map/ok` gives the map's text, whether it was withheld, how many topics have a line,
-  and how many the agent may read.
+  how many the agent may read, and whether learning is on, which it also says for a withheld map.
 - `handbook/topic/ok` answers `ok` with the page (name, title, description, revision, when it
   was written, text), `not_found` for a name the agent does not read, or `withheld`.
 - `handbook/search` takes a query and a limit of 1 to 20, 8 when unsaid. Each line comes with
@@ -1691,9 +1694,11 @@ same counts at a result limit of 5 and of 10:
 | Both     | answerable, total | 36 of 65 |
 
 Every miss returned nothing, the 6 questions with no answer correctly returned nothing, and
-every hit was at rank 1, so this set does not measure ranking yet. The new line search (§5.3)
-has not been run against the set. Review of this document asked for that run, with its result
-beside this baseline, before the read switch is turned on anywhere.
+every hit was at rank 1, so this set does not measure ranking yet. The new line search (§5.3),
+run on the same set on 2026-12-21, finds 56 of the 65: 11 of 14 natural questions in English, 4 of
+10 in Chinese, all 5 of the Chinese scattered terms, and every query the old search answers. The 6
+questions with no answer still return nothing. Review of this document asked for that run before
+the read switch is on anywhere, and it runs in CI.
 
 The baseline of the Dream before the removal (§10) is one trial per form on one runtime. It offered
 nothing to the organization in either form: in the Slack form the four facts that should become
@@ -1706,9 +1711,16 @@ stand-in for the Control Plane that served an empty Handbook and an empty pool. 
 trials of the Slack form it sent the four facts that should become observations and none of the
 four that should stay out. In one trial of the webchat form no pass ran, since a console
 conversation is never mined. In the Slack trials the memory pass offered the same facts on the
-path since removed. The pass's `confirm` and `contradict`, the outcome note, and the new wording
-of `suggestKnowledge` were not exercised, and Claude was not measured. This is not the evidence
-the first paragraph of this section asks for.
+path since removed.
+
+Before the switches became on by default (2026-12-21) the rest was measured on Codex, except the
+outcome note. Toward an organization that already held something, the pass confirmed the pool entry
+and the fact that the corpus says in other words, and contradicted the fact the corpus replaces
+with the right value, in each of three trials; in one it also confirmed that replaced fact from
+the earlier message. In ordinary sessions, three trials in Slack and three in webchat, all 24 facts
+a person asked to record reached the Handbook, and no reply claimed a record that was not there,
+with learning off included. Claude was not measured, so the second runtime this section asks for
+is still missing.
 
 The coordinator of an Auto conversation (§5.1) was measured before and after it got the Handbook,
 on Codex, three trials in Slack and three in webchat, against a stand-in Control Plane with the
@@ -1718,8 +1730,8 @@ company-wide; after, none did. Questions the Handbook answers took a task in 12 
 and in none after. `evals/README.md` has the table and its limits. Routing of ordinary messages is
 measured in [auto-session-mode.md](auto-session-mode.md) §12. Claude was not measured.
 
-Still missing: a Dream baseline on a second runtime, the pass against a real Control Plane and a
-filled pool, a retrieval set that stresses ranking, and the usage baseline of the paragraph
+Still missing: everything above on a second runtime, the pass against a real Control Plane, a
+retrieval set that stresses ranking, and the usage baseline of the paragraph
 above, for which no query was run.
 
 Ordinary verification follows the existing pattern: protocol schema and codec tests; daemon
@@ -1770,11 +1782,11 @@ Cases found in review that the tests must include:
    a person manages the Handbook with; the daemon's half behind `features.handbookWrite`, with
    the Handbook pass, the checks and the statement on a turn; and the console for those routes
    (§9.1). The daemon's half has run locally with a real Control Plane, a real agent on Codex
-   and a Mattermost API server, and not in a deployed install. The evaluation gate is not passed
-   (§12), so the write switch stays off until it is. The second condition on it is met: the
-   audience rule of §5.1 and the document frames of §5.3 are built, and had to be before any
-   daemon writes, since topic pages first exist then. _Left out:_ the document import (§7.1,
-   step 2).
+   and a Mattermost API server, and not in a deployed install. Both switches are on by default
+   (_decided_, 2026-12-21); the evaluation is passed on Codex and not yet run on Claude (§12), and
+   a stable release waits for a test in a deployed install with real Slack. The audience rule of
+   §5.1 and the document frames of §5.3 are built, and had to be before any daemon writes, since
+   topic pages first exist then. _Left out:_ the document import (§7.1, step 2).
 3. **Removal,** in the order of §8: Suggestions, the Library table and the creation and editing
    of ordinary entries, Dream organization skills, the per-agent switch, and the frames after
    their deprecation window. No stored document is deleted (§10). _Built_ on the Control Plane,
@@ -1788,16 +1800,24 @@ Cases found in review that the tests must include:
    _Not started._ The outcome feed the links read is built with phase 2.
 5. **Tidy pass** (§6.6), if duplicates prove to be a problem. _Not started._
 
-**What turns it on.** Three switches, each off where an organization already exists. The console
-needs none of them: its Topics row is there before the first topic page, since it leads to the
-third. A daemon's two can also be set by environment variable where its config file does not
-state them, which is the only way for a daemon of the managed pool. That makes them install-wide
-there.
+**What turns it on.** One switch: the organization's Handbook learning, which an owner sets in the
+console. It is off for an organization that existed before it. A daemon's two switches are on by
+default and exist to turn its half off in an emergency (_decided_, 2026-12-21: a daemon setting
+that somebody must remember to turn on is a feature nobody has). They can be set by environment
+variable where the config file does not state them, which is the only way for a daemon of the
+managed pool. That makes them install-wide there.
+
+A daemon learns the organization's switch from the Control Plane: every reply to `handbook/map`,
+`handbook/observe` and `handbook/pool` states it. A turn's start asks again when the last answer is
+15 seconds old and waits at most 1.5 seconds for it, so a changed switch reaches a running session
+on its next turn. A daemon that cannot get an answer goes by the last one, and one that never got
+any treats learning as off. A Control Plane that does not state it is older than this rule, and
+its organizations' agents are offered no write tool.
 
 | Switch                   | Where                                            | Default                                   | What it gates                                             |
 | ------------------------ | ------------------------------------------------ | ----------------------------------------- | --------------------------------------------------------- |
-| `features.handbook`      | A daemon's `config.json`, or `AC_HANDBOOK`       | Off                                       | What a session reads through the Handbook's frames (§5.1) |
-| `features.handbookWrite` | A daemon's `config.json`, or `AC_HANDBOOK_WRITE` | Off; needs `features.handbook` as well    | Everything a daemon submits (§6.2, §6.3)                  |
+| `features.handbook`      | A daemon's `config.json`, or `AC_HANDBOOK`       | On                                        | What a session reads through the Handbook's frames (§5.1) |
+| `features.handbookWrite` | A daemon's `config.json`, or `AC_HANDBOOK_WRITE` | On; needs `features.handbook` as well     | Everything a daemon submits (§6.2, §6.3)                  |
 | Handbook learning        | The organization, by an owner                    | Off for an existing organization, else on | Every automatic change on the Control Plane (§6.4)        |
 
 **Rollout.** If the existing organizations are few enough to check one by one, which is the
@@ -1845,6 +1865,8 @@ table or staged body is removed.
     from outside (§11)?
 13. On the managed pool the daemon's two switches are install-wide (§13). Should reading be an
     organization's choice there, as learning is, and reach a pool daemon from the Control Plane?
+    Answered by the product owner (2026-12-21): no. Reading is on everywhere, and an organization
+    with no topic page has nothing to read.
 14. A session that is no conversation reads as `unknown` (§5.1). May a later version narrow this,
     for example for a code host's repository known to be private?
 15. Should a person be able to start a topic page? Decided by the product owner (2026-12-20): no

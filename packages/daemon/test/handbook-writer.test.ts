@@ -7,13 +7,8 @@ import type {
   HandbookOutcomesOk,
   HandbookPoolOk
 } from '@agentconnect.md/protocol'
-import {
-  HANDBOOK_LEARNING_RECHECK_MS,
-  HandbookWriter,
-  describeResults,
-  renderOutcomeNote,
-  type HandbookWirePort
-} from '../src/handbook/writer.js'
+import { HANDBOOK_LEARNING_RECHECK_MS, HandbookLearning } from '../src/handbook/learning.js'
+import { HandbookWriter, describeResults, renderOutcomeNote, type HandbookWirePort } from '../src/handbook/writer.js'
 import { messageReference } from '../src/messages/provenance.js'
 import {
   HANDBOOK_LEDGER_SCHEMA,
@@ -68,6 +63,7 @@ async function setup() {
   const writer = new HandbookWriter({
     wire,
     ledger: store.handbook,
+    learning: new HandbookLearning({ ask: async () => undefined, now: () => now }),
     now: () => now,
     newId: () => `batch-${(next += 1)}`,
     log

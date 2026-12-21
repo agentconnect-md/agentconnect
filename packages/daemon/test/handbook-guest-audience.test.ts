@@ -38,7 +38,7 @@ function scaffold(integration: Record<string, unknown>): string {
       version: 1,
       controlPlane: { enabled: false },
       runtimes: { claude: { command: 'node', args: ['unused'] } },
-      features: { handbook: true }
+      features: { handbook: true, handbookWrite: false }
     })
   )
   const dir = join(root, 'agents', AGENT)

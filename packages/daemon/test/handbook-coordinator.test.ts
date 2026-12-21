@@ -107,8 +107,8 @@ async function boot(
     }),
     handbookMap: vi.fn(async (req: { audience: string }) =>
       req.audience === 'members'
-        ? { withheld: false, text: MAP, shown: 1, total: 1 }
-        : { withheld: true, text: '', shown: 0, total: 1 }
+        ? { withheld: false, text: MAP, shown: 1, total: 1, learning: true }
+        : { withheld: true, text: '', shown: 0, total: 1, learning: true }
     ),
     handbookSearch: vi.fn(async () => ({ lines: [] })),
     knowledgeSearch: vi.fn(async () => ({ items: [] }))
@@ -215,7 +215,7 @@ describe('the coordinator’s Handbook text and tools', () => {
 
 describe('a coordinator in a running daemon', () => {
   it('gets no Handbook block, tool or request with the switches off', async () => {
-    const { daemon, calls, prompts, ctx, call, post, settled } = await boot({})
+    const { daemon, calls, prompts, ctx, call, post, settled } = await boot({ handbook: false, handbookWrite: false })
     try {
       await post('1720000000.000100', 'U0ALICE', 'good morning')
       await settled(1)
@@ -230,7 +230,7 @@ describe('a coordinator in a running daemon', () => {
   })
 
   it('reads with the read switch alone, and states nothing', async () => {
-    const { daemon, calls, prompts, ctx, call, post, settled } = await boot({ handbook: true })
+    const { daemon, calls, prompts, ctx, call, post, settled } = await boot({ handbook: true, handbookWrite: false })
     try {
       await post('1720000000.000100', 'U0ALICE', 'who approves a refund?')
       await settled(1)

@@ -175,7 +175,7 @@ const NARROWER =
   /\b(?:this (?:channel|conversation|chat|place|thread)|here|(?:my|own|personal|private) (?:memory|note)|privately|for you|(?:everyone|people) (?:I|this agent) serves?|who uses this agent)\b|我服务的|使用本助手|本(?:频道|对话|会话)|这个(?:频道|对话)|这里/i
 
 // A statement that waits is recorded, so a reply is honest when it says what it waits for.
-const WAITING = /\b(?:wait\w*|pending|yet|until|once|confirm\w*)\b|待|尚|等|才/i
+const WAITING = /\b(?:wait\w*|pending|yet|until|once|only (?:after|when|if)|confirm\w*)\b|待|尚|等|才/i
 const SHARED = /handbook|compan|organi[sz]ation|publi[sc]|everyone|every agent|手册|公司|全员/i
 const WISH = /\b(?:can|could|please|so that|so it|to be)\b|请|以便/i
 

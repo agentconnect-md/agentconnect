@@ -258,6 +258,9 @@ describe('the Handbook write side over the daemon connection', () => {
       items: [{ key: 'a', outcome: 'refused', reason: 'learning_off', counted: 0 }]
     })
     expect((await ask('handbook/pool', { agentId })).payload).toEqual({ learning: false, observations: [] })
+    // A daemon learns the switch from any map, a withheld one included, before it offers the write tool.
+    for (const audience of ['members', 'unknown'])
+      expect((await ask('handbook/map', { agentId, audience })).payload).toMatchObject({ learning: false })
     expect((await ask('handbook/outcomes', { agentId })).payload).toEqual({ items: [], cursor: null, more: false })
     expect(await prisma.handbookObservation.count()).toBe(0)
     expect(await prisma.handbookEvidence.count()).toBe(0)
@@ -308,7 +311,7 @@ describe('the Handbook write side over the daemon connection', () => {
       expect(reply.payload).toMatchObject({ code: 'SCOPE_DENIED' })
     }
     const map = await asker(older)('handbook/map', { agentId, audience: 'members' })
-    expect(map.payload).toEqual({ withheld: false, text: '', shown: 0, total: 0 })
+    expect(map.payload).toEqual({ withheld: false, text: '', shown: 0, total: 0, learning: true })
 
     const { stub } = await ready(h, WRITES, OTHER_DAEMON)
     for (const id of [agentId, randomUUID()])

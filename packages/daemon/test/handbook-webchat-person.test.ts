@@ -196,7 +196,7 @@ describe('a fact stated in webchat (§6.3)', () => {
         await state().catch(() => undefined)
         expect(observed).toEqual([])
       },
-      { handbook: true }
+      { handbook: true, handbookWrite: false }
     )
   })
 })

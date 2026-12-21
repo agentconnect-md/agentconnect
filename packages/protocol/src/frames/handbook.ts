@@ -33,7 +33,9 @@ export const HandbookMapOk = z
     /** Topics with a line in `text`. */
     shown: z.number().int().nonnegative(),
     /** Topics the agent may read. */
-    total: z.number().int().nonnegative()
+    total: z.number().int().nonnegative(),
+    /** The organization's learning switch, said for a withheld map too; a session is offered the write tool only while it is on. */
+    learning: z.boolean().optional()
   })
   .strict()
 export type HandbookMapOk = z.infer<typeof HandbookMapOk>

@@ -91,6 +91,7 @@ describe('the Handbook read frames', () => {
     const frames = [
       { type: 'handbook/map', payload: { agentId: AGENT, audience: 'members' } },
       { type: 'handbook/map/ok', payload: { withheld: true, text: '', shown: 0, total: 0 } },
+      { type: 'handbook/map/ok', payload: { withheld: true, text: '', shown: 0, total: 0, learning: false } },
       { type: 'handbook/topic', payload: { agentId: AGENT, audience: 'outsiders', slug: 'releases' } },
       { type: 'handbook/topic/ok', payload: { status: 'ok', page } },
       { type: 'handbook/search', payload: { agentId: AGENT, audience: 'members', query: 'releases', limit: 5 } },

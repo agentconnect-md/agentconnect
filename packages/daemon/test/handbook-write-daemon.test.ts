@@ -16,6 +16,7 @@ import {
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import { HANDBOOK_PASS_SYSTEM_PROMPT } from '../src/handbook/dream-pass.js'
+import { HANDBOOK_LEARNING_FRESH_MS } from '../src/handbook/learning.js'
 import {
   HANDBOOK_STATEMENT_ANSWERS,
   HANDBOOK_STATEMENT_ARGS,
@@ -75,6 +76,8 @@ function scaffold(features?: { handbook?: boolean; handbookWrite?: boolean }): s
 }
 
 const BOTH = { handbook: true, handbookWrite: true }
+const NEITHER = { handbook: false, handbookWrite: false }
+const READS = { handbook: true, handbookWrite: false }
 // What the stand-in Control Plane serves; anything else a live turn asks about, it does not.
 const SERVED = [HANDBOOK_FEATURE, HANDBOOK_WRITE_FEATURE, ORGANIZATION_KNOWLEDGE_FEATURE, KNOWLEDGE_SUGGEST_FEATURE]
 const every = (feature: string) => SERVED.includes(feature)
@@ -156,7 +159,7 @@ async function boot(
     }),
     handbookPool: vi.fn(async () => ({ learning: true, observations: [] })),
     handbookOutcomes: vi.fn(async () => ({ items: [], cursor: null, more: false })),
-    handbookMap: vi.fn(async () => ({ withheld: false, text: '', shown: 0, total: 0 })),
+    handbookMap: vi.fn(async () => ({ withheld: false, text: '', shown: 0, total: 0, learning: true })),
     handbookSearch: vi.fn(async () => ({ lines: [] })),
     handbookTopic: vi.fn(async () => ({ status: 'not_found' })),
     knowledgeSearch: vi.fn(async () => ({ items: [] }))
@@ -258,7 +261,7 @@ const offered = (tools: { name: string }[], name: string) => tools.find((tool) =
 
 describe('toward a Control Plane that still takes suggestions (organization-handbook.md §8)', () => {
   it('advertises neither the suggestion path nor its review, whatever the switches say', async () => {
-    for (const features of [undefined, { handbook: true }, BOTH]) {
+    for (const features of [undefined, NEITHER, READS]) {
       const { daemon, d } = await boot(scaffold(features))
       try {
         expect(d.registrationFeatures()).not.toContain(KNOWLEDGE_SUGGEST_FEATURE)
@@ -274,15 +277,16 @@ describe('toward a Control Plane that still takes suggestions (organization-hand
 
 describe('the write switch', () => {
   it.each<[string, { handbook?: boolean; handbookWrite?: boolean } | undefined, boolean]>([
-    ['both switches absent', undefined, false],
-    ['only the read switch on', { handbook: true }, false],
-    ['the write switch on without the read switch', { handbookWrite: true }, false],
+    ['both switches absent', undefined, true],
+    ['only the read switch on', READS, false],
+    ['the write switch on without the read switch', { handbook: false }, false],
+    ['both off', NEITHER, false],
     ['both on', BOTH, true]
   ])('%s', async (_name, features, advertised) => {
     const { daemon, d } = await boot(scaffold(features))
     try {
       expect(d.registrationFeatures().includes(HANDBOOK_WRITE_FEATURE)).toBe(advertised)
-      expect(d.registrationFeatures().includes(HANDBOOK_FEATURE)).toBe(features?.handbook === true)
+      expect(d.registrationFeatures().includes(HANDBOOK_FEATURE)).toBe(features?.handbook !== false)
     } finally {
       await daemon.stop()
     }
@@ -304,6 +308,54 @@ describe('the write switch', () => {
     } finally {
       older.release()
       await older.daemon.stop()
+    }
+  })
+})
+
+describe('the organization’s learning switch (§6.4)', () => {
+  const withheld = (learning?: boolean) => ({
+    withheld: true,
+    text: '',
+    shown: 0,
+    total: 0,
+    ...(learning === undefined ? {} : { learning })
+  })
+
+  it.each([
+    ['on', true, true],
+    ['off', false, false],
+    ['not said by an older Control Plane', undefined, false]
+  ])('decides whether a turn is offered suggestKnowledge: %s', async (_name, learning, expected) => {
+    const { daemon, calls, ctx, post, release } = await boot(scaffold())
+    calls.handbookMap.mockResolvedValue(withheld(learning) as never)
+    try {
+      await post()
+      expect(offered(ctx().tools, 'suggestKnowledge') !== undefined).toBe(expected)
+      // Reading does not depend on it.
+      expect(offered(ctx().tools, 'findKnowledge')).toBe(HANDBOOK_FIND_KNOWLEDGE_TOOL)
+    } finally {
+      release()
+      await daemon.stop()
+    }
+  })
+
+  it('reaches an agent already running, and turning it on lifts the stop on statements', async () => {
+    const { daemon, d, calls, ctx, post, state, release } = await boot(scaffold())
+    calls.handbookMap.mockResolvedValue(withheld(false) as never)
+    try {
+      await post()
+      await expect(state()).rejects.toThrow(HANDBOOK_STATEMENT_REFUSALS.learning_off)
+      expect(calls.handbookObserve).not.toHaveBeenCalled()
+      calls.handbookMap.mockResolvedValue(withheld(true) as never)
+      const later = d.clock.now() + HANDBOOK_LEARNING_FRESH_MS
+      vi.spyOn(d.clock, 'now').mockReturnValue(later)
+      await d.handbookLearning.refresh(AGENT)
+      expect(offered(ctx().tools, 'suggestKnowledge')).toBe(HANDBOOK_SUGGEST_KNOWLEDGE_TOOL)
+      expect(await state()).toEqual(HANDBOOK_STATEMENT_ANSWERS.effective)
+    } finally {
+      vi.restoreAllMocks()
+      release()
+      await daemon.stop()
     }
   })
 })
@@ -330,7 +382,7 @@ describe('with the write switch off', () => {
         await booted.daemon.stop()
       }
     }
-    const off = await run()
+    const off = await run(NEITHER)
     expect(off.tool).toBeUndefined()
     expect(off.answer).toMatchObject({ message: NOT_AVAILABLE })
     expect(off.dreamt.status).toBe('completed')
@@ -345,7 +397,7 @@ describe('with the write switch off', () => {
       expect(call).not.toHaveBeenCalled()
 
     // The read switch alone changes what a session reads, never what a Dream is given or what suggestKnowledge does.
-    const reads = await run({ handbook: true })
+    const reads = await run(READS)
     expect(reads.tool).toBeUndefined()
     expect(reads.answer).toEqual(off.answer)
     expect(reads.sessions).toHaveLength(1)
@@ -378,8 +430,8 @@ describe('a statement made in a turn (§6.3)', () => {
   it('offers the Handbook form of the tool and sends a person’s statement in a members channel with its message as the witness', async () => {
     const { daemon, d, observed, post, state, ctx, release } = await boot(scaffold(BOTH))
     try {
-      expect(offered(ctx().tools, 'suggestKnowledge')).toBe(HANDBOOK_SUGGEST_KNOWLEDGE_TOOL)
       const { sessionId, ref } = await post()
+      expect(offered(ctx().tools, 'suggestKnowledge')).toBe(HANDBOOK_SUGGEST_KNOWLEDGE_TOOL)
       expect(await state()).toEqual(HANDBOOK_STATEMENT_ANSWERS.effective)
       expect(observed).toEqual([
         {

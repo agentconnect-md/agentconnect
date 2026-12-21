@@ -39,12 +39,16 @@ export const handleHandbookMap: Handler = async (frame, conn, deps) => {
   if (!isFrame('handbook/map')(frame)) return
   const got = await handbookReader(frame, conn, deps)
   if (!got) return
-  const map = await got.reads.map(got.agent.orgId, got.reader, frame.payload.audience, new Date(deps.clock.now()))
+  const [map, learning] = await Promise.all([
+    got.reads.map(got.agent.orgId, got.reader, frame.payload.audience, new Date(deps.clock.now())),
+    deps.handbookWrites?.learning(got.agent.orgId)
+  ])
   conn.replyTo(frame, 'handbook/map/ok', {
     withheld: map.withheld,
     text: map.text,
     shown: map.shown,
-    total: map.topics.length
+    total: map.topics.length,
+    learning: learning?.enabled === true
   })
 }
 
