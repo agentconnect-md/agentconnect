@@ -236,6 +236,28 @@ const named = (snapshot: PageSnapshot | null | undefined, role: Control['role'],
     )
   ].slice(0, most)
 
+/** The call toolbar's height from the bottom edge; tiles above it carry participants' names, which are never logged. */
+const TOOLBAR_BAND_PX = 96
+/** A snapshot stops at this many controls, so a toolbar read past it is cut short. */
+const SNAPSHOT_CONTROLS_MAX = 400
+
+/** Why the People control may not have been found: the toolbar's labels, People-like controls anywhere, and whether the read was cut short. */
+export function peopleEvidence(snapshot: PageSnapshot | null | undefined): Record<string, unknown> {
+  if (!snapshot) return { snapshot: false }
+  const label = (control: Control) =>
+    `${(control.label || control.text).slice(0, 60)}${control.disabled ? ' (disabled)' : ''}`
+  const toolbar = snapshot.controls.filter((control) => control.rect.y >= snapshot.viewport.height - TOOLBAR_BAND_PX)
+  const peopleLike = snapshot.controls.filter((control) =>
+    /people|participant|show everyone/i.test(`${control.label} ${control.text}`)
+  )
+  return {
+    controls: snapshot.controls.length,
+    capped: snapshot.controls.length >= SNAPSHOT_CONTROLS_MAX,
+    toolbar: [...new Set(toolbar.map(label))].slice(0, 24),
+    peopleLike: [...new Set(peopleLike.map((control) => `${control.role}: ${label(control)}`))].slice(0, 6)
+  }
+}
+
 /** The origin and path a Google page continues to, never its query. */
 export function continueTarget(url: string): string | undefined {
   try {
@@ -421,6 +443,7 @@ class JoinRunner implements MeetingJoin {
   private queue: Promise<unknown> = Promise.resolve()
   // The participant panel is kept open once a read or a signed-in join opened it.
   private keepPeople = false
+  private peopleMissingLogged = false
   // Chat has the side panel: a head count read meanwhile is unknown.
   private switching = false
   // Google sign-in pages already logged.
@@ -499,7 +522,12 @@ class JoinRunner implements MeetingJoin {
       this.keepPeople = true
       let value = await page.evaluateIsolated(PEOPLE_SCRIPT)
       if (!panelShown(value)) value = (await this.openPeople(page)) ? await page.evaluateIsolated(PEOPLE_SCRIPT) : null
-      return participantRead(value)
+      const read = participantRead(value)
+      if (read.count !== null) return read
+      // With no panel, the toolbar's badge or Meet's alone line still gives a count, though no names.
+      const snapshot = await page.snapshot()
+      const count = snapshot ? participantCount(snapshot) : undefined
+      return count === undefined ? read : { count, names: null }
     }).catch(() => UNKNOWN_PARTICIPANTS)
   }
 
@@ -518,10 +546,16 @@ class JoinRunner implements MeetingJoin {
   // Opens the participant panel unless it shows; Meet shows one side panel at a time, so this also leaves chat.
   private async openPeople(page: MeetPage): Promise<boolean> {
     if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
-    if (!(await this.click(PEOPLE))) return false
-    for (let i = 0; i < 3; i++) {
-      await this.clock.sleep(PANEL_SETTLE_MS)
-      if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
+    const clicked = await this.click(PEOPLE)
+    if (clicked)
+      for (let i = 0; i < 3; i++) {
+        await this.clock.sleep(PANEL_SETTLE_MS)
+        if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
+      }
+    // Once per call, so the first read that fails says what the page offered instead.
+    if (!this.peopleMissingLogged) {
+      this.peopleMissingLogged = true
+      this.log('people-panel-missing', { clicked, ...peopleEvidence(await page.snapshot()) })
     }
     return false
   }

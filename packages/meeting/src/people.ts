@@ -1,6 +1,6 @@
 // The participant panel (google-meeting-service.md §7.4): its rows, the bot's own included, read in the join's own world.
 
-/** One read of the panel; both null when it is unknown: the panel did not open, or no row could be read. */
+/** One read of the panel; both null when it is unknown. Names alone are null when the count came from the toolbar or Meet's alone line instead. */
 export interface ParticipantRead {
   count: number | null
   names: string[] | null
