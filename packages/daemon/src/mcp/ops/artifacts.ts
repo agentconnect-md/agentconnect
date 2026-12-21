@@ -1079,8 +1079,8 @@ export const MEETING_NOTES_TOOL = 'saveMeetingNotes'
 
 /** Who can open a meeting's notes, as saveMeetingNotes answers it (google-meeting-service.md §8.4). */
 export const MEETING_NOTES_WHO_CAN_OPEN =
-  'The notes are in the organization’s Meeting Notes folder. Organization owners and the person who asked can open ' +
-  'them; they have no owner and cannot be shared.'
+  'The notes are in the organization’s Meeting Notes folder. Organization owners can open them, and so can the ' +
+  'person who asked when they are an organization member; the notes have no owner and cannot be shared.'
 
 /** What a notes run is told when its document holds an image. */
 export const NOTES_IMAGE_REFUSAL =
