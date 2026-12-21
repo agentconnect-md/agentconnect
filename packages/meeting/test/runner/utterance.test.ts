@@ -97,9 +97,19 @@ describe('names from the captions (§7.2)', () => {
     expect(new CaptionNames().name(1_000_000, 1_001_000)).toBeUndefined()
   })
 
-  it('knows how far the captions have settled', () => {
+  it('counts a stretch settled only once blocks starting up to the captions lag after it have come', () => {
     const n = names()
-    expect(n.settledThrough(1_020_000)).toBe(true)
-    expect(n.settledThrough(1_020_001)).toBe(false)
+    expect(n.settledThrough(1_020_000 - CAPTION_LAG_MS)).toBe(true)
+    expect(n.settledThrough(1_020_001 - CAPTION_LAG_MS)).toBe(false)
+  })
+
+  it('waits for a block that starts just after a short utterance and still names it', () => {
+    const n = new CaptionNames()
+    // Audio 1000–2000 ms; a block that shows at 2100 ms is still pending.
+    n.add({ captions: [], settledBefore: at(2100) })
+    expect(n.settledThrough(1_002_000)).toBe(false)
+    n.add({ captions: [{ at: at(2100), until: at(2600), speaker: 'Ada', text: 'x' }], settledBefore: at(3000) })
+    expect(n.settledThrough(1_002_000)).toBe(true)
+    expect(n.name(1_001_000, 1_002_000)).toBe('Ada')
   })
 })

@@ -31,9 +31,9 @@ export class CaptionNames {
     if (Number.isFinite(before)) this.settled = Math.max(this.settled, before)
   }
 
-  /** Whether every block that could overlap a stretch ending at `to` has been handed over. */
+  /** Whether every block that could overlap a stretch ending at `to`, its lag counted, has been handed over. */
   settledThrough(to: number): boolean {
-    return this.settled >= to
+    return this.settled >= to + CAPTION_LAG_MS
   }
 
   /** The speaker whose blocks cover the most of [from, to), if at least half of it. */

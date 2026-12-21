@@ -513,7 +513,7 @@ describe('utterances named from the captions (§7.2)', () => {
     expect(audio(h)).toEqual([])
     join.options.onCaptions!({
       captions: [{ at: iso(1500), until: iso(4800), speaker: 'Ada', text: 'never kept' }],
-      settledBefore: iso(5500)
+      settledBefore: iso(5800)
     })
     expect(audio(h)).toEqual([[1, 1000, 'Ada']])
     // The second waits for captions that never come, then goes unnamed.
