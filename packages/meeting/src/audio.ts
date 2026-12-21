@@ -185,6 +185,8 @@ export class Recorder {
   private cutter: PcmCutter | undefined
   private holding: boolean
   private kept: { startedAt: number; pcm: Buffer }[] = []
+  // Set by `release`: no audio before it is handed over.
+  private releasedFrom: number | undefined
 
   start(): void {
     if (this.stopping) return
@@ -233,21 +235,27 @@ export class Recorder {
   // A cut at a pause, placed by its first sample from the capture's start.
   private cutAt(piece: { startSample: number; pcm: Buffer }): void {
     const startedAt = Math.round(this.anchor! + (piece.startSample * 1000) / SAMPLE_RATE)
-    if (!this.holding) return this.encode(startedAt, piece.pcm)
+    if (!this.holding) return this.handOver(startedAt, piece.pcm)
     this.kept.push({ startedAt, pcm: piece.pcm })
     const oldest = this.options.now() - this.options.holdMs!
     while (this.kept[0] && this.kept[0].startedAt + this.kept[0].pcm.length / BYTES_PER_MS < oldest) this.kept.shift()
   }
 
-  /** Stops holding: the held cuts from `fromMs` on are handed over, the first trimmed to start there, and every later cut goes at once. */
+  /** Stops holding: every cut from now on, held or still being cut, is handed over from `fromMs` on, trimmed to start there. */
   release(fromMs: number): void {
     if (!this.holding) return
     this.holding = false
-    for (const { startedAt, pcm } of this.kept.splice(0)) {
-      const skip = Math.max(0, Math.round((fromMs - startedAt) * BYTES_PER_MS))
-      const rest = pcm.subarray(skip - (skip % 2))
-      if (rest.length >= MIN_TAIL_MS * BYTES_PER_MS) this.encode(Math.max(startedAt, Math.round(fromMs)), rest)
-    }
+    this.releasedFrom = fromMs
+    for (const { startedAt, pcm } of this.kept.splice(0)) this.handOver(startedAt, pcm)
+  }
+
+  // A cut that starts before the release point loses the part before it.
+  private handOver(startedAt: number, pcm: Buffer): void {
+    const from = this.releasedFrom
+    if (from === undefined || startedAt >= from) return this.encode(startedAt, pcm)
+    const skip = Math.round((from - startedAt) * BYTES_PER_MS)
+    const rest = pcm.subarray(Math.min(pcm.length, skip - (skip % 2)))
+    if (rest.length >= MIN_TAIL_MS * BYTES_PER_MS) this.encode(Math.round(from), rest)
   }
 
   private encode(startedAt: number, piece: Buffer): void {

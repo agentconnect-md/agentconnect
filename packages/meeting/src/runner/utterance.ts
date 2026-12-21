@@ -147,7 +147,8 @@ export class UtteranceCutter {
   }
 }
 
-function level(frame: Buffer): number {
+/** A frame's RMS level in dBFS. */
+export function level(frame: Buffer): number {
   let sum = 0
   for (let i = 0; i + 1 < frame.length; i += 2) {
     const v = frame.readInt16LE(i)

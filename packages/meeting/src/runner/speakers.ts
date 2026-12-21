@@ -2,7 +2,7 @@
 import { inflateRawSync, inflateSync } from 'node:zlib'
 import { readCollectionsEvent, readSyncResponse, type MeetDevice } from '../meet-devices.js'
 import { SPEAKER_RATE } from '../speaker-script.js'
-import { UtteranceCutter, type UtteranceLimits } from './utterance.js'
+import { FRAME_MS, level, UtteranceCutter, type UtteranceLimits } from './utterance.js'
 
 /** Sources the runner follows in one attempt; more are dropped. */
 export const SOURCES_MAX = 50
@@ -129,7 +129,7 @@ export class SpeakerAudio {
       source = this.fresh(at)
       this.sources.set(s, source)
     }
-    this.count(at, pcm.length / 2 / SAMPLES_PER_MS)
+    this.audibleFrames(at, pcm)
     const gap = Math.round((at - source.anchor) * SAMPLES_PER_MS) - source.written
     // A pause longer than an utterance's silence starts the source afresh; a shorter one is silence the cutter hears.
     if (gap > (this.options.limits.silenceMs + 500) * SAMPLES_PER_MS) {
@@ -159,6 +159,16 @@ export class SpeakerAudio {
         pcm: cut.pcm,
         ...(name ? { name } : {})
       })
+    }
+  }
+
+  // Only frames the cutter would hear as speech count toward coverage.
+  private audibleFrames(at: number, pcm: Buffer): void {
+    const frameBytes = FRAME_MS * SAMPLES_PER_MS * 2
+    for (let offset = 0; offset < pcm.length; offset += frameBytes) {
+      const frame = pcm.subarray(offset, offset + frameBytes)
+      if (level(frame) > this.options.limits.thresholdDb)
+        this.count(at + offset / 2 / SAMPLES_PER_MS, frame.length / 2 / SAMPLES_PER_MS)
     }
   }
 

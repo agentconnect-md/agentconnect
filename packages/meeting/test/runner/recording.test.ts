@@ -125,6 +125,22 @@ describe('a slot recording (§7.1)', () => {
     ])
   })
 
+  it('trims an utterance still being cut at the release, so speech before the release point is not sent twice', async () => {
+    const t = setup({ silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 }, 60_000)
+    t.recording.start()
+    t.tick(1020)
+    t.capture.write(second(0).subarray(0, 640))
+    for (let i = 0; i < 3; i++) t.capture.write(second(3277))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(t.chunks).toEqual([])
+    // Speech goes on across the release point; only the part from there on is sent.
+    t.recording.release(1_000_000 + 2_500)
+    t.capture.write(second(0))
+    t.capture.write(second(0))
+    await t.recording.stop()
+    expect(t.chunks.map((c) => [c.seq, c.startedAt - 1_000_000, c.durationMs])).toEqual([[1, 2500, 1830]])
+  })
+
   it('reports a capture that dies on its own as a crash, and never restarts it', async () => {
     const t = setup()
     t.recording.start()

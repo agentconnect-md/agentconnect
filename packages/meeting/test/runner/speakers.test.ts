@@ -133,6 +133,15 @@ describe('speaker audio in the runner (§7.2)', () => {
     expect(s.audibleIn(Math.floor(T0 / 1000))).toBeGreaterThanOrEqual(1000)
   })
 
+  it('counts only audio the cutter hears as speech toward coverage, so steady background noise does not hide a lost track', () => {
+    const { s, out } = speakers()
+    // About -55 dBFS: above the page's floor, below the cutter's -50 dBFS.
+    s.take(drain(...[0, 250, 500, 750].map((at) => ({ k: 'a', s: 'c111', at: T0 + at, p: audio(250, 58) }))))
+    s.tick(T0 + 2600)
+    expect(out).toEqual([])
+    expect(s.audibleIn(Math.floor(T0 / 1000))).toBe(0)
+  })
+
   it('numbers a later participant who shows the same name, and names a screen share after its presenter', () => {
     const { s } = speakers()
     s.take(
