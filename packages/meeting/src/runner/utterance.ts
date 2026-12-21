@@ -68,6 +68,10 @@ export class UtteranceCutter {
   /** Ends the utterance in progress, as when its source goes or the capture stops. */
   flush(): Utterance[] {
     const out: Utterance[] = []
+    // The part frame left over is the source's last sound.
+    if (this.speaking && this.carry.length >= 2 && !this.quiet)
+      this.frames.push({ pcm: this.carry.subarray(0, this.carry.length - (this.carry.length % 2)), db: 0 })
+    this.carry = Buffer.alloc(0)
     if (this.speaking) this.end(out)
     this.frames = []
     this.first = this.next
@@ -143,7 +147,8 @@ export class UtteranceCutter {
   }
 }
 
-function level(frame: Buffer): number {
+/** A frame's RMS level in dBFS. */
+export function level(frame: Buffer): number {
   let sum = 0
   for (let i = 0; i + 1 < frame.length; i += 2) {
     const v = frame.readInt16LE(i)

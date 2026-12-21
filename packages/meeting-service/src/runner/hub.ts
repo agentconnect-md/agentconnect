@@ -98,6 +98,7 @@ export function runnerLimits(config: MeetingServiceConfig): RunnerLimits {
     chunkMs: OLDER_RUNNER_CHUNK_MS,
     utteranceSilenceMs: config.MEETING_UTTERANCE_SILENCE_MS,
     utteranceMaxMs: config.MEETING_UTTERANCE_MAX_SEC * 1000,
+    speakerAudio: config.MEETING_SPEAKER_AUDIO,
     display: config.MEETING_DISPLAY_SIZE
   }
 }

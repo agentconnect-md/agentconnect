@@ -63,6 +63,11 @@ const Env = z.object({
   MEETING_DISPLAY_SIZE: Size.default({ width: 1280, height: 720 }),
   MEETING_UTTERANCE_SILENCE_MS: int(1500, 300),
   MEETING_UTTERANCE_MAX_SEC: int(30, 5),
+  // Off, the runner names the mixed audio from the captions only (§7.2).
+  MEETING_SPEAKER_AUDIO: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
   MEETING_KEY_SERVER_URL: url.optional(),
   MEETING_KEY_SERVER_TOKEN_FILE: path.optional(),
   MEETING_KEY_TTL_SEC: int(3600, 60),

@@ -28,7 +28,7 @@ export type SlotCommand = Exclude<ServiceToRunner, { type: 'runner/ack' }>
 export const RUNNER_SUBPROTOCOL = 'agentconnect.meeting-runner.v1'
 /** A warm pod's runner dials again this often until its pod is claimed. */
 export const NOT_CLAIMED_RETRY_MS = 3000
-/** Audio kept while the service is away; older chunks go first, state frames never. */
+/** Audio kept while the service is away; older audio keeps only its times and speaker, state frames always stay. */
 export const MAX_HELD_AUDIO_MS = 10 * 60_000
 /** A hello the service has not acknowledged by then is dialled again. */
 export const HELLO_TIMEOUT_MS = 30_000
@@ -242,17 +242,19 @@ export class RunnerLink {
     this.helloTimer = undefined
   }
 
-  // Drops the oldest audio until what is held fits; state, observations, crashes and chat results stay.
+  // Turns the oldest audio into slot/missed, its times and speaker without its bytes, until what is held fits; other frames stay (§5.4).
   private capAudio(): void {
     const max = this.options.maxAudioMs ?? MAX_HELD_AUDIO_MS
     let held = 0
     for (const entry of this.pending) if (entry.frame.type === 'slot/audio') held += entry.frame.durationMs
     let dropped = 0
-    while (held > max) {
-      const index = this.pending.findIndex((entry) => entry.frame.type === 'slot/audio')
-      if (index < 0) break
-      const [entry] = this.pending.splice(index, 1)
-      held -= (entry!.frame as Extract<NumberedFrame, { type: 'slot/audio' }>).durationMs
+    for (const entry of this.pending) {
+      if (held <= max) break
+      if (entry.frame.type !== 'slot/audio') continue
+      const { type: _type, bytes: _bytes, source, ...rest } = entry.frame
+      entry.frame = { type: 'slot/missed', ...rest, source: source ?? 'mixed' }
+      delete entry.data
+      held -= rest.durationMs
       dropped++
     }
     if (dropped) this.log('audio-dropped', { chunks: dropped })

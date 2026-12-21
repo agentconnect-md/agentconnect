@@ -50,6 +50,8 @@ export interface RecordingOptions {
   chunkMs: number
   // Given, the live audio is cut at pauses instead of every `chunkMs` (§7.2).
   utterances?: UtteranceLimits
+  // Given, the cuts are held this long unsent while speaker audio is used, until `release` (§7.2).
+  holdMs?: number
   now: () => number
   onChunk: (chunk: AudioChunk) => void
   onFile: (data: Buffer) => void
@@ -107,9 +109,15 @@ export class SlotRecording {
       now: this.options.now,
       log: this.options.log,
       chunkMs: this.options.chunkMs,
-      ...(this.options.utterances ? { cutter: () => new UtteranceCutter(this.options.utterances!) } : {})
+      ...(this.options.utterances ? { cutter: () => new UtteranceCutter(this.options.utterances!) } : {}),
+      ...(this.options.holdMs ? { holdMs: this.options.holdMs } : {})
     })
     this.recorder.start()
+  }
+
+  /** Sends the held mixed audio from `fromMs` on, and all later audio at once. */
+  release(fromMs: number): void {
+    this.recorder?.release(fromMs)
   }
 
   /** The level over the window since the last take. */

@@ -36,7 +36,7 @@ class FakeEncoder implements EncoderProcess {
   }
 }
 
-function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: number }) {
+function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: number }, holdMs?: number) {
   let now = 1_000_000
   const capture = new FakeProcess()
   const encoder = new FakeEncoder()
@@ -50,6 +50,7 @@ function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: num
     encodeChunk: async (pcm) => Buffer.from(`ogg:${pcm.length}`),
     chunkMs: 2000,
     ...(utterances ? { utterances } : {}),
+    ...(holdMs ? { holdMs } : {}),
     now: () => now,
     onChunk: (chunk) => chunks.push(chunk),
     onFile: (data) => file.push(data.toString()),
@@ -99,6 +100,45 @@ describe('a slot recording (§7.1)', () => {
       [2, 3690, 810]
     ])
     expect(t.encoder.pcm).toBe(144_000)
+  })
+
+  it('holds the cuts while speaker audio is used, and on release sends them from where it says, then every later cut at once', async () => {
+    const t = setup({ silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 }, 60_000)
+    t.recording.start()
+    t.tick(1020)
+    t.capture.write(second(0).subarray(0, 640))
+    t.capture.write(second(3277))
+    t.capture.write(second(0))
+    t.capture.write(second(0))
+    t.capture.write(second(3277))
+    t.capture.write(second(0))
+    t.capture.write(second(0))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(t.chunks).toEqual([])
+    // The first cut ends before the release point and is not sent; the second is trimmed to start there.
+    t.recording.release(1_000_000 + 3_800)
+    t.capture.write(second(3277))
+    await t.recording.stop()
+    expect(t.chunks.map((c) => [c.seq, c.startedAt - 1_000_000, c.durationMs])).toEqual([
+      [1, 3800, 1520],
+      [2, 6700, 1320]
+    ])
+  })
+
+  it('trims an utterance still being cut at the release, so speech before the release point is not sent twice', async () => {
+    const t = setup({ silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 }, 60_000)
+    t.recording.start()
+    t.tick(1020)
+    t.capture.write(second(0).subarray(0, 640))
+    for (let i = 0; i < 3; i++) t.capture.write(second(3277))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(t.chunks).toEqual([])
+    // Speech goes on across the release point; only the part from there on is sent.
+    t.recording.release(1_000_000 + 2_500)
+    t.capture.write(second(0))
+    t.capture.write(second(0))
+    await t.recording.stop()
+    expect(t.chunks.map((c) => [c.seq, c.startedAt - 1_000_000, c.durationMs])).toEqual([[1, 2500, 1830]])
   })
 
   it('reports a capture that dies on its own as a crash, and never restarts it', async () => {

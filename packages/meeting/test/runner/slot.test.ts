@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { MeetingChatError } from '../../src/join.js'
 import type { NumberedFrame } from '../../src/runner/link.js'
@@ -542,6 +543,131 @@ describe('utterances named from the captions (§7.2)', () => {
     h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
     await h.slot.idle()
     expect(audio(h)).toEqual([[1, 0, null]])
+    expect(h.events.indexOf('slot/audio')).toBeLessThan(h.events.indexOf('state:ended'))
+  })
+})
+
+describe('speaker audio from the page (§7.2)', () => {
+  const speakerStart = () => {
+    const start = startFrame(A1)
+    return {
+      ...start,
+      limits: { ...start.limits, utteranceSilenceMs: 1500, utteranceMaxMs: 30_000, speakerAudio: true }
+    }
+  }
+  const pcm = (ms: number) => {
+    const out = Buffer.alloc(ms * 32)
+    for (let i = 0; i < ms * 16; i++) out.writeInt16LE(i % 2 ? 3277 : -3277, i * 2)
+    return out.toString('base64')
+  }
+  const sync = (deviceId: string, name: string) => {
+    // UserInfoListResponse { 2: { 2: { 2: UserInfo { 1: deviceId, 2: name } } } }, written by hand.
+    const str = (no: number, value: Buffer) => Buffer.concat([Buffer.from([(no << 3) | 2, value.length]), value])
+    const info = Buffer.concat([str(1, Buffer.from(deviceId)), str(2, Buffer.from(name))])
+    return str(2, str(2, str(2, info))).toString('base64')
+  }
+  const collections = (streamId: string, deviceId: string) => {
+    const str = (no: number, value: Buffer) => Buffer.concat([Buffer.from([(no << 3) | 2, value.length]), value])
+    const output = Buffer.concat([str(4, Buffer.from(streamId)), str(6, Buffer.from(deviceId))])
+    return deflateSync(str(1, str(2, str(3, str(2, output))))).toString('base64')
+  }
+  async function speaking(h: ReturnType<typeof slotHarness>) {
+    h.slot.handle(speakerStart())
+    await flush()
+    const join = h.joins.at(-1)!
+    join.signedIn()
+    join.move('in_call')
+    await flush()
+    const drain = (...items: unknown[]) => join.options.pageScript!.onDrain(JSON.stringify({ v: 1, tracks: 2, items }))
+    return { join, drain, t0: h.clock.now() }
+  }
+  const audioFrames = (h: ReturnType<typeof slotHarness>) =>
+    h.sent
+      .filter((s) => s.frame.type === 'slot/audio' || s.frame.type === 'slot/missed')
+      .map((s) => {
+        const f = s.frame as Extract<NumberedFrame, { type: 'slot/audio' | 'slot/missed' }>
+        return [
+          f.type,
+          f.seq,
+          f.startMs,
+          f.durationMs,
+          f.source,
+          f.speaker ? `${f.speaker.name}/${f.speaker.by}` : null
+        ]
+      })
+
+  it("registers the page script, sends each speaker's utterance with Meet's name, and names an unnamed one from the captions", async () => {
+    const h = slotHarness()
+    const { join, drain, t0 } = await speaking(h)
+    const script = join.options.pageScript!
+    expect(script.source).toContain('https://meet.google.com')
+    expect(script.drain).toMatch(/^\(\(\) => \{ const d = window\["_[0-9a-f]{24}"\]/)
+    expect(h.recordings[0]!.hooks.holdMs).toBe(60_000)
+    drain({ k: 's', t: sync('dev/1', 'Ana') }, { k: 'c', b: collections('11', 'dev/1') })
+    drain({ k: 'a', s: 'c11', at: t0 + 1000, p: pcm(900) }, { k: 'a', s: 'r1', at: t0 + 1200, p: pcm(600) })
+    join.options.onCaptions!({
+      captions: [
+        { at: new Date(t0 + 1300).toISOString(), until: new Date(t0 + 1800).toISOString(), speaker: 'Bo', text: 'x' }
+      ],
+      settledBefore: new Date(t0 + 10_000).toISOString()
+    })
+    await h.advance(4000, 500)
+    expect(audioFrames(h)).toEqual([
+      ['slot/audio', 1, 1000, 900, 'speaker', 'Ana/meet'],
+      ['slot/audio', 2, 1200, 600, 'speaker', 'Bo/captions']
+    ])
+    expect(h.sent.find((s) => s.frame.type === 'slot/audio')!.data!.toString()).toBe(`ogg:${900 * 32}`)
+  })
+
+  it('keeps the place of an utterance it could not encode as slot/missed', async () => {
+    const h = slotHarness()
+    const { drain, t0 } = await speaking(h)
+    h.failEncodes()
+    drain({ k: 'a', s: 'c11', at: t0 + 500, p: pcm(800) })
+    // Ended by the quiet after it, then the captions are waited for, which never come.
+    await h.advance(7000, 500)
+    expect(audioFrames(h)).toEqual([['slot/missed', 1, 500, 800, 'speaker', null]])
+  })
+
+  it('falls back to the mixed audio when the page script never answers', async () => {
+    const h = slotHarness()
+    const { t0 } = await speaking(h)
+    await h.advance(19_000)
+    expect(h.recordings[0]!.released).toEqual([])
+    await h.advance(2000)
+    expect(h.recordings[0]!.released).toEqual([t0])
+  })
+
+  it('falls back from where the last utterance ended when the sink has sound the speaker audio does not cover', async () => {
+    const h = slotHarness()
+    const { drain, t0 } = await speaking(h)
+    const recording = h.recordings[0]!
+    drain({ k: 'a', s: 'c11', at: t0 + 200, p: pcm(800) })
+    // Ten seconds of sound in the sink, the first covered by the utterance: not yet enough to judge.
+    for (let i = 1; i <= 10; i++) {
+      await h.advance(1000)
+      recording.hooks.onLevel(h.clock.now(), -20)
+      // The script runs, and its tracks carry silence.
+      drain()
+    }
+    await h.advance(1000)
+    expect(recording.released).toEqual([])
+    recording.hooks.onLevel(h.clock.now(), -20)
+    await h.advance(1000)
+    expect(recording.released).toEqual([t0 + 1000])
+    // What the page sends afterwards is not used.
+    drain({ k: 'a', s: 'c11', at: h.clock.now(), p: pcm(800) })
+    await h.advance(3000)
+    expect(audioFrames(h)).toHaveLength(1)
+  })
+
+  it('sends the utterances still in progress when the attempt ends', async () => {
+    const h = slotHarness()
+    const { drain, t0 } = await speaking(h)
+    drain({ k: 'a', s: 'r0', at: t0 + 100, p: pcm(700) })
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    await h.slot.idle()
+    expect(audioFrames(h)).toEqual([['slot/audio', 1, 100, 700, 'speaker', null]])
     expect(h.events.indexOf('slot/audio')).toBeLessThan(h.events.indexOf('state:ended'))
   })
 })

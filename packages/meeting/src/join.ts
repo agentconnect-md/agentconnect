@@ -87,6 +87,14 @@ export class MeetingChatError extends Error {
   }
 }
 
+/** A script for the page's own world and the expression that drains what it queued. */
+export interface PageScript {
+  source: string
+  drain: string
+  onDrain: (value: unknown) => void
+  everyMs?: number
+}
+
 export interface JoinMeetingOptions {
   // A Meet code or `https://meet.google.com/<code>` link; the browser opens only the URL rebuilt from the code.
   code: string
@@ -122,6 +130,8 @@ export interface JoinMeetingOptions {
   onCaptions?: (batch: CaptionBatch) => void
   // False when the caller applies its own silence rule, so caption quiet never ends the call.
   captionSilenceLeave?: boolean
+  // Given, a script registered for every document before Meet opens, and the queue it keeps drained while the page lives.
+  pageScript?: PageScript
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
   onAudio?: (chunk: PageAudioChunk) => void
   // Given, the page also records the whole call as one webm (Opus) and hands over its bytes in order, for appending.
@@ -661,8 +671,10 @@ class JoinRunner implements MeetingJoin {
 
   private async attempt(launcher: BrowserLauncher, attempt: number, code: string): Promise<Outcome> {
     const session = await launcher.open(attempt)
+    let stopDrain: (() => Promise<void>) | undefined
     try {
       this.page = session.page
+      stopDrain = await this.installScript(session.page)
       this.hand = new HumanInput(session.page.input, { rng: this.rng, clock: this.clock })
       await this.hand.place()
       if (this.options.signIn) {
@@ -679,11 +691,47 @@ class JoinRunner implements MeetingJoin {
       this.log('opened', { attempt })
       return await this.joinLoop(session.page, this.hand)
     } finally {
+      await stopDrain?.()
       await this.exclusive(async () => {
         this.page = undefined
         this.hand = undefined
       })
       await session.close().catch(() => undefined)
+    }
+  }
+
+  // Registers the page script before anything loads and drains it until stopped; a failure is logged and the join goes on without it.
+  private async installScript(page: MeetPage): Promise<(() => Promise<void>) | undefined> {
+    const script = this.options.pageScript
+    if (!script || !page.addScriptOnNewDocument || !page.evaluateMain) return undefined
+    try {
+      await page.addScriptOnNewDocument(script.source)
+      this.log('page-script-installed')
+    } catch (error) {
+      this.log('page-script-failed', { message: error instanceof Error ? error.message : String(error) })
+      return undefined
+    }
+    const stop = new AbortController()
+    const drain = async (): Promise<void> => {
+      const value = await page.evaluateMain!(script.drain).catch(() => null)
+      if (value === null || value === undefined) return
+      try {
+        script.onDrain(value)
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
+    const loop = (async () => {
+      while (!stop.signal.aborted && !page.closed) {
+        await this.clock.sleep(script.everyMs ?? 250, stop.signal)
+        if (!stop.signal.aborted && !page.closed) await drain()
+      }
+    })()
+    // The last drain takes what the page queued as the call ended.
+    return async () => {
+      stop.abort()
+      await loop
+      if (!page.closed) await drain()
     }
   }
 
