@@ -396,7 +396,7 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
         >
           {moving && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
           {phase === 'in_call' && <Icon name="circle-check" size={13} className="flex-none text-(--status-online)" />}
-          {phase === 'failed' && <Icon name="circle-alert" size={13} className="flex-none" />}
+          {phase === 'failed' && <Icon name="circle-exclamation-point" size={13} className="flex-none" />}
           <span className="min-w-0">
             {status}{' '}
             <Link className="lnk" href={orgPath(`/sessions/${startedHref}`)}>
