@@ -64,7 +64,8 @@ import type {
   SharedImageDownload,
   SharedImageOriginal,
   SharedImagePreview,
-  SkillSourceFailureCode
+  SkillSourceFailureCode,
+  MeetingStatusItem
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentMeetingsSetting, MeetingState } from '@agentconnect.md/protocol/meetings'
@@ -9921,10 +9922,15 @@ export async function removeAgentMeetingIntegration(agentId: string): Promise<vo
 }
 
 /** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
-export function fetchSessionMeeting(
-  sessionId: string
-): Promise<import('@agentconnect.md/protocol').MeetingSessionStatus> {
+/** One of an agent's recent meetings as the meeting service reports it now (google-meeting-service.md §14). */
+export type AgentMeeting = MeetingStatusItem & { sessionId: string }
+
+export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: MeetingStatusItem | null }> {
   return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
+}
+
+export function fetchAgentMeetings(agentId: string): Promise<{ meetings: AgentMeeting[] }> {
+  return apiGet(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`)
 }
 
 // Provider key requests capture the organization explicitly, including mutations.

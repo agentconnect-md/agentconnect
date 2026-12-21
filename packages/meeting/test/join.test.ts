@@ -7,7 +7,7 @@ import {
   UnsupportedError,
   type JoinMeetingOptions
 } from '../src/join.js'
-import { participantCount } from '../src/meet-ui.js'
+import { meetingTitle, participantCount } from '../src/meet-ui.js'
 import type { JoinStatus } from '../src/status.js'
 import { box, FakeClock, FakeLauncher, seededRng, type FakeControl, type FakePage, type Scenes } from './fakes.js'
 
@@ -448,5 +448,18 @@ describe('leaving a call no one needs it in', () => {
   it('never leaves for silence when captions never came on', async () => {
     const final = await captionedCall({ captionsOn: false, callMs: 15 * 60_000 }).join.ended
     expect(final).toMatchObject({ state: 'ended', detail: "You've been removed" })
+  })
+})
+
+describe("the meeting's name from Meet's tab", () => {
+  it('takes the name after Meet, and nothing when the tab shows only Meet or the code', () => {
+    expect(meetingTitle('Meet - Weekly  planning', 'abc-defg-hij')).toBe('Weekly planning')
+    expect(meetingTitle('Meet – Design review', undefined)).toBe('Design review')
+    expect(meetingTitle('Budget sync - Google Meet', undefined)).toBe('Budget sync')
+    expect(meetingTitle('Meet - abc-defg-hij', 'abc-defg-hij')).toBeUndefined()
+    expect(meetingTitle('Meet - xyz-abcd-efg', 'abc-defg-hij')).toBeUndefined()
+    expect(meetingTitle('Google Meet', undefined)).toBeUndefined()
+    expect(meetingTitle(undefined, undefined)).toBeUndefined()
+    expect(meetingTitle(`Meet - ${'x'.repeat(300)}`, undefined)).toHaveLength(200)
   })
 })

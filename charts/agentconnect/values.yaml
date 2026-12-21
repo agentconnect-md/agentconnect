@@ -533,7 +533,7 @@ meetingService:
   image: ''
   # The port every process listens on; the IdP serves HTTPS on it.
   port: 8080
-  # Public host for `/mcp`, `/v1/files` and `/v1/session/meeting` only; set ⇒ an HTTPRoute for those paths. Needs DNS, edge TLS and a listener, like apiHost.
+  # Public host for `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings` only; set ⇒ an HTTPRoute for those paths. Needs DNS, edge TLS and a listener, like apiHost.
   host: ''
   # MEETING_PUBLIC_URL, the origin daemons and agents reach; empty ⇒ https://<host>. One of the two is required.
   publicUrl: ''

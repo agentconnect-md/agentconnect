@@ -263,6 +263,7 @@ export class RunnerHub {
         if (await this.stale(slot, frame.attemptId, frame.state)) break
         await this.deps.meetings.report(frame.attemptId, {
           state: frame.state,
+          ...(frame.step ? { step: frame.step } : {}),
           ...(frame.reason ? { reason: frame.reason } : {}),
           at: frame.at,
           ...(frame.egressIp ? { egressIp: frame.egressIp } : {})
@@ -379,7 +380,13 @@ export class RunnerHub {
 
   private async observe(frame: Extract<RunnerToService, { type: 'slot/observation' }>): Promise<void> {
     const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: frame.attemptId } })
-    if (!attempt || !frame.participants) return
+    if (!attempt) return
+    if (frame.title)
+      await this.deps.prisma.meeting.updateMany({
+        where: { id: attempt.meetingId, OR: [{ title: null }, { title: { not: frame.title } }] },
+        data: { title: frame.title }
+      })
+    if (!frame.participants) return
     const at = new Date(frame.at)
     for (const name of new Set(frame.participants.map((n) => n.trim()).filter(Boolean))) {
       await this.deps.prisma.meetingParticipant.upsert({

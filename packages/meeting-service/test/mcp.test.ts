@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import {
+  MEETING_AGENT_MEETINGS_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_TOOL_NAMES,
   ServiceToRunner,
   meetingSessionToken,
   parseMeetingTokenKeys,
+  type MeetingAgentMeetings,
   type MeetingSessionStatus,
   type MeetingSessionTokenClaims,
   type ServiceToRunner as Frame
@@ -80,13 +82,32 @@ class Runner {
       await new Promise<void>((resolve) => this.waiters.push(resolve))
     }
   }
-  async state(attemptId: string, state: string, reason?: string): Promise<void> {
-    const n = this.send({ type: 'slot/state', attemptId, state, at: Date.now(), ...(reason ? { reason } : {}) })
+  async state(attemptId: string, state: string, reason?: string, step?: string): Promise<void> {
+    const n = this.send({
+      type: 'slot/state',
+      attemptId,
+      state,
+      at: Date.now(),
+      ...(reason ? { reason } : {}),
+      ...(step ? { step } : {})
+    })
+    await this.until('runner/ack', (f) => f.n >= n)
+  }
+  async observe(attemptId: string, fields: Record<string, unknown>): Promise<void> {
+    const n = this.send({
+      type: 'slot/observation',
+      attemptId,
+      at: Date.now(),
+      count: null,
+      participants: null,
+      levelDb: -90,
+      ...fields
+    })
     await this.until('runner/ack', (f) => f.n >= n)
   }
 }
 
-function token(scope: 'join' | 'use', claims: Partial<MeetingSessionTokenClaims> = {}): string {
+function token(scope: 'join' | 'use' | 'status', claims: Partial<MeetingSessionTokenClaims> = {}): string {
   const now = clock.now().getTime()
   return meetingSessionToken.sign(
     {
@@ -97,7 +118,7 @@ function token(scope: 'join' | 'use', claims: Partial<MeetingSessionTokenClaims>
       scp: scope,
       org: 'org-1',
       agt: AGENT,
-      ses: 'session-1',
+      ses: scope === 'status' ? '*' : 'session-1',
       dmn: DAEMON,
       ...(scope === 'join' ? { usr: 'user-1', agn: 'Helper', rte: 'amrt1.x.y' } : {}),
       ...claims
@@ -416,6 +437,59 @@ describe('GET /v1/session/meeting (§14)', () => {
     expect(failed).toMatchObject({ meetingId, reason: 'meeting_not_found' })
     expect(failed).not.toHaveProperty('attempt')
     expect(failed?.endedAt).toBeDefined()
+  })
+
+  it("carries the browser's step within its state, cleared by a report without one, and Meet's name once in the call", async () => {
+    const { runner, attemptId } = await joined()
+    await runner.state(attemptId, 'signing_in', undefined, 'browser')
+    expect(await read(token('use'))).toMatchObject({ attempt: 'signing_in', step: 'browser', code: 'abc-defg-hij' })
+    await runner.state(attemptId, 'signing_in', undefined, 'sign_in')
+    expect(await read(token('use'))).toMatchObject({ attempt: 'signing_in', step: 'sign_in' })
+    await runner.state(attemptId, 'joining', undefined, 'prejoin')
+    expect(await read(token('use'))).toMatchObject({ attempt: 'joining', step: 'prejoin' })
+    await runner.state(attemptId, 'waiting')
+    expect(await read(token('use'))).not.toHaveProperty('step')
+    await runner.state(attemptId, 'in_call')
+    await runner.observe(attemptId, { title: 'Weekly planning' })
+    expect(await read(token('use'))).toMatchObject({ state: 'in_call', title: 'Weekly planning' })
+  })
+
+  it('refuses a status token any tool', async () => {
+    const { meetingId } = await joined()
+    expect(await call(token('status'), 'getMeeting', { meetingId })).toMatchObject(refusal('forbidden'))
+    expect(await call(token('status'), 'joinMeeting', { url: MEET })).toMatchObject(refusal('forbidden'))
+  })
+})
+
+describe('GET /v1/agent/meetings (§14)', () => {
+  const list = async (bearer?: string) =>
+    fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, bearer ? { headers: { authorization: `Bearer ${bearer}` } } : {})
+  const read = async (bearer: string) => ((await (await list(bearer)).json()) as MeetingAgentMeetings).meetings
+
+  it("answers the agent's newest meetings across its sessions to a status token alone", async () => {
+    expect((await list()).status).toBe(401)
+    expect((await list(token('use'))).status).toBe(401)
+    expect(await read(token('status'))).toEqual([])
+    const { runner, meetingId, attemptId } = await joined()
+    expect(await read(token('status'))).toEqual([
+      expect.objectContaining({ meetingId, sessionId: 'session-1', state: 'joining', attempt: 'assigned' })
+    ])
+    expect(await read(token('status', { agt: OTHER_AGENT }))).toEqual([])
+    expect(await read(token('status', { org: 'org-2' }))).toEqual([])
+    await runner.state(attemptId, 'failed', 'meeting_not_found')
+    const [failed] = await eventually(
+      () => read(token('status')),
+      (m) => m[0]?.state === 'failed'
+    )
+    expect(failed).toMatchObject({ meetingId, reason: 'meeting_not_found', code: 'abc-defg-hij' })
+    expect(failed).not.toHaveProperty('attempt')
+    // A final transcript alone is not the session told: that waits for the `ready` event's delivery.
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyAt: new Date() } })
+    const [transcribed] = await read(token('status'))
+    expect(transcribed!.readyAt).toBeDefined()
+    expect(transcribed).not.toHaveProperty('readyDeliveredAt')
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyDeliveredAt: new Date() } })
+    expect((await read(token('status')))[0]!.readyDeliveredAt).toBeDefined()
   })
 })
 

@@ -17,8 +17,12 @@ export const MEETING_ROUTE_TICKET_PREFIX = 'amrt1'
 
 export const MEETING_TOKEN_SCOPES = ['join', 'use'] as const
 export type MeetingTokenScope = (typeof MEETING_TOKEN_SCOPES)[number]
+/** Only the CP signs this scope, for the console's read of an agent's recent meetings; it names no session (`ses: '*'`) and admits no tool. */
+export const MEETING_STATUS_SCOPE = 'status'
 
 const Id = z.string().min(1).max(256)
+/** The longest meeting name the service keeps, as Meet's tab showed it. */
+export const MEETING_TITLE_MAX = 200
 
 /** How an agent's bot joins (google-meeting-service.md §14): signed in with a pool account, or as a guest. */
 export const MEETING_JOIN_MODES = ['account', 'anonymous'] as const
@@ -31,7 +35,7 @@ export const MeetingSessionTokenClaims = z
     kid: z.string().min(1).max(64),
     iat: z.number().int().nonnegative(),
     exp: z.number().int().positive(),
-    scp: z.enum(MEETING_TOKEN_SCOPES),
+    scp: z.enum([...MEETING_TOKEN_SCOPES, MEETING_STATUS_SCOPE]),
     org: Id,
     agt: z.string().uuid(),
     ses: Id,
@@ -46,6 +50,9 @@ export const MeetingSessionTokenClaims = z
   .strip()
   .refine((c) => c.scp !== 'join' || (c.usr !== undefined && c.agn !== undefined && c.rte !== undefined), {
     message: 'a join token names its requester, agent name and routing ticket'
+  })
+  .refine((c) => (c.scp === MEETING_STATUS_SCOPE) === (c.ses === '*'), {
+    message: 'a status token, and only a status token, names no session'
   })
   .refine((c) => c.exp > c.iat && c.exp - c.iat <= MEETING_SESSION_TOKEN_MAX_TTL_MS, {
     message: 'token lifetime out of range'
@@ -312,6 +319,10 @@ export const runnerTokenAudience = (slot: number): string => `ac-meeting-service
 export const ATTEMPT_STATES = ['assigned', 'signing_in', 'joining', 'waiting', 'in_call', 'ended', 'failed'] as const
 export const AttemptState = z.enum(ATTEMPT_STATES)
 export type AttemptState = z.infer<typeof AttemptState>
+/** Where the browser is within its state: starting, at Google's sign-in, opening the meeting, or on Meet's join screen. */
+export const ATTEMPT_STEPS = ['browser', 'sign_in', 'opening', 'prejoin'] as const
+export const AttemptStep = z.enum(ATTEMPT_STEPS)
+export type AttemptStep = z.infer<typeof AttemptStep>
 
 /** Why an attempt ended or failed, as the runner reports it; `sign_in_failed` and `idp_unreachable` are kept apart (§15). */
 export const ATTEMPT_REASONS = [...MEETING_END_REASONS, 'sign_in_failed', 'idp_unreachable', 'stale'] as const
@@ -357,6 +368,8 @@ export const SlotState = z.object({
   n: N,
   attemptId: AttemptId,
   state: AttemptState,
+  // Within the state; a report without one clears the last.
+  step: AttemptStep.optional(),
   reason: AttemptReason.optional(),
   at: At,
   egressIp: z.string().max(64).optional()
@@ -368,7 +381,9 @@ export const SlotObservation = z.object({
   at: At,
   count: z.number().int().nonnegative().nullable(),
   participants: z.array(z.string().max(256)).max(500).nullable(),
-  levelDb: z.number()
+  levelDb: z.number(),
+  // The meeting's name as Meet's tab shows it in the call, when it is not just the code.
+  title: z.string().min(1).max(MEETING_TITLE_MAX).optional()
 })
 /** Header of an audio chunk; the Ogg Opus bytes follow as one binary frame. */
 export const SlotAudio = z.object({
@@ -470,23 +485,37 @@ export type ServiceToRunner = z.infer<typeof ServiceToRunner>
 
 // ---------------------------------------------------------------- the console's quick join (§14)
 
+/** One meeting as the console shows it: states, times, its code and the name Meet showed; no transcript or chat. */
+export const MeetingStatusItem = z.object({
+  meetingId: z.string().uuid(),
+  state: MeetingServiceState,
+  reason: MeetingEndReason.optional(),
+  // What the current browser is doing: assigned before its browser starts, then signing in, joining, waiting.
+  attempt: AttemptState.optional(),
+  step: AttemptStep.optional(),
+  code: z.string().max(64).optional(),
+  title: z.string().max(MEETING_TITLE_MAX).optional(),
+  createdAt: z.string(),
+  admittedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  // When the final transcript was ready, and when the session took the `ready` event, after which its notes are written there.
+  readyAt: z.string().optional(),
+  readyDeliveredAt: z.string().optional()
+})
+export type MeetingStatusItem = z.infer<typeof MeetingStatusItem>
+
 /** The session's newest meeting and its current attempt, read with that session's token; it carries no content. */
 export const MEETING_SESSION_STATUS_PATH = '/v1/session/meeting'
-export const MeetingSessionStatus = z.object({
-  meeting: z
-    .object({
-      meetingId: z.string().uuid(),
-      state: MeetingServiceState,
-      reason: MeetingEndReason.optional(),
-      // What the current browser is doing: assigned before its browser starts, then signing in, joining, waiting.
-      attempt: AttemptState.optional(),
-      createdAt: z.string(),
-      admittedAt: z.string().optional(),
-      endedAt: z.string().optional()
-    })
-    .nullable()
-})
+export const MeetingSessionStatus = z.object({ meeting: MeetingStatusItem.nullable() })
 export type MeetingSessionStatus = z.infer<typeof MeetingSessionStatus>
+
+/** An agent's newest meetings across its sessions, read with a `status` token; the CP keeps those its caller may view. */
+export const MEETING_AGENT_MEETINGS_PATH = '/v1/agent/meetings'
+export const MEETING_AGENT_MEETINGS_MAX = 20
+export const MeetingAgentMeetings = z.object({
+  meetings: z.array(MeetingStatusItem.extend({ sessionId: Id })).max(MEETING_AGENT_MEETINGS_MAX)
+})
+export type MeetingAgentMeetings = z.infer<typeof MeetingAgentMeetings>
 
 /** What a runner may upload; `video` joins in phase 2. */
 export const RUNNER_FILE_KINDS = ['audio'] as const

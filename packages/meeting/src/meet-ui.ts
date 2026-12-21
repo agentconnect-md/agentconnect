@@ -1,4 +1,5 @@
 // What Meet's English page says and shows, as matched by the join (meeting-notetaker.md §2.4); the URL carries hl=en.
+import { MEETING_TITLE_MAX } from '@agentconnect.md/protocol'
 import type { MeetingFailureReason } from './status.js'
 import type { Control, ControlHit, PageSnapshot } from './page.js'
 
@@ -98,4 +99,19 @@ export function participantCount(snapshot: PageSnapshot): number | undefined {
   const people = find(snapshot, PEOPLE)
   const badge = people && /\d+/.exec(`${people.label} ${people.text}`)
   return badge ? Number(badge[0]) : undefined
+}
+
+const MEET_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i
+const MEET_ONLY = /^(Google )?Meet$/i
+
+/** The meeting's name from Meet's tab title ("Meet - Weekly sync"); undefined when the tab shows only Meet or the code. */
+export function meetingTitle(tab: string | undefined, code: string | undefined): string | undefined {
+  const name = (tab ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(Google )?Meet\s*[-–—:|]\s*/i, '')
+    .replace(/\s*[-–—|]\s*(Google )?Meet$/i, '')
+    .trim()
+  if (!name || MEET_ONLY.test(name) || MEET_CODE.test(name) || name === code) return undefined
+  return name.slice(0, MEETING_TITLE_MAX)
 }

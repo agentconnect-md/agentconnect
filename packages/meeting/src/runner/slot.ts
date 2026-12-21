@@ -1,6 +1,6 @@
 // One browser slot (google-meeting-service.md §5.1, §5.5, §7, §12.3–§12.7): runs one attempt at a time, records it, applies the leave rules, and reports.
 import { systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
-import type { AttemptReason, AttemptState, SlotStart } from '@agentconnect.md/protocol'
+import type { AttemptReason, AttemptState, AttemptStep, SlotStart } from '@agentconnect.md/protocol'
 import type { AudioChunk } from '../audio.js'
 import { MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../join.js'
 import { LeaveRules } from '../leave.js'
@@ -68,6 +68,7 @@ interface Attempt {
   id: string
   start: SlotStart
   state: AttemptState
+  step?: AttemptStep
   join?: MeetingJoin
   media?: SlotMedia
   recording?: Recording
@@ -225,12 +226,14 @@ export class SlotRunner {
     }
   }
 
-  private report(attempt: Attempt, state: AttemptState, reason?: AttemptReason): void {
+  private report(attempt: Attempt, state: AttemptState, reason?: AttemptReason, step?: AttemptStep): void {
     attempt.state = state
+    attempt.step = step
     this.options.send({
       type: 'slot/state',
       attemptId: attempt.id,
       state,
+      ...(step ? { step } : {}),
       ...(reason ? { reason } : {}),
       at: this.clock.now()
     })
@@ -252,7 +255,7 @@ export class SlotRunner {
             nextTicket: () => this.nextTicket(attempt)
           }
         : undefined
-    this.report(attempt, signIn ? 'signing_in' : 'joining')
+    this.report(attempt, signIn ? 'signing_in' : 'joining', undefined, 'browser')
     try {
       attempt.media = await this.options.media(attempt.id)
     } catch (error) {
@@ -274,8 +277,9 @@ export class SlotRunner {
         chromeArgs: this.options.chromeArgs ?? [],
         admitTimeoutMs: limits.waitingTimeoutMs,
         onSignedIn: () => {
-          if (attempt.state === 'signing_in') this.report(attempt, 'joining')
+          if (attempt.state === 'signing_in') this.report(attempt, 'joining', undefined, 'opening')
         },
+        onStep: (step) => this.stepped(attempt, step),
         onStatus: (next) => this.moved(attempt, next),
         log: (event, fields) => this.log(`join-${event}`, { attempt: attempt.id, ...fields })
       })
@@ -302,6 +306,13 @@ export class SlotRunner {
       attempt.ticket = answer
       this.options.send({ type: 'slot/reauth', attemptId: attempt.id, at: this.clock.now() })
     })
+  }
+
+  // A finer step within signing in or joining, reported once each; a state change clears it.
+  private stepped(attempt: Attempt, step: AttemptStep): void {
+    if (attempt.done || attempt.step === step) return
+    if (step === 'sign_in' ? attempt.state !== 'signing_in' : attempt.state !== 'joining') return
+    this.report(attempt, attempt.state, undefined, step)
   }
 
   private moved(attempt: Attempt, status: JoinStatus): void {
@@ -405,6 +416,7 @@ export class SlotRunner {
     attempt.observeTimer = undefined
     if (this.current !== attempt || attempt.state !== 'in_call' || attempt.leave || attempt.crash) return
     const read = await attempt.join!.participants()
+    const title = await attempt.join!.title().catch(() => undefined)
     if (this.current !== attempt || attempt.leave || attempt.crash) return
     const at = this.clock.now()
     const levelDb = attempt.recording?.level() ?? -100
@@ -415,7 +427,8 @@ export class SlotRunner {
       at,
       count: read.count,
       participants: read.names,
-      levelDb
+      levelDb,
+      ...(title ? { title } : {})
     })
     if (this.applyRules(attempt, true)) return
     this.observeLater(attempt)

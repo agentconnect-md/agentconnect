@@ -17,6 +17,27 @@ async function inCall(h: ReturnType<typeof slotHarness>, attemptId = A1) {
 }
 
 describe('a slot running an attempt (§12.3–§12.5)', () => {
+  it("reports the browser's step within signing in and joining once each, and clears it on a state change", async () => {
+    const h = slotHarness()
+    h.slot.handle(startFrame(A1))
+    await flush()
+    const join = h.joins.at(-1)!
+    join.step('sign_in')
+    join.step('sign_in')
+    join.step('prejoin')
+    join.signedIn()
+    join.step('opening')
+    join.step('prejoin')
+    join.move('waiting')
+    join.step('prejoin')
+    await flush()
+    const steps = h.frames('slot/state').map((f) => {
+      const s = f as { state: string; step?: string }
+      return s.step ? `${s.state}/${s.step}` : s.state
+    })
+    expect(steps).toEqual(['signing_in/browser', 'signing_in/sign_in', 'joining/opening', 'joining/prejoin', 'waiting'])
+  })
+
   it('signs in through the IdP, reports each state, records from admission, and ends on a leave after storing the file', async () => {
     const h = slotHarness()
     const join = await inCall(h)
@@ -327,6 +348,9 @@ describe('observations and the leave rules (§7.4)', () => {
         levelDb: -30
       }
     ])
+    join.name = 'Weekly planning'
+    await h.advance(10_000)
+    expect(h.frames('slot/observation').at(-1)).toMatchObject({ title: 'Weekly planning' })
     join.people = { count: 1, names: ['AgentConnect Notetaker'] }
     await h.advance(110_000)
     expect(join.leaves).toBe(0)

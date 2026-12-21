@@ -596,6 +596,11 @@ export interface HttpDeps {
     daemonId: string,
     sessionId: string
   ) => Promise<import('@agentconnect.md/protocol').MeetingSessionStatus>
+  /** Reads an agent's newest meetings from the service for the console's list (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingAgentMeetings?: (
+    orgId: import('../domain/ids.js').OrgId,
+    agentId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingAgentMeetings>
   events: SessionEventSink
   /** Per-credential sliding-window limits for MCP tool calls (agent-assistant.md
    *  §6.5). ONE instance per composition root — the MCP plugin is mounted twice

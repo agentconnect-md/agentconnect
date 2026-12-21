@@ -263,7 +263,7 @@ managed NetworkPolicy and the policies beside it allow:
   `meeting-api` runner endpoint in the control namespace, and DNS. Nothing else inside the
   cluster, and not the object store: recordings are uploaded through the service (§9.4);
 - **to the IdP:** meeting pods only;
-- **to `meeting-api`:** the deployment's ingress on `/mcp`, `/v1/files` and `/v1/session/meeting`, and meeting pods on
+- **to `meeting-api`:** the deployment's ingress on `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings`, and meeting pods on
   the runner endpoint;
 - **to the Control Plane's relay route of §9.3:** the service's pods.
 
@@ -940,7 +940,7 @@ can read that conversation or artifact can read the summary; §3.2 is the only a
 Bodies are JSON. An HTTP error is Fastify's shape with a machine code:
 `{ "statusCode": 409, "error": "Conflict", "code": "busy", "message": "…" }`. A tool error is an
 MCP tool result with `isError: true` and `structuredContent: { "code": "…", "message": "…" }`.
-Only `/mcp`, `/v1/files` and `/v1/session/meeting` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
+Only `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
 document.
 
 ### 9.1 Tokens
@@ -951,21 +951,21 @@ the key of `MEETING_SERVICE_TOKEN_KEY_FILE`. The key file holds one key of at le
 line: the first signs and every one verifies, so a rotation can overlap, and a key's `kid` is a
 digest of the key (`meetingTokenKeyId`), so both sides agree on it with no second setting.
 
-| Claim | Type            | Meaning                                                                               |
-| ----- | --------------- | ------------------------------------------------------------------------------------- |
-| `aud` | `"meeting"`     | Never accepted elsewhere.                                                             |
-| `kid` | string          | The id of the signing key, so a rotation can overlap.                                 |
-| `iat` | epoch ms        | Issued at.                                                                            |
-| `exp` | epoch ms        | Expiry, at most 5 minutes after `iat`.                                                |
-| `scp` | `join` or `use` | `join` may call `joinMeeting`; `use` the other tools.                                 |
-| `org` | string          | The organization.                                                                     |
-| `agt` | uuid            | The agent.                                                                            |
-| `ses` | string          | The session the call is made for.                                                     |
-| `dmn` | uuid            | The daemon that asked.                                                                |
-| `usr` | string          | `join` only: the requester.                                                           |
-| `agn` | string          | `join` only: the agent's display name, for the chat prefix and the `mentioned` match. |
-| `rte` | string          | `join` only: the routing ticket below.                                                |
-| `jm`  | string          | `join` only: `account` or `anonymous` (§14); absent reads as `account`.               |
+| Claim | Type                      | Meaning                                                                                                 |
+| ----- | ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `aud` | `"meeting"`               | Never accepted elsewhere.                                                                               |
+| `kid` | string                    | The id of the signing key, so a rotation can overlap.                                                   |
+| `iat` | epoch ms                  | Issued at.                                                                                              |
+| `exp` | epoch ms                  | Expiry, at most 5 minutes after `iat`.                                                                  |
+| `scp` | `join`, `use` or `status` | `join` may call `joinMeeting`; `use` the other tools; `status` no tool, only the console's list of §14. |
+| `org` | string                    | The organization.                                                                                       |
+| `agt` | uuid                      | The agent.                                                                                              |
+| `ses` | string                    | The session the call is made for; `*` in a `status` token, which names none.                            |
+| `dmn` | uuid                      | The daemon that asked; the nil uuid in a `status` token, which the CP signs for itself.                 |
+| `usr` | string                    | `join` only: the requester.                                                                             |
+| `agn` | string                    | `join` only: the agent's display name, for the chat prefix and the `mentioned` match.                   |
+| `rte` | string                    | `join` only: the routing ticket below.                                                                  |
+| `jm`  | string                    | `join` only: `account` or `anonymous` (§14); absent reads as `account`.                                 |
 
 The daemon gets it with a new request on the daemon wire, behind `meeting-service-v1`:
 
@@ -1158,20 +1158,20 @@ dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 `@agentconnect.md/connection`. Frames are JSON with a `type`; an audio chunk is a JSON header
 frame followed by one binary frame.
 
-| Direction         | Frame              | Fields                                                                                                                         |
-| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                   |
-| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                    |
-| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `reason?`, `at`, `egressIp?`                                                                        |
-| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`                                    |
-| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`; then the Ogg Opus chunk as a binary frame                           |
-| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                |
-| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                      |
-| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                                  |
-| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `limits`, `part`, `clockOffsetMs` |
-| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                                  |
-| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                                          |
-| service to runner | `runner/drain`     | Take no new meeting.                                                                                                           |
+| Direction         | Frame              | Fields                                                                                                                          |
+| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                    |
+| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                     |
+| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?` |
+| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)         |
+| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`; then the Ogg Opus chunk as a binary frame                            |
+| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                 |
+| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                       |
+| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                                   |
+| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `limits`, `part`, `clockOffsetMs`  |
+| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                                   |
+| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                                           |
+| service to runner | `runner/drain`     | Take no new meeting.                                                                                                            |
 
 **Uploads** are HTTP on the same host, with the same credential, so that a pod needs no path to
 the object store:
@@ -1904,13 +1904,29 @@ without the email integration has no such entry.
   conversation then carries the meeting's events and the summary as for any join. It is the
   console's own chat send: no Control Plane route takes the link, so it stays on the data plane.
   The settings link to the conversation it started for as long as the page is open; the link is
-  not stored. While that conversation's meeting is under way the Join button is disabled, and the
-  settings show where the bot is: asking the agent, opening the browser, signing in, opening the
-  meeting, waiting to be let in, in the meeting, or why it failed. The console reads this from
-  `GET /sessions/:sessionId/meeting`, which anyone who can see the session may call. The Control
-  Plane mints that session's `use` token, reads the service's `GET /v1/session/meeting` (the
-  session's newest meeting, its current attempt's state and the times; no content), and keeps
-  nothing.
+  not stored. Until the agent has asked for the meeting, the settings say they are asking it;
+  while the meeting is under way the Join button is disabled.
+- **Recent meetings.** Under the quick join, the settings list the agent's five newest meetings
+  whose conversations the viewer can see, from quick joins and from anywhere else. Each row
+  shows the meeting's name as Meet's tab showed it in the call, or its code until then, and where
+  the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
+  joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
+  Each row links to its conversation; once the session has taken the `ready` event (`meeting.ready_delivered_at`,
+  stamped when the outbox delivers it and kept after the outbox row is pruned; not the
+  transcript's `readyAt` alone), the link reads "Meeting notes", because the
+  notes are the agent's summary there (§21). A quick join's own meeting that newer meetings push
+  out of the five stays on the status line through its session's read below. The finer steps
+  come from the runner: `slot/state` carries a `step` within the attempt's state (`browser` while
+  the browser starts, `sign_in` at Google's sign-in, `opening` on the way to the meeting,
+  `prejoin` on Meet's join screen), and the service keeps the last one on the attempt. The name
+  comes from `slot/observation` in the call and is kept on the meeting when it is more than the
+  code. Not proven: that Meet's tab names a calendar meeting in the call; until a live run shows it, a row may show only the code. The console reads the list from `GET /agents/:agentId/meetings`, which anyone who can see
+  the agent may call. The Control Plane signs a `status` token for the agent, reads the service's
+  `GET /v1/agent/meetings` (the agent's 20 newest meetings with their session ids, states, steps,
+  times, codes and names; no transcript or chat), keeps those whose sessions the caller can see,
+  answers the first five, and stores nothing. A session's own newest meeting stays readable at
+  `GET /sessions/:sessionId/meeting`, through that session's `use` token and the service's
+  `GET /v1/session/meeting`.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is and that it records and transcribes.
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting
@@ -2248,6 +2264,10 @@ All made by the owner.
 27. **Quick join** (2026-12-18): a Meet link pasted in the integration's settings starts a new
     conversation with the agent, with the person who pasted it as requester, and the agent
     joins in it (§14).
+28. **Recent meetings** (2026-12-21): the integration's settings list the agent's five newest
+    meetings the viewer can see, with the bot's step, Meet's name for the meeting and a link to
+    the notes. The Control Plane reads them through with a `status` token that admits no tool
+    and stores nothing; the service keeps the step and the name (§9.1, §14).
 
 ## 22. Decided later
 

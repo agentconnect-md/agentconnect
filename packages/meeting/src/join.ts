@@ -30,6 +30,7 @@ import {
   find,
   firstShown,
   matches,
+  meetingTitle,
   participantCount,
   type Matcher
 } from './meet-ui.js'
@@ -115,6 +116,8 @@ export interface JoinMeetingOptions {
   onStatus?: (status: JoinStatus) => void
   // A signed-in join calls this once the browser holds a Google session, before it opens the meeting.
   onSignedIn?: () => void
+  // Told where the browser is within its state: at Google's sign-in, opening the meeting, or on Meet's join screen.
+  onStep?: (step: JoinStep) => void
   // Given, the join turns Meet's captions on in the call and hands over the settled blocks, for speaker names.
   onCaptions?: (batch: CaptionBatch) => void
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
@@ -139,11 +142,16 @@ export interface MeetingJoin {
   sendChat(text: string): Promise<void>
   // Reads the participant panel, opening it and keeping it open; unknown outside the call or while chat has the side panel.
   participants(): Promise<ParticipantRead>
+  // The meeting's name as Meet's tab shows it in the call; undefined outside it or when the tab shows only the code.
+  title(): Promise<string | undefined>
   // Leaves the call (or abandons the join), closes the browser and stops the display; resolves with the final status.
   leave(): Promise<JoinStatus>
   // Resolves with the final status once everything is closed; never rejects.
   readonly ended: Promise<JoinStatus>
 }
+
+/** Where the browser is within its state, finer than the state itself, for the console's status (§14). */
+export type JoinStep = 'sign_in' | 'opening' | 'prejoin'
 
 export const JOIN_DEFAULTS = {
   admitTimeoutMs: 10 * 60_000,
@@ -542,6 +550,13 @@ class JoinRunner implements MeetingJoin {
     })
   }
 
+  async title(): Promise<string | undefined> {
+    const page = this.page
+    if (this.current.state !== 'in_call' || !page || this.leaving) return undefined
+    const where = await page.location().catch(() => null)
+    return meetingTitle(where?.title, parseMeetCode(this.options.code) ?? undefined)
+  }
+
   async participants(): Promise<ParticipantRead> {
     if (this.switching || this.current.state !== 'in_call') return UNKNOWN_PARTICIPANTS
     return this.exclusive(async () => {
@@ -649,9 +664,11 @@ class JoinRunner implements MeetingJoin {
       this.hand = new HumanInput(session.page.input, { rng: this.rng, clock: this.clock })
       await this.hand.place()
       if (this.options.signIn) {
+        this.options.onStep?.('sign_in')
         const signedIn = await this.signIn(session.page, this.hand, this.options.signIn)
         if (signedIn) return signedIn
       }
+      this.options.onStep?.('opening')
       const opened = await session.page.navigate(meetJoinUrl(code)).then(
         () => undefined,
         (error: Error) => failed('internal', error.message)
@@ -861,6 +878,7 @@ class JoinRunner implements MeetingJoin {
     let homeSince: number | undefined
     let offMeetSince: number | undefined
     let reauthed = false
+    let prejoin = false
     const signIn = this.options.signIn
     const deviceTries = new Map<Matcher, number>()
     for (;;) {
@@ -892,6 +910,7 @@ class JoinRunner implements MeetingJoin {
           const back = await this.signInAgain(page, signIn, entry)
           if (back) return back
           asked = false
+          prejoin = false
           offMeetSince = undefined
           deadline = this.clock.now() + loadTimeout
           continue
@@ -927,6 +946,10 @@ class JoinRunner implements MeetingJoin {
       if (now > deadline) {
         const why = asked ? 'no waiting room after asking to join' : 'the join page offered no way in'
         return failed('internal', `${why}${stoppedAt(where, snapshot)}`)
+      }
+      if (!prejoin && (find(snapshot, JOIN) || find(snapshot, NAME_FIELD) || find(snapshot, GUEST))) {
+        prejoin = true
+        this.options.onStep?.('prejoin')
       }
       const overlay = firstShown(snapshot, OVERLAYS)
       if (overlay) {

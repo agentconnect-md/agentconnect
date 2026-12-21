@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
+  MEETING_AGENT_MEETINGS_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
   meetingRouteTicket,
@@ -202,6 +203,27 @@ describe('meeting grants', () => {
     expect(claims.usr).toBeUndefined()
     body = { meeting: { state: 'nope' } }
     await expect(grants.sessionStatus(ORG, AGENT, DAEMON, 'session-1')).rejects.toThrow()
+  })
+
+  it("reads an agent's meetings with a short status token that names no session, and fails on a bad answer", async () => {
+    const asked: { url: string; claims: unknown }[] = []
+    let body: unknown = { meetings: [] }
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        const bearer = String(new Headers(init?.headers).get('authorization')).replace('Bearer ', '')
+        asked.push({ url: String(url), claims: meetingSessionToken.verify(bearer, () => key, clock.now()) })
+        return new Response(JSON.stringify(body), { status: 200 })
+      }
+    })
+    expect(await grants.agentMeetings(ORG, AGENT)).toEqual({ meetings: [] })
+    expect(asked[0]).toEqual({
+      url: `${SERVICE_URL}${MEETING_AGENT_MEETINGS_PATH}`,
+      claims: expect.objectContaining({ scp: 'status', org: ORG, agt: AGENT, ses: '*' })
+    })
+    const claims = asked[0]!.claims as { iat: number; exp: number }
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(10_000)
+    body = { meetings: [{ state: 'nope' }] }
+    await expect(grants.agentMeetings(ORG, AGENT)).rejects.toThrow()
   })
 
   it('signs with the first key of the file while a second one rotates in', async () => {

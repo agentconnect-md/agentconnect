@@ -232,12 +232,14 @@ export class Meetings {
     report: AttemptReport & { egressIp?: string },
     now: Date
   ): Promise<void> {
-    if (attempt.state === report.state && !report.egressIp) return
+    const step = report.step ?? null
+    if (attempt.state === report.state && attempt.step === step && !report.egressIp) return
     const final = report.state === 'ended' || report.state === 'failed'
     await tx.meetingAttempt.update({
       where: { id: attempt.id },
       data: {
         state: report.state,
+        step,
         ...(report.reason ? { reason: report.reason } : {}),
         ...(report.egressIp ? { egressIp: report.egressIp } : {}),
         ...(report.state === 'joining' && !attempt.signedInAt ? { signedInAt: now } : {}),
