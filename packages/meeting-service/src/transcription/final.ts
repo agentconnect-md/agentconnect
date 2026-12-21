@@ -8,7 +8,7 @@ import { countTranscription } from '../meetings/usage.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 import { speakerContext } from './context.js'
 import type { Credentials } from './credentials.js'
-import { cut, durationMs, readOggOpus, type OggOpus } from './ogg.js'
+import { cutInside, durationMs, readOggOpus, type OggOpus } from './ogg.js'
 import type { TranscriptionClient } from './openai.js'
 
 /** Tries of settling the transcript; on the last, a retry that still fails becomes a gap (§12.8). */
@@ -189,7 +189,7 @@ export class Finalizer {
       where: { meetingId: meeting.id, kind: 'audio', state: { in: ['ready', 'partial'] } },
       orderBy: { part: 'asc' }
     })
-    const recordings = new Map<string, OggOpus>()
+    const recordings = new Map<string, OggOpus | null>()
     const out: Recovered[] = []
     for (const row of missed) {
       const { free, overlapped } = splitByOverlap(
@@ -199,35 +199,39 @@ export class Finalizer {
       const done: Recovered = { rowId: row.id, speech: [], gaps: [...overlapped] }
       for (const span of free) {
         if (span.endMs - span.startMs < MIN_RETRY_MS) continue
-        const text = transcription ? await this.retry(meeting, row, span, files, recordings, lastTry) : null
-        if (text === null) done.gaps.push(span)
-        else if (text) done.speech.push({ ...span, speaker: row.speaker, text })
+        const got = transcription ? await this.retry(meeting, row, span, files, recordings, lastTry) : null
+        if (!got) {
+          done.gaps.push(span)
+          continue
+        }
+        // Only whole pages inside the stretch were sent; the edges they leave are gaps.
+        if (got.startMs > span.startMs) done.gaps.push({ startMs: span.startMs, endMs: got.startMs })
+        if (got.text) done.speech.push({ startMs: got.startMs, endMs: got.endMs, speaker: row.speaker, text: got.text })
+        if (got.endMs < span.endMs) done.gaps.push({ startMs: got.endMs, endMs: span.endMs })
       }
       out.push(done)
     }
     return out
   }
 
-  /** One free stretch of a missed utterance, cut from the part that holds it; null when no part does, or a call on the last try failed. */
+  /** One free stretch of a missed utterance, from the whole pages of the part that holds it; null when none does, or the last try failed. */
   private async retry(
     meeting: Meeting,
     row: TranscriptSegment,
     span: Span,
     files: RecordingFile[],
-    recordings: Map<string, OggOpus>,
+    recordings: Map<string, OggOpus | null>,
     lastTry: boolean
-  ): Promise<string | null> {
+  ): Promise<{ startMs: number; endMs: number; text: string } | null> {
     const { prisma, clock } = this.deps
     const { credentials, client, model } = this.deps.transcription!
     for (const file of files) {
-      let ogg = recordings.get(file.id)
-      if (!ogg) {
-        ogg = readOggOpus(await this.read(file.objectKey))
-        recordings.set(file.id, ogg)
-      }
+      if (!recordings.has(file.id)) recordings.set(file.id, await this.recording(meeting, file, lastTry))
+      const ogg = recordings.get(file.id)
+      if (!ogg) continue
       const fileStart = file.startMs ?? 0
       if (span.startMs < fileStart || span.startMs >= fileStart + durationMs(ogg)) continue
-      const piece = cut(ogg, span.startMs - fileStart, span.endMs - fileStart)
+      const piece = cutInside(ogg, span.startMs - fileStart, span.endMs - fileStart)
       if (!piece) return null
       try {
         const context = await speakerContext(prisma, meeting, row.speaker, span.startMs)
@@ -239,7 +243,7 @@ export class Finalizer {
         })
         const text = await client.text({ key, model, audio: piece.data, ...context })
         await countTranscription(prisma, meeting, 1, piece.endMs - piece.startMs, clock.now())
-        return text
+        return { startMs: fileStart + piece.startMs, endMs: fileStart + piece.endMs, text }
       } catch (error) {
         if (!lastTry) throw error
         this.log('retry-gave-up', { meeting: meeting.id, error: errorName(error) })
@@ -247,6 +251,17 @@ export class Finalizer {
       }
     }
     return null
+  }
+
+  /** A part read and parsed; one that cannot be is retried on a later try, and on the last its stretches are gaps. */
+  private async recording(meeting: Meeting, file: RecordingFile, lastTry: boolean): Promise<OggOpus | null> {
+    try {
+      return readOggOpus(await this.read(file.objectKey))
+    } catch (error) {
+      if (!lastTry) throw error
+      this.log('recording-unreadable', { meeting: meeting.id, part: file.part, error: errorName(error) })
+      return null
+    }
   }
 
   private async read(key: string): Promise<Buffer> {

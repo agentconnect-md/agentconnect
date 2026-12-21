@@ -465,6 +465,55 @@ describe('the final transcript (§7.2, §12.6)', () => {
     expect(await final(meeting.id)).toEqual([[1, 'speech', 0, 4_000, 'Ada', 'live words']])
   })
 
+  it('sends only the whole pages inside a free stretch, so the next speaker never goes with it, and marks the edges', async () => {
+    await start()
+    const meeting = await ended(
+      [{ seconds: 20, startMs: 0 }],
+      [
+        { kind: 'missed', startMs: 0, endMs: 4_500, speaker: 'Ana' },
+        { kind: 'speech', startMs: 4_200, endMs: 6_000, speaker: 'Bo', text: 'my turn' }
+      ]
+    )
+    t += LIVE_SETTLE_MS
+    answer = () => ({ status: 200, json: { text: 'first words' } })
+    expect(await app.scheduler!.finalize()).toBe(1)
+    // The recording's pages are a second each: Ana's stretch to 4.2 s sends 0–4 s.
+    expect(openai.calls).toHaveLength(1)
+    expect(await final(meeting.id)).toEqual([
+      [1, 'speech', 0, 4_000, 'Ana', 'first words'],
+      [2, 'gap', 4_000, 4_200, null, 'transcription_failed'],
+      [3, 'gap', 4_200, 4_500, null, 'transcription_failed'],
+      [4, 'speech', 4_200, 6_000, 'Bo', 'my turn']
+    ])
+  })
+
+  it(`reads a recording that cannot be parsed as gaps on the last try, and still sends ready`, async () => {
+    await start()
+    const meeting = await ended(
+      [{ seconds: 20, startMs: 0 }],
+      [
+        { kind: 'speech', startMs: 0, endMs: 2_000, text: 'hello' },
+        { kind: 'missed', startMs: 3_000, endMs: 6_000, speaker: 'Ada' }
+      ]
+    )
+    await store.put(`org-1/${meeting.id}/audio-1.ogg`, Buffer.from('not a recording at all'), 'audio/ogg')
+    t += LIVE_SETTLE_MS
+    for (let i = 0; i < FINAL_TRIES - 1; i++) {
+      expect(await app.scheduler!.finalize()).toBe(0)
+      t += RETRY_AFTER_MS
+    }
+    expect(await app.scheduler!.finalize()).toBe(1)
+    expect(openai.calls).toHaveLength(0)
+    expect(await final(meeting.id)).toEqual([
+      [1, 'speech', 0, 2_000, null, 'hello'],
+      [2, 'gap', 3_000, 6_000, null, 'transcription_failed']
+    ])
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      transcriptState: 'final',
+      lastEventSeq: 3
+    })
+  })
+
   it(`marks a missed utterance a gap after ${FINAL_TRIES} failed tries and still sends ready`, async () => {
     await start()
     const meeting = await ended(
