@@ -182,7 +182,7 @@ For release summaries and post-release issue closure, use the
 
 ## Commands
 
-Requires **Node >= 26.0.0** (`.nvmrc` = 26.15.1) and **pnpm 11**.
+Requires **Node >= 26.0.0** (`.nvmrc` = 26.15.1) and **pnpm 12**.
 `package.json#engines` is authoritative.
 
 ```bash
@@ -192,7 +192,7 @@ pnpm build     # pnpm -r build:package
 pnpm typecheck # type-check all packages
 pnpm lint      # oxlint .   (lint:fix to autofix)
 pnpm format    # prettier --write .   (format:check to verify)
-pnpm test      # pnpm -r test
+pnpm test      # every package, two at a time
 
 # single package
 pnpm --filter @agentconnect.md/daemon dev        # tsx watch ... run

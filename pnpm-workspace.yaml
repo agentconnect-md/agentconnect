@@ -1,7 +1,7 @@
 packages:
   - 'packages/*'
 
-# pnpm 11 only runs install/build scripts for dependencies approved here.
+# pnpm only runs install/build scripts for dependencies approved here.
 allowBuilds:
   '@prisma/client': true
   '@prisma/engines': true

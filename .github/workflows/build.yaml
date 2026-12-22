@@ -127,7 +127,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         if: inputs.create_release
         with:
-          version: 11.19.0
+          version: 12.30.1
       - uses: actions/setup-node@v7
         if: inputs.create_release
         with:
@@ -476,7 +476,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.version }}
       - uses: pnpm/action-setup@v6
         with:
-          version: 11.19.0
+          version: 12.30.1
           cache: true
       - uses: actions/setup-node@v7
         with:

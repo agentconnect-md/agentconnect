@@ -26,7 +26,7 @@ import { execFileSync } from 'node:child_process'
 import { posix } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { parse } from 'yaml'
+import { parseAllDocuments } from 'yaml'
 
 class UnknownShape extends Error {}
 
@@ -99,6 +99,14 @@ export function relevantClosure(lock, importerDirs) {
   return closure
 }
 
+// pnpm 12 records its own version in a first YAML document; the workspace graph is always the last one.
+function parseLock(text) {
+  const docs = parseAllDocuments(text)
+  const error = docs.flatMap((doc) => doc.errors)[0]
+  if (error) throw error
+  return docs.at(-1)?.toJS()
+}
+
 // Key order in the lockfile is a serialization detail, not a change.
 function sortKeysDeep(value) {
   if (Array.isArray(value)) return value.map(sortKeysDeep)
@@ -117,8 +125,8 @@ function sortKeysDeep(value) {
 export function lockfileClosureChanged(baseText, headText, importerDirs) {
   if (baseText === headText) return false
   try {
-    const base = JSON.stringify(sortKeysDeep(relevantClosure(parse(baseText), importerDirs)))
-    const head = JSON.stringify(sortKeysDeep(relevantClosure(parse(headText), importerDirs)))
+    const base = JSON.stringify(sortKeysDeep(relevantClosure(parseLock(baseText), importerDirs)))
+    const head = JSON.stringify(sortKeysDeep(relevantClosure(parseLock(headText), importerDirs)))
     return base !== head
   } catch (error) {
     process.stderr.write(`lockfile-closure-changed: ${error.message} — assuming changed\n`)
