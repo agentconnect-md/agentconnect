@@ -116,11 +116,15 @@ export class MeetingEventRelay {
   private async target(route: string): Promise<Target> {
     const claims = this.deps.readTicket(route)
     if (!claims) return 'bad_route'
-    const session = await this.deps.sessions.getUnscoped(SessionId(claims.ses))
+    const readSession = () => this.deps.sessions.getUnscoped(SessionId(claims.ses))
+    const first = await readSession()
+    const reservation = first ? undefined : (await this.deps.reservations.reservations([claims.ses]))[0]
+    // The session may have started between the two reads, so only a second miss means it was deleted.
+    const session = reservation && !reservation.pending ? await readSession() : first
     if (session && (session.orgId !== claims.org || session.agentId !== claims.agt || session.contentPurgedAt))
       return 'session_gone'
     // A console join's session starts with its first event; one that existed and has no row any more was deleted.
-    const reserved = session ? undefined : (await this.deps.reservations.reservations([claims.ses]))[0]
+    const reserved = session ? undefined : reservation
     if (reserved && (!reserved.pending || reserved.orgId !== claims.org || reserved.agentId !== claims.agt))
       return 'session_gone'
     const agent = await this.deps.agents.getUnscoped(AgentId(claims.agt))

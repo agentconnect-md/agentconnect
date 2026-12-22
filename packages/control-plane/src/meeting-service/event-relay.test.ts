@@ -279,6 +279,22 @@ describe('a console join, whose session does not exist yet (§14)', () => {
     }
   })
 
+  it('delivers when the session started between its read and the reservation’s, by the session’s own rules', async () => {
+    const started = (over: object = {}) => {
+      let reads = 0
+      const row = { id: 'session-1', orgId: ORG, agentId: AGENT, daemonId: DAEMON, contentPurgedAt: null, ...over }
+      return { getUnscoped: async () => (reads++ === 0 ? null : (row as unknown as SessionMetaRecord)) }
+    }
+    const reservations = reserved({ pending: false })
+    const open = build({ sessions: started(), reservations, daemon: current })
+    expect(await open.relay.relay([event(3, 'good', 'ready')])).toEqual([{ id: event(3).id, status: 'delivered' }])
+    expect(open.sent[0]).not.toHaveProperty('conversationId')
+    const elsewhere = build({ sessions: started({ daemonId: 'daemon-2' }), reservations, daemon: current })
+    expect((await elsewhere.relay.relay([event(3, 'good', 'ready')]))[0]!.status).toBe('retry')
+    const purged = build({ sessions: started({ contentPurgedAt: new Date() }), reservations, daemon: current })
+    expect((await purged.relay.relay([event(3, 'good', 'ready')]))[0]).toMatchObject({ code: 'session_gone' })
+  })
+
   it('names no conversation once the session has a row, and none for a chat or calendar join', async () => {
     const withRow = build({ reservations: reserved(), daemon: current })
     await withRow.relay.relay([event(1)])
