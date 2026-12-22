@@ -89,6 +89,13 @@ describe('the wake sentence', () => {
     )
   })
 
+  it('says an ended bot may never have been in the call, and asks for nothing then (§8.3)', () => {
+    const text = meetingWakeText('ended', MEETING)
+    expect(text).toContain('or stopped joining it because someone asked it to')
+    expect(text).toContain('If it was in the call, the transcript and recording follow')
+    expect(text).not.toContain('could not join')
+  })
+
   it('asks for notes linking the recording on ready toward a CP that files them, and only on ready (§8.4)', () => {
     const link = `https://console.example.test/acme/meetings/${MEETING}/recording`
     const ready = meetingWakeText('ready', MEETING, link)

@@ -384,14 +384,14 @@ describe('a meeting through its runner', () => {
     expect(await runner.until('slot/leave')).toMatchObject({ attemptId: start.attemptId, reason: 'operator_ended' })
   })
 
-  it('tells the runner to leave, and a leave before admission fails the meeting as left', async () => {
+  it('tells the runner to leave, and a leave before admission ends the meeting as left', async () => {
     const { runner, start, meeting } = await placed()
     await app.meetings.leave(meeting.id, 'left')
     expect(await runner.until('slot/leave')).toMatchObject({ attemptId: start.attemptId, reason: 'left' })
     await runner.acked(
       runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'failed', reason: 'left', at: Date.now() })
     )
-    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'left' })
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'ended', reason: 'left' })
   })
 
   it('restarts a crashed browser in place as the next part, with a gap, and fails after the limit', async () => {

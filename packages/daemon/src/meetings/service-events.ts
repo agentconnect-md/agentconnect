@@ -18,7 +18,7 @@ const KIND_LINES: Record<MeetingEventKind, string> = {
   failed:
     'the notetaker could not join, or had to leave because of a fault. Call getMeeting for the reason and tell the people here in a sentence or two what to do next.',
   ended:
-    'the notetaker has left the call. The transcript and recording follow when they are ready; nothing is needed now.',
+    'the notetaker has left the call, or stopped joining it because someone asked it to. If it was in the call, the transcript and recording follow when they are ready; nothing is needed now.',
   ready:
     'the transcript and recording are ready. Read them with readTranscript and getRecording and write the summary here for the person who asked.',
   mentioned:

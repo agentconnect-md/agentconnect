@@ -39,15 +39,10 @@ const LIVE: readonly MeetingServiceState[] = ['joining', 'waiting', 'in_call', '
 export const isLive = (state: MeetingServiceState): boolean => LIVE.includes(state)
 
 /** Reasons an attempt may end the call with; anything else from an admitted meeting is a fault. */
-const ORDINARY_END: readonly AttemptReason[] = [
-  'meeting_ended',
-  'removed',
-  'left',
-  'alone',
-  'silent',
-  'max_duration',
-  'operator_ended'
-]
+const ORDINARY_END: readonly AttemptReason[] = ['meeting_ended', 'removed', 'alone', 'silent', 'max_duration']
+
+/** Someone asked the bot to leave: the meeting ends wherever the bot was, before admission too (§11). */
+const ASKED_TO_LEAVE: readonly AttemptReason[] = ['left', 'operator_ended']
 
 /** Reasons a join can fail with before admission (§11). */
 const JOIN_FAILURE: readonly AttemptReason[] = [
@@ -56,8 +51,6 @@ const JOIN_FAILURE: readonly AttemptReason[] = [
   'join_timeout',
   'denied',
   'waiting_timeout',
-  'left',
-  'operator_ended',
   'pod_lost',
   'no_account'
 ]
@@ -90,6 +83,8 @@ function ended(meeting: MeetingFacts, reason: AttemptReason | undefined, opts: {
     if (!meeting.admitted) return { kind: 'retry', markAccount: reason === 'sign_in_failed' }
     return meeting.restarts < opts.rejoinMax ? { kind: 'restart' } : fail('browser_crashed')
   }
+  if (reason && ASKED_TO_LEAVE.includes(reason))
+    return { kind: 'move', to: 'ended', reason: reason as MeetingEndReason, event: 'ended' }
   if (meeting.state === 'in_call') {
     if (reason && ORDINARY_END.includes(reason))
       return { kind: 'move', to: 'ended', reason: reason as MeetingEndReason, event: 'ended' }
@@ -103,7 +98,6 @@ function ended(meeting: MeetingFacts, reason: AttemptReason | undefined, opts: {
   if (meeting.state === 'rejoining') {
     if (reason === 'meeting_ended' || reason === 'removed')
       return { kind: 'move', to: 'ended', reason: 'meeting_ended', event: 'ended' }
-    if (reason === 'left' || reason === 'operator_ended') return { kind: 'move', to: 'ended', reason, event: 'ended' }
     return meeting.restarts < opts.rejoinMax
       ? { kind: 'restart' }
       : fail(reason === 'pod_lost' ? 'pod_lost' : 'browser_crashed')

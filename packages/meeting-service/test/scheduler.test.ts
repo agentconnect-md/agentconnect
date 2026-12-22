@@ -306,6 +306,68 @@ describe('lost pods and slots (§5.3, §5.5)', () => {
     })
   })
 
+  // Each pre-admission state with what its runner had reported when the leave came.
+  const BEFORE_ADMISSION = [
+    ['allocating', []],
+    ['opening the browser', [{ state: 'signing_in', step: 'browser' }]],
+    ['signing in', [{ state: 'signing_in', step: 'sign_in' }]],
+    ['opening', [{ state: 'joining', step: 'opening' }]],
+    ['joining', [{ state: 'joining', step: 'prejoin' }]],
+    ['waiting', [{ state: 'joining', step: 'prejoin' }, { state: 'waiting' }]]
+  ] as const
+
+  it.each(BEFORE_ADMISSION)(
+    'ends a meeting told to leave while %s: an ended event, no ready, no usage, and its slot free again',
+    async (_name, reports) => {
+      await readyPod(1)
+      const meeting = await join()
+      const attempt = await attemptOf(meeting.id)
+      for (const report of reports) await app.meetings.report(attempt.id, report)
+      await app.meetings.leave(meeting.id, 'left')
+      await app.meetings.report(attempt.id, { state: 'ended', reason: 'left' })
+      expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+        state: 'ended',
+        reason: 'left',
+        admittedAt: null,
+        recordingState: 'none'
+      })
+      advance(10 * 60_000)
+      expect(await app.scheduler!.finalize()).toBe(0)
+      expect(await prisma.eventOutbox.findMany({ select: { kind: true } })).toEqual([{ kind: 'ended' }])
+      expect(await prisma.meetingUsage.count()).toBe(0)
+      await prisma.podSlot.updateMany({ data: { lastSeenAt: clock.now() } })
+      expect((await attemptOf((await join('xyz-abcd-efg')).id)).podId).toBe(attempt.podId)
+    }
+  )
+
+  it.each(['sign_in_failed', 'pod_lost', 'denied', 'join_timeout'] as const)(
+    'ends rather than retries or fails when a bot told to leave reports %s first',
+    async (reason) => {
+      await readyPod()
+      const meeting = await join()
+      const attempt = await attemptOf(meeting.id)
+      await app.meetings.leave(meeting.id, 'left')
+      await app.meetings.report(attempt.id, { state: 'failed', reason })
+      expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+        state: 'ended',
+        reason: 'left'
+      })
+      expect(await prisma.meetingAttempt.count()).toBe(1)
+    }
+  )
+
+  it('ends a meeting told to leave whose runner never took it', async () => {
+    await readyPod()
+    const meeting = await join()
+    await app.meetings.leave(meeting.id, 'left')
+    expect(await app.meetings.expireAssigned(new Date(t + 1))).toBe(1)
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      state: 'ended',
+      reason: 'left'
+    })
+    expect(await prisma.eventOutbox.findMany({ select: { kind: true } })).toEqual([{ kind: 'ended' }])
+  })
+
   it('ends a slot whose browser container restarted, places its replacement elsewhere, and keeps the slot out until a runner returns', async () => {
     const pod = await readyPod()
     advance(1)
