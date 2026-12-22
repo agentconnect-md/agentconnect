@@ -497,11 +497,16 @@ its agent-local skill drafts are unchanged.
 Its organization output is a list, `observations`, produced by a second pass. Each item is one
 of:
 
-| Item         | Meaning                                          | Carries                                                           |
-| ------------ | ------------------------------------------------ | ----------------------------------------------------------------- |
-| `observe`    | A new statement that passes the test of §4.2     | One sentence, a topic, its source, the messages it rests on       |
-| `confirm`    | A pool observation or a fact says the same thing | Its id, and the messages or this agent's own private share (§6.3) |
-| `contradict` | A fact on a topic page is wrong                  | Its id, the messages, optionally the corrected sentence           |
+| Item         | Meaning                                          | Carries                                                             |
+| ------------ | ------------------------------------------------ | ------------------------------------------------------------------- |
+| `observe`    | A new statement that passes the test of §4.2     | One sentence, a topic, its source, the sessions it rests on         |
+| `confirm`    | A pool observation or a fact says the same thing | Its id, and the sessions it rests on                                |
+| `contradict` | A fact on a topic page is wrong                  | Its id, the sessions it rests on, optionally the corrected sentence |
+
+Each item may cite a mined session alone, or a session with the messages in it that its file
+shows; a message reference is optional evidence, never required, once phase 6 is built (§13).
+Until then each cites messages, and a `confirm` may rest on this agent's own private share
+(§6.3).
 
 It names an existing topic, or proposes a new one with a one-line description.
 
